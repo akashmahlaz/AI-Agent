@@ -26,9 +26,11 @@ Rust server to `dist/client`: one binary serves the API and the app.
 
 ## Keeping it small
 
-- Anything a route `loader` imports ends up in the main bundle. Loaders use
-  `src/lib/queries.ts` (plain Query options); TanStack DB lives in
-  `src/lib/data.ts` and only loads with the signed-in app.
+- Anything a route `loader` imports ends up in the main bundle, so loaders
+  use only `src/lib/queries.ts` (plain Query options).
+- TanStack DB was measured and replaced with plain Query: it was 48 KB of
+  the chat page for one list. Deleting a chat is an optimistic Query
+  mutation that rolls back if the server refuses.
 - TanStack Redact replaces React DOM (vite.config.ts). Portals, Activity
   and fragment refs are turned off; turn them back on before using a
   component that needs them (a Radix dialog or popover needs `portal`).

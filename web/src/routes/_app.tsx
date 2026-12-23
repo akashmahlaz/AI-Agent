@@ -1,17 +1,19 @@
 import { createFileRoute, Link, Outlet, redirect, useNavigate, useParams } from '@tanstack/react-router'
-import { useLiveQuery } from '@tanstack/react-db'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useDeferredValue, useEffect, useState } from 'react'
 import { LogOut, MessageSquarePlus, PanelLeft, Search, Settings, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { clearSession, getToken, getUser } from '@/lib/api'
-import { conversations } from '@/lib/data'
+import { api, clearSession, getToken, getUser } from '@/lib/api'
+import { conversationsQuery, type Conversation } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/_app')({
   beforeLoad: ({ location }) => {
     if (!getToken()) throw redirect({ to: '/login', search: { next: location.href } })
   },
+  // Start loading the chat list while the page's code downloads.
+  loader: ({ context }) => void context.queryClient.prefetchQuery(conversationsQuery),
   component: AppLayout,
 })
 
@@ -66,11 +68,23 @@ function Sidebar() {
   const q = useDeferredValue(query.trim().toLowerCase())
   const user = getUser()
 
-  // Live query over the local conversations collection: filtering is
-  // in-memory and incremental, so typing in search never hits the server.
-  const { data: list = [], isLoading } = useLiveQuery((qb) =>
-    qb.from({ c: conversations }).orderBy(({ c }) => c.updatedAt, 'desc'),
-  )
+  // The server sends the list newest first; search filters it in memory,
+  // so typing never hits the server.
+  const { data: list = [], isLoading } = useQuery(conversationsQuery)
+  // Delete shows at once and rolls back if the server refuses.
+  const remove = useMutation({
+    mutationFn: (id: string) => api(`/agent/conversations/${id}`, { method: 'DELETE' }),
+    onMutate: async (id, context) => {
+      await context.client.cancelQueries({ queryKey: conversationsQuery.queryKey })
+      const previous = context.client.getQueryData<Conversation[]>(conversationsQuery.queryKey)
+      context.client.setQueryData<Conversation[]>(conversationsQuery.queryKey, (old) => old?.filter((c) => c._id !== id))
+      return { previous }
+    },
+    onError: (_err, _id, onMutateResult, context) =>
+      context.client.setQueryData(conversationsQuery.queryKey, onMutateResult?.previous),
+    onSettled: (_data, _err, _id, _result, context) =>
+      context.client.invalidateQueries({ queryKey: conversationsQuery.queryKey }),
+  })
   const shown = q ? list.filter((c) => c.title.toLowerCase().includes(q)) : list
 
   return (
@@ -120,7 +134,7 @@ function Sidebar() {
                 className="absolute right-1.5 top-1/2 hidden -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-destructive group-hover:block focus-visible:block"
                 onClick={() => {
                   if (!confirm(`Delete "${c.title}"?`)) return
-                  conversations.delete(c._id)
+                  remove.mutate(c._id)
                   if (params.id === c._id) void navigate({ to: '/chat' })
                 }}
               >
