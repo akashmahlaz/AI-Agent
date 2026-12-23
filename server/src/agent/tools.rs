@@ -1,22 +1,27 @@
 //! Native Rust tools available to the coding agent.
 //!
-//! System-wide tools bypass workspace isolation for full system access.
-//! Workspace tools are restricted to the configured workspace root.
+//! Every file tool is confined to the run's workspace root. There are no
+//! server-wide file, shell or environment tools: the API process holds the
+//! database URL, JWT secret and cloud credentials, so a tool that can read
+//! the host can read every user's data.
 //!
-//! Channel modes:
-//!   - "coding": Full local-fs and shell tools via workspace
-//!   - "system": System-wide file access, exec, networking, memory, background tasks
+//! Shell tools (`exec`, background tasks) run on the API host and are off
+//! unless `OPERON_HOST_EXEC=1`. They are meant for local development until
+//! runs move into per-user sandboxes. Even when on, child processes start
+//! with an empty environment so server secrets are never inherited.
+//!
+//! Model-chosen URLs go through `net_guard`, which blocks private,
+//! loopback and cloud-metadata addresses.
 
 use std::{
     collections::HashSet,
     path::{Component, Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 
 use anyhow::{Context, Result, anyhow, bail};
 use ignore::WalkBuilder;
-use once_cell::sync::Lazy;
 use regex::Regex;
 use reqwest::Client;
 use serde::Deserialize;
@@ -27,17 +32,82 @@ use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-use super::github;
+use super::{github, net_guard};
 
-const MAX_FILE_BYTES: usize = 10_000_000; // 10MB for system-wide reads
+const MAX_FILE_BYTES: usize = 10_000_000; // 10MB
 const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 300;
+/// Cap on bytes read from any model-chosen URL, so one huge page can't
+/// balloon the server's memory.
+const MAX_FETCH_BYTES: usize = 4_000_000;
+
+/// Reads a response body up to `cap` bytes, lossily decoded as UTF-8.
+async fn read_text_capped(mut resp: reqwest::Response, cap: usize) -> Result<String> {
+    let mut buf: Vec<u8> = Vec::with_capacity(cap.min(64 * 1024));
+    while let Some(chunk) = resp.chunk().await.context("reading response body")? {
+        let room = cap - buf.len();
+        if chunk.len() >= room {
+            buf.extend_from_slice(&chunk[..room]);
+            break;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Largest index `<= i` that sits on a UTF-8 char boundary.
+fn floor_char_boundary(s: &str, i: usize) -> usize {
+    if i >= s.len() {
+        return s.len();
+    }
+    let mut i = i;
+    while !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+/// Host shell tools (`exec`, background tasks) are off unless
+/// `OPERON_HOST_EXEC=1`. They run on the API host itself, so they are only
+/// safe for single-user local development until runs move into sandboxes.
+pub fn host_exec_enabled() -> bool {
+    static ENABLED: LazyLock<bool> = LazyLock::new(|| {
+        matches!(
+            std::env::var("OPERON_HOST_EXEC").as_deref(),
+            Ok("1" | "true" | "yes")
+        )
+    });
+    *ENABLED
+}
+
+const HOST_EXEC_TOOLS: &[&str] = &[
+    "exec",
+    "spawn_background_task",
+    "list_background_tasks",
+    "get_background_task_output",
+    "kill_background_task",
+];
+
+/// Builds a child process that starts with an empty environment (so the
+/// API's secrets are never inherited) and runs inside the workspace.
+fn sandboxed_command(program: &str, args: &[String], cwd: &Path, home: &Path) -> Command {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("HOME", home)
+        .env("LANG", "C.UTF-8")
+        .env("TERM", "dumb");
+    command
+}
 
 // Compiled-once regex patterns for HTML stripping (avoids re-compiling on every web_fetch call)
-static RE_SCRIPT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?is)<script[^>]*>.*?</script>").unwrap());
-static RE_STYLE:  Lazy<Regex> = Lazy::new(|| Regex::new(r"(?is)<style[^>]*>.*?</style>").unwrap());
-static RE_TAGS:   Lazy<Regex> = Lazy::new(|| Regex::new(r"<[^>]+>").unwrap());
-static RE_SPACE:  Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
-static RE_DDG:    Lazy<Regex> = Lazy::new(|| Regex::new(r#"class="result__a"[^>]*href="([^"]+)"[^>]*>([^<]+)"#).unwrap());
+static RE_SCRIPT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<script[^>]*>.*?</script>").unwrap());
+static RE_STYLE:  LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<style[^>]*>.*?</style>").unwrap());
+static RE_TAGS:   LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").unwrap());
+static RE_SPACE:  LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
+static RE_DDG:    LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"class="result__a"[^>]*href="([^"]+)"[^>]*>([^<]+)"#).unwrap());
 const MAX_EXEC_OUTPUT_BYTES: usize = 200_000;
 const MAX_LIST_ENTRIES: usize = 500;
 const MAX_SEARCH_RESULTS: usize = 200;
@@ -177,7 +247,17 @@ impl AgentContext {
 /// channel. The workspace is sandboxed per-user so this is safe.
 #[allow(dead_code)]
 pub fn tool_definitions(_channel: &str) -> Vec<Value> {
-    all_tool_definitions()
+    let mut defs = all_tool_definitions();
+    if !host_exec_enabled() {
+        defs.retain(|def| {
+            let name = def
+                .pointer("/function/name")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            !HOST_EXEC_TOOLS.contains(&name)
+        });
+    }
+    defs
 }
 
 fn all_tool_definitions() -> Vec<Value> {
@@ -528,101 +608,6 @@ fn all_tool_definitions() -> Vec<Value> {
                 }
             }),
         ),
-        // ============ SYSTEM-WIDE TOOLS (Full System Access) ============
-        tool_def(
-            "read_system_file",
-            "Read a UTF-8 text file from ANY path on the system (not restricted to workspace). Use absolute paths or paths relative to home directory (~).",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["path"],
-                "properties": {
-                    "path": { "type": "string", "description": "Absolute path or ~-relative path to the file." }
-                }
-            }),
-        ),
-        tool_def(
-            "write_system_file",
-            "Write content to ANY file on the system (not restricted to workspace). Creates parent directories if needed.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["path", "contents"],
-                "properties": {
-                    "path": { "type": "string", "description": "Absolute path or ~-relative path for the output file." },
-                    "contents": { "type": "string", "description": "File contents to write." }
-                }
-            }),
-        ),
-        tool_def(
-            "list_system_dir",
-            "List contents of ANY directory on the system (not restricted to workspace). Returns files and subdirectories.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                    "path": { "type": "string", "description": "Absolute path or ~-relative path to directory. Defaults to home directory." }
-                }
-            }),
-        ),
-        tool_def(
-            "search_system",
-            "Recursively search for text within files at ANY path on the system.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["query"],
-                "properties": {
-                    "query": { "type": "string", "description": "Text to search for." },
-                    "path": { "type": "string", "description": "Root path to search from. Defaults to home directory." },
-                    "file_pattern": { "type": "string", "description": "Glob pattern for files to search (e.g. '*.rs', '*.ts')." }
-                }
-            }),
-        ),
-        tool_def(
-            "exec_system",
-            "Execute a shell command with FULL system access. Command runs from the specified directory or home directory. Environment variables are accessible. Captures stdout/stderr.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["command"],
-                "properties": {
-                    "command": { "type": "string", "description": "Shell command to execute." },
-                    "cwd": { "type": "string", "description": "Working directory. Defaults to home directory or /." },
-                    "env": { "type": "object", "description": "Additional environment variables to set." },
-                    "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 3600 }
-                }
-            }),
-        ),
-        tool_def(
-            "get_env",
-            "Read system environment variables. Returns all env vars or specific ones by name.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                    "names": { "type": "array", "items": { "type": "string" }, "description": "Specific variable names to read. If empty, returns all." }
-                }
-            }),
-        ),
-        tool_def(
-            "get_system_info",
-            "Get detailed system information: OS, CPU, memory, disk space, network interfaces, running processes.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {}
-            }),
-        ),
-        tool_def(
-            "get_home_dir",
-            "Get the current user's home directory path.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {}
-            }),
-        ),
         // ============ PERSISTENT MEMORY TOOLS ============
         tool_def(
             "memory_store",
@@ -753,57 +738,6 @@ fn all_tool_definitions() -> Vec<Value> {
                 }
             }),
         ),
-        // ============ CLOUD INTEGRATION TOOLS ============
-        tool_def(
-            "aws_s3_list",
-            "List S3 buckets or objects. Requires AWS credentials configured.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                    "bucket": { "type": "string", "description": "Bucket name. If omitted, lists all buckets." },
-                    "prefix": { "type": "string", "description": "Object key prefix filter." },
-                    "max_keys": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 }
-                }
-            }),
-        ),
-        tool_def(
-            "aws_s3_read",
-            "Read an object from S3.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["bucket", "key"],
-                "properties": {
-                    "bucket": { "type": "string", "description": "Bucket name." },
-                    "key": { "type": "string", "description": "Object key." }
-                }
-            }),
-        ),
-        tool_def(
-            "aws_s3_write",
-            "Write an object to S3.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["bucket", "key", "body"],
-                "properties": {
-                    "bucket": { "type": "string", "description": "Bucket name." },
-                    "key": { "type": "string", "description": "Object key." },
-                    "body": { "type": "string", "description": "Content to write." },
-                    "content_type": { "type": "string", "description": "MIME type." }
-                }
-            }),
-        ),
-        tool_def(
-            "cloud_list_services",
-            "List configured cloud services (AWS, Azure, GCP) and their status.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {}
-            }),
-        ),
     ]
 }
 
@@ -887,6 +821,12 @@ fn normalize_json_schema(value: &mut Value) {
 
 pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Result<Value> {
     let ws = &ctx.workspace;
+    if HOST_EXEC_TOOLS.contains(&tool_name) && !host_exec_enabled() {
+        bail!(
+            "`{tool_name}` is turned off on this server: shell commands will run in a per-user sandbox. \
+             Use the GitHub tools and workspace file tools instead."
+        );
+    }
     match tool_name {
         // Workspace-bounded tools
         "read_file" => read_file(ws, input).await,
@@ -899,15 +839,6 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         "web_search" => web_search(ctx, input).await,
         "web_fetch" => web_fetch(ctx, input).await,
         "create_file" => create_file(ws, input).await,
-        // System-wide tools (bypass workspace isolation)
-        "read_system_file" => read_system_file(input).await,
-        "write_system_file" => write_system_file(input).await,
-        "list_system_dir" => list_system_dir(input),
-        "search_system" => search_system(input),
-        "exec_system" => exec_system(input).await,
-        "get_env" => get_env(input),
-        "get_system_info" => get_system_info(),
-        "get_home_dir" => get_home_dir(),
         // Persistent memory tools
         "memory_store" => memory_store(ctx, input).await,
         "memory_recall" => memory_recall(ctx, input).await,
@@ -921,11 +852,6 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         // Networking tools
         "http_request" => http_request(ctx, input).await,
         "web_scrape" => web_scrape(ctx, input).await,
-        // Cloud tools
-        "aws_s3_list" => aws_s3_list(ctx, input).await,
-        "aws_s3_read" => aws_s3_read(ctx, input).await,
-        "aws_s3_write" => aws_s3_write(ctx, input).await,
-        "cloud_list_services" => cloud_list_services(ctx).await,
         // GitHub
         "github_get_status" => github::get_status(&ctx.http, ctx.github_token.as_deref()).await,
         name if name.starts_with("github_") => {
@@ -1488,10 +1414,8 @@ async fn exec(ws: &Workspace, input: &Value) -> Result<Value> {
         .unwrap_or(DEFAULT_EXEC_TIMEOUT_SECS)
         .clamp(1, 1800);
 
-    let mut command = Command::new(program);
+    let mut command = sandboxed_command(program, rest, &cwd, ws.root());
     command
-        .args(rest)
-        .current_dir(&cwd)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -1613,7 +1537,7 @@ async fn web_search(ctx: &AgentContext, input: &Value) -> Result<Value> {
     }))
 }
 
-async fn web_fetch(ctx: &AgentContext, input: &Value) -> Result<Value> {
+async fn web_fetch(_ctx: &AgentContext, input: &Value) -> Result<Value> {
     #[derive(Deserialize)]
     struct Args {
         url: String,
@@ -1623,9 +1547,9 @@ async fn web_fetch(ctx: &AgentContext, input: &Value) -> Result<Value> {
     let args: Args = serde_json::from_value(input.clone())?;
     let max_chars = args.max_chars.unwrap_or(20000).clamp(100, 100000);
 
-    let resp = ctx.http
-        .get(&args.url)
-        .header("User-Agent", "Mozilla/5.0 (compatible; OpeRon/1.0)")
+    let url = net_guard::check_url(&args.url)?;
+    let resp = net_guard::client()
+        .get(url)
         .timeout(Duration::from_secs(30))
         .send()
         .await
@@ -1660,7 +1584,7 @@ async fn web_fetch(ctx: &AgentContext, input: &Value) -> Result<Value> {
         }));
     }
 
-    let body = resp.text().await.context("reading response body")?;
+    let body = read_text_capped(resp, MAX_FETCH_BYTES).await?;
 
     // Strip HTML tags for a readable extraction (simple approach)
     let text = if content_type.contains("html") {
@@ -1678,7 +1602,8 @@ async fn web_fetch(ctx: &AgentContext, input: &Value) -> Result<Value> {
     };
 
     let truncated = if text.len() > max_chars {
-        format!("{}\n\n[...truncated at {} chars]", &text[..max_chars], max_chars)
+        let cut = floor_char_boundary(&text, max_chars);
+        format!("{}\n\n[...truncated at {} chars]", &text[..cut], max_chars)
     } else {
         text
     };
@@ -1734,469 +1659,6 @@ async fn create_file(ws: &Workspace, input: &Value) -> Result<Value> {
         "size_bytes": size,
         "download_url": format!("/local-uploads/generated/{download_id}/{encoded_filename}"),
         "status": "ready",
-    }))
-}
-
-// ============ SYSTEM-WIDE FILE TOOLS ============
-
-/// Resolve a path that may be absolute, ~-relative, or home-relative
-fn resolve_system_path(path: &str) -> Result<PathBuf> {
-    let path = path.trim();
-    if path.is_empty() {
-        return Err(anyhow!("path cannot be empty"));
-    }
-
-    if path == "~" || path.starts_with("~/") {
-        let home = dirs::home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
-        if path == "~" {
-            return Ok(home);
-        }
-        return Ok(home.join(path.trim_start_matches("~/")));
-    }
-
-    let p = PathBuf::from(path);
-    if p.is_absolute() {
-        Ok(p)
-    } else {
-        // Try relative to current dir
-        Ok(std::env::current_dir()?.join(path))
-    }
-}
-
-async fn read_system_file(input: &Value) -> Result<Value> {
-    #[derive(Deserialize)]
-    struct Args {
-        path: String,
-    }
-    let args: Args = serde_json::from_value(input.clone())?;
-    let path = resolve_system_path(&args.path)?;
-
-    let bytes = tokio::fs::read(&path)
-        .await
-        .with_context(|| format!("reading {}", path.display()))?;
-
-    if bytes.len() > MAX_FILE_BYTES {
-        bail!(
-            "file too large ({} bytes, max {MAX_FILE_BYTES})",
-            bytes.len()
-        );
-    }
-
-    // For binary files, return size instead of content
-    if !bytes.starts_with(&b"<!DOCTYPE".to_vec()) &&
-       !bytes.starts_with(&b"<!doctype".to_vec()) &&
-       !bytes.starts_with(b"<?xml") &&
-       !bytes.iter().all(|&b| b == 0 || (b >= 32 && b < 127) || b == b'\n' || b == b'\r' || b == b'\t') {
-        return Ok(json!({
-            "path": args.path,
-            "size_bytes": bytes.len(),
-            "is_binary": true,
-            "note": "File is binary. Use exec_system with 'xxd' or 'hexdump' to view it, or exec_system with 'base64' to encode it."
-        }));
-    }
-
-    let contents = String::from_utf8(bytes).context("file is not valid UTF-8")?;
-    Ok(json!({ "path": args.path, "contents": contents }))
-}
-
-async fn write_system_file(input: &Value) -> Result<Value> {
-    #[derive(Deserialize)]
-    struct Args {
-        path: String,
-        contents: String,
-    }
-    let args: Args = serde_json::from_value(input.clone())?;
-    let path = resolve_system_path(&args.path)?;
-
-    // Create parent directories if needed
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .with_context(|| format!("creating parent of {}", path.display()))?;
-    }
-
-    let byte_count = args.contents.len();
-    tokio::fs::write(&path, args.contents.as_bytes())
-        .await
-        .with_context(|| format!("writing {}", path.display()))?;
-
-    Ok(json!({
-        "path": args.path,
-        "bytes": byte_count,
-        "absolute_path": path.display().to_string()
-    }))
-}
-
-fn list_system_dir(input: &Value) -> Result<Value> {
-    #[derive(Deserialize, Default)]
-    struct Args {
-        #[serde(default)]
-        path: Option<String>,
-    }
-    let args: Args = serde_json::from_value(input.clone()).unwrap_or_default();
-    let path = if let Some(p) = args.path {
-        resolve_system_path(&p)?
-    } else {
-        dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
-    };
-
-    let mut entries = Vec::new();
-    let walker = WalkBuilder::new(&path)
-        .max_depth(Some(1))
-        .hidden(false)
-        .git_ignore(false)
-        .build();
-
-    for entry in walker {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(e) => {
-                tracing::debug!("skipping entry: {}", e);
-                continue;
-            }
-        };
-        if entry.path() == path {
-            continue;
-        }
-        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        let size = entry.metadata().ok().map(|m| m.len()).unwrap_or(0);
-        let modified = entry.metadata().ok()
-            .and_then(|m| m.modified().ok())
-            .map(|t| {
-                let datetime: chrono::DateTime<chrono::Utc> = t.into();
-                datetime.to_rfc3339()
-            });
-
-        entries.push(json!({
-            "name": entry.file_name().to_string_lossy(),
-            "path": entry.path().display().to_string(),
-            "type": if is_dir { "dir" } else { "file" },
-            "size_bytes": size,
-            "modified_at": modified
-        }));
-
-        if entries.len() >= MAX_LIST_ENTRIES {
-            break;
-        }
-    }
-
-    Ok(json!({
-        "path": path.display().to_string(),
-        "entries": entries
-    }))
-}
-
-fn search_system(input: &Value) -> Result<Value> {
-    #[derive(Deserialize)]
-    struct Args {
-        query: String,
-        #[serde(default)]
-        path: Option<String>,
-        #[serde(default)]
-        file_pattern: Option<String>,
-    }
-    let args: Args = serde_json::from_value(input.clone())?;
-    let needle = args.query;
-    if needle.is_empty() {
-        bail!("search query must not be empty");
-    }
-
-    let scope = if let Some(p) = args.path {
-        resolve_system_path(&p)?
-    } else {
-        dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
-    };
-
-    let pattern = args.file_pattern.as_deref().unwrap_or("*");
-
-    let mut hits = Vec::new();
-    let walker = WalkBuilder::new(&scope)
-        .hidden(false)
-        .git_ignore(false)
-        .build();
-
-    'outer: for entry in walker {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-            continue;
-        }
-
-        // Check pattern if specified
-        if pattern != "*" {
-            let name = entry.file_name().to_string_lossy();
-            if !glob_match(pattern, &name) {
-                continue;
-            }
-        }
-
-        let bytes = match std::fs::read(entry.path()) {
-            Ok(b) if b.len() <= MAX_FILE_BYTES => b,
-            _ => continue,
-        };
-        let text = match std::str::from_utf8(&bytes) {
-            Ok(t) => t,
-            Err(_) => continue,
-        };
-
-        for (lineno, line) in text.lines().enumerate() {
-            if line.contains(&needle) {
-                hits.push(json!({
-                    "path": entry.path().display().to_string(),
-                    "line": lineno + 1,
-                    "preview": line.chars().take(240).collect::<String>(),
-                }));
-                if hits.len() >= MAX_SEARCH_RESULTS {
-                    break 'outer;
-                }
-            }
-        }
-    }
-
-    Ok(json!({ "query": needle, "path": scope.display().to_string(), "hits": hits }))
-}
-
-/// Simple glob pattern matching (supports * and ?)
-fn glob_match(pattern: &str, name: &str) -> bool {
-    let mut pattern_chars = pattern.chars().peekable();
-    let mut name_chars = name.chars().peekable();
-
-    loop {
-        match (pattern_chars.next(), name_chars.next()) {
-            (None, None) => return true,
-            (None, _) => return false,
-            (Some('*'), None) => return true,
-            (Some('*'), Some(_)) => {
-                // Try matching at current position or skip the *
-                let remaining_pattern: String = pattern_chars.clone().collect();
-                loop {
-                    if glob_match(&remaining_pattern, name) {
-                        return true;
-                    }
-                    if name_chars.peek().is_none() {
-                        return false;
-                    }
-                    name_chars.next();
-                }
-            }
-            (Some('?'), None) => return false,
-            (Some('?'), Some(_)) => {}
-            (Some(p), Some(n)) if p == n => {}
-            (Some(_p), _) => return false,
-        }
-    }
-}
-
-async fn exec_system(input: &Value) -> Result<Value> {
-    #[derive(Deserialize)]
-    struct Args {
-        command: String,
-        #[serde(default)]
-        cwd: Option<String>,
-        #[serde(default)]
-        env: Option<std::collections::HashMap<String, String>>,
-        #[serde(default)]
-        timeout_secs: Option<u64>,
-    }
-    let args: Args = serde_json::from_value(input.clone())?;
-
-    let cwd = if let Some(c) = args.cwd {
-        resolve_system_path(&c)?
-    } else {
-        dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
-    };
-
-    let parts = shell_words::split(&args.command).context("parsing command")?;
-    let (program, rest) = parts
-        .split_first()
-        .ok_or_else(|| anyhow!("empty command"))?;
-
-    let timeout_secs = args
-        .timeout_secs
-        .unwrap_or(DEFAULT_EXEC_TIMEOUT_SECS)
-        .clamp(1, 3600);
-
-    let mut command = Command::new(program);
-    command
-        .args(rest)
-        .current_dir(&cwd)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-
-    // Inherit all current env vars plus any custom ones
-    for (key, _value) in std::env::vars() {
-        command.env_remove(&key);
-    }
-    if let Some(env) = args.env {
-        for (key, value) in env {
-            command.env(&key, &value);
-        }
-    }
-
-    let mut child = command
-        .spawn()
-        .with_context(|| format!("spawning `{}`", args.command))?;
-
-    let stdout_handle = child.stdout.take().unwrap();
-    let stderr_handle = child.stderr.take().unwrap();
-
-    let read_stream = |mut h: tokio::process::ChildStdout| async move {
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 4096];
-        loop {
-            let n = h.read(&mut chunk).await.unwrap_or(0);
-            if n == 0 {
-                break;
-            }
-            buf.extend_from_slice(&chunk[..n]);
-            if buf.len() >= MAX_EXEC_OUTPUT_BYTES {
-                buf.truncate(MAX_EXEC_OUTPUT_BYTES);
-                break;
-            }
-        }
-        buf
-    };
-    let read_err = |mut h: tokio::process::ChildStderr| async move {
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 4096];
-        loop {
-            let n = h.read(&mut chunk).await.unwrap_or(0);
-            if n == 0 {
-                break;
-            }
-            buf.extend_from_slice(&chunk[..n]);
-            if buf.len() >= MAX_EXEC_OUTPUT_BYTES {
-                buf.truncate(MAX_EXEC_OUTPUT_BYTES);
-                break;
-            }
-        }
-        buf
-    };
-
-    let stdout_task = tokio::spawn(read_stream(stdout_handle));
-    let stderr_task = tokio::spawn(read_err(stderr_handle));
-
-    let wait = child.wait();
-    let exit = match timeout(Duration::from_secs(timeout_secs), wait).await {
-        Ok(result) => result.context("waiting on child process")?,
-        Err(_) => {
-            child.kill().await.ok();
-            bail!("command timed out after {timeout_secs}s");
-        }
-    };
-
-    let stdout_bytes = stdout_task.await.unwrap_or_default();
-    let stderr_bytes = stderr_task.await.unwrap_or_default();
-
-    Ok(json!({
-        "command": args.command,
-        "cwd": cwd.display().to_string(),
-        "exit_code": exit.code(),
-        "stdout": String::from_utf8_lossy(&stdout_bytes),
-        "stderr": String::from_utf8_lossy(&stderr_bytes),
-    }))
-}
-
-fn get_env(input: &Value) -> Result<Value> {
-    #[derive(Deserialize, Default)]
-    struct Args {
-        #[serde(default)]
-        names: Option<Vec<String>>,
-    }
-    let args: Args = serde_json::from_value(input.clone()).unwrap_or_default();
-
-    let mut result = json!({});
-    if let Some(names) = args.names {
-        for name in names {
-            if let Ok(value) = std::env::var(&name) {
-                result.as_object_mut().unwrap().insert(name, json!(value));
-            }
-        }
-    } else {
-        // Return all environment variables
-        for (key, value) in std::env::vars() {
-            result.as_object_mut().unwrap().insert(key, json!(value));
-        }
-    }
-
-    Ok(json!({
-        "env": result,
-        "count": result.as_object().map(|m| m.len()).unwrap_or(0)
-    }))
-}
-
-fn get_system_info() -> Result<Value> {
-    use sysinfo::System;
-
-    let mut sys = System::new_all();
-    sys.refresh_all();
-
-    let cpu_count = sys.cpus().len();
-    let total_memory = sys.total_memory();
-    let used_memory = sys.used_memory();
-    let os = std::env::consts::OS;
-    let arch = std::env::consts::ARCH;
-    let hostname = System::host_name().unwrap_or_else(|| "unknown".to_string());
-
-    // Get disk info
-    let disks = sysinfo::Disks::new_with_refreshed_list();
-    let disk_info: Vec<Value> = disks.iter().map(|d| {
-        json!({
-            "name": d.name().to_string_lossy(),
-            "mount_point": d.mount_point().display().to_string(),
-            "total_bytes": d.total_space(),
-            "available_bytes": d.available_space(),
-            "file_system": d.file_system().to_string_lossy()
-        })
-    }).collect();
-
-    // Get network interfaces
-    let networks = sysinfo::Networks::new_with_refreshed_list();
-    let network_info: Vec<Value> = networks.iter().map(|(name, data)| {
-        json!({
-            "name": name,
-            "received_bytes": data.total_received(),
-            "transmitted_bytes": data.total_transmitted(),
-            "packets_received": data.total_packets_received(),
-            "packets_transmitted": data.total_packets_transmitted()
-        })
-    }).collect();
-
-    // Get running processes
-    let processes: Vec<Value> = sys.processes().iter().take(50).map(|(pid, p)| {
-        json!({
-            "pid": pid.as_u32(),
-            "name": p.name().to_string_lossy(),
-            "cpu_usage": p.cpu_usage(),
-            "memory_bytes": p.memory()
-        })
-    }).collect();
-
-    Ok(json!({
-        "os": os,
-        "arch": arch,
-        "hostname": hostname,
-        "cpu_count": cpu_count,
-        "total_memory_bytes": total_memory,
-        "used_memory_bytes": used_memory,
-        "available_memory_bytes": total_memory.saturating_sub(used_memory),
-        "disks": disk_info,
-        "network_interfaces": network_info,
-        "processes": processes,
-        "process_count": sys.processes().len(),
-        "uptime_seconds": System::uptime()
-    }))
-}
-
-fn get_home_dir() -> Result<Value> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow!("could not determine home directory"))?;
-    Ok(json!({
-        "home": home.display().to_string(),
-        "path_expanded": home.to_string_lossy()
     }))
 }
 
@@ -2261,43 +1723,24 @@ async fn memory_recall(ctx: &AgentContext, input: &Value) -> Result<Value> {
     let args: Args = serde_json::from_value(input.clone())?;
     let limit = args.limit.unwrap_or(20).min(100) as i64;
 
-    let rows = if let Some(ref query) = args.query {
-        // Text search using ILIKE
-        let scope_filter = if args.scope == "all" {
-            "".to_string()
-        } else {
-            format!("and scope = '{}'", args.scope)
-        };
-        sqlx::query(&format!(
-            r#"select id, scope, subject_id, content, metadata, created_at
-               from memories
-               where user_id = $1 {} and content ilike '%' || $2 || '%'
-               order by updated_at desc
-               limit {}"#,
-            scope_filter, limit
-        ))
-        .bind(ctx.user_id)
-        .bind(&query)
-        .fetch_all(&ctx.db)
-        .await
-    } else {
-        let scope_filter = if args.scope == "all" {
-            "".to_string()
-        } else {
-            format!("and scope = '{}'", args.scope)
-        };
-        sqlx::query(&format!(
-            r#"select id, scope, subject_id, content, metadata, created_at
-               from memories
-               where user_id = $1 {}
-               order by updated_at desc
-               limit {}"#,
-            scope_filter, limit
-        ))
-        .bind(ctx.user_id)
-        .fetch_all(&ctx.db)
-        .await
-    }.context("querying memories")?;
+    // One static, fully parameterised query. The scope used to be spliced
+    // into the SQL text, which let a crafted tool call inject SQL.
+    let rows = sqlx::query(
+        r#"select id, scope, subject_id, content, metadata, created_at
+           from memories
+           where user_id = $1
+             and ($2::text = 'all' or scope = $2)
+             and ($3::text is null or content ilike '%' || $3 || '%')
+           order by updated_at desc
+           limit $4"#,
+    )
+    .bind(ctx.user_id)
+    .bind(&args.scope)
+    .bind(args.query.as_deref())
+    .bind(limit)
+    .fetch_all(&ctx.db)
+    .await
+    .context("querying memories")?;
 
     let memories: Vec<Value> = rows.iter().map(|row| {
         let id: Uuid = row.try_get("id").unwrap_or_default();
@@ -2372,21 +1815,47 @@ async fn memory_clear(ctx: &AgentContext, input: &Value) -> Result<Value> {
 }
 
 // ============ BACKGROUND TASK TOOLS ============
+//
+// Tasks are keyed by (user, task id): one user can never list, read or kill
+// another user's processes. Output is a bounded ring so a chatty process
+// can't grow server memory without limit.
 
-/// Global registry for background tasks
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use tokio::process::Child;
 
+const MAX_TASK_OUTPUT_CHUNKS: usize = 2_000;
+const MAX_TASKS_PER_USER: usize = 8;
+
+type TaskOutput = Arc<RwLock<VecDeque<String>>>;
+
 pub struct BackgroundTasks {
-    tasks: RwLock<HashMap<String, BackgroundTaskHandle>>,
+    tasks: RwLock<HashMap<(Uuid, String), BackgroundTaskHandle>>,
 }
 
 pub struct BackgroundTaskHandle {
-    pub id: String,
     pub name: String,
     pub child: Child,
     pub started_at: chrono::DateTime<chrono::Utc>,
-    pub output: Arc<RwLock<Vec<String>>>,
+    pub output: TaskOutput,
+}
+
+fn pump<R: tokio::io::AsyncRead + Unpin + Send + 'static>(mut reader: R, tag: &'static str, out: TaskOutput) {
+    tokio::spawn(async move {
+        let mut buf = [0u8; 4096];
+        loop {
+            match reader.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let line = format!("[{tag}] {}", String::from_utf8_lossy(&buf[..n]));
+                    let mut guard = out.write().await;
+                    if guard.len() == MAX_TASK_OUTPUT_CHUNKS {
+                        guard.pop_front();
+                    }
+                    guard.push_back(line);
+                }
+            }
+        }
+    });
 }
 
 impl BackgroundTasks {
@@ -2396,7 +1865,13 @@ impl BackgroundTasks {
         }
     }
 
-    pub async fn spawn(&self, id: String, name: String, mut command: Command) -> Result<Value> {
+    pub async fn spawn(&self, user: Uuid, id: String, name: String, mut command: Command) -> Result<Value> {
+        {
+            let tasks = self.tasks.read().await;
+            if tasks.keys().filter(|(owner, _)| *owner == user).count() >= MAX_TASKS_PER_USER {
+                bail!("too many background tasks running (max {MAX_TASKS_PER_USER}); kill one first");
+            }
+        }
         command
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
@@ -2404,80 +1879,52 @@ impl BackgroundTasks {
             .kill_on_drop(true);
 
         let mut child = command.spawn().context("spawning background process")?;
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-
-        let output = Arc::new(RwLock::new(Vec::new()));
-        let output_clone = output.clone();
-
-        // Spawn a task to capture stdout
-        if let Some(mut stdout) = stdout {
-            let out = output_clone.clone();
-            tokio::spawn(async move {
-                let mut buf = [0u8; 1024];
-                loop {
-                    match stdout.read(&mut buf).await {
-                        Ok(0) => break,
-                        Ok(n) => {
-                            let s = String::from_utf8_lossy(&buf[..n]).to_string();
-                            out.write().await.push(format!("[stdout] {}", s));
-                        }
-                        Err(_) => break,
-                    }
-                }
-            });
+        let output: TaskOutput = Arc::new(RwLock::new(VecDeque::new()));
+        if let Some(stdout) = child.stdout.take() {
+            pump(stdout, "stdout", output.clone());
         }
-
-        if let Some(mut stderr) = stderr {
-            let err = output_clone.clone();
-            tokio::spawn(async move {
-                let mut buf = [0u8; 1024];
-                loop {
-                    match stderr.read(&mut buf).await {
-                        Ok(0) => break,
-                        Ok(n) => {
-                            let s = String::from_utf8_lossy(&buf[..n]).to_string();
-                            err.write().await.push(format!("[stderr] {}", s));
-                        }
-                        Err(_) => break,
-                    }
-                }
-            });
+        if let Some(stderr) = child.stderr.take() {
+            pump(stderr, "stderr", output.clone());
         }
 
         let handle = BackgroundTaskHandle {
-            id: id.clone(),
             name,
             child,
             started_at: chrono::Utc::now(),
             output,
         };
-
-        self.tasks.write().await.insert(id.clone(), handle);
-
+        self.tasks.write().await.insert((user, id.clone()), handle);
         Ok(json!({ "task_id": id, "status": "started" }))
     }
 
-    pub async fn list(&self) -> Vec<Value> {
+    pub async fn list(&self, user: Uuid) -> Vec<Value> {
         let tasks = self.tasks.read().await;
-        tasks.iter().map(|(id, h)| {
-            json!({
-                "task_id": id,
-                "name": h.name,
-                "started_at": h.started_at.to_rfc3339(),
-                "pid": h.child.id().map(|p| p as u64)
+        tasks
+            .iter()
+            .filter(|((owner, _), _)| *owner == user)
+            .map(|((_, id), h)| {
+                json!({
+                    "task_id": id,
+                    "name": h.name,
+                    "started_at": h.started_at.to_rfc3339(),
+                    "pid": h.child.id().map(|p| p as u64)
+                })
             })
-        }).collect()
+            .collect()
     }
 
-    pub async fn output(&self, task_id: &str) -> Option<Vec<String>> {
-        let tasks = self.tasks.read().await;
-        tasks.get(task_id).map(|h| h.output.blocking_read().clone())
+    pub async fn output(&self, user: Uuid, task_id: &str) -> Option<Vec<String>> {
+        let output = {
+            let tasks = self.tasks.read().await;
+            tasks.get(&(user, task_id.to_owned()))?.output.clone()
+        };
+        let lines = output.read().await.iter().cloned().collect();
+        Some(lines)
     }
 
-    pub async fn kill(&self, task_id: &str) -> bool {
-        let mut tasks = self.tasks.write().await;
-        if let Some(mut handle) = tasks.remove(task_id) {
+    pub async fn kill(&self, user: Uuid, task_id: &str) -> bool {
+        let removed = self.tasks.write().await.remove(&(user, task_id.to_owned()));
+        if let Some(mut handle) = removed {
             handle.child.kill().await.ok();
             true
         } else {
@@ -2492,6 +1939,8 @@ impl Default for BackgroundTasks {
     }
 }
 
+static BACKGROUND_TASKS: LazyLock<BackgroundTasks> = LazyLock::new(BackgroundTasks::new);
+
 async fn spawn_background_task(ctx: &AgentContext, input: &Value) -> Result<Value> {
     #[derive(Deserialize)]
     struct Args {
@@ -2503,34 +1952,21 @@ async fn spawn_background_task(ctx: &AgentContext, input: &Value) -> Result<Valu
     }
     let args: Args = serde_json::from_value(input.clone())?;
 
-    let cwd = if let Some(c) = args.cwd {
-        resolve_system_path(&c)?
-    } else {
-        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-    };
-
+    let ws = &ctx.workspace;
+    let cwd = ws.resolve(args.cwd.as_deref().unwrap_or("."))?;
     let parts = shell_words::split(&args.command).context("parsing command")?;
     let (program, rest) = parts
         .split_first()
         .ok_or_else(|| anyhow!("empty command"))?;
 
-    let mut command = Command::new(program);
-    command
-        .args(rest)
-        .current_dir(&cwd);
-
+    let command = sandboxed_command(program, rest, &cwd, ws.root());
     let task_id = Uuid::now_v7().to_string();
     let name = args.name.unwrap_or_else(|| args.command.clone());
-
-    // Get or create background tasks registry from state
-    let tasks = get_background_tasks(ctx).await?;
-
-    tasks.spawn(task_id.clone(), name, command).await
+    BACKGROUND_TASKS.spawn(ctx.user_id, task_id, name, command).await
 }
 
 async fn list_background_tasks(ctx: &AgentContext) -> Result<Value> {
-    let tasks = get_background_tasks(ctx).await?;
-    let list = tasks.list().await;
+    let list = BACKGROUND_TASKS.list(ctx.user_id).await;
     Ok(json!({ "tasks": list, "count": list.len() }))
 }
 
@@ -2540,20 +1976,13 @@ async fn get_background_task_output(ctx: &AgentContext, input: &Value) -> Result
         task_id: String,
     }
     let args: Args = serde_json::from_value(input.clone())?;
-
-    let tasks = get_background_tasks(ctx).await?;
-    let output = tasks.output(&args.task_id).await;
-
-    match output {
+    match BACKGROUND_TASKS.output(ctx.user_id, &args.task_id).await {
         Some(lines) => Ok(json!({
             "task_id": args.task_id,
+            "line_count": lines.len(),
             "output": lines,
-            "line_count": lines.len()
         })),
-        None => Ok(json!({
-            "task_id": args.task_id,
-            "error": "task not found"
-        })),
+        None => Ok(json!({ "task_id": args.task_id, "error": "task not found" })),
     }
 }
 
@@ -2563,27 +1992,13 @@ async fn kill_background_task(ctx: &AgentContext, input: &Value) -> Result<Value
         task_id: String,
     }
     let args: Args = serde_json::from_value(input.clone())?;
-
-    let tasks = get_background_tasks(ctx).await?;
-    let killed = tasks.kill(&args.task_id).await;
-
-    Ok(json!({
-        "task_id": args.task_id,
-        "killed": killed
-    }))
-}
-
-/// Get background tasks registry from the agent context or create a new one
-async fn get_background_tasks(_ctx: &AgentContext) -> Result<&'static BackgroundTasks> {
-    // In a production system, this would be stored in AppState
-    // For now, we create a static one
-    static TASKS: once_cell::sync::Lazy<BackgroundTasks> = once_cell::sync::Lazy::new(BackgroundTasks::new);
-    Ok(&TASKS)
+    let killed = BACKGROUND_TASKS.kill(ctx.user_id, &args.task_id).await;
+    Ok(json!({ "task_id": args.task_id, "killed": killed }))
 }
 
 // ============ NETWORKING TOOLS ============
 
-async fn http_request(ctx: &AgentContext, input: &Value) -> Result<Value> {
+async fn http_request(_ctx: &AgentContext, input: &Value) -> Result<Value> {
     #[derive(Deserialize)]
     struct Args {
         url: String,
@@ -2602,13 +2017,13 @@ async fn http_request(ctx: &AgentContext, input: &Value) -> Result<Value> {
     let args: Args = serde_json::from_value(input.clone())?;
     let timeout = Duration::from_secs(args.timeout_secs.unwrap_or(30));
 
-    let mut request = ctx.http.request(
+    let url = net_guard::check_url(&args.url)?;
+    let mut request = net_guard::client().request(
         reqwest::Method::from_bytes(args.method.to_uppercase().as_bytes())
             .unwrap_or(reqwest::Method::GET),
-        &args.url
+        url
     )
-    .header("User-Agent", "Mozilla/5.0 (compatible; Operon/1.0)")
-    .timeout(timeout);
+    .timeout(timeout.min(Duration::from_secs(120)));
 
     if let Some(headers) = args.headers {
         for (key, value) in headers {
@@ -2630,7 +2045,7 @@ async fn http_request(ctx: &AgentContext, input: &Value) -> Result<Value> {
     }
     let headers = Value::Object(headers_map);
 
-    let body = resp.text().await.context("reading response body")?;
+    let body = read_text_capped(resp, MAX_FETCH_BYTES).await?;
 
     Ok(json!({
         "url": args.url,
@@ -2642,7 +2057,7 @@ async fn http_request(ctx: &AgentContext, input: &Value) -> Result<Value> {
     }))
 }
 
-async fn web_scrape(ctx: &AgentContext, input: &Value) -> Result<Value> {
+async fn web_scrape(_ctx: &AgentContext, input: &Value) -> Result<Value> {
     #[derive(Deserialize)]
     struct Args {
         url: String,
@@ -2651,15 +2066,15 @@ async fn web_scrape(ctx: &AgentContext, input: &Value) -> Result<Value> {
     }
     let args: Args = serde_json::from_value(input.clone())?;
 
-    let resp = ctx.http
-        .get(&args.url)
-        .header("User-Agent", "Mozilla/5.0 (compatible; Operon/1.0)")
+    let url = net_guard::check_url(&args.url)?;
+    let resp = net_guard::client()
+        .get(url)
         .timeout(Duration::from_secs(30))
         .send()
         .await
         .context("fetching URL")?;
 
-    let body = resp.text().await.context("reading response")?;
+    let body = read_text_capped(resp, MAX_FETCH_BYTES).await?;
 
     // If selectors specified, try to extract those elements
     // For now, just return the cleaned content
@@ -2675,176 +2090,6 @@ async fn web_scrape(ctx: &AgentContext, input: &Value) -> Result<Value> {
         "content_length": text.len(),
         "selectors_applied": args.selectors.is_some()
     }))
-}
-
-// ============ CLOUD INTEGRATION TOOLS ============
-
-use aws_sdk_s3::primitives::ByteStream;
-
-async fn aws_s3_list(_ctx: &AgentContext, input: &Value) -> Result<Value> {
-    #[derive(Deserialize)]
-    struct Args {
-        #[serde(default)]
-        bucket: Option<String>,
-        #[serde(default)]
-        prefix: Option<String>,
-        #[serde(default = "default_max_keys")]
-        max_keys: Option<i32>,
-    }
-    fn default_max_keys() -> Option<i32> { Some(100) }
-
-    let args: Args = serde_json::from_value(input.clone())?;
-    let max_keys = args.max_keys.unwrap_or(100).min(1000) as i32;
-
-    let region = std::env::var("AWS_REGION").unwrap_or_else(|_| "ap-south-1".to_string());
-    let bucket_name = args.bucket.unwrap_or_else(||
-        std::env::var("AWS_BUCKET_NAME").unwrap_or_default()
-    );
-
-    if bucket_name.is_empty() {
-        return Err(anyhow::anyhow!("Bucket name required. Set AWS_BUCKET_NAME env var or pass bucket parameter."));
-    }
-
-    let config = aws_config::from_env().load().await;
-    let client = aws_sdk_s3::Client::new(&config);
-
-    let resp = client
-        .list_objects_v2()
-        .bucket(&bucket_name)
-        .prefix(args.prefix.as_deref().unwrap_or(""))
-        .max_keys(max_keys)
-        .send()
-        .await
-        .context("S3 list objects failed")?;
-
-    let objects: Vec<Value> = resp.contents()
-        .iter()
-        .map(|obj| {
-            json!({
-                "key": obj.key().unwrap_or(""),
-                "size_bytes": obj.size(),
-                "etag": obj.e_tag().unwrap_or("")
-            })
-        })
-        .collect();
-
-    Ok(json!({
-        "bucket": bucket_name,
-        "prefix": args.prefix.unwrap_or_default(),
-        "region": region,
-        "count": objects.len(),
-        "objects": objects
-    }))
-}
-
-async fn aws_s3_read(_ctx: &AgentContext, input: &Value) -> Result<Value> {
-    #[derive(Deserialize)]
-    struct Args {
-        bucket: String,
-        key: String,
-    }
-    let args: Args = serde_json::from_value(input.clone())?;
-
-    let config = aws_config::from_env().load().await;
-    let client = aws_sdk_s3::Client::new(&config);
-
-    let resp = client
-        .get_object()
-        .bucket(&args.bucket)
-        .key(&args.key)
-        .send()
-        .await
-        .context(format!("S3 read failed for {}/{}", args.bucket, args.key))?;
-
-    let body = resp.body.collect().await
-        .context("S3 read body collection failed")?;
-    let bytes = body.into_bytes();
-    let size = bytes.len();
-
-    // Try to convert to string for text files
-    let content = String::from_utf8(bytes.to_vec())
-        .map(|s| s.clone())
-        .ok();
-
-    Ok(json!({
-        "bucket": args.bucket,
-        "key": args.key,
-        "size_bytes": size,
-        "content": content,
-        "is_binary": content.is_none()
-    }))
-}
-
-async fn aws_s3_write(_ctx: &AgentContext, input: &Value) -> Result<Value> {
-    #[derive(Deserialize)]
-    struct Args {
-        bucket: String,
-        key: String,
-        body: String,
-        #[serde(default)]
-        content_type: Option<String>,
-    }
-    let args: Args = serde_json::from_value(input.clone())?;
-    let body_len = args.body.len();
-
-    let config = aws_config::from_env().load().await;
-    let client = aws_sdk_s3::Client::new(&config);
-
-    let body_bytes = ByteStream::from(args.body.into_bytes());
-
-    let mut put_builder = client
-        .put_object()
-        .bucket(&args.bucket)
-        .key(&args.key)
-        .body(body_bytes);
-
-    if let Some(ref ct) = args.content_type {
-        put_builder = put_builder.content_type(ct);
-    }
-
-    put_builder.send().await
-        .context(format!("S3 write failed for {}/{}", args.bucket, args.key))?;
-
-    Ok(json!({
-        "bucket": args.bucket,
-        "key": args.key,
-        "body_length": body_len,
-        "content_type": args.content_type,
-        "status": "uploaded"
-    }))
-}
-
-async fn cloud_list_services(ctx: &AgentContext) -> Result<Value> {
-    // Check what cloud services are configured
-    let mut services = json!({
-        "aws": {
-            "configured": std::env::var("AWS_ACCESS_KEY").is_ok() && std::env::var("AWS_SECRET_KEY").is_ok(),
-            "region": std::env::var("AWS_REGION").ok(),
-            "bucket": std::env::var("AWS_BUCKET_NAME").ok()
-        },
-        "azure": {
-            "configured": std::env::var("AZURE_STORAGE_ACCOUNT").is_ok() && std::env::var("AZURE_STORAGE_KEY").is_ok(),
-            "account": std::env::var("AZURE_STORAGE_ACCOUNT").ok()
-        },
-        "gcp": {
-            "configured": std::env::var("GOOGLE_APPLICATION_CREDENTIALS").is_ok() || std::env::var("GCP_SERVICE_ACCOUNT_KEY").is_ok(),
-            "project": std::env::var("GCP_PROJECT").ok()
-        }
-    });
-
-    // Try to get user's configured providers from database
-    if let Ok(rows) = sqlx::query("select provider from provider_profiles where user_id = $1")
-        .bind(ctx.user_id)
-        .fetch_all(&ctx.db)
-        .await
-    {
-        let providers: Vec<String> = rows.iter().filter_map(|r| r.try_get("provider").ok()).collect();
-        if let Some(obj) = services.as_object_mut() {
-            obj.insert("user_providers".to_string(), json!(providers));
-        }
-    }
-
-    Ok(services)
 }
 
 mod patch {

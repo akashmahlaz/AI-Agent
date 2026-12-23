@@ -56,14 +56,15 @@ pub fn decrypt_token(encrypted: &str) -> Result<String> {
     let key = derive_key(&jwt_secret());
     let cipher = Aes256Gcm::new_from_slice(&key)
         .map_err(|_| anyhow!("failed to initialize AES-256-GCM cipher"))?;
-    let nonce = Nonce::from_slice(&iv);
+    let nonce = Nonce::try_from(iv.as_slice())
+        .map_err(|_| anyhow!("invalid iv length"))?;
 
     // The Rust `aead` API expects ciphertext || tag as the payload.
     let mut payload = ciphertext;
     payload.extend_from_slice(&tag);
 
     let plaintext = cipher
-        .decrypt(nonce, payload.as_ref())
+        .decrypt(&nonce, payload.as_ref())
         .map_err(|_| anyhow!("AES-GCM decryption failed — token corrupted or wrong key"))?;
 
     String::from_utf8(plaintext).context("decrypted token is not valid UTF-8")

@@ -37,6 +37,21 @@ cargo run
 
 The API listens on `127.0.0.1:8080` by default. In development, if that port is already occupied, `cargo run` automatically tries nearby ports such as `8081` and logs the bound address. The Next.js `/api/coding/*` proxy tries `8080` then `8081` unless `OPERON_API_URL` is set.
 
+## Settings added in the Dec 2026 rebuild
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `OPERON_WEB_DIR` | unset | Folder with the built web app (`web/dist/client`). When set, the API also serves the SPA from the same port, so no Node server and no CORS. |
+| `OPERON_HOST_EXEC` | off | `1` turns on `exec` and background tasks. They run on the API host itself, so keep this off on any shared server until runs move to per-user sandboxes. Child processes always start with an empty environment. |
+| `OPERON_MIGRATE` | off | `1` applies `migrations/` at startup. Off by default so a database set up by hand isn't touched. |
+| `OPERON_<PROVIDER>_BASE_URL` | built-in | Overrides a provider's API base URL, for example `OPERON_DEEPSEEK_BASE_URL`. Useful for a gateway or a local mock model. |
+
+Security rules the agent now follows: file tools stay inside the run's
+workspace (`OPERON_WORKSPACE_ROOT/<user>/<run>`), there are no server-wide
+file, shell or environment tools, and model-chosen URLs (`web_fetch`,
+`http_request`, `web_scrape`, attachments) can't reach private, loopback or
+cloud-metadata addresses.
+
 ## Initial Routes
 
 - `GET /healthz`

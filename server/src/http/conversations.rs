@@ -493,7 +493,7 @@ async fn run_compaction(
         if let Some((provider, model, api_key)) =
             resolve_summarisation_provider(&state, conversation_id, user_id).await
         {
-            let base_url = crate::http::agent::provider_base_url(&provider).to_owned();
+            let base_url = crate::http::agent::provider_base_url(&provider);
             let prompt = build_summarisation_prompt(&to_compact);
             let messages = vec![
                 ChatMessage {
