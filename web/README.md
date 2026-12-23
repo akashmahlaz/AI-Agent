@@ -46,3 +46,8 @@ Rust server to `dist/client`: one binary serves the API and the app.
 - TanStack Hotkeys was measured and left out: about 10 KB for three keys.
   Cmd/Ctrl+K (new chat), Cmd/Ctrl+B (sidebar) and Escape (stop) use plain
   key listeners.
+- The files panel (`src/components/workspace-panel.tsx`, about 3 KB) and
+  the CodeMirror 6 editor (`code-editor.tsx`, about 90 KB) are separate
+  chunks fetched the first time a chat's files are opened. Each language
+  comes from `@codemirror/language-data` on first use, and token colors
+  reuse the chat's code colors (`.tok-*` in `styles.css`).
