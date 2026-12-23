@@ -19,6 +19,8 @@ export type Block =
       error?: string
     }
   | { kind: 'error'; text: string }
+  | { kind: 'warning'; text: string }
+  | { kind: 'confirm'; id: string; title: string; message: string; buttons: string[] }
 
 export interface StreamState {
   blocks: Block[]
@@ -127,6 +129,17 @@ export function applyParts(prev: StreamState, parts: MessagePart[]): StreamState
       case 'run-failed':
         s.blocks.push({ kind: 'error', text: str(d.message) || str(d.errorText) || 'The run failed.' })
         break
+      case 'warning':
+        s.blocks.push({ kind: 'warning', text: str(d.text) })
+        break
+      case 'confirmation': {
+        // Live events carry `id`; stored parts carry `confirmationId`.
+        const id = str(d.id) || str(d.confirmationId)
+        if (!id || s.blocks.some((b) => b.kind === 'confirm' && b.id === id)) break
+        const buttons = Array.isArray(d.buttons) ? d.buttons.filter((x): x is string => typeof x === 'string') : []
+        s.blocks.push({ kind: 'confirm', id, title: str(d.title), message: str(d.message), buttons })
+        break
+      }
       case 'usage':
         s.usage = { totalTokens: Number(d.totalTokens) || 0 }
         break
@@ -156,6 +169,7 @@ export function createRun(body: {
   reasoning_level?: string
   /** owner/name: check the repo out for a new coding chat. */
   repo?: string
+  attachments?: { url: string; mimeType?: string; name?: string }[]
 }) {
   return post<RunCreated>('/agent/runs', { channel: 'coding', ...body })
 }
@@ -217,4 +231,20 @@ export async function followRun(
       if (attempt === 4) throw err
     }
   }
+}
+
+export interface Uploaded {
+  url: string
+  filename: string
+  contentType: string
+}
+
+/** Uploads one file for the next message. */
+export async function uploadFile(file: File, conversationId?: string): Promise<Uploaded> {
+  const form = new FormData()
+  form.append('file', file)
+  if (conversationId) form.append('conversation_id', conversationId)
+  const res = await apiFetch('/uploads', { method: 'POST', body: form })
+  if (!res.ok) throw new Error(`Upload failed (${res.status})`)
+  return (await res.json()) as Uploaded
 }
