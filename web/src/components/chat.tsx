@@ -240,7 +240,7 @@ function ChatList(props: {
 }) {
   const { scroller, conversationId, messages, pending, stream, error, actions } = props
   // Copy, retry and confirmation buttons belong to the last reply only.
-  const lastReply = messages.findLastIndex((m) => m.role !== 'user')
+  const lastReply = messages.findLastIndex((m) => m.role === 'assistant')
   const rows = useMemo(() => {
     const r: Row[] = messages.map((m) => ({ key: m._id, kind: 'message', message: m }))
     if (pending) r.push({ key: 'pending', kind: 'pending', text: pending })
@@ -313,9 +313,10 @@ export interface ChatActions {
 
 const StoredMessage = memo(function StoredMessage({ message, actions }: { message: Message; actions?: ChatActions }) {
   const state = useMemo(
-    () => (message.role === 'user' ? null : applyParts(emptyStream(), message.parts ?? [])),
+    () => (message.role === 'user' || message.role === 'system' ? null : applyParts(emptyStream(), message.parts ?? [])),
     [message.role, message.parts],
   )
+  if (message.role === 'system') return <SummaryCard text={message.content} />
   if (!state) return <UserBubble text={message.content} />
   const text = state.blocks.map((b) => (b.kind === 'text' ? b.text : '')).join('\n\n').trim() || message.content
   return (
@@ -325,6 +326,29 @@ const StoredMessage = memo(function StoredMessage({ message, actions }: { messag
     </div>
   )
 })
+
+// A compacted chat keeps a summary in place of its earlier messages.
+function SummaryCard({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="rounded-lg border border-dashed text-sm">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-muted-foreground"
+      >
+        <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
+        Summary of earlier messages
+      </button>
+      {open && (
+        <div className="border-t px-3 py-2">
+          <Markdown text={text} />
+        </div>
+      )}
+    </div>
+  )
+}
 
 function MessageActions({ text, onRetry }: { text: string; onRetry?: () => void }) {
   const [copied, setCopied] = useState(false)

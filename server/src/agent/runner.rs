@@ -1295,6 +1295,18 @@ async fn load_conversation_history(
                 tool_call_id: None,
                 tool_calls: None,
             }),
+            // A compaction summary stands in for the messages it replaced.
+            // It goes in as context, not as a system message, since some
+            // providers refuse system messages after the first.
+            "system" if !content.trim().is_empty() => out.push(ChatMessage {
+                role: "user".to_owned(),
+                content: Some(Value::String(format!(
+                    "<earlierConversationSummary>\n{content}\n</earlierConversationSummary>"
+                ))),
+                name: None,
+                tool_call_id: None,
+                tool_calls: None,
+            }),
             "assistant" => {
                 let mut tool_calls: Vec<ToolCall> = Vec::new();
                 let mut text_buf = String::new();
