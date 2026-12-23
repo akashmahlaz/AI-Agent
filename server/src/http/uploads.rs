@@ -79,7 +79,9 @@ pub async fn create_upload(
 ) -> AppResult<Json<serde_json::Value>> {
     tracing::info!("upload: receiving multipart request");
 
-    let user_id = get_optional_user(&state, &headers);
+    // Only signed-in users can upload: anonymous uploads would let anyone
+    // fill the server's disk or bucket.
+    let user_id = Some(get_optional_user(&state, &headers).ok_or(AppError::Unauthorized)?);
 
     // --- extract file field + conversation_id --------------------------------
     let mut file_data: Option<(String, String, Vec<u8>)> = None;

@@ -17,6 +17,8 @@ const eslintConfig = defineConfig([
     "openclaw/**",
     "chat-sdk-docs/**",
     "public/**",
+    // The TanStack Start app has its own tooling.
+    "web/**",
   ]),
 ]);
 

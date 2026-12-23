@@ -25,7 +25,7 @@ use futures::StreamExt;
 use reqwest::Client;
 use serde_json::{Value, json};
 use sqlx::{Pool, Postgres, Row};
-use tokio::sync::{Mutex, broadcast};
+use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -180,24 +180,47 @@ fn provider_tool_definitions(
     definitions
 }
 
+/// Most events a single batched insert carries.
+const EVENT_BATCH_MAX: usize = 256;
+/// Longest an event waits in memory before it is written.
+const EVENT_BATCH_WINDOW: std::time::Duration = std::time::Duration::from_millis(25);
+
+enum WriterMsg {
+    Event(AgentEvent),
+    /// Answered once every event sent before it is committed.
+    Flush(tokio::sync::oneshot::Sender<()>),
+}
+
+/// Live handle of one run.
+///
+/// `emit` broadcasts an event to SSE clients at once and hands it to a
+/// per-run writer task that stores events in batches (one multi-row insert
+/// every few ms) instead of one insert per streamed token. Events not yet
+/// committed stay in `pending`, so a client that connects mid-run can still
+/// replay them; see [`RunHandle::replay_since`].
 #[derive(Clone)]
 pub struct RunHandle {
     pub run_id: RunId,
     pub broadcast: broadcast::Sender<AgentEvent>,
     pub cancel: CancellationToken,
-    sequence: Arc<Mutex<i64>>,
-    db: Pool<Postgres>,
+    sequence: Arc<std::sync::atomic::AtomicI64>,
+    pending: Arc<std::sync::Mutex<std::collections::VecDeque<AgentEvent>>>,
+    writer: tokio::sync::mpsc::UnboundedSender<WriterMsg>,
 }
 
 impl RunHandle {
     fn new(run_id: RunId, db: Pool<Postgres>) -> Self {
         let (tx, _) = broadcast::channel(BROADCAST_CAPACITY);
+        let (writer, rx) = tokio::sync::mpsc::unbounded_channel();
+        let pending = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        tokio::spawn(write_events(run_id, db, rx, pending.clone()));
         Self {
             run_id,
             broadcast: tx,
             cancel: CancellationToken::new(),
-            sequence: Arc::new(Mutex::new(0)),
-            db,
+            sequence: Arc::new(std::sync::atomic::AtomicI64::new(0)),
+            pending,
+            writer,
         }
     }
 
@@ -210,34 +233,124 @@ impl RunHandle {
     }
 
     pub async fn emit(&self, frame: &Value) -> Result<()> {
-        let mut seq_guard = self.sequence.lock().await;
-        *seq_guard += 1;
-        let sequence = *seq_guard;
-        drop(seq_guard);
-
-        let event_type = frame
-            .get("type")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown");
-
-        sqlx::query(
-            "insert into run_events (id, run_id, sequence, event_type, payload) values ($1, $2, $3, $4, $5)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(self.run_id)
-        .bind(sequence)
-        .bind(event_type)
-        .bind(frame)
-        .execute(&self.db)
-        .await
-        .context("inserting run_event")?;
-
-        let _ = self.broadcast.send(AgentEvent {
+        let sequence = self.sequence.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let event = AgentEvent {
             sequence,
             frame: frame.clone(),
-        });
+        };
+        self.pending
+            .lock()
+            .expect("pending events lock")
+            .push_back(event.clone());
+        let _ = self.writer.send(WriterMsg::Event(event.clone()));
+        let _ = self.broadcast.send(event);
         Ok(())
     }
+
+    /// Waits until every event emitted so far is in Postgres.
+    pub async fn flush(&self) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if self.writer.send(WriterMsg::Flush(tx)).is_ok() {
+            let _ = rx.await;
+        }
+    }
+
+    /// Events after `since`: stored ones plus any still waiting to be
+    /// written. Call after `subscribe()` so nothing falls between the two.
+    pub async fn replay_since(&self, db: &Pool<Postgres>, since: i64) -> Result<Vec<AgentEvent>> {
+        // Snapshot memory first, then read the database: an event leaves
+        // `pending` only after it is committed, so it is always in one of
+        // the two views.
+        let in_memory: Vec<AgentEvent> = self
+            .pending
+            .lock()
+            .expect("pending events lock")
+            .iter()
+            .filter(|e| e.sequence > since)
+            .cloned()
+            .collect();
+        let mut events = load_events_since(db, self.run_id, since).await?;
+        let stored_max = events.last().map(|e| e.sequence).unwrap_or(since);
+        events.extend(in_memory.into_iter().filter(|e| e.sequence > stored_max));
+        Ok(events)
+    }
+}
+
+async fn write_events(
+    run_id: RunId,
+    db: Pool<Postgres>,
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<WriterMsg>,
+    pending: Arc<std::sync::Mutex<std::collections::VecDeque<AgentEvent>>>,
+) {
+    let mut batch: Vec<AgentEvent> = Vec::with_capacity(EVENT_BATCH_MAX);
+    let mut waiters: Vec<tokio::sync::oneshot::Sender<()>> = Vec::new();
+    while let Some(first) = rx.recv().await {
+        let mut msg = Some(first);
+        let deadline = tokio::time::Instant::now() + EVENT_BATCH_WINDOW;
+        loop {
+            match msg.take() {
+                Some(WriterMsg::Event(e)) => batch.push(e),
+                Some(WriterMsg::Flush(tx)) => {
+                    waiters.push(tx);
+                    break;
+                }
+                None => {}
+            }
+            if batch.len() >= EVENT_BATCH_MAX {
+                break;
+            }
+            match tokio::time::timeout_at(deadline, rx.recv()).await {
+                Ok(Some(next)) => msg = Some(next),
+                Ok(None) | Err(_) => break,
+            }
+        }
+        if !batch.is_empty() {
+            if let Err(err) = insert_batch(&db, run_id, &batch).await {
+                tracing::error!(run_id = %run_id, error = %err, events = batch.len(), "storing run events failed");
+            }
+            let last = batch.last().map(|e| e.sequence).unwrap_or(0);
+            pending
+                .lock()
+                .expect("pending events lock")
+                .retain(|e| e.sequence > last);
+            batch.clear();
+        }
+        for tx in waiters.drain(..) {
+            let _ = tx.send(());
+        }
+    }
+}
+
+async fn insert_batch(db: &Pool<Postgres>, run_id: RunId, batch: &[AgentEvent]) -> Result<()> {
+    let ids: Vec<Uuid> = batch.iter().map(|_| Uuid::now_v7()).collect();
+    let sequences: Vec<i64> = batch.iter().map(|e| e.sequence).collect();
+    let kinds: Vec<String> = batch
+        .iter()
+        .map(|e| {
+            e.frame
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
+                .to_owned()
+        })
+        .collect();
+    let payloads: Vec<Value> = batch.iter().map(|e| e.frame.clone()).collect();
+    sqlx::query(
+        "insert into run_events (id, run_id, sequence, event_type, payload)
+         select id, $2, sequence, event_type, payload
+         from unnest($1::uuid[], $3::int8[], $4::text[], $5::jsonb[])
+              as t(id, sequence, event_type, payload)
+         on conflict (run_id, sequence) do nothing",
+    )
+    .bind(&ids)
+    .bind(run_id)
+    .bind(&sequences)
+    .bind(&kinds)
+    .bind(&payloads)
+    .execute(db)
+    .await
+    .context("inserting run_events batch")?;
+    Ok(())
 }
 
 pub struct RunnerSpec {
@@ -265,12 +378,21 @@ pub struct RunnerSpec {
     /// spawned from inside the agent loop are also discoverable for SSE
     /// tailing and cancellation by other endpoints.
     pub agents: super::registry::AgentRegistry,
+    /// GitHub repository (`owner/name`) checked out in the workspace.
+    pub repo: Option<String>,
+    /// Branch to check out on the first run; the default branch if None.
+    pub branch: Option<String>,
 }
 
 pub fn spawn(spec: RunnerSpec) -> RunHandle {
     let handle = RunHandle::new(spec.run_id, spec.db.clone());
     let task_handle = handle.clone();
     let db = spec.db.clone();
+    // Register before the task starts and unregister when it ends, so a
+    // finished run never lingers in memory (each handle owns a broadcast
+    // buffer) and a late SSE client replays it from Postgres instead.
+    let registry = spec.agents.clone();
+    registry.insert(handle.clone());
     tokio::spawn(async move {
         let cancel = task_handle.cancel.clone();
         let result = tokio::select! {
@@ -288,8 +410,48 @@ pub fn spawn(spec: RunnerSpec) -> RunHandle {
             };
             let _ = set_status(&db, task_handle.run_id, final_status, Some(err.to_string())).await;
         }
+        // Make sure every event is stored before the run leaves memory, so a
+        // client that connects later replays the whole run.
+        task_handle.flush().await;
+        registry.remove(&task_handle.run_id);
     });
     handle
+}
+
+/// The system prompt, plus how to work on the repo when there is one.
+fn system_message(spec: &RunnerSpec) -> String {
+    let mut text = build_system_message(&spec.workspace, &spec.channel);
+    if let Some(repo) = spec.repo.as_deref() {
+        let shell = if tools::shell_available() {
+            "Run builds and tests with `exec`. Commands run in a sandbox with no network access, so they can't download packages; use what the repo already has and say so if a check could not run."
+        } else {
+            "Shell commands are not available on this server, so you can't run the code; read it carefully instead."
+        };
+        text.push_str(&format!(
+            "\n\n<repository>\nThe GitHub repository {repo} is checked out at the workspace root. \
+             Work on these local files with the workspace tools (read_file, search, apply_patch, write_file), \
+             not the GitHub file tools. {shell} When the change is done, call `publish_changes` once with a clear \
+             title and a body that says what changed and how you tested it; it commits, pushes a branch and opens \
+             the pull request. Then reply with the pull request link.\n</repository>"
+        ));
+    }
+    text
+}
+
+fn llm_client() -> &'static Client {
+    static CLIENT: std::sync::LazyLock<Client> = std::sync::LazyLock::new(|| {
+        Client::builder()
+            // Long-running streams (many tool steps) can exceed 2 minutes.
+            .timeout(std::time::Duration::from_secs(600))
+            .connect_timeout(std::time::Duration::from_secs(15))
+            // TCP keepalives stop provider load balancers from silently
+            // dropping idle connections while the model is thinking.
+            .tcp_keepalive(std::time::Duration::from_secs(30))
+            .pool_idle_timeout(std::time::Duration::from_secs(90))
+            .build()
+            .expect("building LLM HTTP client")
+    });
+    &CLIENT
 }
 
 async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
@@ -316,17 +478,11 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         );
     }
 
-    let client = Client::builder()
-        // Long-running streams (many tool steps) can exceed 2 minutes.
-        .timeout(std::time::Duration::from_secs(600))
-        // TCP keepalives prevent Anthropic/OpenAI load balancers from silently
-        // killing idle connections during model "thinking" time (Windows
-        // WSAECONNRESET / os error 10054).
-        .tcp_keepalive(std::time::Duration::from_secs(30))
-        .build()
-        .context("building reqwest client")?;
+    // One pooled client for every run: provider connections (TCP + TLS) are
+    // reused across runs and steps instead of handshaking on each run.
+    let client = llm_client().clone();
 
-    let agent_ctx = AgentContext::new(
+    let mut agent_ctx = AgentContext::new(
         spec.workspace.clone(),
         client.clone(),
         spec.github_token.clone(),
@@ -334,14 +490,25 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         spec.user_id,
         spec.db.clone(),
     );
+    agent_ctx.repo = spec.repo.clone();
+
+    // A coding conversation on a repo starts from a fresh clone of it.
+    if let Some(repo) = spec.repo.as_deref() {
+        let token = spec
+            .github_token
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("GitHub is not connected. Add a GitHub token in Settings to work on {repo}."))?;
+        if !spec.workspace.root().join(".git").exists() {
+            handle.emit(&events::progress(&format!("Cloning {repo}…"))).await?;
+            super::git::ensure_checkout(spec.workspace.root(), repo, spec.branch.as_deref(), token).await?;
+            handle.emit(&events::progress_done(&format!("Cloned {repo}"))).await?;
+        }
+    }
 
     let mut messages: Vec<ChatMessage> = Vec::new();
     messages.push(ChatMessage {
         role: "system".to_owned(),
-        content: Some(Value::String(build_system_message(
-            &spec.workspace,
-            &spec.channel,
-        ))),
+        content: Some(Value::String(system_message(&spec))),
         name: None,
         tool_call_id: None,
         tool_calls: None,
@@ -420,12 +587,15 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         stream_failed = None;
         stream_interrupted_retriable = false;
 
-        let tool_definitions = provider_tool_definitions(&spec.provider, &spec.channel);
+        let mut tool_definitions = provider_tool_definitions(&spec.provider, &spec.channel);
+        if spec.repo.is_none() {
+            tool_definitions.retain(|t| t.pointer("/function/name").and_then(Value::as_str) != Some("publish_changes"));
+        }
 
         // Apply automatic context windowing — transparent to user.
         // The UI shows all messages; the model receives a sliding window with
         // a heuristic summary of older turns if the budget is exceeded.
-        let system_prompt = build_system_message(&spec.workspace, &spec.channel);
+        let system_prompt = system_message(&spec);
         let system_tokens = context::estimate_system_tokens(&system_prompt);
         let tool_tokens = context::estimate_tools_tokens(&tool_definitions);
         let windowed_messages = context::prepare_context(
@@ -1350,6 +1520,8 @@ async fn execute_subagent(
         channel: parent_spec.channel.clone(),
         reasoning_level: parent_spec.reasoning_level.clone(),
         agents: parent_spec.agents.clone(),
+        repo: parent_spec.repo.clone(),
+        branch: None,
     };
 
     let child_handle = spawn(child_spec);
@@ -1633,6 +1805,15 @@ fn fetch_file_content_sync(url: &str) -> Option<String> {
         let filename = urlencoding::decode(raw_filename)
             .map(|s| s.into_owned())
             .unwrap_or_else(|_| raw_filename.to_string());
+        // The name comes from a user-supplied URL: refuse anything that could
+        // step outside the uploads folder once decoded.
+        if filename.is_empty()
+            || filename.contains(['/', '\\', '\0'])
+            || filename.starts_with('.')
+        {
+            tracing::warn!(url = %url, "fetch_file_content_sync: rejected unsafe upload name");
+            return None;
+        }
         let path = std::path::Path::new("./local_uploads").join(&filename);
         tracing::debug!(url = %url, path = %path.display(), "fetch_file_content_sync: reading local file");
         let bytes = match std::fs::read(&path) {
@@ -1673,11 +1854,19 @@ fn fetch_file_content_sync(url: &str) -> Option<String> {
     }
     // For remote URLs, use a quick blocking fetch
     tracing::debug!(url = %url, "fetch_file_content_sync: fetching remote url");
+    let checked = match crate::agent::net_guard::check_url_blocking(url) {
+        Ok(u) => u,
+        Err(e) => {
+            tracing::warn!(url = %url, error = %e, "fetch_file_content_sync: blocked URL");
+            return None;
+        }
+    };
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .ok()?;
-    let resp = client.get(url).send().ok()?;
+    let resp = client.get(checked).send().ok()?;
     if !resp.status().is_success() {
         tracing::warn!(url = %url, status = resp.status().as_u16(), "fetch_file_content_sync: remote fetch failed");
         return None;
