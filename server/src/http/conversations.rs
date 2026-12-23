@@ -403,6 +403,17 @@ pub async fn compact_conversation(
     if owner_id != user_id {
         return Err(AppError::Unauthorized);
     }
+    // Rewriting history under a live run would leave its context and the
+    // saved chat out of step.
+    let busy: bool = sqlx::query_scalar(
+        "select exists(select 1 from runs where conversation_id = $1 and status in ('queued', 'running', 'paused'))",
+    )
+    .bind(id)
+    .fetch_one(&state.db)
+    .await?;
+    if busy {
+        return Err(AppError::Conflict("wait for the current run to finish before compacting".into()));
+    }
 
     let (tx, rx) = mpsc::channel::<Value>(64);
     tokio::spawn(run_compaction(state.clone(), id, user_id, query.mode, tx));
@@ -445,7 +456,7 @@ async fn run_compaction(
     .await;
 
     let rows = match sqlx::query(
-        "select id, role, content from messages where conversation_id = $1 order by created_at asc",
+        "select id, role, content, created_at from messages where conversation_id = $1 order by created_at asc",
     )
     .bind(conversation_id)
     .fetch_all(&state.db)
@@ -614,15 +625,23 @@ async fn run_compaction(
                 .execute(&mut *tx)
                 .await?;
         }
+        // The summary takes the place of the messages it replaces, so it
+        // keeps the last one's time and sorts before the ones kept.
+        let at: chrono::DateTime<chrono::Utc> = to_compact
+            .last()
+            .map(|r| r.try_get("created_at"))
+            .transpose()?
+            .unwrap_or_else(chrono::Utc::now);
         sqlx::query(
-            "insert into messages (id, conversation_id, user_id, role, content, parts) \
-             values ($1, $2, $3, 'system', $4, $5)",
+            "insert into messages (id, conversation_id, user_id, role, content, parts, created_at) \
+             values ($1, $2, $3, 'system', $4, $5, $6)",
         )
         .bind(Uuid::now_v7())
         .bind(conversation_id)
         .bind(user_id)
         .bind(&summary)
         .bind(&summary_parts)
+        .bind(at)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
