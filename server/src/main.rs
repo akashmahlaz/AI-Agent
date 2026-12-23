@@ -9,6 +9,7 @@ mod tools;
 use std::{io, net::SocketAddr};
 
 use anyhow::Result;
+use axum::serve::ListenerExt;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
@@ -37,6 +38,13 @@ async fn main() -> Result<()> {
 
     let app = http::router(state).layer(TraceLayer::new_for_http());
     let (listener, bound_addr) = bind_with_dev_fallback(config.bind_addr).await?;
+    // Streamed tokens are small writes; without TCP_NODELAY, Nagle's
+    // algorithm can hold each one back while it waits for an ACK.
+    let listener = listener.tap_io(|tcp| {
+        if let Err(err) = tcp.set_nodelay(true) {
+            tracing::trace!("failed to set TCP_NODELAY on incoming connection: {err:#}");
+        }
+    });
 
     tracing::info!(addr = %bound_addr, "operonx api listening");
     axum::serve(listener, app)

@@ -19,7 +19,9 @@ use axum::{
     routing::{delete, get, patch, post},
 };
 use tower_http::cors::CorsLayer;
+use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeader;
 
 use crate::state::AppState;
 
@@ -83,6 +85,9 @@ pub fn router(state: AppState) -> Router {
         .route("/memory", get(settings::memory))
         .route("/memory/{id}", delete(settings::delete_memory))
         .route("/workspace-files", get(settings::workspace_files).post(settings::save_workspace_file))
+        // Compress API JSON (conversations with tool output can be large).
+        // The default predicate skips SSE, so streamed tokens flush at once.
+        .route_layer(CompressionLayer::new())
         .with_state(state.clone());
 
     // Optionally serve the web app (web/dist/client) from the same binary.
@@ -91,13 +96,23 @@ pub fn router(state: AppState) -> Router {
     let router = match std::env::var("OPERON_WEB_DIR").ok().filter(|v| !v.is_empty()) {
         Some(dir) => {
             let dir = std::path::PathBuf::from(dir);
+            // Hashed build files never change, so browsers keep them for a
+            // year and repeat visits download nothing. A missing asset is a
+            // real 404, not the shell.
+            let assets = SetResponseHeader::overriding(
+                ServeDir::new(dir.join("assets")).precompressed_br().precompressed_gzip(),
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=31536000, immutable"),
+            );
+            // Everything else (the shell and a few files in public/) is
+            // checked with the server on every load, so a deploy shows at once.
             let shell = ServeFile::new(dir.join("_shell.html"));
-            router.fallback_service(
-                ServeDir::new(dir)
-                    .precompressed_br()
-                    .precompressed_gzip()
-                    .fallback(shell),
-            )
+            let rest = SetResponseHeader::overriding(
+                ServeDir::new(dir).precompressed_br().precompressed_gzip().fallback(shell),
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-cache"),
+            );
+            router.nest_service("/assets", assets).fallback_service(rest)
         }
         None => router,
     };

@@ -1,10 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
+import { useThrottler } from '@tanstack/react-pacer'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowUp, Check, ChevronRight, CircleAlert, LoaderCircle, Square, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Markdown } from '@/components/markdown'
-import { conversations, providersQuery, queryClient, type Message } from '@/lib/data'
+import { Markdown, preloadMarkdown } from '@/components/markdown'
+import { conversations, providersQuery, queryClient, type Message, type MessagePart } from '@/lib/data'
 import { applyParts, cancelRun, createRun, emptyStream, followRun, type Block, type StreamState } from '@/lib/stream'
 import { cn } from '@/lib/utils'
 
@@ -28,17 +30,46 @@ export function Chat({ conversationId, messages = [], runId }: Props) {
     [providers],
   )
   const [model, setModel] = useState<string>('')
-  const chosenModel = model || providers?.defaultModel || ''
+  // Prefer the saved default, but only if its provider is connected.
+  const fallback = providers?.defaultModel && models.includes(providers.defaultModel) ? providers.defaultModel : models[0]
+  const chosenModel = model || fallback || ''
+
+  // Tokens arrive far faster than the screen repaints, and every update
+  // re-parses the reply's Markdown. Events collect in a buffer and are drawn
+  // at most once per ~2 frames: the first one at once (no added latency),
+  // the rest on the trailing edge.
+  const buffer = useRef<MessagePart[]>([])
+  const throttler = useThrottler(
+    () => {
+      const events = buffer.current
+      if (events.length === 0) return
+      buffer.current = []
+      setStream((s) => applyParts(s ?? emptyStream(), events))
+    },
+    { wait: 32, leading: true, trailing: true },
+  )
 
   // Follow the active run's event stream.
   useEffect(() => {
     if (!activeRun) return
     const ctrl = new AbortController()
     setStream(emptyStream())
-    followRun(activeRun, (events) => setStream((s) => applyParts(s ?? emptyStream(), events)), ctrl.signal)
+    followRun(
+      activeRun,
+      (events) => {
+        buffer.current.push(...events)
+        throttler.maybeExecute()
+      },
+      ctrl.signal,
+    )
       .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Lost the connection to the run'))
       .finally(async () => {
-        if (ctrl.signal.aborted) return
+        if (ctrl.signal.aborted) {
+          throttler.cancel()
+          buffer.current = []
+          return
+        }
+        throttler.flush()
         if (conversationId) await queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
         await conversations.utils.refetch()
         setPending(null)
@@ -50,14 +81,7 @@ export function Chat({ conversationId, messages = [], runId }: Props) {
         }
       })
     return () => ctrl.abort()
-  }, [activeRun, conversationId, runId, navigate])
-
-  // Stick to the bottom while new content arrives, unless the user scrolled up.
-  useEffect(() => {
-    const el = scroller.current
-    if (!el) return
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight
-  }, [messages.length, stream])
+  }, [activeRun, conversationId, runId, navigate, throttler])
 
   async function send(prompt: string) {
     setError(null)
@@ -75,7 +99,15 @@ export function Chat({ conversationId, messages = [], runId }: Props) {
     }
   }
 
+  useEffect(preloadMarkdown, [])
   const busy = !!pending || !!activeRun
+  // Escape stops the running reply, even while typing the next message.
+  useEffect(() => {
+    if (!activeRun) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && void cancelRun(activeRun)
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [activeRun])
   const empty = messages.length === 0 && !pending && !stream
 
   return (
@@ -88,22 +120,25 @@ export function Chat({ conversationId, messages = [], runId }: Props) {
             <p className="max-w-md text-sm text-muted-foreground">
               Describe the change. The agent reads your repo, writes the code and opens a pull request.
             </p>
-          </div>
-        ) : (
-          <div className="mx-auto grid w-full max-w-3xl gap-6 px-4 pb-6 pt-14">
-            {messages.map((m) => (
-              <StoredMessage key={m._id} message={m} />
-            ))}
-            {pending && !messages.some((m) => m.role === 'user' && m.content === pending.prompt) && (
-              <UserBubble text={pending.prompt} />
-            )}
-            {stream && <Blocks state={stream} live />}
-            {error && (
-              <p className="flex items-center gap-2 text-sm text-destructive">
-                <CircleAlert className="size-4" /> {error}
+            {providers && models.length === 0 && (
+              <p className="text-sm">
+                <Link to="/settings" className="font-medium text-primary hover:underline">
+                  Connect a model provider
+                </Link>{' '}
+                to start.
               </p>
             )}
+            {error && <ErrorLine text={error} />}
           </div>
+        ) : (
+          <ChatList
+            scroller={scroller}
+            conversationId={conversationId}
+            messages={messages}
+            pending={pending && !messages.some((m) => m.role === 'user' && m.content === pending.prompt) ? pending.prompt : null}
+            stream={stream}
+            error={error}
+          />
         )}
       </div>
       <Composer
@@ -118,6 +153,82 @@ export function Chat({ conversationId, messages = [], runId }: Props) {
   )
 }
 
+type Row =
+  | { key: string; kind: 'message'; message: Message }
+  | { key: string; kind: 'pending'; text: string }
+  | { key: string; kind: 'live'; state: StreamState }
+  | { key: string; kind: 'error'; text: string }
+
+// Only the messages on screen are in the DOM, so a 500-message chat costs
+// about as much memory and layout work as a short one. End anchoring keeps
+// the view pinned to the bottom while a reply streams, unless the user has
+// scrolled up to read.
+function ChatList(props: {
+  scroller: React.RefObject<HTMLDivElement | null>
+  conversationId?: string
+  messages: Message[]
+  pending: string | null
+  stream: StreamState | null
+  error: string | null
+}) {
+  const { scroller, conversationId, messages, pending, stream, error } = props
+  const rows = useMemo(() => {
+    const r: Row[] = messages.map((m) => ({ key: m._id, kind: 'message', message: m }))
+    if (pending) r.push({ key: 'pending', kind: 'pending', text: pending })
+    if (stream) r.push({ key: 'live', kind: 'live', state: stream })
+    if (error) r.push({ key: 'error', kind: 'error', text: error })
+    return r
+  }, [messages, pending, stream, error])
+
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scroller.current,
+    estimateSize: () => 120,
+    getItemKey: (index) => rows[index]!.key,
+    anchorTo: 'end',
+    followOnAppend: true,
+    scrollEndThreshold: 80,
+    overscan: 6,
+  })
+
+  // Open each conversation at its latest message.
+  const opened = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (rows.length === 0 || opened.current === conversationId) return
+    opened.current = conversationId
+    virtualizer.scrollToIndex(rows.length - 1, { align: 'end' })
+  }, [conversationId, rows.length, virtualizer])
+
+  return (
+    <div className="mx-auto w-full max-w-3xl px-4 pb-6 pt-14">
+      <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+        {virtualizer.getVirtualItems().map((item) => {
+          const row = rows[item.index]!
+          return (
+            <div
+              key={item.key}
+              ref={virtualizer.measureElement}
+              data-index={item.index}
+              className="absolute left-0 top-0 w-full pb-6"
+              style={{ transform: `translateY(${item.start}px)` }}
+            >
+              {row.kind === 'message' ? (
+                <StoredMessage message={row.message} />
+              ) : row.kind === 'pending' ? (
+                <UserBubble text={row.text} />
+              ) : row.kind === 'live' ? (
+                <Blocks state={row.state} live />
+              ) : (
+                <ErrorLine text={row.text} />
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 const StoredMessage = memo(function StoredMessage({ message }: { message: Message }) {
   const state = useMemo(
     () => (message.role === 'user' ? null : applyParts(emptyStream(), message.parts ?? [])),
@@ -128,9 +239,17 @@ const StoredMessage = memo(function StoredMessage({ message }: { message: Messag
   return <Blocks state={state} />
 })
 
+function ErrorLine({ text }: { text: string }) {
+  return (
+    <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
+      <CircleAlert className="size-4 shrink-0" /> {text}
+    </p>
+  )
+}
+
 function UserBubble({ text }: { text: string }) {
   return (
-    <div className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm text-primary-foreground">
+    <div className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm text-primary-foreground">
       {text}
     </div>
   )
@@ -140,7 +259,7 @@ function Blocks({ state, live }: { state: StreamState; live?: boolean }) {
   return (
     <div className="grid gap-3 text-[15px]">
       {state.blocks.map((b, i) => (
-        <BlockView key={i} block={b} />
+        <BlockView key={i} block={b} live={live && !state.done && i === state.blocks.length - 1} />
       ))}
       {live && !state.done && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -151,10 +270,10 @@ function Blocks({ state, live }: { state: StreamState; live?: boolean }) {
   )
 }
 
-const BlockView = memo(function BlockView({ block }: { block: Block }) {
+const BlockView = memo(function BlockView({ block, live }: { block: Block; live?: boolean }) {
   switch (block.kind) {
     case 'text':
-      return <Markdown text={block.text} />
+      return <Markdown text={block.text} live={live} />
     case 'reasoning':
       return (
         <details className="rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
