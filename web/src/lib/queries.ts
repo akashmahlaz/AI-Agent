@@ -1,8 +1,6 @@
 import { api } from './api'
 
-// Plain TanStack Query options. Route loaders import these, so this module
-// must stay free of TanStack DB (anything a loader imports lands in the
-// main bundle that every page, including login, downloads).
+// Plain TanStack Query options, shared by route loaders and components.
 
 export interface Conversation {
   _id: string
@@ -29,6 +27,11 @@ export interface Message {
 
 export interface ConversationDetail extends Conversation {
   messages: Message[]
+}
+
+export const conversationsQuery = {
+  queryKey: ['conversations'] as const,
+  queryFn: () => api<Conversation[]>('/agent/conversations'),
 }
 
 export const conversationQuery = (id: string) => ({

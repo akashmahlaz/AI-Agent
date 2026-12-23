@@ -1,5 +1,5 @@
 import { API_URL, apiFetch, getToken, post } from './api'
-import type { MessagePart } from './data'
+import type { MessagePart } from './queries'
 
 // The run stream and stored messages use the same event names; live events
 // nest fields under `data`, stored parts keep them at the top level. One
