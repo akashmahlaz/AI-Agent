@@ -3,13 +3,13 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useThrottler } from '@tanstack/react-pacer'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowUp, Check, ChevronRight, CircleAlert, Copy, ExternalLink, FileText, FolderGit2, GitPullRequest, LoaderCircle, Paperclip, RotateCcw, Square, TriangleAlert, Wrench, X } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, ChevronRight, CircleAlert, Cloud, Copy, ExternalLink, FileText, FolderGit2, GitPullRequest, LoaderCircle, Lock, Paperclip, RotateCcw, Square, TriangleAlert, Wrench, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Markdown, preloadMarkdown } from '@/components/markdown'
 import { queryClient } from '@/lib/query'
 import { conversationsQuery, githubQuery, githubReposQuery, providersQuery, type Message, type MessagePart } from '@/lib/queries'
 import { applyParts, cancelRun, createRun, emptyStream, followRun, uploadFile, type Block, type StreamState } from '@/lib/stream'
-import { post } from '@/lib/api'
+import { api, post } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -581,29 +581,203 @@ function Json({ label, value }: { label: string; value: unknown }) {
 
 // A plain input with a native datalist: the browser draws the suggestions,
 // so the picker costs a few hundred bytes. Repos load on first focus only.
-function RepoPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const [wanted, setWanted] = useState(false)
-  const { data: gh } = useQuery(githubQuery)
-  const { data } = useQuery({ ...githubReposQuery, enabled: wanted && !!gh?.connected })
-  if (!gh?.connected) return null
+// The row above the input, like Codex: where the agent runs and which
+// GitHub repository it works on. Connecting GitHub happens right here.
+function EnvironmentBar({ repo, newRepo, onNewRepo }: { repo?: string; newRepo?: string; onNewRepo: (r: string) => void }) {
+  const { data: gh, isLoading } = useQuery(githubQuery)
   return (
-    <label className="flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground focus-within:bg-muted hover:bg-muted">
-      <FolderGit2 className="size-3.5 shrink-0" />
-      <input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onFocus={() => setWanted(true)}
-        list="operon-repos"
-        placeholder="No repository"
+    <div className="mx-3 flex min-w-0 items-center gap-1 rounded-t-xl border border-b-0 bg-muted/50 px-2 py-1 text-xs text-muted-foreground">
+      <span className="flex h-7 items-center gap-1.5 px-1.5" title="Each run works in its own isolated cloud sandbox">
+        <Cloud className="size-3.5" />
+        Cloud
+      </span>
+      <span className="h-4 w-px bg-border" aria-hidden />
+      {repo ? (
+        <span className="flex h-7 min-w-0 items-center gap-1.5 px-1.5" title="Repository">
+          <FolderGit2 className="size-3.5 shrink-0" />
+          <span className="truncate">{repo}</span>
+        </span>
+      ) : newRepo === undefined || isLoading ? null : gh?.connected ? (
+        <RepoMenu value={newRepo} onChange={onNewRepo} />
+      ) : (
+        <ConnectGitHub oauth={!!gh?.oauth} />
+      )}
+    </div>
+  )
+}
+
+function useDismiss(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && close()
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open, close])
+  return ref
+}
+
+function ConnectGitHub({ oauth }: { oauth: boolean }) {
+  const [open, setOpen] = useState(false)
+  const [token, setToken] = useState('')
+  const [state, setState] = useState<{ busy?: boolean; error?: string }>({})
+  const ref = useDismiss(open, () => setOpen(false))
+  async function connect() {
+    setState({ busy: true })
+    try {
+      if (oauth) {
+        // The server sets a cookie that ties GitHub's answer to this browser.
+        const { url } = await api<{ url: string }>('/integrations/github/connect')
+        location.assign(url)
+        return
+      }
+      if (!token.trim()) throw new Error('Paste a GitHub token')
+      await post('/integrations/github/token', { token: token.trim() })
+      await queryClient.invalidateQueries({ queryKey: githubQuery.queryKey })
+    } catch (e) {
+      setState({ error: e instanceof Error ? e.message : 'Could not connect GitHub' })
+    }
+  }
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => (oauth ? void connect() : setOpen((o) => !o))}
+        disabled={state.busy}
+        className="flex h-7 items-center gap-1.5 rounded-md px-1.5 font-medium text-foreground hover:bg-background"
+      >
+        {state.busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <GitHubMark />}
+        Connect GitHub
+      </button>
+      {state.error && !open && <span className="ml-1 text-destructive">{state.error}</span>}
+      {open && (
+        <form
+          className="absolute bottom-full left-0 z-20 mb-2 grid w-80 gap-2 rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void connect()
+          }}
+        >
+          <p className="text-sm font-medium">Connect GitHub</p>
+          <p className="text-xs text-muted-foreground">
+            Paste a fine-grained token with Contents and Pull requests access to the repos you want to work on.
+          </p>
+          <input
+            type="password"
+            autoComplete="off"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            placeholder="github_pat_…"
+            aria-label="GitHub token"
+            autoFocus
+            className="h-8 rounded-md border bg-transparent px-2 text-sm outline-none focus:ring-2 focus:ring-ring/40"
+          />
+          {state.error && <p className="text-xs text-destructive">{state.error}</p>}
+          <div className="flex items-center justify-between">
+            <a
+              href="https://github.com/settings/personal-access-tokens/new"
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs text-primary hover:underline"
+            >
+              Create a token
+            </a>
+            <Button type="submit" size="xs" disabled={state.busy}>
+              Connect
+            </Button>
+          </div>
+        </form>
+      )}
+    </div>
+  )
+}
+
+function RepoMenu({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const ref = useDismiss(open, () => setOpen(false))
+  const { data, isLoading, error } = useQuery({ ...githubReposQuery, enabled: open })
+  const query = q.trim().toLowerCase()
+  const repos = (data?.repos ?? []).filter((r) => !query || r.full_name.toLowerCase().includes(query)).slice(0, 100)
+  const pick = (r: string) => {
+    onChange(r)
+    setOpen(false)
+    setQ('')
+  }
+  return (
+    <div ref={ref} className="relative min-w-0">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
         aria-label="Repository"
-        spellCheck={false}
-        autoComplete="off"
-        className="w-36 min-w-0 bg-transparent outline-none placeholder:text-muted-foreground"
-      />
-      <datalist id="operon-repos">
-        {data?.repos.map((r) => <option key={r.full_name} value={r.full_name} />)}
-      </datalist>
-    </label>
+        className={cn('flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 hover:bg-background', value && 'text-foreground')}
+      >
+        <FolderGit2 className="size-3.5 shrink-0" />
+        <span className="truncate">{value || 'Choose repository'}</span>
+        <ChevronDown className="size-3 shrink-0" />
+      </button>
+      {open && (
+        <div className="absolute bottom-full left-0 z-20 mb-2 w-80 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg">
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                const typed = q.trim()
+                if (repos[0]) pick(repos[0].full_name)
+                else if (REPO_RE.test(typed)) pick(typed)
+              }
+            }}
+            placeholder="Find a repository"
+            aria-label="Find a repository"
+            autoFocus
+            className="h-10 w-full border-b bg-transparent px-3 text-sm outline-none"
+          />
+          <ul className="max-h-72 overflow-y-auto py-1 text-sm">
+            <li>
+              <button type="button" onClick={() => pick('')} className="flex w-full px-3 py-1.5 text-left text-muted-foreground hover:bg-muted">
+                No repository
+              </button>
+            </li>
+            {isLoading && <li className="px-3 py-2 text-muted-foreground">Loading your repositories…</li>}
+            {error && <li className="px-3 py-2 text-muted-foreground">Couldn't load your repositories. Type owner/name and press Enter.</li>}
+            {repos.map((r) => (
+              <li key={r.full_name}>
+                <button
+                  type="button"
+                  onClick={() => pick(r.full_name)}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                >
+                  <span className="min-w-0 flex-1 truncate">{r.full_name}</span>
+                  {r.private && <Lock className="size-3 shrink-0 text-muted-foreground" />}
+                  {r.full_name === value && <Check className="size-3.5 shrink-0 text-primary" />}
+                </button>
+              </li>
+            ))}
+            {data && repos.length === 0 && !isLoading && (
+              <li className="px-3 py-2 text-muted-foreground">
+                {REPO_RE.test(q.trim()) ? 'Press Enter to use this repository' : 'No repository matches'}
+              </li>
+            )}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function GitHubMark() {
+  return (
+    <svg viewBox="0 0 16 16" className="size-3.5" fill="currentColor" aria-hidden>
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+    </svg>
   )
 }
 
@@ -643,6 +817,7 @@ function Composer(props: {
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-4">
+      <EnvironmentBar repo={props.repo} newRepo={props.newRepo} onNewRepo={props.onNewRepo} />
       <form
         className="rounded-2xl border bg-card p-2 shadow-sm focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30"
         onSubmit={(e) => {
@@ -712,14 +887,6 @@ function Composer(props: {
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Attach files" onClick={() => picker.current?.click()}>
             <Paperclip />
           </Button>
-          {props.repo ? (
-            <span className="flex h-8 min-w-0 items-center gap-1.5 px-2 text-xs text-muted-foreground" title="Repository">
-              <FolderGit2 className="size-3.5 shrink-0" />
-              <span className="truncate">{props.repo}</span>
-            </span>
-          ) : props.newRepo !== undefined ? (
-            <RepoPicker value={props.newRepo} onChange={props.onNewRepo} />
-          ) : null}
           <select
             value={props.model}
             onChange={(e) => props.onModel(e.target.value)}

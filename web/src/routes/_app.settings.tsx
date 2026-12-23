@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { ProvidersSettings } from '@/components/providers-settings'
 import { api, post } from '@/lib/api'
 import { githubQuery, memoryQuery, personaQuery, providersQuery, skillsQuery, type Memory } from '@/lib/queries'
 import { X } from 'lucide-react'
@@ -19,9 +20,6 @@ export const Route = createFileRoute('/_app/settings')({
   },
   component: SettingsPage,
 })
-
-// Providers the Rust server knows how to call (see provider_base_url).
-const PROVIDERS = ['deepseek', 'openai', 'anthropic', 'openrouter', 'google', 'groq', 'xai', 'mistral', 'minimax'] as const
 
 function SettingsPage() {
   return (
@@ -53,120 +51,9 @@ function Section({ title, hint, children }: { title: string; hint: string; child
 const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong')
 
 function ModelProviders() {
-  const qc = useQueryClient()
-  const { data } = useQuery(providersQuery)
-  const setDefault = useMutation({
-    mutationFn: (model: string) => post('/providers', { action: 'set-default', model }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: providersQuery.queryKey }),
-  })
-  const form = useForm({
-    defaultValues: { provider: 'deepseek' as string, apiKey: '' },
-    validators: {
-      // The server checks the key with the provider; its answer becomes the form error.
-      onSubmitAsync: async ({ value }) => {
-        if (!value.apiKey.trim()) return { fields: { apiKey: 'Paste an API key' } }
-        try {
-          await post('/providers', { action: 'connect', provider: value.provider, apiKey: value.apiKey.trim() })
-          return null
-        } catch (e) {
-          return { form: errorText(e) }
-        }
-      },
-    },
-    onSubmit: async ({ formApi }) => {
-      formApi.reset()
-      await qc.invalidateQueries({ queryKey: providersQuery.queryKey })
-    },
-  })
-  const allModels = (data?.profiles ?? []).flatMap((p) => p.models.map((m) => `${p.provider}/${m}`))
-
   return (
     <Section title="Model providers" hint="Your keys stay on the server and are only sent to that provider.">
-      {(data?.profiles.length ?? 0) > 0 && (
-        <ul className="grid gap-2">
-          {data!.profiles.map((p) => (
-            <li key={p.profileId} className="flex items-center justify-between rounded-lg bg-muted/60 px-3 py-2 text-sm">
-              <span className="font-medium capitalize">{p.provider}</span>
-              <span className="text-muted-foreground">{p.models.length} models</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {allModels.length > 0 && (
-        <div className="grid gap-1.5">
-          <Label htmlFor="default-model">Default model</Label>
-          <select
-            id="default-model"
-            value={data?.defaultModel}
-            disabled={setDefault.isPending}
-            onChange={(e) => setDefault.mutate(e.target.value)}
-            className="h-9 rounded-md border bg-transparent px-2 text-sm"
-          >
-            {allModels.map((m) => (
-              <option key={m}>{m}</option>
-            ))}
-          </select>
-        </div>
-      )}
-      <form
-        className="grid gap-3 sm:grid-cols-[10rem_1fr_auto] sm:items-end"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void form.handleSubmit()
-        }}
-      >
-        <form.Field
-          name="provider"
-          children={(f) => (
-            <div className="grid gap-1.5">
-              <Label htmlFor="provider">Provider</Label>
-              <select
-                id="provider"
-                value={f.state.value}
-                onChange={(e) => f.handleChange(e.target.value)}
-                className="h-9 rounded-md border bg-transparent px-2 text-sm capitalize"
-              >
-                {PROVIDERS.map((p) => (
-                  <option key={p}>{p}</option>
-                ))}
-              </select>
-            </div>
-          )}
-        />
-        <form.Field
-          name="apiKey"
-          children={(f) => (
-            <div className="grid gap-1.5">
-              <Label htmlFor="apiKey">API key</Label>
-              <Input
-                id="apiKey"
-                type="password"
-                autoComplete="off"
-                value={f.state.value}
-                onChange={(e) => f.handleChange(e.target.value)}
-                aria-invalid={f.state.meta.errors.length > 0}
-              />
-              {typeof f.state.meta.errors[0] === 'string' && (
-                <p className="text-xs text-destructive">{f.state.meta.errors[0]}</p>
-              )}
-            </div>
-          )}
-        />
-        <form.Subscribe
-          selector={(s) => s.isSubmitting}
-          children={(submitting) => (
-            <Button type="submit" disabled={submitting}>
-              {submitting ? 'Checking…' : 'Connect'}
-            </Button>
-          )}
-        />
-        <form.Subscribe
-          selector={(s) => s.errorMap.onSubmit}
-          children={(err) =>
-            typeof err === 'string' ? <p className="text-sm text-destructive sm:col-span-3">{err}</p> : null
-          }
-        />
-      </form>
+      <ProvidersSettings />
     </Section>
   )
 }
