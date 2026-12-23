@@ -6,7 +6,8 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowUp, Check, ChevronRight, CircleAlert, LoaderCircle, Square, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Markdown, preloadMarkdown } from '@/components/markdown'
-import { conversations, providersQuery, queryClient, type Message, type MessagePart } from '@/lib/data'
+import { queryClient } from '@/lib/query'
+import { conversationsQuery, providersQuery, type Message, type MessagePart } from '@/lib/queries'
 import { applyParts, cancelRun, createRun, emptyStream, followRun, type Block, type StreamState } from '@/lib/stream'
 import { cn } from '@/lib/utils'
 
@@ -71,7 +72,7 @@ export function Chat({ conversationId, messages = [], runId }: Props) {
         }
         throttler.flush()
         if (conversationId) await queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
-        await conversations.utils.refetch()
+        await queryClient.invalidateQueries({ queryKey: conversationsQuery.queryKey })
         setPending(null)
         setStream(null)
         setActiveRun(null)
