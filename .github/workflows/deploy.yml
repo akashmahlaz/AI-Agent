@@ -3,6 +3,8 @@ name: Build and Deploy to AWS
 # Manual only. Pushes to main no longer deploy to the EC2 server: the app is
 # previewed on the AgenticOS server instead (AgenticOS repo, Actions,
 # "Deploy AI-Agent preview"). Run this by hand only to deploy to EC2 on purpose.
+# This server only migrates its database when OPERON_MIGRATE=1, and newer
+# releases add columns, so apply the migrations on that database first.
 on:
   workflow_dispatch:
 
