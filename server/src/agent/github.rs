@@ -339,6 +339,24 @@ pub async fn list_issues(
     .await
 }
 
+/// The open pull request whose head is `owner:branch`, if any.
+pub async fn list_pull_requests_for_head(
+    client: &Client,
+    token: &str,
+    owner: &str,
+    repo: &str,
+    branch: &str,
+) -> Result<Value> {
+    let url = format!(
+        "{API_BASE}/repos/{owner}/{repo}/pulls?state=open&head={}",
+        urlencoding::encode(&format!("{owner}:{branch}"))
+    );
+    let list = get_json(client, token, &url).await?;
+    list.as_array()
+        .and_then(|a| a.first().cloned())
+        .ok_or_else(|| anyhow!("no open pull request found for {branch}"))
+}
+
 pub async fn list_pull_requests(
     client: &Client,
     token: &str,

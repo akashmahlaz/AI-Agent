@@ -42,7 +42,9 @@ The API listens on `127.0.0.1:8080` by default. In development, if that port is 
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `OPERON_WEB_DIR` | unset | Folder with the built web app (`web/dist/client`). When set, the API also serves the SPA from the same port, so no Node server and no CORS. |
-| `OPERON_HOST_EXEC` | off | `1` turns on `exec` and background tasks. They run on the API host itself, so keep this off on any shared server until runs move to per-user sandboxes. Child processes always start with an empty environment. |
+| `OPERON_SANDBOX` | on | Agent shell commands (`exec`, background tasks) run in a bubblewrap sandbox: only the conversation's workspace is writable, no network, no server files or environment. Needs `/usr/bin/bwrap`; `GET /readyz` reports `"sandbox": true` when it works. `off` turns it off. |
+| `OPERON_HOST_EXEC` | off | `1` runs shell commands directly on the host when there is no sandbox. Keep it off on any shared server. Child processes always start with an empty environment. |
+| `OPERON_GIT_REMOTE_BASE` | `https://github.com` | Where coding chats clone from and push to. Only for tests with a local remote. |
 | `OPERON_MIGRATE` | off | `1` applies `migrations/` at startup. Off by default so a database set up by hand isn't touched. |
 | `OPERON_<PROVIDER>_BASE_URL` | built-in | Overrides a provider's API base URL, for example `OPERON_DEEPSEEK_BASE_URL`. Useful for a gateway or a local mock model. |
 
@@ -64,3 +66,15 @@ cloud-metadata addresses.
 ## Migration Direction
 
 The first migration creates the durable core for the app: users, auth sessions, OAuth accounts, provider profiles, conversations, messages, runs, run events, memories, and audit logs. The durable `runs` and `run_events` tables are the base for Copilot-like long-running agent continuity.
+
+## Coding chats on a repository
+
+Start a run with `"repo": "owner/name"` (and optionally `"branch"`). The
+server clones it into the conversation's workspace with the user's GitHub
+token; later runs in the conversation reuse that checkout. The agent edits
+and tests it in the sandbox with no network, then calls `publish_changes`:
+the commit and a git bundle are made inside the sandbox, and the server
+pushes the bundle from a fresh bare repository of its own and opens the pull
+request. The server never runs git in the agent's workspace (a planted hook
+or config there would run on the host), and the token never enters the
+sandbox or a file. Needs `git` and `bwrap` on the host.

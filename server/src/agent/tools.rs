@@ -79,6 +79,12 @@ pub fn host_exec_enabled() -> bool {
     *ENABLED
 }
 
+/// Shell tools are offered when commands can run in the bubblewrap sandbox,
+/// or when the operator explicitly allowed host commands.
+pub fn shell_available() -> bool {
+    super::sandbox::available() || host_exec_enabled()
+}
+
 const HOST_EXEC_TOOLS: &[&str] = &[
     "exec",
     "spawn_background_task",
@@ -86,6 +92,21 @@ const HOST_EXEC_TOOLS: &[&str] = &[
     "get_background_task_output",
     "kill_background_task",
 ];
+
+/// The command an agent asked to run: in the bubblewrap sandbox when there
+/// is one (full shell syntax), otherwise directly on the host with a clean
+/// environment, which only happens when OPERON_HOST_EXEC=1.
+fn shell_command(command_line: &str, ws: &Workspace, cwd: &Path) -> Result<Command> {
+    if command_line.trim().is_empty() {
+        bail!("empty command");
+    }
+    if super::sandbox::available() {
+        return Ok(super::sandbox::shell(command_line, ws.root(), cwd));
+    }
+    let parts = shell_words::split(command_line).context("parsing command")?;
+    let (program, rest) = parts.split_first().ok_or_else(|| anyhow!("empty command"))?;
+    Ok(sandboxed_command(program, rest, cwd, ws.root()))
+}
 
 /// Builds a child process that starts with an empty environment (so the
 /// API's secrets are never inherited) and runs inside the workspace.
@@ -179,6 +200,9 @@ pub struct AgentContext {
     /// Shared database pool (Postgres/SQLx). Used by integration tools to
     /// resolve credentials and persist data.
     pub db: Pool<Postgres>,
+    /// GitHub repository (`owner/name`) checked out in the workspace, for
+    /// coding conversations started on a repo.
+    pub repo: Option<String>,
 }
 
 impl AgentContext {
@@ -197,6 +221,7 @@ impl AgentContext {
             channel,
             user_id,
             db,
+            repo: None,
         }
     }
 
@@ -248,7 +273,7 @@ impl AgentContext {
 #[allow(dead_code)]
 pub fn tool_definitions(_channel: &str) -> Vec<Value> {
     let mut defs = all_tool_definitions();
-    if !host_exec_enabled() {
+    if !shell_available() {
         defs.retain(|def| {
             let name = def
                 .pointer("/function/name")
@@ -333,6 +358,20 @@ fn all_tool_definitions() -> Vec<Value> {
                 "properties": {
                     "query": { "type": "string", "description": "Natural language description of the tool capability to find. Use broad queries such as 'gmail email inbox' or 'vercel deployments'." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 25, "default": 8 }
+                }
+            }),
+        ),
+        tool_def(
+            "publish_changes",
+            "Commit every change in the checked-out repository to a new branch, push it to GitHub and open a pull request (or update the one already open for that branch). Call this once the work is done and tested. Only available when the conversation has a repository.",
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["title"],
+                "properties": {
+                    "title": { "type": "string", "description": "Pull request title, also used as the commit message. Short and in the imperative, like 'Fix login redirect'." },
+                    "body": { "type": "string", "description": "Pull request description in Markdown: what changed and how it was tested." },
+                    "branch": { "type": "string", "description": "Branch name to push to. Leave it out to reuse this conversation's branch." }
                 }
             }),
         ),
@@ -821,9 +860,9 @@ fn normalize_json_schema(value: &mut Value) {
 
 pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Result<Value> {
     let ws = &ctx.workspace;
-    if HOST_EXEC_TOOLS.contains(&tool_name) && !host_exec_enabled() {
+    if HOST_EXEC_TOOLS.contains(&tool_name) && !shell_available() {
         bail!(
-            "`{tool_name}` is turned off on this server: shell commands will run in a per-user sandbox. \
+            "`{tool_name}` is turned off on this server because no sandbox is available. \
              Use the GitHub tools and workspace file tools instead."
         );
     }
@@ -836,6 +875,7 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         "search" => search(ws, input),
         "tool_search" => tool_search(ctx, input),
         "exec" => exec(ws, input).await,
+        "publish_changes" => publish_changes(ctx, input).await,
         "web_search" => web_search(ctx, input).await,
         "web_fetch" => web_fetch(ctx, input).await,
         "create_file" => create_file(ws, input).await,
@@ -1404,17 +1444,13 @@ async fn exec(ws: &Workspace, input: &Value) -> Result<Value> {
     let args: Args = serde_json::from_value(input.clone())?;
 
     let cwd = ws.resolve(args.cwd.as_deref().unwrap_or("."))?;
-    let parts = shell_words::split(&args.command).context("parsing command")?;
-    let (program, rest) = parts
-        .split_first()
-        .ok_or_else(|| anyhow!("empty command"))?;
+    let mut command = shell_command(&args.command, ws, &cwd)?;
 
     let timeout_secs = args
         .timeout_secs
         .unwrap_or(DEFAULT_EXEC_TIMEOUT_SECS)
         .clamp(1, 1800);
 
-    let mut command = sandboxed_command(program, rest, &cwd, ws.root());
     command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -1481,6 +1517,45 @@ async fn exec(ws: &Workspace, input: &Value) -> Result<Value> {
         "stdout": String::from_utf8_lossy(&stdout_bytes),
         "stderr": String::from_utf8_lossy(&stderr_bytes),
     }))
+}
+
+async fn publish_changes(ctx: &AgentContext, input: &Value) -> Result<Value> {
+    #[derive(Deserialize)]
+    struct Args {
+        title: String,
+        #[serde(default)]
+        body: Option<String>,
+        #[serde(default)]
+        branch: Option<String>,
+    }
+    let args: Args = serde_json::from_value(input.clone())?;
+    let repo = ctx
+        .repo
+        .as_deref()
+        .ok_or_else(|| anyhow!("this conversation has no repository; use the GitHub API tools instead"))?;
+    let token = ctx
+        .github_token
+        .as_deref()
+        .ok_or_else(|| anyhow!("GitHub is not connected; ask the user to add a token in Settings"))?;
+    let title = args.title.trim();
+    if title.is_empty() || title.len() > 200 {
+        bail!("title must be 1 to 200 characters");
+    }
+    // One branch per conversation unless the agent names another, so
+    // follow-up work updates the same pull request.
+    // The workspace folder is the conversation id; its last characters are
+    // the random part, so two chats never share a branch.
+    let folder = ctx.workspace.root().file_name().and_then(|n| n.to_str()).unwrap_or("changes");
+    let default_branch = format!("operon/{}", &folder[folder.len().saturating_sub(8)..]);
+    let branch = args.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()).unwrap_or(&default_branch);
+    let branch_ok = branch.len() <= 200
+        && !branch.starts_with('-')
+        && !branch.contains("..")
+        && branch.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
+    if !branch_ok {
+        bail!("branch may use letters, digits, '-', '_', '.' and '/'");
+    }
+    super::git::publish(&ctx.http, ctx.workspace.root(), repo, token, branch, title, args.body.as_deref()).await
 }
 
 async fn web_search(ctx: &AgentContext, input: &Value) -> Result<Value> {
@@ -1954,12 +2029,7 @@ async fn spawn_background_task(ctx: &AgentContext, input: &Value) -> Result<Valu
 
     let ws = &ctx.workspace;
     let cwd = ws.resolve(args.cwd.as_deref().unwrap_or("."))?;
-    let parts = shell_words::split(&args.command).context("parsing command")?;
-    let (program, rest) = parts
-        .split_first()
-        .ok_or_else(|| anyhow!("empty command"))?;
-
-    let command = sandboxed_command(program, rest, &cwd, ws.root());
+    let command = shell_command(&args.command, ws, &cwd)?;
     let task_id = Uuid::now_v7().to_string();
     let name = args.name.unwrap_or_else(|| args.command.clone());
     BACKGROUND_TASKS.spawn(ctx.user_id, task_id, name, command).await
