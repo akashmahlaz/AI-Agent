@@ -43,6 +43,13 @@ pub struct RunRequest {
     /// the user prompt. Each entry must include a publicly fetchable URL.
     #[serde(default)]
     pub attachments: Option<Vec<AttachmentInput>>,
+    /// GitHub repository (`owner/name`) to check out for a new coding
+    /// conversation. Later runs in the conversation reuse its checkout.
+    #[serde(default)]
+    pub repo: Option<String>,
+    /// Branch to check out; the repository's default branch if absent.
+    #[serde(default)]
+    pub branch: Option<String>,
 }
 
 /// One attachment from the chat UI (uploaded via /uploads, stored in S3, etc.).

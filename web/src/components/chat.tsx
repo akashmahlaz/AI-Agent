@@ -3,11 +3,11 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useThrottler } from '@tanstack/react-pacer'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowUp, Check, ChevronRight, CircleAlert, LoaderCircle, Square, Wrench } from 'lucide-react'
+import { ArrowUp, Check, ChevronRight, CircleAlert, ExternalLink, FolderGit2, GitPullRequest, LoaderCircle, Square, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Markdown, preloadMarkdown } from '@/components/markdown'
 import { queryClient } from '@/lib/query'
-import { conversationsQuery, providersQuery, type Message, type MessagePart } from '@/lib/queries'
+import { conversationsQuery, githubQuery, githubReposQuery, providersQuery, type Message, type MessagePart } from '@/lib/queries'
 import { applyParts, cancelRun, createRun, emptyStream, followRun, type Block, type StreamState } from '@/lib/stream'
 import { cn } from '@/lib/utils'
 
@@ -16,9 +16,13 @@ interface Props {
   messages?: Message[]
   /** A run to attach to on mount (set right after a new chat starts). */
   runId?: string
+  /** owner/name of the repo this chat works on, if any. */
+  repo?: string
 }
 
-export function Chat({ conversationId, messages = [], runId }: Props) {
+const REPO_RE = /^[\w.-]+\/[\w.-]+$/
+
+export function Chat({ conversationId, messages = [], runId, repo }: Props) {
   const navigate = useNavigate()
   const [pending, setPending] = useState<{ prompt: string } | null>(null)
   const [stream, setStream] = useState<StreamState | null>(null)
@@ -31,6 +35,8 @@ export function Chat({ conversationId, messages = [], runId }: Props) {
     [providers],
   )
   const [model, setModel] = useState<string>('')
+  // The repo is chosen when a chat starts and stays with it.
+  const [newRepo, setNewRepo] = useState('')
   // Prefer the saved default, but only if its provider is connected.
   const fallback = providers?.defaultModel && models.includes(providers.defaultModel) ? providers.defaultModel : models[0]
   const chosenModel = model || fallback || ''
@@ -88,7 +94,15 @@ export function Chat({ conversationId, messages = [], runId }: Props) {
     setError(null)
     setPending({ prompt })
     try {
-      const run = await createRun({ prompt, conversation_id: conversationId, model: chosenModel || undefined })
+      const chosenRepo = conversationId ? undefined : newRepo.trim() || undefined
+      if (chosenRepo && !REPO_RE.test(chosenRepo)) throw new Error('Pick a repository as owner/name')
+      const run = await createRun({
+        prompt,
+        conversation_id: conversationId,
+        model: chosenModel || undefined,
+        repo: chosenRepo,
+        channel: 'coding',
+      })
       if (!conversationId) {
         await navigate({ to: '/chat/$id', params: { id: run.conversation_id }, search: { run: run.run_id } })
         return
@@ -147,6 +161,9 @@ export function Chat({ conversationId, messages = [], runId }: Props) {
         models={models}
         model={chosenModel}
         onModel={setModel}
+        repo={repo}
+        newRepo={conversationId ? undefined : newRepo}
+        onNewRepo={setNewRepo}
         onSend={send}
         onStop={() => activeRun && void cancelRun(activeRun)}
       />
@@ -282,8 +299,10 @@ const BlockView = memo(function BlockView({ block, live }: { block: Block; live?
           <p className="mt-2 whitespace-pre-wrap">{block.text}</p>
         </details>
       )
-    case 'tool':
-      return <ToolCard block={block} />
+    case 'tool': {
+      const pr = block.name === 'publish_changes' ? prLink(block.result) : null
+      return pr ? <PullRequestCard url={pr.url} number={pr.number} updated={pr.updated} /> : <ToolCard block={block} />
+    }
     case 'error':
       return (
         <p className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
@@ -292,6 +311,32 @@ const BlockView = memo(function BlockView({ block, live }: { block: Block; live?
       )
   }
 })
+
+function prLink(result: unknown): { url: string; number?: number; updated: boolean } | null {
+  if (!result || typeof result !== 'object') return null
+  const r = result as Record<string, unknown>
+  // Only GitHub pull request links are shown as a link.
+  if (typeof r.pr_url !== 'string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(r.pr_url)) return null
+  return { url: r.pr_url, number: typeof r.pr_number === 'number' ? r.pr_number : undefined, updated: r.updated_existing === true }
+}
+
+function PullRequestCard({ url, number, updated }: { url: string; number?: number; updated: boolean }) {
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2.5 text-sm hover:border-ring"
+    >
+      <GitPullRequest className="size-4 shrink-0 text-success" />
+      <span className="min-w-0 flex-1">
+        <span className="font-medium">{updated ? 'Pull request updated' : 'Pull request opened'}</span>
+        {number !== undefined && <span className="text-muted-foreground"> #{number}</span>}
+      </span>
+      <ExternalLink className="size-4 shrink-0 text-muted-foreground" />
+    </a>
+  )
+}
 
 function ToolCard({ block }: { block: Extract<Block, { kind: 'tool' }> }) {
   const [open, setOpen] = useState(false)
@@ -341,11 +386,44 @@ function Json({ label, value }: { label: string; value: unknown }) {
   )
 }
 
+// A plain input with a native datalist: the browser draws the suggestions,
+// so the picker costs a few hundred bytes. Repos load on first focus only.
+function RepoPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [wanted, setWanted] = useState(false)
+  const { data: gh } = useQuery(githubQuery)
+  const { data } = useQuery({ ...githubReposQuery, enabled: wanted && !!gh?.connected })
+  if (!gh?.connected) return null
+  return (
+    <label className="flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground focus-within:bg-muted hover:bg-muted">
+      <FolderGit2 className="size-3.5 shrink-0" />
+      <input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onFocus={() => setWanted(true)}
+        list="operon-repos"
+        placeholder="No repository"
+        aria-label="Repository"
+        spellCheck={false}
+        autoComplete="off"
+        className="w-36 min-w-0 bg-transparent outline-none placeholder:text-muted-foreground"
+      />
+      <datalist id="operon-repos">
+        {data?.repos.map((r) => <option key={r.full_name} value={r.full_name} />)}
+      </datalist>
+    </label>
+  )
+}
+
 function Composer(props: {
   busy: boolean
   models: string[]
   model: string
   onModel: (m: string) => void
+  /** The chat's repo, shown read-only once a chat has started. */
+  repo?: string
+  /** The repo picked for a new chat; undefined once the chat exists. */
+  newRepo?: string
+  onNewRepo: (repo: string) => void
   onSend: (prompt: string) => void
   onStop: () => void
 }) {
@@ -390,11 +468,20 @@ function Composer(props: {
           className="block max-h-60 w-full resize-none bg-transparent px-2 py-1.5 text-[15px] outline-none placeholder:text-muted-foreground"
         />
         <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex min-w-0 items-center gap-1">
+          {props.repo ? (
+            <span className="flex h-8 min-w-0 items-center gap-1.5 px-2 text-xs text-muted-foreground" title="Repository">
+              <FolderGit2 className="size-3.5 shrink-0" />
+              <span className="truncate">{props.repo}</span>
+            </span>
+          ) : props.newRepo !== undefined ? (
+            <RepoPicker value={props.newRepo} onChange={props.onNewRepo} />
+          ) : null}
           <select
             value={props.model}
             onChange={(e) => props.onModel(e.target.value)}
             aria-label="Model"
-            className="h-8 max-w-[60%] truncate rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:bg-muted"
+            className="h-8 min-w-0 max-w-48 truncate rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:bg-muted"
           >
             {props.model && !props.models.includes(props.model) && <option value={props.model}>{props.model}</option>}
             {props.models.map((m) => (
@@ -403,6 +490,7 @@ function Composer(props: {
               </option>
             ))}
           </select>
+          </div>
           {props.busy ? (
             <Button type="button" size="icon-sm" variant="secondary" onClick={props.onStop} aria-label="Stop">
               <Square className="fill-current" />

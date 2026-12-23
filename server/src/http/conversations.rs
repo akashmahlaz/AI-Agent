@@ -42,6 +42,8 @@ pub struct ConversationSummary {
     pub id: Uuid,
     pub title: String,
     pub channel: String,
+    /// GitHub repository (owner/name) for coding conversations.
+    pub repo: Option<String>,
     #[serde(rename = "createdAt")]
     pub created_at: DateTime<Utc>,
     #[serde(rename = "updatedAt")]
@@ -65,6 +67,8 @@ pub struct ConversationDetail {
     pub id: Uuid,
     pub title: String,
     pub channel: String,
+    /// GitHub repository (owner/name) for coding conversations.
+    pub repo: Option<String>,
     #[serde(rename = "createdAt")]
     pub created_at: DateTime<Utc>,
     #[serde(rename = "updatedAt")]
@@ -121,7 +125,7 @@ pub async fn list_conversations(
         .filter(|v| !v.is_empty());
     let rows = if let Some(channel) = channel {
         sqlx::query(
-            "select id, title, channel, created_at, updated_at
+            "select id, title, channel, repo, created_at, updated_at
                  from conversations
                  where user_id = $1 and channel = $2
                  order by updated_at desc
@@ -133,7 +137,7 @@ pub async fn list_conversations(
         .await?
     } else {
         sqlx::query(
-            "select id, title, channel, created_at, updated_at
+            "select id, title, channel, repo, created_at, updated_at
                  from conversations
                  where user_id = $1
                  order by updated_at desc
@@ -150,6 +154,7 @@ pub async fn list_conversations(
                 id: row.try_get("id")?,
                 title: row.try_get("title")?,
                 channel: row.try_get("channel")?,
+                repo: row.try_get("repo")?,
                 created_at: row.try_get("created_at")?,
                 updated_at: row.try_get("updated_at")?,
             })
@@ -180,7 +185,7 @@ pub async fn create_conversation(
     let row = sqlx::query(
         "insert into conversations (id, user_id, title, channel)
              values ($1, $2, $3, $4)
-             returning id, title, channel, created_at, updated_at",
+             returning id, title, channel, repo, created_at, updated_at",
     )
     .bind(id)
     .bind(user_id)
@@ -192,6 +197,7 @@ pub async fn create_conversation(
         id: row.try_get("id")?,
         title: row.try_get("title")?,
         channel: row.try_get("channel")?,
+        repo: row.try_get("repo")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     }))
@@ -204,7 +210,7 @@ pub async fn get_conversation(
 ) -> AppResult<Json<ConversationDetail>> {
     let user_id = require_user(&state, &headers)?;
     let conv = sqlx::query(
-        "select id, user_id, title, channel, created_at, updated_at
+        "select id, user_id, title, channel, repo, created_at, updated_at
              from conversations where id = $1",
     )
     .bind(id)
@@ -243,6 +249,7 @@ pub async fn get_conversation(
         id: conv.try_get("id")?,
         title: conv.try_get("title")?,
         channel: conv.try_get("channel")?,
+        repo: conv.try_get("repo")?,
         created_at: conv.try_get("created_at")?,
         updated_at: conv.try_get("updated_at")?,
         messages: vec![],

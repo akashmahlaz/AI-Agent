@@ -36,6 +36,9 @@ async fn main() -> Result<()> {
         db: pool,
     };
 
+    // Probe for the sandbox now, so the log says at startup whether agents
+    // can run shell commands.
+    agent::sandbox::available();
     let app = http::router(state).layer(TraceLayer::new_for_http());
     let (listener, bound_addr) = bind_with_dev_fallback(config.bind_addr).await?;
     // Streamed tokens are small writes; without TCP_NODELAY, Nagle's

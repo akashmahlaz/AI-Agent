@@ -378,6 +378,10 @@ pub struct RunnerSpec {
     /// spawned from inside the agent loop are also discoverable for SSE
     /// tailing and cancellation by other endpoints.
     pub agents: super::registry::AgentRegistry,
+    /// GitHub repository (`owner/name`) checked out in the workspace.
+    pub repo: Option<String>,
+    /// Branch to check out on the first run; the default branch if None.
+    pub branch: Option<String>,
 }
 
 pub fn spawn(spec: RunnerSpec) -> RunHandle {
@@ -412,6 +416,26 @@ pub fn spawn(spec: RunnerSpec) -> RunHandle {
         registry.remove(&task_handle.run_id);
     });
     handle
+}
+
+/// The system prompt, plus how to work on the repo when there is one.
+fn system_message(spec: &RunnerSpec) -> String {
+    let mut text = build_system_message(&spec.workspace, &spec.channel);
+    if let Some(repo) = spec.repo.as_deref() {
+        let shell = if tools::shell_available() {
+            "Run builds and tests with `exec`. Commands run in a sandbox with no network access, so they can't download packages; use what the repo already has and say so if a check could not run."
+        } else {
+            "Shell commands are not available on this server, so you can't run the code; read it carefully instead."
+        };
+        text.push_str(&format!(
+            "\n\n<repository>\nThe GitHub repository {repo} is checked out at the workspace root. \
+             Work on these local files with the workspace tools (read_file, search, apply_patch, write_file), \
+             not the GitHub file tools. {shell} When the change is done, call `publish_changes` once with a clear \
+             title and a body that says what changed and how you tested it; it commits, pushes a branch and opens \
+             the pull request. Then reply with the pull request link.\n</repository>"
+        ));
+    }
+    text
 }
 
 fn llm_client() -> &'static Client {
@@ -458,7 +482,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     // reused across runs and steps instead of handshaking on each run.
     let client = llm_client().clone();
 
-    let agent_ctx = AgentContext::new(
+    let mut agent_ctx = AgentContext::new(
         spec.workspace.clone(),
         client.clone(),
         spec.github_token.clone(),
@@ -466,14 +490,25 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         spec.user_id,
         spec.db.clone(),
     );
+    agent_ctx.repo = spec.repo.clone();
+
+    // A coding conversation on a repo starts from a fresh clone of it.
+    if let Some(repo) = spec.repo.as_deref() {
+        let token = spec
+            .github_token
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("GitHub is not connected. Add a GitHub token in Settings to work on {repo}."))?;
+        if !spec.workspace.root().join(".git").exists() {
+            handle.emit(&events::progress(&format!("Cloning {repo}…"))).await?;
+            super::git::ensure_checkout(spec.workspace.root(), repo, spec.branch.as_deref(), token).await?;
+            handle.emit(&events::progress_done(&format!("Cloned {repo}"))).await?;
+        }
+    }
 
     let mut messages: Vec<ChatMessage> = Vec::new();
     messages.push(ChatMessage {
         role: "system".to_owned(),
-        content: Some(Value::String(build_system_message(
-            &spec.workspace,
-            &spec.channel,
-        ))),
+        content: Some(Value::String(system_message(&spec))),
         name: None,
         tool_call_id: None,
         tool_calls: None,
@@ -552,12 +587,15 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         stream_failed = None;
         stream_interrupted_retriable = false;
 
-        let tool_definitions = provider_tool_definitions(&spec.provider, &spec.channel);
+        let mut tool_definitions = provider_tool_definitions(&spec.provider, &spec.channel);
+        if spec.repo.is_none() {
+            tool_definitions.retain(|t| t.pointer("/function/name").and_then(Value::as_str) != Some("publish_changes"));
+        }
 
         // Apply automatic context windowing — transparent to user.
         // The UI shows all messages; the model receives a sliding window with
         // a heuristic summary of older turns if the budget is exceeded.
-        let system_prompt = build_system_message(&spec.workspace, &spec.channel);
+        let system_prompt = system_message(&spec);
         let system_tokens = context::estimate_system_tokens(&system_prompt);
         let tool_tokens = context::estimate_tools_tokens(&tool_definitions);
         let windowed_messages = context::prepare_context(
@@ -1482,6 +1520,8 @@ async fn execute_subagent(
         channel: parent_spec.channel.clone(),
         reasoning_level: parent_spec.reasoning_level.clone(),
         agents: parent_spec.agents.clone(),
+        repo: parent_spec.repo.clone(),
+        branch: None,
     };
 
     let child_handle = spawn(child_spec);

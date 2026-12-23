@@ -6,6 +6,8 @@ export interface Conversation {
   _id: string
   title: string
   channel: string
+  /** GitHub repository (owner/name) a coding chat works on. */
+  repo?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -55,6 +57,18 @@ export interface ProvidersResponse {
 export const providersQuery = {
   queryKey: ['providers'] as const,
   queryFn: () => api<ProvidersResponse>('/providers'),
+}
+
+export interface GithubRepo {
+  full_name: string
+  private: boolean
+  default_branch: string
+}
+
+export const githubReposQuery = {
+  queryKey: ['github-repos'] as const,
+  queryFn: () => api<{ repos: GithubRepo[] }>('/integrations/github/repos'),
+  staleTime: 5 * 60_000,
 }
 
 export const githubQuery = {

@@ -154,6 +154,8 @@ export function createRun(body: {
   model?: string
   channel?: string
   reasoning_level?: string
+  /** owner/name: check the repo out for a new coding chat. */
+  repo?: string
 }) {
   return post<RunCreated>('/agent/runs', { channel: 'coding', ...body })
 }
