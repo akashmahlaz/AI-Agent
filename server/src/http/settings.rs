@@ -214,7 +214,14 @@ async fn fetch_models(provider: &str, api_key: &str, base_url: Option<&str>) -> 
             value.get("data").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|m| m.get("id").and_then(|v| v.as_str()).map(str::to_owned)).collect()
         }
         _ => {
-            let root = base_url.map(str::trim).filter(|v| !v.is_empty()).unwrap_or_else(|| default_base_url(provider));
+            // A custom base URL comes from the user and receives their key, so
+            // it must be a public address (no internal services, no metadata).
+            let root = match base_url.map(str::trim).filter(|v| !v.is_empty()) {
+                Some(custom) => crate::agent::net_guard::check_url(custom)
+                    .map_err(|e| AppError::BadRequest(format!("base URL: {e}")))?
+                    .to_string(),
+                None => crate::http::agent::provider_base_url(provider),
+            };
             let url = format!("{}/models", root.trim_end_matches('/'));
             let value: serde_json::Value = client.get(url).bearer_auth(api_key).send().await.map_err(|err| AppError::ServiceUnavailable(format!("model fetch: {err}")))?.error_for_status().map_err(|err| AppError::ServiceUnavailable(format!("model fetch: {err}")))?.json().await.map_err(|err| AppError::ServiceUnavailable(format!("model parse: {err}")))?;
             value.get("data").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|m| m.get("id").and_then(|v| v.as_str()).map(str::to_owned)).collect()
@@ -222,19 +229,6 @@ async fn fetch_models(provider: &str, api_key: &str, base_url: Option<&str>) -> 
     };
 
     Ok(models)
-}
-
-fn default_base_url(provider: &str) -> &'static str {
-    match provider {
-        "openrouter" => "https://openrouter.ai/api/v1",
-        "groq" => "https://api.groq.com/openai/v1",
-        "deepseek" => "https://api.deepseek.com/v1",
-        "xai" => "https://api.x.ai/v1",
-        "mistral" => "https://api.mistral.ai/v1",
-        "github" => "https://models.inference.ai.azure.com",
-        "minimax" => "https://api.minimax.io/v1",
-        _ => "https://api.openai.com/v1",
-    }
 }
 
 pub async fn persona() -> AppResult<Json<serde_json::Value>> {

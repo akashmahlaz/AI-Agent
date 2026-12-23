@@ -19,14 +19,14 @@ use axum::{
     routing::{delete, get, patch, post},
 };
 use tower_http::cors::CorsLayer;
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 
 use crate::state::AppState;
 
 pub use auth::{decode_claims_public, token_from_request};
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/healthz", get(health::healthz))
         .route("/readyz", get(health::readyz))
         .route("/codex/healthz", get(codex::healthz))
@@ -83,8 +83,25 @@ pub fn router(state: AppState) -> Router {
         .route("/memory", get(settings::memory))
         .route("/memory/{id}", delete(settings::delete_memory))
         .route("/workspace-files", get(settings::workspace_files).post(settings::save_workspace_file))
-        .with_state(state.clone())
-        .layer(cors(state))
+        .with_state(state.clone());
+
+    // Optionally serve the web app (web/dist/client) from the same binary.
+    // Unknown GET paths fall back to the SPA shell so client-side routes
+    // like /chat/<id> load on refresh. API routes above always win.
+    let router = match std::env::var("OPERON_WEB_DIR").ok().filter(|v| !v.is_empty()) {
+        Some(dir) => {
+            let dir = std::path::PathBuf::from(dir);
+            let shell = ServeFile::new(dir.join("_shell.html"));
+            router.fallback_service(
+                ServeDir::new(dir)
+                    .precompressed_br()
+                    .precompressed_gzip()
+                    .fallback(shell),
+            )
+        }
+        None => router,
+    };
+    router.layer(cors(state))
 }
 
 fn cors(state: AppState) -> CorsLayer {
