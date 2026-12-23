@@ -75,3 +75,50 @@ export const githubQuery = {
   queryKey: ['github-status'] as const,
   queryFn: () => api<{ connected: boolean; login?: string | null }>('/integrations/github/status'),
 }
+
+export const personaQuery = {
+  queryKey: ['persona'] as const,
+  queryFn: () => api<{ instructions: string }>('/persona'),
+}
+
+export interface Memory {
+  id: string
+  scope: string
+  content: string
+  updatedAt: string
+}
+
+export const memoryQuery = {
+  queryKey: ['memory'] as const,
+  queryFn: () => api<{ results: Memory[] }>('/memory').then((r) => r.results),
+}
+
+export interface Skill {
+  id: string
+  name: string
+  description: string
+  invocationCount: number
+  successCount: number
+  lastUsedAt: string | null
+}
+
+export const skillsQuery = {
+  queryKey: ['skills'] as const,
+  queryFn: () => api<{ skills: Skill[] }>('/agent-skills').then((r) => r.skills),
+}
+
+export interface RunLog {
+  runId: string
+  conversationId: string
+  status: string
+  model: string
+  lastError: string | null
+  startedAt: string | null
+  completedAt: string | null
+  createdAt: string
+}
+
+export const runsQuery = {
+  queryKey: ['runs'] as const,
+  queryFn: () => api<{ logs: RunLog[] }>('/admin/logs').then((r) => r.logs),
+}

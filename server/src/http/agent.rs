@@ -246,6 +246,7 @@ pub async fn create_run(
         channel: channel.to_owned(),
         reasoning_level: payload.reasoning_level.clone(),
         agents: state.agents.clone(),
+        instructions: super::settings::load_instructions(&state.db, user_id).await,
         repo,
         branch,
     });

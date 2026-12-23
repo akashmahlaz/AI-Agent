@@ -378,6 +378,8 @@ pub struct RunnerSpec {
     /// spawned from inside the agent loop are also discoverable for SSE
     /// tailing and cancellation by other endpoints.
     pub agents: super::registry::AgentRegistry,
+    /// The user's own standing instructions (Settings > Instructions).
+    pub instructions: String,
     /// GitHub repository (`owner/name`) checked out in the workspace.
     pub repo: Option<String>,
     /// Branch to check out on the first run; the default branch if None.
@@ -421,6 +423,12 @@ pub fn spawn(spec: RunnerSpec) -> RunHandle {
 /// The system prompt, plus how to work on the repo when there is one.
 fn system_message(spec: &RunnerSpec) -> String {
     let mut text = build_system_message(&spec.workspace, &spec.channel);
+    if !spec.instructions.is_empty() {
+        text.push_str(&format!(
+            "\n\n<userInstructions>\nThe user saved these standing instructions. Follow them unless they conflict with the rules above.\n{}\n</userInstructions>",
+            spec.instructions
+        ));
+    }
     if let Some(repo) = spec.repo.as_deref() {
         let shell = if tools::shell_available() {
             "Run builds and tests with `exec`. Commands run in a sandbox with no network access, so they can't download packages; use what the repo already has and say so if a check could not run."
@@ -1520,6 +1528,7 @@ async fn execute_subagent(
         channel: parent_spec.channel.clone(),
         reasoning_level: parent_spec.reasoning_level.clone(),
         agents: parent_spec.agents.clone(),
+        instructions: parent_spec.instructions.clone(),
         repo: parent_spec.repo.clone(),
         branch: None,
     };
