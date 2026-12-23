@@ -70,8 +70,11 @@ pub async fn github_status(
     .bind(user_id)
     .fetch_optional(&state.db)
     .await?;
+    // Whether this server can link GitHub with OAuth (a GitHub App or OAuth
+    // app is configured), or only takes a pasted token.
+    let oauth = state.config.github_client_id.is_some() && state.config.github_client_secret.is_some();
     match row {
-        None => Ok(Json(json!({ "connected": false }))),
+        None => Ok(Json(json!({ "connected": false, "oauth": oauth }))),
         Some(row) => {
             let account_id: String = row.try_get("provider_account_id")?;
             // Best-effort fetch of login from GitHub. Cheap call, cached on
@@ -81,6 +84,7 @@ pub async fn github_status(
                 "connected": true,
                 "accountId": account_id,
                 "login": login,
+                "oauth": oauth,
             })))
         }
     }
