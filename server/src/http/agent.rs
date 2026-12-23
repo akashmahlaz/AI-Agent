@@ -504,7 +504,7 @@ fn valid_branch(branch: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
 }
 
-fn workspace_path_for(
+pub(crate) fn workspace_path_for(
     state: &AppState,
     user_id: &Uuid,
     conversation_id: &Uuid,

@@ -229,3 +229,22 @@
 .prose-chat blockquote { border-left: 3px solid var(--border); padding-left: 0.75em; color: var(--muted-foreground); }
 .prose-chat table { border-collapse: collapse; display: block; overflow-x: auto; }
 .prose-chat th, .prose-chat td { border: 1px solid var(--border); padding: 0.3em 0.6em; }
+
+/* Code editor tokens (CodeMirror classHighlighter), sharing the chat's code colors. */
+.tok-keyword, .tok-modifier, .tok-controlKeyword { color: var(--th-keyword); }
+.tok-string, .tok-string2 { color: var(--th-string); }
+.tok-number, .tok-bool, .tok-atom, .tok-literal { color: var(--th-number); }
+.tok-comment { color: var(--th-comment); font-style: italic; }
+.tok-typeName, .tok-className, .tok-namespace { color: var(--th-type); }
+.tok-propertyName { color: var(--th-property); }
+.tok-definition.tok-variableName, .tok-function { color: var(--th-function); }
+.tok-variableName2, .tok-macroName { color: var(--th-variable); }
+.tok-operator { color: var(--th-operator); }
+.tok-meta, .tok-punctuation { color: var(--th-meta); }
+.tok-heading { color: var(--th-heading); font-weight: 600; }
+.tok-link, .tok-url { color: var(--th-link); }
+.tok-inserted { color: var(--th-inserted); }
+.tok-deleted { color: var(--th-deleted); }
+.tok-invalid { color: var(--destructive); }
+.tok-tagName { color: var(--th-tag); }
+.tok-attributeName { color: var(--th-attr); }
