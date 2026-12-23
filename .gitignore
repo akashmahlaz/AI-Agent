@@ -62,3 +62,6 @@ vscode-copilot-chat
 
 # Deployment secrets (private - not for commit)
 DEPLOY.md
+
+# Files uploaded during local runs
+server/local_uploads/
