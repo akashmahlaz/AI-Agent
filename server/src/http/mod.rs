@@ -40,6 +40,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/me", get(auth::me))
         .route("/auth/oauth/google", get(auth::google_oauth_start))
         .route("/auth/oauth/google/callback", get(auth::google_oauth_callback))
+        .route("/auth/methods", get(auth::methods))
         .route("/auth/oauth/github", get(auth::github_oauth_start))
         .route("/auth/oauth/github/callback", get(auth::github_oauth_callback))
         .route("/auth/internal/exchange", post(auth::internal_exchange))

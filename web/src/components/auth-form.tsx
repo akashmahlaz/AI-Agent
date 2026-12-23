@@ -1,10 +1,11 @@
 import { useForm } from '@tanstack/react-form'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { googleOAuthUrl, login, signup } from '@/lib/api'
+import { api, googleOAuthUrl, login, signup } from '@/lib/api'
 
 const emailOk = (v: string) => (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? undefined : 'Enter a valid email address')
 
@@ -12,6 +13,11 @@ export function AuthForm({ mode, next }: { mode: 'login' | 'signup'; next?: stri
   const navigate = useNavigate()
   const [error, setError] = useState<string | null>(null)
   const isSignup = mode === 'signup'
+  const { data: methods } = useQuery({
+    queryKey: ['auth-methods'],
+    queryFn: () => api<{ google: boolean; github: boolean }>('/auth/methods'),
+    staleTime: Infinity,
+  })
 
   const form = useForm({
     defaultValues: { name: '', email: '', password: '' },
@@ -40,14 +46,19 @@ export function AuthForm({ mode, next }: { mode: 'login' | 'signup'; next?: stri
           </p>
         </div>
 
-        <Button variant="outline" className="w-full" asChild>
-          <a href={googleOAuthUrl()}>Continue with Google</a>
-        </Button>
-        <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
-          <span className="h-px flex-1 bg-border" />
-          or with email
-          <span className="h-px flex-1 bg-border" />
-        </div>
+        {/* Only offered when the server has Google sign-in set up. */}
+        {methods?.google && (
+          <>
+            <Button variant="outline" className="w-full" asChild>
+              <a href={googleOAuthUrl()}>Continue with Google</a>
+            </Button>
+            <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
+              <span className="h-px flex-1 bg-border" />
+              or with email
+              <span className="h-px flex-1 bg-border" />
+            </div>
+          </>
+        )}
 
         <form
           className="grid gap-4"

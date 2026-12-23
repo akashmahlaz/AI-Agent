@@ -175,6 +175,16 @@ pub async fn login(
     issue_auth_response(&state, user)
 }
 
+/// GET /auth/methods: which sign-in buttons this server can honour, so the
+/// app never shows one that would fail.
+pub async fn methods(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let c = &state.config;
+    Json(serde_json::json!({
+        "google": c.google_client_id.is_some() && c.google_client_secret.is_some(),
+        "github": c.github_client_id.is_some() && c.github_client_secret.is_some(),
+    }))
+}
+
 pub async fn logout() -> AppResult<(HeaderMap, Json<serde_json::Value>)> {
     let mut headers = HeaderMap::new();
     headers.insert(
