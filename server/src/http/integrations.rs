@@ -86,7 +86,20 @@ pub async fn github_status(
     }
 }
 
-async fn fetch_github_login(state: &AppState, user_id: uuid::Uuid) -> AppResult<Option<String>> {
+/// One pooled client for GitHub calls made by these endpoints, so each
+/// request reuses the connection instead of a fresh TLS handshake.
+fn github_http() -> &'static reqwest::Client {
+    static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(20))
+            .user_agent("operonx")
+            .build()
+            .expect("building GitHub HTTP client")
+    });
+    &CLIENT
+}
+
+async fn github_token(state: &AppState, user_id: uuid::Uuid) -> AppResult<Option<String>> {
     let row = sqlx::query(
         "select access_token_ciphertext from oauth_accounts
              where user_id = $1 and provider = 'github'
@@ -95,13 +108,33 @@ async fn fetch_github_login(state: &AppState, user_id: uuid::Uuid) -> AppResult<
     .bind(user_id)
     .fetch_optional(&state.db)
     .await?;
-    let token = match row.and_then(|r| r.try_get::<Option<String>, _>("access_token_ciphertext").ok().flatten()) {
-        Some(t) => t,
-        None => return Ok(None),
+    Ok(row
+        .and_then(|r| r.try_get::<Option<String>, _>("access_token_ciphertext").ok().flatten())
+        .filter(|t| !t.is_empty()))
+}
+
+/// The user's repositories, most recently updated first, for the repo picker.
+pub async fn github_repos(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<Json<serde_json::Value>> {
+    let token = super::token_from_request(&headers).ok_or(AppError::Unauthorized)?;
+    let user_id = super::decode_claims_public(&state, token)?;
+    let Some(gh) = github_token(&state, user_id).await? else {
+        return Ok(Json(json!({ "repos": [] })));
     };
-    let resp = reqwest::Client::new()
+    let repos = crate::agent::github::list_repos(github_http(), &gh, None, 100)
+        .await
+        .map_err(|err| AppError::ServiceUnavailable(format!("github repos: {err}")))?;
+    Ok(Json(repos))
+}
+
+async fn fetch_github_login(state: &AppState, user_id: uuid::Uuid) -> AppResult<Option<String>> {
+    let Some(token) = github_token(state, user_id).await? else {
+        return Ok(None);
+    };
+    let resp = github_http()
         .get("https://api.github.com/user")
-        .header(reqwest::header::USER_AGENT, "operonx")
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .bearer_auth(token)
         .send()

@@ -26,14 +26,14 @@
 
 ### AWS Access Keys
 ```
-Access Key ID:     AKIA2S2Y36NY3MLJFRVP
+Access Key ID:     [removed: keep in a password manager, never in git]
 Secret Access Key: [stored in ~/.aws/credentials on the server]
 ```
 
 ### AWS Console Login
-- **URL**: https://727646466929.signin.aws.amazon.com/console
-- **Username**: akashmahlax
-- **Password**: akash@#1234 (to be given by Akash directly)
+- **URL**: [removed]
+- **Username**: [removed]
+- **Password**: [removed: rotate the old one, it was public in git history]
 
 ---
 

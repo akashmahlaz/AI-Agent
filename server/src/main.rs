@@ -9,6 +9,7 @@ mod tools;
 use std::{io, net::SocketAddr};
 
 use anyhow::Result;
+use axum::serve::ListenerExt;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
@@ -22,6 +23,11 @@ async fn main() -> Result<()> {
 
     let config = Config::from_env()?;
     let pool = db::connect(&config.database_url).await?;
+    // Opt-in so an existing database that was set up by hand isn't touched.
+    if matches!(std::env::var("OPERON_MIGRATE").as_deref(), Ok("1" | "true")) {
+        db::migrate(&pool).await?;
+        tracing::info!("database migrations applied");
+    }
 
     let state = AppState {
         codex: CodexBridge::new(config.codex_command.clone()),
@@ -30,8 +36,18 @@ async fn main() -> Result<()> {
         db: pool,
     };
 
+    // Probe for the sandbox now, so the log says at startup whether agents
+    // can run shell commands.
+    agent::sandbox::available();
     let app = http::router(state).layer(TraceLayer::new_for_http());
     let (listener, bound_addr) = bind_with_dev_fallback(config.bind_addr).await?;
+    // Streamed tokens are small writes; without TCP_NODELAY, Nagle's
+    // algorithm can hold each one back while it waits for an ACK.
+    let listener = listener.tap_io(|tcp| {
+        if let Err(err) = tcp.set_nodelay(true) {
+            tracing::trace!("failed to set TCP_NODELAY on incoming connection: {err:#}");
+        }
+    });
 
     tracing::info!(addr = %bound_addr, "operonx api listening");
     axum::serve(listener, app)

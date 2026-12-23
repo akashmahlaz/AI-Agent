@@ -1,4 +1,4 @@
-use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
+use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use axum::{
     Json,
     extract::{Query, State},
@@ -7,14 +7,13 @@ use axum::{
 };
 use base64ct::{Base64UrlUnpadded, Encoding};
 use chrono::{Duration, Utc};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use oauth2::{
     AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken,
     EndpointNotSet, EndpointSet,
     RedirectUrl, Scope,
     TokenResponse, TokenUrl, basic::BasicClient,
 };
-use oauth2::reqwest;
 
 type GoogleClient = oauth2::Client<
     oauth2::basic::BasicErrorResponse,
@@ -28,7 +27,6 @@ type GoogleClient = oauth2::Client<
     EndpointNotSet,
     EndpointSet,
 >;
-use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use sqlx::{Error as SqlxError, Row};
@@ -43,6 +41,29 @@ const ACCESS_COOKIE: &str = "operon_access_token";
 const TOKEN_VERSION: &str = "v1";
 
 type HmacSha256 = Hmac<Sha256>;
+
+/// One shared client for OAuth token exchanges. Redirects are off, as the
+/// oauth2 crate asks, so a token endpoint can't bounce us elsewhere.
+static OAUTH_HTTP: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .expect("building OAuth HTTP client")
+});
+
+/// Adapter so oauth2's `request_async` can use reqwest 0.13 (oauth2 5.0's
+/// built-in client feature targets reqwest 0.12).
+async fn oauth_http(request: oauth2::HttpRequest) -> Result<oauth2::HttpResponse, reqwest::Error> {
+    let request = reqwest::Request::try_from(request)?;
+    let response = OAUTH_HTTP.execute(request).await?;
+    let mut builder = oauth2::http::Response::builder().status(response.status());
+    for (name, value) in response.headers() {
+        builder = builder.header(name, value);
+    }
+    let body = response.bytes().await?.to_vec();
+    Ok(builder.body(body).expect("status and headers came from a valid response"))
+}
 
 #[derive(Deserialize)]
 pub struct SignupRequest {
@@ -182,13 +203,9 @@ pub async fn google_oauth_callback(
     Query(query): Query<OAuthCallbackQuery>,
 ) -> AppResult<Redirect> {
     let client = google_oauth_client(&state)?;
-    let http_client = reqwest::ClientBuilder::new()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| AppError::Internal("internal error".into()))?;
     let token = client
         .exchange_code(AuthorizationCode::new(query.code))
-        .request_async(&http_client)
+        .request_async(&oauth_http)
         .await
         .map_err(|err| AppError::ServiceUnavailable(format!("google oauth: {err}")))?;
     let access_token = token.access_token().secret();
@@ -368,13 +385,9 @@ pub async fn github_oauth_callback(
     };
 
     let client = github_oauth_client(&state)?;
-    let http_client = reqwest::ClientBuilder::new()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| AppError::Internal("internal error".into()))?;
     let token = client
         .exchange_code(AuthorizationCode::new(query.code))
-        .request_async(&http_client)
+        .request_async(&oauth_http)
         .await
         .map_err(|err| AppError::ServiceUnavailable(format!("github oauth: {err}")))?;
     let access_token = token.access_token().secret().clone();
@@ -578,16 +591,15 @@ fn validate_email(email: &str) -> AppResult<()> {
 }
 
 fn hash_password(password: &str) -> AppResult<String> {
-    let salt = SaltString::generate(&mut OsRng);
+    // argon2 0.6 draws a fresh random salt from the OS for every hash.
     Ok(Argon2::default()
-        .hash_password(password.as_bytes(), &salt)?
+        .hash_password(password.as_bytes())?
         .to_string())
 }
 
 fn verify_password(password_hash: &str, password: &str) -> AppResult<()> {
-    let parsed_hash = PasswordHash::new(password_hash)?;
     Argon2::default()
-        .verify_password(password.as_bytes(), &parsed_hash)
+        .verify_password(password.as_bytes(), password_hash)
         .map_err(|_| AppError::Unauthorized)
 }
 

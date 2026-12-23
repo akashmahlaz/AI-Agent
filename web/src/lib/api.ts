@@ -1,0 +1,113 @@
+// Thin client for the Rust API. Same token storage keys as the original
+// Next.js frontend, so a signed-in user stays signed in after the switch.
+
+// Empty string means same origin: the Rust server can serve this SPA itself
+// (OPERON_WEB_DIR), which also removes CORS preflights from every call.
+export const API_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
+
+const TOKEN_KEY = 'operon_access_token'
+const EXPIRES_KEY = 'operon_access_token_expires_at'
+const USER_KEY = 'operon_user'
+
+export interface User {
+  id?: string
+  email?: string | null
+  name?: string | null
+  display_name?: string | null
+  image?: string | null
+}
+
+export interface AuthResponse {
+  user: User
+  access_token: string
+  expires_at: number
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message)
+  }
+}
+
+export function getToken(): string | null {
+  if (typeof window === 'undefined') return null
+  const token = localStorage.getItem(TOKEN_KEY)
+  const expiresAt = Number(localStorage.getItem(EXPIRES_KEY) ?? '0')
+  if (!token) return null
+  if (expiresAt && expiresAt <= Date.now() / 1000) {
+    clearSession()
+    return null
+  }
+  return token
+}
+
+export function getUser(): User | null {
+  if (typeof window === 'undefined') return null
+  try {
+    return JSON.parse(localStorage.getItem(USER_KEY) ?? 'null') as User | null
+  } catch {
+    return null
+  }
+}
+
+export function saveSession(auth: AuthResponse) {
+  localStorage.setItem(TOKEN_KEY, auth.access_token)
+  localStorage.setItem(EXPIRES_KEY, String(auth.expires_at))
+  localStorage.setItem(USER_KEY, JSON.stringify(auth.user))
+}
+
+export function clearSession() {
+  localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(EXPIRES_KEY)
+  localStorage.removeItem(USER_KEY)
+}
+
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers)
+  const token = getToken()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
+  const res = await fetch(API_URL + path, { ...init, headers })
+  if (res.status === 401 && token) {
+    clearSession()
+    const here = location.pathname + location.search
+    if (!here.startsWith('/login')) location.replace('/login?next=' + encodeURIComponent(here))
+  }
+  return res
+}
+
+/** JSON request; throws ApiError with the server's message on non-2xx. */
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await apiFetch(path, init)
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    let message = text
+    try {
+      const body = JSON.parse(text) as { error?: string; message?: string }
+      message = body.message ?? body.error ?? text
+    } catch {
+      /* plain-text error */
+    }
+    throw new ApiError(res.status, message || res.statusText)
+  }
+  return (await res.json()) as T
+}
+
+export const post = <T>(path: string, body: unknown) =>
+  api<T>(path, { method: 'POST', body: JSON.stringify(body) })
+
+export async function login(email: string, password: string) {
+  const auth = await post<AuthResponse>('/auth/login', { email, password })
+  saveSession(auth)
+  return auth
+}
+
+export async function signup(displayName: string, email: string, password: string) {
+  const auth = await post<AuthResponse>('/auth/signup', { display_name: displayName, email, password })
+  saveSession(auth)
+  return auth
+}
+
+export const googleOAuthUrl = () => `${API_URL}/auth/oauth/google`
