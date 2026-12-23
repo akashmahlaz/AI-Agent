@@ -79,6 +79,8 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
         }
         throttler.flush()
         if (conversationId) await queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+        // The run may have changed files: refresh the files panel if it's open.
+        if (conversationId) void queryClient.invalidateQueries({ predicate: (q) => ['files', 'changes'].includes(q.queryKey[0] as string) && q.queryKey[1] === conversationId })
         await queryClient.invalidateQueries({ queryKey: conversationsQuery.queryKey })
         setPending(null)
         setStream(null)
