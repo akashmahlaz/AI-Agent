@@ -3,12 +3,13 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useThrottler } from '@tanstack/react-pacer'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowUp, Check, ChevronRight, CircleAlert, ExternalLink, FolderGit2, GitPullRequest, LoaderCircle, Square, Wrench } from 'lucide-react'
+import { ArrowUp, Check, ChevronRight, CircleAlert, Copy, ExternalLink, FileText, FolderGit2, GitPullRequest, LoaderCircle, Paperclip, RotateCcw, Square, TriangleAlert, Wrench, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Markdown, preloadMarkdown } from '@/components/markdown'
 import { queryClient } from '@/lib/query'
 import { conversationsQuery, githubQuery, githubReposQuery, providersQuery, type Message, type MessagePart } from '@/lib/queries'
-import { applyParts, cancelRun, createRun, emptyStream, followRun, type Block, type StreamState } from '@/lib/stream'
+import { applyParts, cancelRun, createRun, emptyStream, followRun, uploadFile, type Block, type StreamState } from '@/lib/stream'
+import { post } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -90,9 +91,28 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
     return () => ctrl.abort()
   }, [activeRun, conversationId, runId, navigate, throttler])
 
+  // Files attached to the next message, uploaded as soon as they're picked.
+  const [files, setFiles] = useState<Attachment[]>([])
+  const uploading = files.some((f) => !f.url && !f.error)
+
+  async function attach(list: FileList | File[]) {
+    for (const file of Array.from(list).slice(0, 10)) {
+      const key = `${file.name}-${file.size}-${Date.now()}`
+      setFiles((f) => [...f, { key, name: file.name, type: file.type }])
+      try {
+        const up = await uploadFile(file, conversationId)
+        setFiles((f) => f.map((x) => (x.key === key ? { ...x, url: up.url, type: up.contentType || x.type } : x)))
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Upload failed'
+        setFiles((f) => f.map((x) => (x.key === key ? { ...x, error: msg } : x)))
+      }
+    }
+  }
+
   async function send(prompt: string) {
     setError(null)
     setPending({ prompt })
+    const attached = files.filter((f) => f.url)
     try {
       const chosenRepo = conversationId ? undefined : newRepo.trim() || undefined
       if (chosenRepo && !REPO_RE.test(chosenRepo)) throw new Error('Pick a repository as owner/name')
@@ -102,7 +122,11 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
         model: chosenModel || undefined,
         repo: chosenRepo,
         channel: 'coding',
+        attachments: attached.length
+          ? attached.map((f) => ({ url: f.url!, mimeType: f.type || undefined, name: f.name }))
+          : undefined,
       })
+      setFiles([])
       if (!conversationId) {
         await navigate({ to: '/chat/$id', params: { id: run.conversation_id }, search: { run: run.run_id } })
         return
@@ -116,6 +140,22 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
 
   useEffect(preloadMarkdown, [])
   const busy = !!pending || !!activeRun
+  const actions = useMemo<ChatActions | undefined>(() => {
+    if (!conversationId) return undefined
+    const lastPrompt = [...messages].reverse().find((m) => m.role === 'user')?.content
+    return {
+      confirm: (id, choice) => {
+        void post(`/agent/conversations/${conversationId}/confirm`, { confirmationId: id, choice })
+          .then(() => {
+            if (choice.toLowerCase() === 'continue') void send('Continue from where you stopped.')
+          })
+          .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not send your choice'))
+      },
+      retry: () => lastPrompt && void send(lastPrompt),
+    }
+    // send is recreated each render but only reads current state when called.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId, messages])
   // Escape stops the running reply, even while typing the next message.
   useEffect(() => {
     if (!activeRun) return
@@ -153,6 +193,7 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
             pending={pending && !messages.some((m) => m.role === 'user' && m.content === pending.prompt) ? pending.prompt : null}
             stream={stream}
             error={error}
+            actions={busy ? undefined : actions}
           />
         )}
       </div>
@@ -164,6 +205,10 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
         repo={repo}
         newRepo={conversationId ? undefined : newRepo}
         onNewRepo={setNewRepo}
+        files={files}
+        uploading={uploading}
+        onAttach={attach}
+        onRemoveFile={(key) => setFiles((f) => f.filter((x) => x.key !== key))}
         onSend={send}
         onStop={() => activeRun && void cancelRun(activeRun)}
       />
@@ -188,8 +233,12 @@ function ChatList(props: {
   pending: string | null
   stream: StreamState | null
   error: string | null
+  /** Set when the last reply can be acted on (nothing is running). */
+  actions?: ChatActions
 }) {
-  const { scroller, conversationId, messages, pending, stream, error } = props
+  const { scroller, conversationId, messages, pending, stream, error, actions } = props
+  // Copy, retry and confirmation buttons belong to the last reply only.
+  const lastReply = messages.findLastIndex((m) => m.role !== 'user')
   const rows = useMemo(() => {
     const r: Row[] = messages.map((m) => ({ key: m._id, kind: 'message', message: m }))
     if (pending) r.push({ key: 'pending', kind: 'pending', text: pending })
@@ -231,7 +280,7 @@ function ChatList(props: {
               style={{ transform: `translateY(${item.start}px)` }}
             >
               {row.kind === 'message' ? (
-                <StoredMessage message={row.message} />
+                <StoredMessage message={row.message} actions={item.index === lastReply ? actions : undefined} />
               ) : row.kind === 'pending' ? (
                 <UserBubble text={row.text} />
               ) : row.kind === 'live' ? (
@@ -247,15 +296,70 @@ function ChatList(props: {
   )
 }
 
-const StoredMessage = memo(function StoredMessage({ message }: { message: Message }) {
+interface Attachment {
+  key: string
+  name: string
+  type: string
+  url?: string
+  error?: string
+}
+
+export interface ChatActions {
+  confirm: (id: string, choice: string) => void
+  retry: () => void
+}
+
+const StoredMessage = memo(function StoredMessage({ message, actions }: { message: Message; actions?: ChatActions }) {
   const state = useMemo(
     () => (message.role === 'user' ? null : applyParts(emptyStream(), message.parts ?? [])),
     [message.role, message.parts],
   )
   if (!state) return <UserBubble text={message.content} />
-  if (state.blocks.length === 0 && message.content) return <Markdown text={message.content} />
-  return <Blocks state={state} />
+  const text = state.blocks.map((b) => (b.kind === 'text' ? b.text : '')).join('\n\n').trim() || message.content
+  return (
+    <div className="group/msg grid gap-1.5">
+      {state.blocks.length === 0 && message.content ? <Markdown text={message.content} /> : <Blocks state={state} onConfirm={actions?.confirm} />}
+      <MessageActions text={text} onRetry={actions?.retry} />
+    </div>
+  )
 })
+
+function MessageActions({ text, onRetry }: { text: string; onRetry?: () => void }) {
+  const [copied, setCopied] = useState(false)
+  if (!text && !onRetry) return null
+  return (
+    <div
+      className={cn(
+        'flex gap-0.5 text-muted-foreground opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100',
+        onRetry && 'opacity-100',
+      )}
+    >
+      {text && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={copied ? 'Copied' : 'Copy reply'}
+          onClick={() => {
+            navigator.clipboard.writeText(text).then(
+              () => {
+                setCopied(true)
+                setTimeout(() => setCopied(false), 1500)
+              },
+              () => {}, // the browser refused clipboard access; nothing to undo
+            )
+          }}
+        >
+          {copied ? <Check /> : <Copy />}
+        </Button>
+      )}
+      {onRetry && (
+        <Button variant="ghost" size="icon-sm" aria-label="Retry" onClick={onRetry}>
+          <RotateCcw />
+        </Button>
+      )}
+    </div>
+  )
+}
 
 function ErrorLine({ text }: { text: string }) {
   return (
@@ -273,12 +377,16 @@ function UserBubble({ text }: { text: string }) {
   )
 }
 
-function Blocks({ state, live }: { state: StreamState; live?: boolean }) {
+function Blocks({ state, live, onConfirm }: { state: StreamState; live?: boolean; onConfirm?: ChatActions['confirm'] }) {
   return (
     <div className="grid gap-3 text-[15px]">
-      {state.blocks.map((b, i) => (
-        <BlockView key={i} block={b} live={live && !state.done && i === state.blocks.length - 1} />
-      ))}
+      {state.blocks.map((b, i) =>
+        b.kind === 'confirm' ? (
+          <ConfirmCard key={i} block={b} onChoose={onConfirm} />
+        ) : (
+          <BlockView key={i} block={b} live={live && !state.done && i === state.blocks.length - 1} />
+        ),
+      )}
       {live && !state.done && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <LoaderCircle className="size-4 animate-spin" /> {state.status ?? 'Working…'}
@@ -309,8 +417,42 @@ const BlockView = memo(function BlockView({ block, live }: { block: Block; live?
           <CircleAlert className="mt-0.5 size-4 shrink-0" /> {block.text}
         </p>
       )
+    case 'warning':
+      return (
+        <p className="flex items-start gap-2 text-sm text-muted-foreground">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" /> {block.text}
+        </p>
+      )
+    default:
+      return null
   }
 })
+
+function ConfirmCard({
+  block,
+  onChoose,
+}: {
+  block: Extract<Block, { kind: 'confirm' }>
+  onChoose?: ChatActions['confirm']
+}) {
+  return (
+    <div className="grid gap-2 rounded-lg border bg-card px-3 py-2.5 text-sm">
+      <div>
+        <p className="font-medium">{block.title}</p>
+        {block.message && <p className="text-muted-foreground">{block.message}</p>}
+      </div>
+      {onChoose && (
+        <div className="flex gap-2">
+          {block.buttons.map((label, i) => (
+            <Button key={label} size="sm" variant={i === 0 ? 'default' : 'outline'} onClick={() => onChoose(block.id, label)}>
+              {label}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 function prLink(result: unknown): { url: string; number?: number; updated: boolean } | null {
   if (!result || typeof result !== 'object') return null
@@ -338,8 +480,33 @@ function PullRequestCard({ url, number, updated }: { url: string; number?: numbe
   )
 }
 
+// File edits show as highlighted code: a patch as a diff, a written file
+// in its own language.
+const EXT_LANG: Record<string, string> = {
+  ts: 'ts', tsx: 'tsx', js: 'js', mjs: 'js', cjs: 'js', jsx: 'jsx', json: 'json', rs: 'rust', py: 'python',
+  go: 'go', sql: 'sql', sh: 'shell', bash: 'shell', yml: 'yaml', yaml: 'yaml', toml: 'toml', css: 'css', html: 'html',
+}
+
+function fenced(lang: string, body: string) {
+  const longest = Math.max(2, ...(body.match(/`+/g) ?? []).map((m) => m.length))
+  const fence = '`'.repeat(longest + 1)
+  return `${fence}${lang}\n${body.length > 20_000 ? body.slice(0, 20_000) + '\n… (cut for display)' : body}\n${fence}`
+}
+
+function editAsCode(name: string, args: unknown): string | null {
+  if (!args || typeof args !== 'object') return null
+  const a = args as Record<string, unknown>
+  if (name === 'apply_patch' && typeof a.diff === 'string') return fenced('diff', a.diff)
+  if (name === 'write_file' && typeof a.contents === 'string') {
+    const ext = typeof a.path === 'string' ? (a.path.split('.').pop() ?? '').toLowerCase() : ''
+    return fenced(EXT_LANG[ext] ?? '', a.contents)
+  }
+  return null
+}
+
 function ToolCard({ block }: { block: Extract<Block, { kind: 'tool' }> }) {
   const [open, setOpen] = useState(false)
+  const code = open ? editAsCode(block.name, block.args) : null
   const Icon = block.state === 'running' ? LoaderCircle : block.state === 'error' ? CircleAlert : Check
   return (
     <div className="rounded-lg border bg-card text-sm">
@@ -363,7 +530,7 @@ function ToolCard({ block }: { block: Extract<Block, { kind: 'tool' }> }) {
       </button>
       {open && (
         <div className="grid gap-2 border-t px-3 py-2">
-          {block.args !== undefined && <Json label="Input" value={block.args} />}
+          {code ? <Markdown text={code} /> : block.args !== undefined && <Json label="Input" value={block.args} />}
           {block.error && <p className="text-destructive">{block.error}</p>}
           {block.result !== undefined && <Json label="Output" value={block.result} />}
         </div>
@@ -424,14 +591,19 @@ function Composer(props: {
   /** The repo picked for a new chat; undefined once the chat exists. */
   newRepo?: string
   onNewRepo: (repo: string) => void
+  files: Attachment[]
+  uploading: boolean
+  onAttach: (files: FileList | File[]) => void
+  onRemoveFile: (key: string) => void
   onSend: (prompt: string) => void
   onStop: () => void
 }) {
   const [text, setText] = useState('')
   const ref = useRef<HTMLTextAreaElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
   const submit = () => {
     const prompt = text.trim()
-    if (!prompt || props.busy) return
+    if (!prompt || props.busy || props.uploading) return
     props.onSend(prompt)
     setText('')
   }
@@ -451,12 +623,44 @@ function Composer(props: {
           e.preventDefault()
           submit()
         }}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          if (!e.dataTransfer.files.length) return
+          e.preventDefault()
+          props.onAttach(e.dataTransfer.files)
+        }}
       >
+        {props.files.length > 0 && (
+          <ul className="flex flex-wrap gap-1.5 px-1 pb-1.5">
+            {props.files.map((f) => (
+              <li
+                key={f.key}
+                className={cn(
+                  'flex max-w-56 items-center gap-1.5 rounded-md bg-muted py-1 pl-2 pr-1 text-xs',
+                  f.error && 'text-destructive',
+                )}
+                title={f.error ?? f.name}
+              >
+                {f.url || f.error ? <FileText className="size-3.5 shrink-0" /> : <LoaderCircle className="size-3.5 shrink-0 animate-spin" />}
+                <span className="truncate">{f.name}</span>
+                <button type="button" aria-label={`Remove ${f.name}`} className="rounded p-0.5 hover:bg-background" onClick={() => props.onRemoveFile(f.key)}>
+                  <X className="size-3" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <textarea
           ref={ref}
           rows={1}
           value={text}
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            // Pasted screenshots and files attach; pasted text stays text.
+            if (!e.clipboardData.files.length) return
+            e.preventDefault()
+            props.onAttach(e.clipboardData.files)
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
@@ -469,6 +673,19 @@ function Composer(props: {
         />
         <div className="flex items-center justify-between gap-2 pt-1">
           <div className="flex min-w-0 items-center gap-1">
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              if (e.target.files?.length) props.onAttach(e.target.files)
+              e.target.value = ''
+            }}
+          />
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="Attach files" onClick={() => picker.current?.click()}>
+            <Paperclip />
+          </Button>
           {props.repo ? (
             <span className="flex h-8 min-w-0 items-center gap-1.5 px-2 text-xs text-muted-foreground" title="Repository">
               <FolderGit2 className="size-3.5 shrink-0" />
@@ -496,7 +713,7 @@ function Composer(props: {
               <Square className="fill-current" />
             </Button>
           ) : (
-            <Button type="submit" size="icon-sm" disabled={!text.trim()} aria-label="Send">
+            <Button type="submit" size="icon-sm" disabled={!text.trim() || props.uploading} aria-label="Send">
               <ArrowUp />
             </Button>
           )}
