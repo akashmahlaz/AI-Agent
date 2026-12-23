@@ -106,12 +106,23 @@ pub async fn create_run(
         .filter(|value| !value.is_empty())
         .unwrap_or("coding");
 
-    let conversation_id = match payload.conversation_id {
+    let new_repo = match payload.repo.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        Some(r) if valid_repo(r) => Some(r.to_owned()),
+        Some(_) => return Err(AppError::BadRequest("repo must look like owner/name".into())),
+        None => None,
+    };
+    let branch = match payload.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+        Some(b) if valid_branch(b) => Some(b.to_owned()),
+        Some(_) => return Err(AppError::BadRequest("invalid branch name".into())),
+        None => None,
+    };
+
+    let (conversation_id, repo) = match payload.conversation_id {
         Some(id) => {
             // verify the user owns it, and update the title to the first prompt
             // if it still has the default "New Chat" title (front-end creates
             // the conversation document before sending the first message).
-            let row = sqlx::query("select user_id, title from conversations where id = $1")
+            let row = sqlx::query("select user_id, title, repo from conversations where id = $1")
                 .bind(id)
                 .fetch_optional(&state.db)
                 .await?;
@@ -132,7 +143,9 @@ pub async fn create_run(
                         .execute(&state.db)
                         .await?;
                     }
-                    id
+                    // A conversation keeps the repo it started with.
+                    let repo: Option<String> = r.try_get("repo")?;
+                    (id, repo)
                 }
                 None => return Err(AppError::BadRequest("unknown conversation".into())),
             }
@@ -140,15 +153,16 @@ pub async fn create_run(
         None => {
             let id = Uuid::now_v7();
             sqlx::query(
-                "insert into conversations (id, user_id, title, channel) values ($1, $2, $3, $4)",
+                "insert into conversations (id, user_id, title, channel, repo) values ($1, $2, $3, $4, $5)",
             )
             .bind(id)
             .bind(user_id)
             .bind(truncate_title(prompt))
             .bind(channel)
+            .bind(new_repo.as_deref())
             .execute(&state.db)
             .await?;
-            id
+            (id, new_repo)
         }
     };
 
@@ -180,7 +194,10 @@ pub async fn create_run(
     .execute(&state.db)
     .await?;
 
-    let workspace_root = workspace_path_for(&state, &user_id, &run_id, payload.workspace.as_deref())?;
+    // One workspace per conversation, so follow-up messages keep working on
+    // the same files and the same repo checkout.
+    let workspace_root =
+        workspace_path_for(&state, &user_id, &conversation_id, payload.workspace.as_deref())?;
     let workspace = Workspace::new(workspace_root)
         .map_err(|e| AppError::ServiceUnavailable(format!("workspace: {e}")))?;
 
@@ -229,6 +246,8 @@ pub async fn create_run(
         channel: channel.to_owned(),
         reasoning_level: payload.reasoning_level.clone(),
         agents: state.agents.clone(),
+        repo,
+        branch,
     });
 
     Ok(Json(CreateRunResponse {
@@ -463,10 +482,32 @@ fn build_run_metadata(payload: &RunRequest) -> Value {
     metadata
 }
 
+/// `owner/name` as GitHub allows it: letters, digits, `-`, `_` and `.`.
+fn valid_repo(repo: &str) -> bool {
+    let mut parts = repo.split('/');
+    let ok = |p: &str| {
+        !p.is_empty()
+            && p.len() <= 100
+            && !p.starts_with('.')
+            && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    matches!((parts.next(), parts.next(), parts.next()), (Some(o), Some(n), None) if ok(o) && ok(n))
+}
+
+/// A branch name safe to pass to git as an argument.
+fn valid_branch(branch: &str) -> bool {
+    branch.len() <= 200
+        && !branch.starts_with('-')
+        && !branch.contains("..")
+        && branch
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+}
+
 fn workspace_path_for(
     state: &AppState,
     user_id: &Uuid,
-    run_id: &Uuid,
+    conversation_id: &Uuid,
     override_path: Option<&str>,
 ) -> AppResult<PathBuf> {
     // Workspaces always live under the configured root, one folder per
@@ -488,7 +529,7 @@ fn workspace_path_for(
         }
         return Ok(user_root.join(name));
     }
-    Ok(user_root.join(run_id.to_string()))
+    Ok(user_root.join(conversation_id.to_string()))
 }
 
 fn require_user(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {

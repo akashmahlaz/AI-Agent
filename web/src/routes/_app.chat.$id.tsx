@@ -16,5 +16,5 @@ function ConversationPage() {
   const { run } = Route.useSearch()
   const { data } = useSuspenseQuery(conversationQuery(id))
   // Keyed by id so switching chats resets the composer and stream state.
-  return <Chat key={id} conversationId={id} messages={data.messages} runId={run} />
+  return <Chat key={id} conversationId={id} messages={data.messages} runId={run} repo={data.repo ?? undefined} />
 }
