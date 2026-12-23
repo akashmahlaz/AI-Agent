@@ -19,14 +19,16 @@ use axum::{
     routing::{delete, get, patch, post},
 };
 use tower_http::cors::CorsLayer;
-use tower_http::services::ServeDir;
+use tower_http::compression::CompressionLayer;
+use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeader;
 
 use crate::state::AppState;
 
 pub use auth::{decode_claims_public, token_from_request};
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/healthz", get(health::healthz))
         .route("/readyz", get(health::readyz))
         .route("/codex/healthz", get(codex::healthz))
@@ -57,6 +59,7 @@ pub fn router(state: AppState) -> Router {
         .route("/integrations/whatsapp/status", get(integrations::whatsapp_status))
         .route("/integrations/telegram/status", get(integrations::telegram_status))
         .route("/integrations/github/status", get(integrations::github_status))
+        .route("/integrations/github/repos", get(integrations::github_repos))
         .route("/integrations/github/token", post(integrations::github_connect_token))
         .route("/integrations/github/disconnect", post(integrations::github_disconnect))
         .route("/integrations/whatsapp/onboarding", get(integrations::whatsapp_onboarding))
@@ -83,8 +86,38 @@ pub fn router(state: AppState) -> Router {
         .route("/memory", get(settings::memory))
         .route("/memory/{id}", delete(settings::delete_memory))
         .route("/workspace-files", get(settings::workspace_files).post(settings::save_workspace_file))
-        .with_state(state.clone())
-        .layer(cors(state))
+        // Compress API JSON (conversations with tool output can be large).
+        // The default predicate skips SSE, so streamed tokens flush at once.
+        .route_layer(CompressionLayer::new())
+        .with_state(state.clone());
+
+    // Optionally serve the web app (web/dist/client) from the same binary.
+    // Unknown GET paths fall back to the SPA shell so client-side routes
+    // like /chat/<id> load on refresh. API routes above always win.
+    let router = match std::env::var("OPERON_WEB_DIR").ok().filter(|v| !v.is_empty()) {
+        Some(dir) => {
+            let dir = std::path::PathBuf::from(dir);
+            // Hashed build files never change, so browsers keep them for a
+            // year and repeat visits download nothing. A missing asset is a
+            // real 404, not the shell.
+            let assets = SetResponseHeader::overriding(
+                ServeDir::new(dir.join("assets")).precompressed_br().precompressed_gzip(),
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=31536000, immutable"),
+            );
+            // Everything else (the shell and a few files in public/) is
+            // checked with the server on every load, so a deploy shows at once.
+            let shell = ServeFile::new(dir.join("_shell.html"));
+            let rest = SetResponseHeader::overriding(
+                ServeDir::new(dir).precompressed_br().precompressed_gzip().fallback(shell),
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-cache"),
+            );
+            router.nest_service("/assets", assets).fallback_service(rest)
+        }
+        None => router,
+    };
+    router.layer(cors(state))
 }
 
 fn cors(state: AppState) -> CorsLayer {
