@@ -78,3 +78,18 @@ pushes the bundle from a fresh bare repository of its own and opens the pull
 request. The server never runs git in the agent's workspace (a planted hook
 or config there would run on the host), and the token never enters the
 sandbox or a file. Needs `git` and `bwrap` on the host.
+
+The chat's files are served for the editor at
+`GET /agent/conversations/{id}/files`, `GET|PUT .../files/content?path=`
+and `GET .../changes` (the diff since the clone, run inside the sandbox).
+Every path is resolved inside the workspace; `..`, absolute paths and
+symlinks that lead outside it are refused, for the agent's tools too.
+
+## Instructions, memory and compacting
+
+`GET|PUT /persona` holds each user's standing instructions (up to 8,000
+characters), added to every run's system prompt. `GET /memory` and
+`DELETE /memory/{id}` list and forget what the agent saved with
+`memory_store`. `POST /agent/conversations/{id}/compact?mode=llm` replaces
+all but the last 8 messages with a summary the agent sees as context; it
+is refused while a run is live.
