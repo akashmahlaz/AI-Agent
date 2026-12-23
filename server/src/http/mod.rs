@@ -5,6 +5,7 @@ mod auth;
 mod codex;
 mod conversations;
 mod error;
+mod files;
 mod health;
 mod integrations;
 mod logs;
@@ -50,6 +51,9 @@ pub fn router(state: AppState) -> Router {
         .route("/agent/conversations/{id}/messages", post(conversations::append_message))
         .route("/agent/conversations/{id}/compact", post(conversations::compact_conversation))
         .route("/agent/conversations/{id}/confirm", post(conversations::confirm_action))
+        .route("/agent/conversations/{id}/files", get(files::list_files))
+        .route("/agent/conversations/{id}/files/content", get(files::read_file).put(files::save_file))
+        .route("/agent/conversations/{id}/changes", get(files::changes))
         .route("/agent-skills", get(agent_skills::list_agent_skills))
         .route("/meta/status", get(meta::status))
         .route("/meta/connect", post(meta::connect))

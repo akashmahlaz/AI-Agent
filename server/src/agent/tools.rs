@@ -153,9 +153,35 @@ impl Workspace {
         self.root.as_path()
     }
 
-    /// Resolve a relative path inside the workspace, refusing absolute paths
-    /// and any `..` component that would escape the root.
-    fn resolve(&self, rel: &str) -> Result<PathBuf> {
+    /// Resolve a relative path inside the workspace, refusing absolute paths,
+    /// any `..` component that would escape the root, and symlinks that point
+    /// outside it. Repos can contain symlinks and sandboxed commands can make
+    /// them, and these file tools run on the host, so a link to a server file
+    /// must never be followed.
+    pub fn resolve(&self, rel: &str) -> Result<PathBuf> {
+        let lexical = self.resolve_lexical(rel)?;
+        self.confine(&lexical)?;
+        Ok(lexical)
+    }
+
+    /// Checks that the deepest part of `path` that exists, with every symlink
+    /// followed, is still inside the workspace. Parts that don't exist yet
+    /// can't be links.
+    fn confine(&self, path: &Path) -> Result<()> {
+        let mut existing = path.to_path_buf();
+        while std::fs::symlink_metadata(&existing).is_err() {
+            if !existing.pop() {
+                bail!("path escapes workspace");
+            }
+        }
+        let real = std::fs::canonicalize(&existing).context("resolving path")?;
+        if !real.starts_with(self.root.as_ref()) {
+            bail!("path leads outside the workspace through a symlink");
+        }
+        Ok(())
+    }
+
+    fn resolve_lexical(&self, rel: &str) -> Result<PathBuf> {
         let candidate = Path::new(rel);
         if candidate.is_absolute() {
             bail!("path must be relative to workspace root: {rel}");
@@ -2378,5 +2404,31 @@ mod patch {
         }
 
         Ok(output.join(""))
+    }
+}
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::Workspace;
+
+    #[test]
+    fn resolve_refuses_symlinks_that_leave_the_workspace() {
+        let base = std::env::temp_dir().join(format!("ws-{}", uuid::Uuid::now_v7()));
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.env"), "TOKEN=1").unwrap();
+        let ws = Workspace::new(base.join("ws")).unwrap();
+        std::fs::create_dir_all(ws.root().join("src")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.env"), ws.root().join("leak")).unwrap();
+        std::os::unix::fs::symlink(&outside, ws.root().join("dir")).unwrap();
+        std::os::unix::fs::symlink(ws.root().join("src"), ws.root().join("inside")).unwrap();
+
+        assert!(ws.resolve("leak").is_err());
+        assert!(ws.resolve("dir/secret.env").is_err());
+        assert!(ws.resolve("dir/new.txt").is_err());
+        assert!(ws.resolve("../outside/secret.env").is_err());
+        assert!(ws.resolve("inside/new.rs").is_ok());
+        assert!(ws.resolve("src/main.rs").is_ok());
+        std::fs::remove_dir_all(base).ok();
     }
 }
