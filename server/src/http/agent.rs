@@ -77,21 +77,23 @@ pub async fn create_run(
         .fetch_optional(&state.db)
         .await?;
 
-        if let Some(r) = row {
-            r.try_get::<Option<String>, _>("api_key_ciphertext")?
-                .filter(|k| !k.is_empty())
-                .or_else(|| state.config.openai_api_key.clone())
-                .ok_or_else(|| {
-                    AppError::ServiceUnavailable(format!("no API key for provider '{provider}'"))
-                })?
-        } else {
-            state.config.openai_api_key.clone().ok_or_else(|| {
-                AppError::ServiceUnavailable(format!("no API key for provider '{provider}'"))
-            })?
-        }
+        // The server's own OpenAI key is only ever sent to OpenAI. Falling
+        // back to it for other providers would hand it to a third party.
+        let server_key = (provider == "openai")
+            .then(|| state.config.openai_api_key.clone())
+            .flatten();
+        let user_key = match row {
+            Some(r) => r
+                .try_get::<Option<String>, _>("api_key_ciphertext")?
+                .filter(|k| !k.is_empty()),
+            None => None,
+        };
+        user_key.or(server_key).ok_or_else(|| {
+            AppError::ServiceUnavailable(format!("no API key for provider '{provider}'"))
+        })?
     };
 
-    let base_url = provider_base_url(&provider).to_owned();
+    let base_url = provider_base_url(&provider);
 
     let prompt = payload.prompt.trim();
     if prompt.is_empty() {
@@ -178,7 +180,7 @@ pub async fn create_run(
     .execute(&state.db)
     .await?;
 
-    let workspace_root = workspace_path_for(&state, &run_id, payload.workspace.as_deref())?;
+    let workspace_root = workspace_path_for(&state, &user_id, &run_id, payload.workspace.as_deref())?;
     let workspace = Workspace::new(workspace_root)
         .map_err(|e| AppError::ServiceUnavailable(format!("workspace: {e}")))?;
 
@@ -202,7 +204,8 @@ pub async fn create_run(
         .filter(|t| !t.is_empty())
     };
 
-    let handle = runner::spawn(RunnerSpec {
+    // spawn() registers the run itself and unregisters it when it ends.
+    runner::spawn(RunnerSpec {
         run_id,
         user_id,
         conversation_id,
@@ -227,7 +230,6 @@ pub async fn create_run(
         reasoning_level: payload.reasoning_level.clone(),
         agents: state.agents.clone(),
     });
-    state.agents.insert(handle);
 
     Ok(Json(CreateRunResponse {
         run_id,
@@ -237,7 +239,20 @@ pub async fn create_run(
     }))
 }
 
-pub(crate) fn provider_base_url(provider: &str) -> &'static str {
+/// Base URL for a provider. `OPERON_<PROVIDER>_BASE_URL` (for example
+/// `OPERON_DEEPSEEK_BASE_URL`) overrides the default, which is useful for a
+/// self-hosted gateway or a local mock when benchmarking.
+pub(crate) fn provider_base_url(provider: &str) -> String {
+    let key = format!("OPERON_{}_BASE_URL", provider.to_ascii_uppercase());
+    if let Ok(url) = std::env::var(&key) {
+        if !url.is_empty() {
+            return url;
+        }
+    }
+    default_provider_base_url(provider).to_owned()
+}
+
+fn default_provider_base_url(provider: &str) -> &'static str {
     match provider {
         "openrouter" => "https://openrouter.ai/api/v1",
         "groq" => "https://api.groq.com/openai/v1",
@@ -292,60 +307,51 @@ pub async fn sse_run(
     }
 
     let since = query.last_seq.unwrap_or(0);
-    let replay = runner::load_events_since(&state.db, run_id, since)
-        .await
-        .map_err(|e| AppError::ServiceUnavailable(format!("load events: {e}")).into_response())?;
-
+    // Subscribe before reading history so no event can fall in the gap
+    // between the two; live events already in the replay are skipped by
+    // sequence number below.
     let live = state.agents.get(&run_id);
+    let receiver = live.as_ref().map(|handle| handle.subscribe());
+    let replay = match &live {
+        Some(handle) => handle.replay_since(&state.db, since).await,
+        None => runner::load_events_since(&state.db, run_id, since).await,
+    }
+    .map_err(|e| AppError::ServiceUnavailable(format!("load events: {e}")).into_response())?;
+    let last_replayed = replay.last().map(|e| e.sequence).unwrap_or(since);
+    let replay_finished = replay.iter().any(|e| is_terminal_frame(&e.frame));
     let is_terminal = matches!(status.as_str(), "completed" | "failed" | "cancelled");
 
     let replay_stream = stream::iter(replay.into_iter().map(|event| Ok(to_sse_event(event))));
+    let done = || {
+        stream::iter(std::iter::once(Ok(Event::default()
+            .event("done")
+            .data("{\"type\":\"done\"}"))))
+    };
 
     let combined: futures::stream::BoxStream<'static, Result<Event, Infallible>> =
-        if let Some(handle) = live {
-            let receiver = handle.subscribe();
-            // Stop the SSE stream after a terminal frame (`message-end` or
-            // `run-completed`). Without this the keep-alive pings keep the
-            // body open forever and the client stays stuck in `streaming`.
-            let live_stream = tokio_stream::wrappers::BroadcastStream::new(receiver).filter_map(
-                |item| async move {
-                    match item {
-                        Ok(event) => Some(Ok::<_, Infallible>(event)),
-                        Err(_) => None,
-                    }
-                },
-            );
-            let mut stopped = false;
-            let live_terminating = live_stream.take_while(move |item| {
-                if stopped {
-                    return futures::future::ready(false);
-                }
-                if let Ok(ev) = item {
-                    let kind = ev.frame.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                    if matches!(
-                        kind,
-                        "message-end" | "run-completed" | "run-failed" | "run-cancelled"
-                    ) {
-                        stopped = true;
-                    }
-                }
-                futures::future::ready(true)
-            });
-            let mapped = live_terminating.map(|item| item.map(to_sse_event));
-            // After the live stream ends, append a synthetic `done` so the
-            // browser's reader receives an EOF promptly.
-            let done = stream::iter(std::iter::once(Ok(Event::default()
-                .event("done")
-                .data("{\"type\":\"done\"}"))));
-            replay_stream.chain(mapped).chain(done).boxed()
-        } else if is_terminal {
-            // emit a synthetic done so the client closes cleanly
-            let done = stream::iter(std::iter::once(Ok(Event::default()
-                .event("done")
-                .data("{\"type\":\"done\"}"))));
-            replay_stream.chain(done).boxed()
-        } else {
-            replay_stream.boxed()
+        match receiver {
+            // Still running: replay, then tail live events until a terminal
+            // frame, then close with `done` so the client gets EOF promptly.
+            Some(receiver) if !replay_finished => {
+                let mut stopped = false;
+                let live = tokio_stream::wrappers::BroadcastStream::new(receiver)
+                    .filter_map(move |item| async move {
+                        item.ok().filter(|event| event.sequence > last_replayed)
+                    })
+                    .take_while(move |event| {
+                        if stopped {
+                            return futures::future::ready(false);
+                        }
+                        stopped = is_terminal_frame(&event.frame);
+                        futures::future::ready(true)
+                    })
+                    .map(|event| Ok::<_, Infallible>(to_sse_event(event)));
+                replay_stream.chain(live).chain(done()).boxed()
+            }
+            // Finished (or finished between the status read and the replay).
+            _ if replay_finished || is_terminal => replay_stream.chain(done()).boxed(),
+            // Not running and not finished, e.g. the server restarted mid-run.
+            _ => replay_stream.boxed(),
         };
 
     Ok(Sse::new(combined).keep_alive(
@@ -388,6 +394,13 @@ pub async fn cancel_run(
     .await?;
 
     Ok(Json(json!({ "ok": true })))
+}
+
+fn is_terminal_frame(frame: &Value) -> bool {
+    matches!(
+        frame.get("type").and_then(Value::as_str),
+        Some("message-end" | "run-completed" | "run-failed" | "run-cancelled")
+    )
 }
 
 fn to_sse_event(event: crate::agent::types::AgentEvent) -> Event {
@@ -452,17 +465,30 @@ fn build_run_metadata(payload: &RunRequest) -> Value {
 
 fn workspace_path_for(
     state: &AppState,
+    user_id: &Uuid,
     run_id: &Uuid,
     override_path: Option<&str>,
 ) -> AppResult<PathBuf> {
+    // Workspaces always live under the configured root, one folder per
+    // user. A client-chosen path is only accepted as a simple folder name
+    // inside that user's area, never as an absolute path, so one user can't
+    // point a run at the server's files or another user's workspace.
+    let user_root = state.config.workspace_root.join(user_id.to_string());
     if let Some(custom) = override_path {
-        let p = PathBuf::from(custom);
-        if !p.is_absolute() {
-            return Err(AppError::BadRequest("workspace must be absolute".into()));
+        let name = custom.trim();
+        let valid = !name.is_empty()
+            && name.len() <= 64
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+        if !valid {
+            return Err(AppError::BadRequest(
+                "workspace must be a folder name (letters, digits, - and _)".into(),
+            ));
         }
-        return Ok(p);
+        return Ok(user_root.join(name));
     }
-    Ok(state.config.workspace_root.join(run_id.to_string()))
+    Ok(user_root.join(run_id.to_string()))
 }
 
 fn require_user(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {

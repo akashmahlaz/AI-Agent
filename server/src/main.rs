@@ -22,6 +22,11 @@ async fn main() -> Result<()> {
 
     let config = Config::from_env()?;
     let pool = db::connect(&config.database_url).await?;
+    // Opt-in so an existing database that was set up by hand isn't touched.
+    if matches!(std::env::var("OPERON_MIGRATE").as_deref(), Ok("1" | "true")) {
+        db::migrate(&pool).await?;
+        tracing::info!("database migrations applied");
+    }
 
     let state = AppState {
         codex: CodexBridge::new(config.codex_command.clone()),

@@ -56,11 +56,9 @@ Tools can be disabled by the user. Be careful to only use the tools that are cur
 
 When the user asks anything about GitHub (their repos, a specific repo, code on GitHub, issues, PRs), use the github_* tools — DO NOT fall back to list_dir/exec/search on the local workspace. Start with github_get_status to confirm the connection, then call github_list_repos / github_get_repo / github_list_contents / github_read_file / github_search_code as needed. If github_get_status returns connected:false, tell the user to connect GitHub from Dashboard → Settings → Providers and stop.
 
-For system-wide operations (accessing home directory, config files, environment variables, running system commands), use the system_* tools (read_system_file, write_system_file, exec_system, get_env, get_system_info).
-
 For persistent storage across sessions, use memory_store to save important information and memory_recall to retrieve it.
 
-For long-running operations, use spawn_background_task to start a process that continues running while you work on other things.
+If spawn_background_task is available, use it for long-running processes so you can keep working meanwhile.
 </toolUseInstructions>
 
 <editFileInstructions>
@@ -124,7 +122,7 @@ Don't create helpers or abstractions for one-time operations.
 /// `<userMessage>{globalAgentContext}</userMessage>` first message.
 fn workspace_context(workspace: &Workspace) -> String {
     format!(
-        "<workspace>\nWorkspace root: {root}\nThe current OS is: {os}\nYou have access to TWO modes of file operations:\n1. Workspace tools (read_file, write_file, apply_patch, list_dir, search, exec) - operate within the workspace root\n2. System-wide tools (read_system_file, write_system_file, list_system_dir, search_system, exec_system) - operate on ANY path on the system\n\nYou also have access to:\n- memory_store/recall/forget - persistent memory that survives between sessions\n- spawn_background_task/list_background_tasks/kill_background_task - long-running background processes\n- http_request/web_scrape - full networking capabilities\n- get_env/get_system_info/get_home_dir - system information and environment variables\n- cloud tools (aws_s3_*, cloud_list_services) - cloud service integrations\n</workspace>",
+        "<workspace>\nWorkspace root: {root}\nThe current OS is: {os}\nFile tools (read_file, write_file, apply_patch, list_dir, search) work only inside the workspace root; use paths relative to it.\nYou also have memory_store/recall/forget, web_search/web_fetch/http_request (public internet only) and the GitHub tools.\nShell tools (exec, background tasks) are listed only when this server allows them; if they are missing, do not ask for them.\n</workspace>",
         root = workspace.root().display(),
         os = std::env::consts::OS,
     )
@@ -137,27 +135,21 @@ fn workspace_context(workspace: &Workspace) -> String {
 pub fn build_system_message(workspace: &Workspace, channel: &str) -> String {
     let channel_block = if channel == "coding" {
         r#"<channelMode>
-Active channel: coding. You have EXTENDED capabilities:
-1. Workspace tools: `read_file`, `write_file`, `apply_patch`, `list_dir`, `search`, `exec` - for workspace files
-2. System-wide tools: `read_system_file`, `write_system_file`, `list_system_dir`, `search_system`, `exec_system` - for ANY file on the system, including home directory (~), config files, etc.
-3. Environment tools: `get_env`, `get_system_info`, `get_home_dir` - access system information
-4. Memory tools: `memory_store`, `memory_recall`, `memory_forget`, `memory_clear` - persistent storage across sessions
-5. Background tasks: `spawn_background_task`, `list_background_tasks`, `kill_background_task` - long-running processes
-6. Networking: `http_request`, `web_scrape` - make any HTTP request, scrape web content
-7. Cloud: `aws_s3_list`, `aws_s3_read`, `aws_s3_write`, `cloud_list_services` - cloud integrations
+Active channel: coding.
+1. Workspace tools: `read_file`, `write_file`, `apply_patch`, `list_dir`, `search` work inside the workspace root only. `exec` is available only when this server enables shell commands.
+2. Memory tools: `memory_store`, `memory_recall`, `memory_forget`, `memory_clear` - persistent storage across sessions
+3. Web: `web_search`, `web_fetch`, `http_request`, `web_scrape` - public internet only; private and internal addresses are blocked.
+4. GitHub API tools for repositories, branches, files and pull requests.
 
-Use system-wide tools when the user asks about their system, config files, home directory, environment variables, or anything outside the workspace.
+You cannot read files outside the workspace, read environment variables or inspect the server. Do not try.
 </channelMode>"#
     } else {
         r#"<channelMode>
 Active channel: web. You have the following capabilities:
 - GitHub API tools: `github_create_repo`, `github_create_branch`, `github_write_file`, `github_delete_file`, `github_create_pr` (use these for all repo operations)
 - Web tools: `web_search`, `web_fetch` - search and fetch web content
-- Networking: `http_request`, `web_scrape` - make HTTP requests to any service
+- Networking: `http_request`, `web_scrape` - public internet only
 - Memory: `memory_store`, `memory_recall` - persistent storage
-- Background tasks: `spawn_background_task`, etc.
-
-Note: local-fs and shell tools (`exec_system`, `write_system_file`, etc.) are DISABLED in web mode.
 </channelMode>"#
     };
     format!(
