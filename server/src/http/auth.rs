@@ -261,6 +261,60 @@ pub struct GithubOAuthStartQuery {
 struct GithubLinkState {
     user_id: Uuid,
     exp: i64,
+    /// Matches the link cookie set in the browser that started the flow, so
+    /// a link someone else started can't attach your GitHub to their account.
+    #[serde(default)]
+    nonce: String,
+}
+
+const GITHUB_LINK_COOKIE: &str = "operon_gh_link";
+
+fn github_link_cookie(nonce: &str, secure: bool) -> AppResult<header::HeaderValue> {
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{GITHUB_LINK_COOKIE}={nonce}; HttpOnly; SameSite=Lax; Path=/auth/oauth/github; Max-Age=600{secure}")
+        .parse()
+        .map_err(|_| AppError::Internal("internal error".into()))
+}
+
+fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v)
+}
+
+/// The GitHub authorize URL for linking the signed-in user's account, plus
+/// the cookie that ties the callback to this browser.
+fn github_link_start(state: &AppState, user_id: Uuid) -> AppResult<(HeaderMap, String)> {
+    let nonce = Uuid::new_v4().simple().to_string();
+    let signed_state = encode_link_state(&state.config.jwt_secret, user_id, &nonce)?;
+    let client = github_oauth_client(state)?;
+    let (auth_url, _csrf) = client
+        .authorize_url(|| CsrfToken::new(signed_state.clone()))
+        .add_scope(Scope::new("read:user".to_owned()))
+        .add_scope(Scope::new("user:email".to_owned()))
+        .add_scope(Scope::new("repo".to_owned()))
+        .url();
+    let mut headers = HeaderMap::new();
+    headers.insert(header::SET_COOKIE, github_link_cookie(&nonce, state.config.cookie_secure)?);
+    Ok((headers, auth_url.to_string()))
+}
+
+/// GET /integrations/github/connect: where to send the browser to link
+/// GitHub. Taking the session from the Authorization header keeps it out of
+/// URLs and logs.
+pub async fn github_connect_url(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<(HeaderMap, Json<serde_json::Value>)> {
+    let token = token_from_headers(&headers).ok_or(AppError::Unauthorized)?;
+    let user_id = decode_claims_public(&state, token)?;
+    let (cookie, url) = github_link_start(&state, user_id)?;
+    Ok((cookie, Json(serde_json::json!({ "url": url }))))
 }
 
 #[derive(Deserialize)]
@@ -315,10 +369,11 @@ fn github_oauth_client(state: &AppState) -> AppResult<GithubClient> {
         .set_redirect_uri(redirect_url))
 }
 
-fn encode_link_state(secret: &str, user_id: Uuid) -> AppResult<String> {
+fn encode_link_state(secret: &str, user_id: Uuid, nonce: &str) -> AppResult<String> {
     let payload = GithubLinkState {
         user_id,
         exp: (Utc::now() + Duration::minutes(10)).timestamp(),
+        nonce: nonce.to_owned(),
     };
     let json = serde_json::to_vec(&payload).map_err(|_| AppError::Internal("internal error".into()))?;
     let payload_b64 = Base64UrlUnpadded::encode_string(&json);
@@ -326,7 +381,7 @@ fn encode_link_state(secret: &str, user_id: Uuid) -> AppResult<String> {
     Ok(format!("{payload_b64}.{signature}"))
 }
 
-fn decode_link_state(secret: &str, raw: &str) -> AppResult<Uuid> {
+fn decode_link_state(secret: &str, raw: &str) -> AppResult<(Uuid, String)> {
     let (payload_b64, sig) = raw
         .split_once('.')
         .ok_or_else(|| AppError::BadRequest("invalid state".into()))?;
@@ -341,47 +396,38 @@ fn decode_link_state(secret: &str, raw: &str) -> AppResult<Uuid> {
     if payload.exp < Utc::now().timestamp() {
         return Err(AppError::BadRequest("state expired".into()));
     }
-    Ok(payload.user_id)
+    Ok((payload.user_id, payload.nonce))
 }
 
 pub async fn github_oauth_start(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<GithubOAuthStartQuery>,
-) -> AppResult<Redirect> {
+) -> AppResult<(HeaderMap, Redirect)> {
     let token = query
         .token
         .as_deref()
         .or_else(|| token_from_headers(&headers))
         .ok_or(AppError::Unauthorized)?;
     let user_id = decode_claims_public(&state, token)?;
-    let signed_state = encode_link_state(&state.config.jwt_secret, user_id)?;
-    let client = github_oauth_client(&state)?;
-    let (auth_url, _csrf) = client
-        .authorize_url(|| CsrfToken::new(signed_state.clone()))
-        .add_scope(Scope::new("read:user".to_owned()))
-        .add_scope(Scope::new("user:email".to_owned()))
-        .add_scope(Scope::new("repo".to_owned()))
-        .url();
-    Ok(Redirect::temporary(auth_url.as_str()))
+    let (cookie, url) = github_link_start(&state, user_id)?;
+    Ok((cookie, Redirect::temporary(&url)))
 }
 
 pub async fn github_oauth_callback(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(query): Query<OAuthCallbackQuery>,
 ) -> AppResult<Redirect> {
-    let coding_url = format!(
-        "{}/dashboard/coding",
-        state.config.web_origin.trim_end_matches('/')
-    );
+    let coding_url = format!("{}/chat", state.config.web_origin.trim_end_matches('/'));
 
     let raw_state = query
         .state
         .as_deref()
         .ok_or_else(|| AppError::BadRequest("missing state".into()))?;
     let user_id = match decode_link_state(&state.config.jwt_secret, raw_state) {
-        Ok(uid) => uid,
-        Err(_) => return Ok(Redirect::temporary(&format!("{coding_url}?error=invalid_state"))),
+        Ok((uid, nonce)) if !nonce.is_empty() && cookie_value(&headers, GITHUB_LINK_COOKIE) == Some(nonce.as_str()) => uid,
+        _ => return Ok(Redirect::temporary(&format!("{coding_url}?github=error"))),
     };
 
     let client = github_oauth_client(&state)?;
@@ -440,10 +486,8 @@ pub async fn github_oauth_callback(
     }
     let _ = profile.email; // not stored
 
-    Ok(Redirect::temporary(&format!(
-        "{coding_url}?connected=github&login={}",
-        url::form_urlencoded::byte_serialize(profile.login.as_bytes()).collect::<String>()
-    )))
+    let _ = profile.login;
+    Ok(Redirect::temporary(&format!("{coding_url}?github=connected")))
 }
 
 #[derive(Deserialize)]
