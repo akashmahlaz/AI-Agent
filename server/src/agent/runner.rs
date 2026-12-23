@@ -182,6 +182,8 @@ fn provider_tool_definitions(
 
 /// Most events a single batched insert carries.
 const EVENT_BATCH_MAX: usize = 256;
+/// Unstored events kept for retry before giving up on them.
+const EVENT_CARRY_MAX: usize = 20_000;
 /// Longest an event waits in memory before it is written.
 const EVENT_BATCH_WINDOW: std::time::Duration = std::time::Duration::from_millis(25);
 
@@ -305,15 +307,34 @@ async fn write_events(
             }
         }
         if !batch.is_empty() {
-            if let Err(err) = insert_batch(&db, run_id, &batch).await {
-                tracing::error!(run_id = %run_id, error = %err, events = batch.len(), "storing run events failed");
+            // Events leave `pending` only once stored, so a reconnecting
+            // client can always replay them from one place or the other. A
+            // failed batch is retried briefly, then carried into the next
+            // one; only a long outage (a very large carry) drops events.
+            let mut stored = false;
+            for wait_ms in [0u64, 200, 1_000] {
+                if wait_ms > 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+                }
+                match insert_batch(&db, run_id, &batch).await {
+                    Ok(()) => {
+                        stored = true;
+                        break;
+                    }
+                    Err(err) => tracing::warn!(run_id = %run_id, error = %err, events = batch.len(), "storing run events failed"),
+                }
             }
-            let last = batch.last().map(|e| e.sequence).unwrap_or(0);
-            pending
-                .lock()
-                .expect("pending events lock")
-                .retain(|e| e.sequence > last);
-            batch.clear();
+            if stored || batch.len() >= EVENT_CARRY_MAX {
+                if !stored {
+                    tracing::error!(run_id = %run_id, events = batch.len(), "dropping run events after repeated store failures");
+                }
+                let last = batch.last().map(|e| e.sequence).unwrap_or(0);
+                pending
+                    .lock()
+                    .expect("pending events lock")
+                    .retain(|e| e.sequence > last);
+                batch.clear();
+            }
         }
         for tx in waiters.drain(..) {
             let _ = tx.send(());
