@@ -1,6 +1,6 @@
 import { createFileRoute, Link, Outlet, redirect, useNavigate, useParams } from '@tanstack/react-router'
 import { useLiveQuery } from '@tanstack/react-db'
-import { useDeferredValue, useState } from 'react'
+import { useDeferredValue, useEffect, useState } from 'react'
 import { LogOut, MessageSquarePlus, PanelLeft, Search, Settings, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -17,6 +17,22 @@ export const Route = createFileRoute('/_app')({
 
 function AppLayout() {
   const [open, setOpen] = useState(true)
+  const navigate = useNavigate()
+  // Cmd/Ctrl+K starts a new chat and Cmd/Ctrl+B shows or hides the sidebar,
+  // from anywhere, the message box included. A plain listener costs a few
+  // bytes; TanStack Hotkeys added about 10 KB for these two keys.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+      const k = e.key.toLowerCase()
+      if (k === 'k') void navigate({ to: '/chat' })
+      else if (k === 'b') setOpen((o) => !o)
+      else return
+      e.preventDefault()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [navigate])
   return (
     <div className="flex h-dvh overflow-hidden">
       <aside

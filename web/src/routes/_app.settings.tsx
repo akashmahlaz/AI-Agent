@@ -42,6 +42,8 @@ function Section({ title, hint, children }: { title: string; hint: string; child
   )
 }
 
+const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong')
+
 function ModelProviders() {
   const qc = useQueryClient()
   const { data } = useQuery(providersQuery)
@@ -51,8 +53,19 @@ function ModelProviders() {
   })
   const form = useForm({
     defaultValues: { provider: 'deepseek' as string, apiKey: '' },
-    onSubmit: async ({ value, formApi }) => {
-      await post('/providers', { action: 'connect', provider: value.provider, apiKey: value.apiKey.trim() })
+    validators: {
+      // The server checks the key with the provider; its answer becomes the form error.
+      onSubmitAsync: async ({ value }) => {
+        if (!value.apiKey.trim()) return { fields: { apiKey: 'Paste an API key' } }
+        try {
+          await post('/providers', { action: 'connect', provider: value.provider, apiKey: value.apiKey.trim() })
+          return null
+        } catch (e) {
+          return { form: errorText(e) }
+        }
+      },
+    },
+    onSubmit: async ({ formApi }) => {
       formApi.reset()
       await qc.invalidateQueries({ queryKey: providersQuery.queryKey })
     },
@@ -114,7 +127,6 @@ function ModelProviders() {
         />
         <form.Field
           name="apiKey"
-          validators={{ onSubmit: ({ value }) => (value.trim() ? undefined : 'Paste an API key') }}
           children={(f) => (
             <div className="grid gap-1.5">
               <Label htmlFor="apiKey">API key</Label>
@@ -126,16 +138,25 @@ function ModelProviders() {
                 onChange={(e) => f.handleChange(e.target.value)}
                 aria-invalid={f.state.meta.errors.length > 0}
               />
+              {typeof f.state.meta.errors[0] === 'string' && (
+                <p className="text-xs text-destructive">{f.state.meta.errors[0]}</p>
+              )}
             </div>
           )}
         />
         <form.Subscribe
-          selector={(s) => [s.isSubmitting, s.errorMap.onSubmit] as const}
-          children={([submitting]) => (
+          selector={(s) => s.isSubmitting}
+          children={(submitting) => (
             <Button type="submit" disabled={submitting}>
               {submitting ? 'Checking…' : 'Connect'}
             </Button>
           )}
+        />
+        <form.Subscribe
+          selector={(s) => s.errorMap.onSubmit}
+          children={(err) =>
+            typeof err === 'string' ? <p className="text-sm text-destructive sm:col-span-3">{err}</p> : null
+          }
         />
       </form>
     </Section>
@@ -151,8 +172,18 @@ function GitHub() {
   })
   const form = useForm({
     defaultValues: { token: '' },
-    onSubmit: async ({ value, formApi }) => {
-      await post('/integrations/github/token', { token: value.token.trim() })
+    validators: {
+      onSubmitAsync: async ({ value }) => {
+        if (!value.token.trim()) return { form: 'Paste a GitHub token' }
+        try {
+          await post('/integrations/github/token', { token: value.token.trim() })
+          return null
+        } catch (e) {
+          return { form: errorText(e) }
+        }
+      },
+    },
+    onSubmit: async ({ formApi }) => {
       formApi.reset()
       await qc.invalidateQueries({ queryKey: githubQuery.queryKey })
     },
@@ -203,6 +234,12 @@ function GitHub() {
           )}
         />
       </form>
+      <form.Subscribe
+          selector={(s) => s.errorMap.onSubmit}
+          children={(err) =>
+            typeof err === 'string' ? <p className="text-sm text-destructive sm:col-span-3">{err}</p> : null
+          }
+        />
     </Section>
   )
 }

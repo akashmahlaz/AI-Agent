@@ -1,26 +1,32 @@
 import { memo, useEffect, useState } from 'react'
 
-// marked + DOMPurify load on first use, in their own chunk, so the login
-// page and the app shell never pay for them.
-type Render = (md: string) => string
-let renderer: Promise<Render> | null = null
-function loadRenderer(): Promise<Render> {
-  renderer ??= Promise.all([import('marked'), import('dompurify')]).then(([{ marked }, { default: DOMPurify }]) => {
-    marked.setOptions({ gfm: true, breaks: true })
-    return (md: string) => DOMPurify.sanitize(marked.parse(md, { async: false }))
-  })
-  return renderer
+type Mod = typeof import('./markdown-render')
+let loading: Promise<Mod> | null = null
+let loaded: Mod | null = null
+const load = () => (loading ??= import('./markdown-render').then((m) => (loaded = m)))
+
+/** Fetch the renderer in the background so the first reply never shows raw text. */
+export function preloadMarkdown() {
+  if (loaded || loading) return
+  if ('requestIdleCallback' in window) requestIdleCallback(() => void load())
+  else setTimeout(() => void load(), 200)
 }
 
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  const [render, setRender] = useState<Render | null>(null)
+/** Markdown for chat. `live` hides unfinished syntax while a reply streams. */
+export const Markdown = memo(function Markdown({ text, live }: { text: string; live?: boolean }) {
+  const [mod, setMod] = useState<Mod | null>(loaded)
   useEffect(() => {
-    let live = true
-    void loadRenderer().then((r) => live && setRender(() => r))
+    if (mod) return
+    let on = true
+    void load().then((m) => on && setMod(m))
     return () => {
-      live = false
+      on = false
     }
-  }, [])
-  if (!render) return <div className="prose-chat whitespace-pre-wrap">{text}</div>
-  return <div className="prose-chat" dangerouslySetInnerHTML={{ __html: render(text) }} />
+  }, [mod])
+  if (!mod) return <div className="prose-chat whitespace-pre-wrap">{text}</div>
+  return (
+    <div className="prose-chat">
+      <mod.MarkdownBody text={text} live={live} />
+    </div>
+  )
 })
