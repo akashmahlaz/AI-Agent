@@ -4,13 +4,18 @@ import { useForm } from '@tanstack/react-form'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import { api, post } from '@/lib/api'
-import { githubQuery, providersQuery } from '@/lib/queries'
+import { githubQuery, memoryQuery, personaQuery, providersQuery, skillsQuery, type Memory } from '@/lib/queries'
+import { X } from 'lucide-react'
 
 export const Route = createFileRoute('/_app/settings')({
   loader: ({ context }) => {
     void context.queryClient.prefetchQuery(providersQuery)
     void context.queryClient.prefetchQuery(githubQuery)
+    void context.queryClient.prefetchQuery(personaQuery)
+    void context.queryClient.prefetchQuery(memoryQuery)
+    void context.queryClient.prefetchQuery(skillsQuery)
   },
   component: SettingsPage,
 })
@@ -25,6 +30,9 @@ function SettingsPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
         <ModelProviders />
         <GitHub />
+        <Instructions />
+        <Memories />
+        <Skills />
       </div>
     </div>
   )
@@ -240,6 +248,146 @@ function GitHub() {
             typeof err === 'string' ? <p className="text-sm text-destructive sm:col-span-3">{err}</p> : null
           }
         />
+    </Section>
+  )
+}
+
+function Instructions() {
+  const { data, isLoading } = useQuery(personaQuery)
+  if (isLoading || !data) return null
+  return <InstructionsForm initial={data.instructions} />
+}
+
+const MAX_INSTRUCTIONS = 8000
+
+function InstructionsForm({ initial }: { initial: string }) {
+  const qc = useQueryClient()
+  const form = useForm({
+    defaultValues: { instructions: initial },
+    validators: {
+      onSubmitAsync: async ({ value }) => {
+        if (value.instructions.length > MAX_INSTRUCTIONS) return { form: `Keep it under ${MAX_INSTRUCTIONS} characters` }
+        try {
+          const saved = await api<{ instructions: string }>('/persona', {
+            method: 'PUT',
+            body: JSON.stringify({ instructions: value.instructions }),
+          })
+          qc.setQueryData(personaQuery.queryKey, saved)
+          return null
+        } catch (e) {
+          return { form: errorText(e) }
+        }
+      },
+    },
+    onSubmit: ({ value, formApi }) => formApi.reset({ instructions: value.instructions.trim() }),
+  })
+  return (
+    <Section title="Instructions" hint="The agent follows these in every chat: your stack, code style, how to test, what to avoid.">
+      <form
+        className="grid gap-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void form.handleSubmit()
+        }}
+      >
+        <form.Field
+          name="instructions"
+          children={(f) => (
+            <Textarea
+              aria-label="Instructions"
+              rows={6}
+              placeholder="Use TypeScript strict mode. Run npm test before opening a pull request."
+              value={f.state.value}
+              onChange={(e) => f.handleChange(e.target.value)}
+            />
+          )}
+        />
+        <div className="flex items-center justify-between gap-3">
+          <form.Subscribe
+            selector={(s) => [s.errorMap.onSubmit, s.values.instructions.length] as const}
+            children={([err, length]) =>
+              typeof err === 'string' ? (
+                <p className="text-sm text-destructive">{err}</p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {length} / {MAX_INSTRUCTIONS}
+                </p>
+              )
+            }
+          />
+          <form.Subscribe
+            selector={(s) => [s.isSubmitting, s.isDefaultValue] as const}
+            children={([submitting, unchanged]) => (
+              <Button type="submit" size="sm" disabled={submitting || unchanged}>
+                {submitting ? 'Saving…' : 'Save'}
+              </Button>
+            )}
+          />
+        </div>
+      </form>
+    </Section>
+  )
+}
+
+function Memories() {
+  const { data = [] } = useQuery(memoryQuery)
+  // Forgetting shows at once and comes back if the server refuses.
+  const forget = useMutation({
+    mutationFn: (id: string) => api(`/memory/${id}`, { method: 'DELETE' }),
+    onMutate: async (id, context) => {
+      await context.client.cancelQueries({ queryKey: memoryQuery.queryKey })
+      const previous = context.client.getQueryData<Memory[]>(memoryQuery.queryKey)
+      context.client.setQueryData<Memory[]>(memoryQuery.queryKey, (old) => old?.filter((m) => m.id !== id))
+      return { previous }
+    },
+    onError: (_e, _id, result, context) => context.client.setQueryData(memoryQuery.queryKey, result?.previous),
+    onSettled: (_d, _e, _id, _r, context) => context.client.invalidateQueries({ queryKey: memoryQuery.queryKey }),
+  })
+  return (
+    <Section title="Memory" hint="Facts the agent saved to remember across chats. Remove anything that's wrong or out of date.">
+      {data.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Nothing saved yet.</p>
+      ) : (
+        <ul className="grid max-h-80 gap-1 overflow-y-auto text-sm">
+          {data.map((m) => (
+            <li key={m.id} className="group flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-muted/60">
+              <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{m.content}</span>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Forget this"
+                className="opacity-60 group-hover:opacity-100"
+                onClick={() => forget.mutate(m.id)}
+              >
+                <X />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  )
+}
+
+function Skills() {
+  const { data = [] } = useQuery(skillsQuery)
+  // Skills are learned by the agent; the section shows only once there are some.
+  if (data.length === 0) return null
+  return (
+    <Section title="Skills" hint="Step-by-step routines the agent learned and reuses.">
+      <ul className="grid gap-2 text-sm">
+        {data.map((s) => (
+          <li key={s.id} className="flex items-baseline justify-between gap-3">
+            <span className="min-w-0">
+              <span className="font-medium">{s.name}</span>
+              {s.description && <span className="block truncate text-muted-foreground">{s.description}</span>}
+            </span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              used {s.invocationCount}×{s.invocationCount > 0 && `, ${Math.round((s.successCount / s.invocationCount) * 100)}% worked`}
+            </span>
+          </li>
+        ))}
+      </ul>
     </Section>
   )
 }

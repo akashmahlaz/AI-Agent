@@ -231,20 +231,95 @@ async fn fetch_models(provider: &str, api_key: &str, base_url: Option<&str>) -> 
     Ok(models)
 }
 
-pub async fn persona() -> AppResult<Json<serde_json::Value>> {
-    Ok(Json(json!({ "persona": null })))
+/// Longest standing instructions a user can save; they ride along on every run.
+const MAX_INSTRUCTIONS: usize = 8_000;
+
+#[derive(Deserialize)]
+pub struct PersonaRequest {
+    #[serde(default)]
+    instructions: String,
 }
 
-pub async fn save_persona(Json(payload): Json<serde_json::Value>) -> AppResult<Json<serde_json::Value>> {
-    Ok(Json(json!({ "persona": payload })))
+/// The user's standing instructions for the agent, or an empty string.
+pub async fn load_instructions(db: &sqlx::PgPool, user_id: Uuid) -> String {
+    sqlx::query_scalar::<_, Option<String>>(
+        "select value->>'instructions' from user_preferences where user_id = $1 and key = 'persona'",
+    )
+    .bind(user_id)
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten()
+    .flatten()
+    .unwrap_or_default()
 }
 
-pub async fn memory() -> AppResult<Json<serde_json::Value>> {
-    Ok(Json(json!({ "results": [] })))
+/// GET /persona: the user's standing instructions.
+pub async fn persona(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<serde_json::Value>> {
+    let user_id = require_user(&state, &headers)?;
+    let instructions = load_instructions(&state.db, user_id).await;
+    Ok(Json(json!({ "instructions": instructions })))
 }
 
-pub async fn delete_memory(Path(_id): Path<String>) -> AppResult<Json<serde_json::Value>> {
-    Ok(Json(json!({ "ok": true })))
+/// PUT /persona: save the user's standing instructions.
+pub async fn save_persona(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<PersonaRequest>,
+) -> AppResult<Json<serde_json::Value>> {
+    let user_id = require_user(&state, &headers)?;
+    let instructions = payload.instructions.trim();
+    if instructions.len() > MAX_INSTRUCTIONS {
+        return Err(AppError::BadRequest(format!("instructions must be under {MAX_INSTRUCTIONS} characters")));
+    }
+    sqlx::query(
+        "insert into user_preferences (id, user_id, key, value) values ($1, $2, 'persona', $3) \
+         on conflict (user_id, key) do update set value = excluded.value, updated_at = now()",
+    )
+    .bind(Uuid::now_v7())
+    .bind(user_id)
+    .bind(json!({ "instructions": instructions }))
+    .execute(&state.db)
+    .await?;
+    Ok(Json(json!({ "instructions": instructions })))
+}
+
+/// GET /memory: what the agent has saved with `memory_store`, newest first.
+pub async fn memory(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<serde_json::Value>> {
+    let user_id = require_user(&state, &headers)?;
+    let rows = sqlx::query(
+        "select id, scope, content, updated_at from memories where user_id = $1 order by updated_at desc limit 300",
+    )
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await?;
+    let results = rows
+        .iter()
+        .map(|r| {
+            Ok::<_, sqlx::Error>(json!({
+                "id": r.try_get::<Uuid, _>("id")?,
+                "scope": r.try_get::<String, _>("scope")?,
+                "content": r.try_get::<String, _>("content")?,
+                "updatedAt": r.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at")?,
+            }))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Json(json!({ "results": results })))
+}
+
+/// DELETE /memory/{id}: forget one memory.
+pub async fn delete_memory(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<serde_json::Value>> {
+    let user_id = require_user(&state, &headers)?;
+    let done = sqlx::query("delete from memories where id = $1 and user_id = $2")
+        .bind(id)
+        .bind(user_id)
+        .execute(&state.db)
+        .await?;
+    Ok(Json(json!({ "ok": done.rows_affected() == 1 })))
 }
 
 pub async fn workspace_files() -> AppResult<Json<serde_json::Value>> {

@@ -1,7 +1,7 @@
 import { createFileRoute, Link, Outlet, redirect, useNavigate, useParams } from '@tanstack/react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useDeferredValue, useEffect, useState } from 'react'
-import { LogOut, MessageSquarePlus, PanelLeft, Search, Settings, Trash2 } from 'lucide-react'
+import { History, LogOut, MessageSquarePlus, PanelLeft, Search, Settings, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, clearSession, getToken, getUser } from '@/lib/api'
@@ -152,6 +152,11 @@ function Sidebar() {
           <p className="truncate text-sm font-medium">{user?.display_name ?? user?.name ?? 'You'}</p>
           <p className="truncate text-xs text-muted-foreground">{user?.email}</p>
         </div>
+        <Button variant="ghost" size="icon-sm" asChild aria-label="Activity">
+          <Link to="/activity">
+            <History />
+          </Link>
+        </Button>
         <Button variant="ghost" size="icon-sm" asChild aria-label="Settings">
           <Link to="/settings">
             <Settings />
