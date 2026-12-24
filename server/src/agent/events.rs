@@ -214,6 +214,12 @@ pub fn tool_call_end(tool_call_id: &str) -> Value {
 
 // ── Lifecycle / metadata ───────────────────────────────────────────────────
 
+/// The reply so far is saved as a message. Clients ignore it; recovery after
+/// a restart keeps only the events that follow the last one.
+pub fn step_saved() -> Value {
+    json!({ "type": "step-saved", "data": {} })
+}
+
 pub fn message_end() -> Value {
     json!({ "type": "message-end", "data": {} })
 }

@@ -66,6 +66,7 @@ pub fn router(state: AppState) -> Router {
         .route("/integrations/telegram/status", get(integrations::telegram_status))
         .route("/integrations/github/status", get(integrations::github_status))
         .route("/integrations/github/repos", get(integrations::github_repos))
+        .route("/integrations/github/branches", get(integrations::github_branches))
         .route("/integrations/github/connect", get(github_app::connect_url))
         .route("/integrations/github/token", post(integrations::github_connect_token))
         .route("/integrations/github/disconnect", post(integrations::github_disconnect))

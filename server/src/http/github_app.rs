@@ -255,6 +255,46 @@ pub async fn repos(state: &AppState, user_id: Uuid) -> AppResult<Value> {
         .map_err(|e| AppError::ServiceUnavailable(format!("github repos: {e}")))
 }
 
+/// The branches of one repository the user's installation can reach, with
+/// its default branch, for the branch picker.
+pub async fn branches(state: &AppState, user_id: Uuid, repo: &str) -> AppResult<Value> {
+    let Some(token) = token_for_user(state, user_id).await? else {
+        return Err(AppError::BadRequest("GitHub is not connected".into()));
+    };
+    let get = |url: String| {
+        let token = token.clone();
+        async move {
+            http()
+                .get(url)
+                .header(header::ACCEPT, "application/vnd.github+json")
+                .bearer_auth(&token)
+                .send()
+                .await
+                .and_then(|r| r.error_for_status())
+                .map_err(|e| AppError::ServiceUnavailable(format!("github branches: {e}")))?
+                .json::<Value>()
+                .await
+                .map_err(|e| AppError::ServiceUnavailable(format!("github branches: {e}")))
+        }
+    };
+    let info = get(format!("{API}/repos/{repo}")).await?;
+    let default = info.get("default_branch").and_then(Value::as_str).unwrap_or("main").to_owned();
+    let mut names = Vec::new();
+    for page in 1..=3 {
+        let batch = get(format!("{API}/repos/{repo}/branches?per_page=100&page={page}")).await?;
+        let batch = batch.as_array().cloned().unwrap_or_default();
+        let done = batch.len() < 100;
+        names.extend(batch.iter().filter_map(|b| b.get("name").and_then(Value::as_str).map(str::to_owned)));
+        if done {
+            break;
+        }
+    }
+    // Default branch first, then the rest as GitHub lists them.
+    names.retain(|n| n != &default);
+    names.insert(0, default.clone());
+    Ok(json!({ "default": default, "branches": names }))
+}
+
 #[derive(Serialize, Deserialize)]
 struct LinkState {
     user_id: Uuid,
