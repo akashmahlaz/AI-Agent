@@ -1,36 +1,12 @@
 @import "tailwindcss";
 
-/* One serif, subset to Basic Latin (14 KB), for headlines only. Body text
-   uses the system's own sans, which costs nothing to load. */
-@font-face {
-  font-family: "Instrument Serif";
-  src: url("/fonts/instrument-serif-400.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-/* Georgia, sized to match, so the swap doesn't move the page. */
-@font-face {
-  font-family: "Serif Fallback";
-  src: local("Georgia"), local("Times New Roman");
-  size-adjust: 89%;
-  ascent-override: 98%;
-}
-@import "tw-animate-css";
-
-/* Same tokens as the original Operon frontend (app/globals.css), trimmed to
-   what this app uses. Dark mode follows the OS setting with no JS. */
-
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", sans-serif;
-  --font-serif: "Instrument Serif", "Serif Fallback", Georgia, serif;
-  --color-neel: var(--neel);
-  --color-neel-hover: var(--neel-hover);
-  --color-kesar: var(--kesar);
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --color-indigo: var(--indigo);
   --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "Roboto Mono", Menlo, monospace;
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
@@ -61,73 +37,69 @@
   --radius-2xl: calc(var(--radius) * 1.8);
 }
 
-/* "Sukoon": a notebook page and royal-blue ink. Warm paper and warm ink,
-   one blue accent, one saffron dot per screen at most. */
+/* "Horizon": quiet cool white, near-black ink, one indigo accent, and a
+   periwinkle-to-saffron dawn glow used only as a backdrop. */
 :root {
-    --background: #F8F6F1;
-    --foreground: #16140F;
+    --background: #FBFBFD;
+    --foreground: #16162A;
     --card: #FFFFFF;
-    --card-foreground: #16140F;
+    --card-foreground: #16162A;
     --popover: #FFFFFF;
-    --popover-foreground: #16140F;
-    --primary: #16140F;
-    --primary-foreground: #F8F6F1;
-    --secondary: #F1EEE7;
-    --secondary-foreground: #16140F;
-    --muted: #F1EEE7;
-    --muted-foreground: #5E5A52;
-    --accent: #ECE8DF;
-    --accent-foreground: #16140F;
-    --destructive: #B42318;
+    --popover-foreground: #16162A;
+    --primary: #16162A;
+    --primary-foreground: #FBFBFD;
+    --secondary: #F3F3F8;
+    --secondary-foreground: #16162A;
+    --muted: #F3F3F8;
+    --muted-foreground: #55576B;
+    --accent: #EFEFF5;
+    --accent-foreground: #16162A;
+    --destructive: #B8322D;
     --destructive-foreground: #FFFFFF;
-    --border: #E7E2D8;
-    --input: #D6CFC2;
-    --ring: #1F3AA8;
+    --border: #E5E5EE;
+    --input: #D6D6E2;
+    --ring: #3E3BD9;
     --radius: 0.75rem;
-    --sidebar: #F3F0E9;
-    --sidebar-foreground: #16140F;
-    --sidebar-accent: #E9E4DA;
-    --sidebar-accent-foreground: #16140F;
-    --sidebar-border: #E7E2D8;
-    --success: #1E7A46;
-    --neel: #1F3AA8;
-    --neel-hover: #182F8C;
-    --kesar: #E07A2E;
-    --rule: #ECE6DA;
-    --margin-line: #EBC3B6;
+    --sidebar: #F6F6FA;
+    --sidebar-foreground: #16162A;
+    --sidebar-accent: #EDEDF4;
+    --sidebar-accent-foreground: #16162A;
+    --sidebar-border: #E5E5EE;
+    --success: #14773A;
+    --indigo: #3E3BD9;
+    --peri: #9AA6FF;
+    --saffron: #FFBE80;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #121319;
-    --foreground: #EDEAE2;
-    --card: #1A1C24;
-    --card-foreground: #EDEAE2;
-    --popover: #1A1C24;
-    --popover-foreground: #EDEAE2;
-    --primary: #EDEAE2;
-    --primary-foreground: #121319;
-    --secondary: #20232C;
-    --secondary-foreground: #EDEAE2;
-    --muted: #20232C;
-    --muted-foreground: #A8A397;
-    --accent: #252833;
-    --accent-foreground: #EDEAE2;
-    --destructive: #F97066;
-    --border: #2A2D38;
-    --input: #363a47;
-    --ring: #8EA2FF;
-    --sidebar: #16171E;
-    --sidebar-foreground: #EDEAE2;
-    --sidebar-accent: #23252F;
-    --sidebar-accent-foreground: #EDEAE2;
-    --sidebar-border: #2A2D38;
-    --success: #4ADE80;
-    --neel: #8EA2FF;
-    --neel-hover: #A9B8FF;
-    --kesar: #F09A55;
-    --rule: #1B1D25;
-    --margin-line: #3a2a2e;
+    --background: #0D0D18;
+    --foreground: #EDEDF5;
+    --card: #16162A;
+    --card-foreground: #EDEDF5;
+    --popover: #16162A;
+    --popover-foreground: #EDEDF5;
+    --primary: #EDEDF5;
+    --primary-foreground: #0D0D18;
+    --secondary: #1C1C30;
+    --secondary-foreground: #EDEDF5;
+    --muted: #1C1C30;
+    --muted-foreground: #B3B4C6;
+    --accent: #202036;
+    --accent-foreground: #EDEDF5;
+    --destructive: #FF8A80;
+    --border: #2A2A42;
+    --input: #3A3A56;
+    --ring: #9C9AFF;
+    --sidebar: #111120;
+    --sidebar-foreground: #EDEDF5;
+    --sidebar-accent: #1E1E33;
+    --sidebar-accent-foreground: #EDEDF5;
+    --sidebar-border: #2A2A42;
+    --success: #5BD08A;
+    --indigo: #9C9AFF;
+    --peri: #3B3F9E;
+    --saffron: #7A4B22;
   }
 }
 
@@ -135,8 +107,7 @@
   * { @apply border-border outline-ring/50; }
   html { @apply font-sans antialiased; color-scheme: light dark; }
   body { @apply bg-background text-foreground; }
-  ::selection { background: color-mix(in srgb, var(--neel) 18%, transparent); }
-  input, textarea { caret-color: var(--neel); }
+  ::selection { background: color-mix(in srgb, var(--indigo) 20%, transparent); }
   h1, h2 { text-wrap: balance; }
   p { text-wrap: pretty; }
 }
@@ -176,96 +147,19 @@
 .tok-tagName { color: var(--th-tag); }
 .tok-attributeName { color: var(--th-attr); }
 
-/* ---- Sukoon: the notebook page, the ink face, the home trail ---- */
-
-.font-display { font-family: var(--font-serif); font-weight: 400; }
-
-/* Ruled notebook paper: a rule every 32px and a pale margin line. */
-.paper {
-  background-color: var(--background);
-  background-image: repeating-linear-gradient(to bottom, transparent 0 31px, var(--rule) 31px 32px);
+/* ---- Horizon backdrop for sign-up and log-in: the dawn glow and the lit
+   curve along the bottom of the page. ---- */
+.horizon { position: relative; isolation: isolate; overflow-x: clip; }
+.horizon::before {
+  content: ""; position: fixed; z-index: -2; left: 50%; bottom: -120px; width: 1500px; height: 520px;
+  transform: translateX(-50%); pointer-events: none; filter: blur(24px);
+  background: radial-gradient(30% 58% at 27% 70%, var(--peri), transparent 74%), radial-gradient(28% 54% at 73% 72%, var(--saffron), transparent 74%);
 }
-@media (min-width: 900px) {
-  .paper {
-    background-image:
-      linear-gradient(to right, transparent 71px, var(--margin-line) 71px 72px, transparent 72px),
-      repeating-linear-gradient(to bottom, transparent 0 31px, var(--rule) 31px 32px);
-  }
+.horizon::after {
+  content: ""; position: fixed; z-index: -1; left: 50%; bottom: -820px; width: 2600px; height: 1000px;
+  transform: translateX(-50%); border-radius: 50%; pointer-events: none; border-top: 1.5px solid transparent;
+  background: linear-gradient(var(--background), var(--background)) padding-box,
+    linear-gradient(90deg, var(--border) 8%, color-mix(in srgb, var(--indigo) 70%, var(--background)) 34%, color-mix(in srgb, #F29A4A 80%, var(--background)) 66%, var(--border) 92%) border-box;
 }
-
-.ink-face { overflow: visible; flex-shrink: 0; }
-.ink-face-drop { fill: var(--neel); }
-.ink-face-shine { fill: none; stroke: #fff; stroke-opacity: .35; stroke-width: 1.6; stroke-linecap: round; }
-.ink-face-eye {
-  fill: var(--background);
-  transform-box: fill-box; transform-origin: center;
-  transition: transform 200ms cubic-bezier(.16,1,.3,1);
-  animation: ink-blink 5.5s infinite;
-}
-.ink-face-z { fill: var(--neel); font: 600 9px var(--font-sans); opacity: 0; }
-/* Eyes shut: the drop is resting, or politely not looking. */
-.ink-face.is-shut .ink-face-eye { transform: scaleY(.18); animation: none; }
-.ink-face.is-asleep .ink-face-eye { transform: scaleY(.18); animation: none; }
-.ink-face.is-asleep .ink-face-z { animation: ink-z 2.8s ease-out infinite; }
-/* Content: eyes curve into a smile shape, as when the work is done. */
-.ink-face.is-content .ink-face-eye { transform: scaleY(.35) translateY(-1px); animation: none; }
-@keyframes ink-blink { 0%, 96%, 100% { transform: scaleY(1); } 98% { transform: scaleY(.1); } }
-@keyframes ink-z { 0% { opacity: 0; transform: translate(0, 4px); } 30% { opacity: .9; } 100% { opacity: 0; transform: translate(4px, -6px); } }
-
-/* Sign-up wakes up as you give your name; log-in wakes when you start. Both
-   look away while a password is typed. Pure CSS, no listeners. */
-.auth[data-mode="signup"] .ink-face .ink-face-eye { transform: scaleY(.18); animation: none; }
-.auth[data-mode="signup"]:has(#name:not(:placeholder-shown)) .ink-face .ink-face-eye { transform: scaleY(1); animation: ink-blink 5.5s infinite; }
-.auth[data-mode="login"] .ink-face .ink-face-eye { transform: scaleY(.18); animation: none; }
-.auth[data-mode="login"] .ink-face .ink-face-z { animation: ink-z 2.8s ease-out infinite; }
-.auth[data-mode="login"]:has(input:focus, input:not(:placeholder-shown)) .ink-face .ink-face-eye { transform: scaleY(1); animation: ink-blink 5.5s infinite; }
-.auth[data-mode="login"]:has(input:focus, input:not(:placeholder-shown)) .ink-face .ink-face-z { animation: none; opacity: 0; }
-.auth:has(#password:focus) .ink-face .ink-face-eye { transform: scaleY(.18) !important; animation: none !important; }
-
-/* One focus ring everywhere on these pages: a paper gap, then blue ink. */
-.ink-focus:focus-visible, .paper :is(a, button, input, textarea):focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--neel);
-}
-
-/* A pressed button sinks a pixel; nothing glows. */
-.press { transition: transform 90ms, background-color 160ms, box-shadow 160ms; }
-.press:active { transform: translateY(1px); }
-
-.note-shadow {
-  box-shadow: 0 1px 0 rgba(22,20,15,.04), 0 1px 2px rgba(22,20,15,.06), 0 12px 32px -16px rgba(22,20,15,.22);
-}
-
-/* The home trail: the drop leaves the note, draws a line, drops three
-   dots, and leaves a pull request. It plays once and again on focus. */
-.trail { --t: 1400ms; position: relative; }
-.trail-line {
-  position: absolute; background: var(--neel); border-radius: 2px;
-  transform-origin: left center; transform: scaleX(0);
-  animation: trail-draw var(--t) cubic-bezier(.65,0,.35,1) 600ms forwards;
-  left: 20px; right: 20px; top: 19px; height: 2px;
-}
-.trail-drop { animation: trail-drip 420ms cubic-bezier(.34,1.56,.64,1) 200ms both; }
-.trail-step { opacity: 0; animation: trail-pop 360ms cubic-bezier(.34,1.56,.64,1) both; }
-.trail-step:nth-child(1) { animation-delay: 900ms; }
-.trail-step:nth-child(2) { animation-delay: 1180ms; }
-.trail-step:nth-child(3) { animation-delay: 1460ms; }
-.trail-pr { opacity: 0; animation: trail-rise 520ms cubic-bezier(.16,1,.3,1) 2000ms forwards; }
-.trail .ink-face .ink-face-eye { animation: trail-content 1ms linear 2500ms forwards; }
-@keyframes trail-draw { to { transform: scaleX(1); } }
-@keyframes trail-drip { from { transform: translateY(-14px) scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes trail-pop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
-@keyframes trail-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-@keyframes trail-content { to { transform: scaleY(.35) translateY(-1px); } }
-@media (max-width: 639px) {
-  .trail-line { left: 19px; right: auto; top: 20px; bottom: 20px; width: 2px; height: auto; transform-origin: center top; transform: scaleY(0); animation-name: trail-draw-y; }
-}
-@keyframes trail-draw-y { to { transform: scaleY(1); } }
-
-@media (prefers-reduced-motion: reduce) {
-  .ink-face-eye, .ink-face-z { animation: none !important; }
-  .trail-line { animation: none; transform: none; }
-  .trail-drop, .trail-step, .trail-pr { animation: none; opacity: 1; }
-  .trail .ink-face .ink-face-eye { transform: scaleY(.35) translateY(-1px); }
-  .auth .ink-face .ink-face-eye { transition: none; }
-}
+.auth-shadow { box-shadow: 0 1px 2px rgba(22,22,42,.05), 0 8px 24px -8px rgba(22,22,42,.10), 0 32px 64px -24px rgba(62,59,217,.16); }
+@media (prefers-color-scheme: dark) { .auth-shadow { box-shadow: 0 1px 2px rgba(0,0,0,.4), 0 24px 64px -24px rgba(0,0,0,.7); } }

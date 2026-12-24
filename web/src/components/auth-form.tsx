@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { InkFace } from '@/components/ink-face'
+import { GitHubMark, Logo } from '@/components/logo'
 import { api, githubSignInUrl, googleOAuthUrl, login, signup } from '@/lib/api'
 
 type Mode = 'login' | 'signup'
@@ -37,7 +37,6 @@ export function AuthForm({ mode, next, github }: { mode: Mode; next?: string; gi
     staleTime: Infinity,
   })
 
-  const firstName = values.name.trim().split(/\s+/)[0]
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -56,78 +55,87 @@ export function AuthForm({ mode, next, github }: { mode: Mode; next?: string; gi
     }
   }
 
+  const social = methods?.github || methods?.google
   return (
-    <div className="paper flex min-h-dvh flex-col">
-      <header className="px-5 py-5 md:px-8">
-        <Link to="/" className="font-display rounded-lg text-[26px] leading-none">
+    <div className="horizon flex min-h-dvh flex-col bg-background">
+      <header className="flex h-[68px] items-center justify-between px-[18px] text-[14.5px] sm:px-8">
+        <Link to="/" className="flex items-center gap-[9px] rounded-lg text-[17px] font-[650] tracking-[-0.01em]" aria-label="Operon home">
+          <Logo />
           Operon
         </Link>
+        <p className="text-muted-foreground">
+          <span className="max-sm:hidden">{isSignup ? 'Already have an account? ' : 'New to Operon? '}</span>
+          <Link to={isSignup ? '/login' : '/signup'} className="font-medium text-foreground underline-offset-[3px] hover:underline">
+            {isSignup ? 'Log in' : 'Create an account'}
+          </Link>
+        </p>
       </header>
-      <main className="flex flex-1 justify-center px-5 pb-16 pt-6 md:pt-14">
-        <div className="auth w-full max-w-[400px]" data-mode={mode}>
-          <InkFace size={44} />
-          <h1 className="font-display mt-5 text-[32px] leading-[1.05] tracking-[-0.01em] md:text-[40px]">
-            {isSignup ? 'Hello. Who is this for?' : 'Welcome back.'}
+      <main className="grid flex-1 place-items-center px-5 pb-24 pt-6 sm:pb-36">
+        <div className="auth-shadow w-full max-w-[400px] rounded-[20px] border bg-card px-[22px] pb-6 pt-7 sm:rounded-3xl sm:px-8 sm:pb-8 sm:pt-9">
+          <h1 className="text-[28px] font-[640] leading-[1.15] tracking-[-0.03em]">
+            {isSignup ? 'Create your account' : 'Log in to Operon'}
           </h1>
-          <p className="mt-2 text-[15px] text-muted-foreground" aria-live="polite">
-            {isSignup
-              ? firstName
-                ? `Hi ${firstName}. Your agent will sign its pull requests for you.`
-                : 'Your agent will sign every pull request with your name.'
-              : 'Pick up where you left off.'}
+          <p className="mt-2 text-[15.5px] text-muted-foreground">
+            {isSignup ? 'Your first task takes a minute to start.' : 'Pick up where your tasks left off.'}
           </p>
 
-          {(methods?.github || methods?.google) && (
-            <div className="mt-8 grid gap-2.5">
-              {methods.github && (
-                <Button variant="outline" className="press h-11 rounded-xl bg-card text-[15px]" asChild>
-                  <a href={githubSignInUrl()}>
+          {social && (
+            <>
+              <div className="mt-7 grid gap-2.5">
+                {methods.github && (
+                  <a
+                    href={githubSignInUrl()}
+                    className="flex h-[46px] items-center justify-center gap-2.5 rounded-xl bg-primary text-[15px] font-medium text-primary-foreground transition-opacity hover:opacity-[.88]"
+                  >
                     <GitHubMark />
                     Continue with GitHub
                   </a>
-                </Button>
-              )}
-              {methods.google && (
-                <Button variant="outline" className="press h-11 rounded-xl bg-card text-[15px]" asChild>
-                  <a href={googleOAuthUrl()}>Continue with Google</a>
-                </Button>
-              )}
-              <div className="my-3 flex items-center gap-3 text-[13px] text-muted-foreground">
-                <span className="h-px flex-1 bg-border" />
-                or with email
-                <span className="h-px flex-1 bg-border" />
+                )}
+                {methods.google && (
+                  <Button variant="outline" className="h-[46px] rounded-xl text-[15px]" asChild>
+                    <a href={googleOAuthUrl()}>Continue with Google</a>
+                  </Button>
+                )}
               </div>
-            </div>
+              <div className="my-6 flex items-center gap-3.5 text-[13.5px] text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+                or use email
+              </div>
+            </>
           )}
 
-          <form noValidate onSubmit={submit} className={methods?.github || methods?.google ? 'grid gap-4' : 'mt-8 grid gap-4'}>
+          <form noValidate onSubmit={submit} className={social ? 'grid gap-4' : 'mt-7 grid gap-4'}>
             {fields.map((f) => (
-              <div key={f} className="grid gap-1.5">
+              <div key={f} className="grid gap-[7px]">
                 <Label htmlFor={f} className="text-sm font-medium">
-                  {f === 'name' ? 'Your name' : f === 'email' ? 'Email' : 'Password'}
+                  {f === 'name' ? 'Name' : f === 'email' ? 'Email' : 'Password'}
                 </Label>
                 <Input
                   id={f}
                   name={f}
                   type={f === 'password' ? 'password' : f === 'email' ? 'email' : 'text'}
                   autoComplete={f === 'name' ? 'name' : f === 'email' ? 'email' : isSignup ? 'new-password' : 'current-password'}
-                  // A blank placeholder lets the face notice typing in CSS.
-                  placeholder=" "
                   value={values[f]}
                   aria-invalid={shown[f] ? true : undefined}
-                  aria-describedby={shown[f] ? `${f}-error` : undefined}
+                  aria-describedby={shown[f] ? `${f}-error` : f === 'password' && isSignup ? 'pw-hint' : undefined}
                   onChange={(e) => {
                     const value = e.target.value
                     setValues((v) => ({ ...v, [f]: value }))
                     if (shown[f]) setShown((s) => ({ ...s, [f]: check(mode, f, value) }))
                   }}
                   onBlur={() => values[f] && setShown((s) => ({ ...s, [f]: check(mode, f, values[f]) }))}
-                  className="h-11 rounded-xl bg-card px-3.5 text-base md:text-[15px]"
+                  className="h-[46px] rounded-xl bg-card px-3.5 text-base shadow-none hover:border-muted-foreground/60 md:text-base"
                 />
-                {shown[f] && (
+                {shown[f] ? (
                   <p id={`${f}-error`} className="text-[13px] text-destructive">
                     {shown[f]}
                   </p>
+                ) : (
+                  f === 'password' &&
+                  isSignup && (
+                    <p id="pw-hint" className="text-[13px] text-muted-foreground">
+                      At least 12 characters.
+                    </p>
+                  )
                 )}
               </div>
             ))}
@@ -136,27 +144,18 @@ export function AuthForm({ mode, next, github }: { mode: Mode; next?: string; gi
                 {error}
               </p>
             )}
-            <Button type="submit" disabled={busy} className="press mt-1 h-11 rounded-xl text-[15px]">
-              {busy ? 'One moment…' : isSignup ? 'Create my account' : 'Log in'}
+            <Button
+              type="submit"
+              disabled={busy}
+              variant={social ? 'outline' : 'default'}
+              className="mt-2 h-[46px] rounded-xl text-[15px] shadow-none"
+            >
+              {busy ? 'One moment…' : isSignup ? 'Create account' : 'Log in'}
             </Button>
           </form>
-
-          <p className="mt-6 text-sm text-muted-foreground">
-            {isSignup ? 'Already have an account? ' : 'New here? '}
-            <Link to={isSignup ? '/login' : '/signup'} className="font-medium text-neel underline-offset-4 hover:underline">
-              {isSignup ? 'Log in' : 'Create an account'}
-            </Link>
-          </p>
         </div>
       </main>
     </div>
   )
 }
 
-function GitHubMark() {
-  return (
-    <svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor" aria-hidden="true">
-      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
-    </svg>
-  )
-}
