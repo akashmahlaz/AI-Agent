@@ -1,0 +1,169 @@
+// Reading stored replies: their blocks, the files they edited, the pull
+// request they opened, the last test they ran and their closing summary.
+import type { Message } from '@/lib/queries'
+import { applyParts, emptyStream, type Block, type StreamState } from '@/lib/stream'
+import { patchFiles } from '@/lib/diff'
+
+export type ToolBlock = Extract<Block, { kind: 'tool' }>
+
+export const isReply = (m: Message) => m.role !== 'user' && m.role !== 'system'
+
+// Parsed parts per stored message, shared by the thread, the top bar and
+// the review panel. A reply stored with text only (no parts) becomes one
+// text block.
+const parsedCache = new WeakMap<Message, StreamState>()
+export function parsed(m: Message): StreamState {
+  let s = parsedCache.get(m)
+  if (!s) {
+    s = applyParts(emptyStream(), m.parts ?? [])
+    if (s.blocks.length === 0 && m.content) s = { ...s, blocks: [{ kind: 'text', text: m.content }] }
+    s.done = true
+    parsedCache.set(m, s)
+  }
+  return s
+}
+
+export const argsOf = (b: ToolBlock) => (b.args && typeof b.args === 'object' ? (b.args as Record<string, unknown>) : {})
+
+export interface Edit {
+  path: string
+  added?: number
+  removed?: number
+}
+
+/** The files a turn's edit tools changed, from the tools' own inputs. */
+export function editsOf(blocks: Block[]): Edit[] {
+  const byPath = new Map<string, Edit>()
+  for (const b of blocks) {
+    if (b.kind !== 'tool' || b.state !== 'done') continue
+    const a = argsOf(b)
+    if (b.name === 'apply_patch' && typeof a.diff === 'string') {
+      for (const f of patchFiles(a.diff)) {
+        const e = byPath.get(f.path)
+        if (!e) byPath.set(f.path, { ...f })
+        else if (e.added !== undefined) {
+          e.added += f.added
+          e.removed = (e.removed ?? 0) + f.removed
+        }
+      }
+    } else if ((b.name === 'write_file' || b.name === 'create_file') && typeof a.path === 'string') {
+      byPath.set(a.path, { path: a.path })
+    }
+  }
+  return [...byPath.values()]
+}
+
+export type PrInfo = { url: string; number?: number; updated: boolean }
+
+export function prLink(result: unknown): PrInfo | null {
+  if (!result || typeof result !== 'object') return null
+  const r = result as Record<string, unknown>
+  // Only GitHub pull request links are shown as a link.
+  if (typeof r.pr_url !== 'string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(r.pr_url)) return null
+  return { url: r.pr_url, number: typeof r.pr_number === 'number' ? r.pr_number : undefined, updated: r.updated_existing === true }
+}
+
+/** Walks reply blocks newest first. */
+function* blocksBackwards(messages: Message[]) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!
+    if (!isReply(m)) continue
+    const blocks = parsed(m).blocks
+    for (let j = blocks.length - 1; j >= 0; j--) yield blocks[j]!
+  }
+}
+
+/** The chat's latest pull request, if it opened one. */
+export function findPr(messages: Message[]): PrInfo | null {
+  for (const b of blocksBackwards(messages)) {
+    if (b.kind === 'tool' && b.name === 'publish_changes') {
+      const pr = prLink(b.result)
+      if (pr) return pr
+    }
+  }
+  return null
+}
+
+export interface TestRun {
+  ok: boolean
+  /** "212 tests passed", or the command when the output names no count. */
+  text: string
+}
+
+/** The last command the agent ran, and whether it passed. */
+export function lastTest(messages: Message[]): TestRun | null {
+  for (const b of blocksBackwards(messages)) {
+    if (b.kind !== 'tool' || b.name !== 'exec' || b.state === 'running') continue
+    const r = (b.result && typeof b.result === 'object' ? b.result : {}) as Record<string, unknown>
+    const ok = b.state === 'done' && r.exit_code === 0
+    const out = outputText(b.result)
+    const passed = /Tests?\s+(\d+)\s+passed/i.exec(out)?.[1]
+    const failed = /(\d+)\s+failed/i.exec(out)?.[1]
+    const cmd = typeof argsOf(b).command === 'string' ? (argsOf(b).command as string) : 'the command'
+    const short = cmd.length > 40 ? cmd.slice(0, 39) + '…' : cmd
+    if (ok) return { ok, text: passed ? `${passed} ${passed === '1' ? 'test' : 'tests'} passed` : `Ran ${short}` }
+    return { ok, text: failed ? `${failed} ${failed === '1' ? 'test' : 'tests'} failed` : `${short} failed` }
+  }
+  return null
+}
+
+/** The closing summary of the latest finished reply, as plain text. */
+export function lastSummary(messages: Message[]): string | null {
+  for (const b of blocksBackwards(messages)) {
+    if (b.kind !== 'text' || !b.text.trim()) continue
+    const first = b.text.trim().split(/\n\s*\n/)[0]!
+    const plain = first.replace(/```[\s\S]*?```/g, '').replace(/[`*_#>]/g, '').replace(/\s+/g, ' ').trim()
+    return plain.length > 280 ? plain.slice(0, 279) + '…' : plain
+  }
+  return null
+}
+
+const SHELL_KEYS = ['stdout', 'stderr', 'output']
+
+/** The readable text of a tool's output. */
+export function outputText(result: unknown): string {
+  if (result === undefined || result === null) return ''
+  if (typeof result === 'string') return result
+  if (typeof result === 'object') {
+    const r = result as Record<string, unknown>
+    const picked = [...SHELL_KEYS, 'text', 'message'].map((k) => (typeof r[k] === 'string' ? (r[k] as string) : '')).filter(Boolean)
+    if (picked.length) return picked.join('\n')
+  }
+  return JSON.stringify(result, null, 2)
+}
+
+const lastLines = (s: string, n = 2) =>
+  s
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim())
+    .slice(-n)
+
+/** The 1 to 2 lines a collapsed tool row shows: new code, or the end of a command's output. */
+export function tailOf(b: ToolBlock): string {
+  const a = argsOf(b)
+  if (b.name === 'apply_patch' && typeof a.diff === 'string')
+    return lastLines(
+      a.diff
+        .split('\n')
+        .filter((l) => l.startsWith('+') && !l.startsWith('+++'))
+        .map((l) => '+ ' + l.slice(1))
+        .join('\n'),
+    ).join('\n')
+  if ((b.name === 'write_file' || b.name === 'create_file') && typeof a.contents === 'string')
+    return lastLines(a.contents)
+      .map((l) => '+ ' + l)
+      .join('\n')
+  if (typeof b.result === 'string') return /read/.test(b.name) ? '' : lastLines(b.result).join('\n')
+  const r = b.result as Record<string, unknown> | undefined
+  if (r && typeof r === 'object' && SHELL_KEYS.some((k) => typeof r[k] === 'string')) return lastLines(outputText(r)).join('\n')
+  return ''
+}
+
+/** A read tool whose rows group into "Read 23 files". */
+export const isFileRead = (b: Block): b is ToolBlock => b.kind === 'tool' && b.name === 'read_file' && b.state !== 'error'
+
+export const readPath = (b: ToolBlock) => {
+  const p = argsOf(b).path
+  return typeof p === 'string' ? p : ''
+}
