@@ -1,0 +1,179 @@
+// The message box: text that grows, attachments, and the row of chips with
+// attach and send (stop while the team works).
+import { useEffect, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import * as Ic from '@/components/icons'
+import { githubQuery, type ConversationDetail } from '@/lib/queries'
+import type { ReasoningLevel } from '@/lib/reasoning'
+import { BranchChip, ConnectGitHub, EffortChip, FixedChip, REPO_RE, RepoChip, TeamChip } from './pickers'
+
+export interface Attachment {
+  key: string
+  name: string
+  type: string
+  url?: string
+  error?: string
+}
+
+export interface ComposerProps {
+  busy: boolean
+  placeholder: string
+  /** Text to put in the box (an idea from the New task page). */
+  seed?: { text: string; n: number }
+  models: string[]
+  model: string
+  chosenModel: string
+  onModel: (m: string) => void
+  level: ReasoningLevel
+  onLevel: (l: ReasoningLevel) => void
+  /** The open task: its repository and branch are fixed. */
+  conversation?: ConversationDetail
+  newRepo: string
+  onNewRepo: (repo: string) => void
+  base: string
+  workBranch: string
+  onBranch: (b: string, created: boolean) => void
+  files: Attachment[]
+  uploading: boolean
+  onAttach: (files: FileList | File[]) => void
+  onRemoveFile: (key: string) => void
+  onSend: (prompt: string) => void
+  onStop: () => void
+}
+
+export function Composer(props: ComposerProps) {
+  // A note left on the home page before signing up comes along once.
+  const [text, setText] = useState(() => {
+    try {
+      const draft = sessionStorage.getItem('operon:draft') ?? ''
+      if (draft) sessionStorage.removeItem('operon:draft')
+      return draft
+    } catch {
+      return ''
+    }
+  })
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const c = props.conversation
+  const { data: gh, isLoading: ghLoading } = useQuery({ ...githubQuery, enabled: !c })
+  useEffect(() => {
+    if (!props.seed) return
+    setText(props.seed.text)
+    ref.current?.focus()
+  }, [props.seed])
+  const submit = () => {
+    const prompt = text.trim()
+    if (!prompt || props.busy || props.uploading) return
+    props.onSend(prompt)
+    setText('')
+  }
+  // Grow with the content up to a cap.
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = Math.min(el.scrollHeight, 200) + 'px'
+  }, [text])
+
+  const chatBranch = c?.workBranch || c?.branch
+  return (
+    <form
+      className="composer"
+      onSubmit={(e) => {
+        e.preventDefault()
+        submit()
+      }}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return
+        e.preventDefault()
+        props.onAttach(e.dataTransfer.files)
+      }}
+    >
+      {props.files.length > 0 && (
+        <ul className="att">
+          {props.files.map((f) => (
+            <li key={f.key} className={f.error ? 'bad' : undefined} title={f.error ?? f.name}>
+              {f.url || f.error ? <Ic.Doc s={13} /> : <span className="spin" />}
+              <span>{f.name}</span>
+              <button type="button" aria-label={`Remove ${f.name}`} onClick={() => props.onRemoveFile(f.key)}>
+                <Ic.Close s={12} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <textarea
+        ref={ref}
+        rows={1}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onPaste={(e) => {
+          // Pasted screenshots and files attach; pasted text stays text.
+          if (!e.clipboardData.files.length) return
+          e.preventDefault()
+          props.onAttach(e.clipboardData.files)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            submit()
+          }
+        }}
+        placeholder={props.placeholder}
+        aria-label="Message"
+      />
+      <div className="crow">
+        {c ? (
+          c.repo && (
+            <>
+              <FixedChip kind="repo" value={c.repo} repo={c.repo} />
+              {chatBranch && <FixedChip kind="branch" value={chatBranch} repo={c.repo} />}
+            </>
+          )
+        ) : ghLoading ? null : gh?.connected ? (
+          <>
+            <RepoChip value={props.newRepo} onChange={props.onNewRepo} manageUrl={gh.manageUrl} />
+            {REPO_RE.test(props.newRepo) && (
+              <BranchChip key={props.newRepo} repo={props.newRepo} base={props.base} work={props.workBranch} onPick={props.onBranch} />
+            )}
+          </>
+        ) : (
+          <ConnectGitHub app={!!gh?.app} />
+        )}
+        <TeamChip />
+        <span className="sp" />
+        <EffortChip
+          models={props.models}
+          model={props.model}
+          chosenModel={props.chosenModel}
+          onModel={props.onModel}
+          level={props.level}
+          onLevel={props.onLevel}
+        />
+        <input
+          ref={picker}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            if (e.target.files?.length) props.onAttach(e.target.files)
+            e.target.value = ''
+          }}
+        />
+        <button type="button" className="iconbtn" aria-label="Attach a file" onClick={() => picker.current?.click()}>
+          <Ic.Attach />
+        </button>
+        {props.busy ? (
+          <button type="button" className="send" onClick={props.onStop} aria-label="Stop">
+            <Ic.Stop />
+          </button>
+        ) : (
+          <button type="submit" className="send" disabled={!text.trim() || props.uploading} aria-label="Send">
+            <Ic.Send />
+          </button>
+        )}
+      </div>
+    </form>
+  )
+}

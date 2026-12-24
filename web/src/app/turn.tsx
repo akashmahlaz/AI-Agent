@@ -1,0 +1,94 @@
+// One agent's turn in the thread: the "who" line with the agent's colored
+// tag, then its blocks in order.
+import { memo } from 'react'
+import { Markdown } from '@/components/markdown'
+import type { Block } from '@/lib/stream'
+import { AGENT, type Role } from './team'
+import { ConfirmCard, DiffCard, ErrorLine, MessageActions, PullRequestCard, Reasoning, Waiting, WarnLine } from './cards'
+import { ReadsRow, ToolRow } from './tool-row'
+import { prLink, type Edit, type ToolBlock } from './reply'
+
+export type TurnItem =
+  | { kind: 'block'; key: string; block: Block }
+  | { kind: 'reads'; key: string; blocks: ToolBlock[] }
+  | { kind: 'edits'; key: string; edits: Edit[] }
+
+export interface TurnActions {
+  /** The turn's text, for Copy. */
+  text: string
+  onRetry?: () => void
+  failed?: boolean
+}
+
+export function AgentTag({ role, className = 'tag' }: { role: Role; className?: string }) {
+  const a = AGENT[role]
+  return <span className={`${className} ${a.tone}`}>{a.letter}</span>
+}
+
+export const Turn = memo(function Turn(props: {
+  role: Role
+  items: TurnItem[]
+  /** Part of the reply that is streaming now. */
+  live?: boolean
+  /** Key of the text block being typed, which gets the caret. */
+  streaming?: string
+  /** Show "Thinking…" at the end: the agent works and nothing else moves. */
+  waiting?: { label: string | null } | null
+  onConfirm?: (id: string, choice: string) => void
+  onReview?: (path?: string) => void
+  actions?: TurnActions
+}) {
+  const { role, items, live, streaming, waiting, onConfirm, onReview, actions } = props
+  return (
+    <div className="turn">
+      <div className="who">
+        <AgentTag role={role} />
+        {AGENT[role].name}
+      </div>
+      {items.map((it) =>
+        it.kind === 'reads' ? (
+          <ReadsRow key={it.key} blocks={it.blocks} live={live} />
+        ) : it.kind === 'edits' ? (
+          <DiffCard key={it.key} edits={it.edits} onReview={onReview} />
+        ) : (
+          <BlockView key={it.key} block={it.block} live={live} streaming={streaming === it.key} onConfirm={onConfirm} />
+        ),
+      )}
+      {waiting && <Waiting label={waiting.label} />}
+      {actions && <MessageActions text={actions.text} onRetry={actions.onRetry} failed={actions.failed} />}
+    </div>
+  )
+})
+
+const BlockView = memo(function BlockView({
+  block,
+  live,
+  streaming,
+  onConfirm,
+}: {
+  block: Block
+  live?: boolean
+  streaming?: boolean
+  onConfirm?: (id: string, choice: string) => void
+}) {
+  switch (block.kind) {
+    case 'text':
+      return (
+        <div className={streaming ? 'streaming' : undefined}>
+          <Markdown text={block.text} live={streaming} />
+        </div>
+      )
+    case 'reasoning':
+      return <Reasoning block={block} live={live} />
+    case 'tool': {
+      const pr = block.name === 'publish_changes' ? prLink(block.result) : null
+      return pr ? <PullRequestCard {...pr} /> : <ToolRow block={block} live={live} />
+    }
+    case 'confirm':
+      return <ConfirmCard block={block} onChoose={onConfirm} />
+    case 'error':
+      return <ErrorLine text={block.text} />
+    case 'warning':
+      return <WarnLine text={block.text} />
+  }
+})
