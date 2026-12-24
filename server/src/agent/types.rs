@@ -50,6 +50,10 @@ pub struct RunRequest {
     /// Branch to check out; the repository's default branch if absent.
     #[serde(default)]
     pub branch: Option<String>,
+    /// New branch for the agent's work, created from `branch` when it
+    /// publishes. Empty: the agent picks `operon/<chat id>`.
+    #[serde(default)]
+    pub work_branch: Option<String>,
 }
 
 /// One attachment from the chat UI (uploaded via /uploads, stored in S3, etc.).

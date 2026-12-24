@@ -229,6 +229,8 @@ pub struct AgentContext {
     /// GitHub repository (`owner/name`) checked out in the workspace, for
     /// coding conversations started on a repo.
     pub repo: Option<String>,
+    /// Branch the user chose for this chat's work, if any.
+    pub work_branch: Option<String>,
 }
 
 impl AgentContext {
@@ -248,6 +250,7 @@ impl AgentContext {
             user_id,
             db,
             repo: None,
+            work_branch: None,
         }
     }
 
@@ -1572,7 +1575,10 @@ async fn publish_changes(ctx: &AgentContext, input: &Value) -> Result<Value> {
     // The workspace folder is the conversation id; its last characters are
     // the random part, so two chats never share a branch.
     let folder = ctx.workspace.root().file_name().and_then(|n| n.to_str()).unwrap_or("changes");
-    let default_branch = format!("operon/{}", &folder[folder.len().saturating_sub(8)..]);
+    let default_branch = ctx
+        .work_branch
+        .clone()
+        .unwrap_or_else(|| format!("operon/{}", &folder[folder.len().saturating_sub(8)..]));
     let branch = args.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()).unwrap_or(&default_branch);
     let branch_ok = branch.len() <= 200
         && !branch.starts_with('-')

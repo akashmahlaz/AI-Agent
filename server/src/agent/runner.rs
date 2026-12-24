@@ -408,6 +408,8 @@ pub struct RunnerSpec {
     pub repo: Option<String>,
     /// Branch to check out on the first run; the default branch if None.
     pub branch: Option<String>,
+    /// Branch the work is pushed to; the agent's own if None.
+    pub work_branch: Option<String>,
 }
 
 pub fn spawn(spec: RunnerSpec) -> RunHandle {
@@ -459,12 +461,17 @@ fn system_message(spec: &RunnerSpec) -> String {
         } else {
             "Shell commands are not available on this server, so you can't run the code; read it carefully instead."
         };
+        let branches = match (spec.branch.as_deref(), spec.work_branch.as_deref()) {
+            (_, Some(work)) => format!(" The user chose the branch `{work}` for this work: leave `branch` out of `publish_changes` so it goes there."),
+            (Some(base), None) => format!(" The work starts from the branch `{base}`."),
+            _ => String::new(),
+        };
         text.push_str(&format!(
             "\n\n<repository>\nThe GitHub repository {repo} is checked out at the workspace root. \
              Work on these local files with the workspace tools (read_file, search, apply_patch, write_file), \
              not the GitHub file tools. {shell} When the change is done, call `publish_changes` once with a clear \
              title and a body that says what changed and how you tested it; it commits, pushes a branch and opens \
-             the pull request. Then reply with the pull request link.\n</repository>"
+             the pull request. Then reply with the pull request link.{branches}\n</repository>"
         ));
     }
     text
@@ -533,6 +540,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         spec.db.clone(),
     );
     agent_ctx.repo = spec.repo.clone();
+    agent_ctx.work_branch = spec.work_branch.clone();
 
     // A coding conversation on a repo starts from a fresh clone of it.
     if let Some(repo) = spec.repo.as_deref() {
@@ -930,6 +938,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 Some(&spec.model),
             )
             .await?;
+            // Marks how far the reply is saved, for recovery after a restart.
+            handle.emit(&events::step_saved()).await?;
             handle.emit(&events::message_end()).await?;
             set_status(&spec.db, spec.run_id, RunStatus::Failed, Some(err_msg.clone())).await?;
             anyhow::bail!(err_msg);
@@ -1009,6 +1019,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 Some(&spec.model),
             )
             .await?;
+            // Marks how far the reply is saved, for recovery after a restart.
+            handle.emit(&events::step_saved()).await?;
 
             // Auto-generate conversation title on the first turn
             if _step == 0 {
@@ -1255,6 +1267,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             Some(&spec.model),
         )
         .await?;
+        // Marks how far the reply is saved, for recovery after a restart.
+        handle.emit(&events::step_saved()).await?;
     }
 
     let confirmation_id = format!("continue-{}", spec.run_id);
@@ -1293,6 +1307,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         Some(&spec.model),
     )
     .await?;
+    // Marks how far the reply is saved, for recovery after a restart.
+    handle.emit(&events::step_saved()).await?;
     handle.emit(&events::message_end()).await?;
     set_status(&spec.db, spec.run_id, RunStatus::Completed, None).await?;
     Ok(())
@@ -1509,6 +1525,9 @@ async fn set_status(
     Ok(())
 }
 
+/// Set when the server is stopping; new runs are refused until it restarts.
+pub static DRAINING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn default_max_steps() -> usize {
     std::env::var("OPERON_AGENT_MAX_STEPS")
         .ok()
@@ -1578,6 +1597,7 @@ async fn execute_subagent(
         instructions: parent_spec.instructions.clone(),
         repo: parent_spec.repo.clone(),
         branch: None,
+        work_branch: parent_spec.work_branch.clone(),
     };
 
     let child_handle = spawn(child_spec);
