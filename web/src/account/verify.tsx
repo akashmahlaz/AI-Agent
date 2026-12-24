@@ -1,0 +1,117 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { NAME } from '@/lib/brand'
+import { AccountPage, AuBar } from './au-bar'
+import { CodeBoxes } from './code-boxes'
+import { useCountdown, useToast } from './toast'
+import { reducedMotion } from './util'
+import './verify.css'
+
+/**
+ * Check your email. The server sends no codes yet, so this is the designed
+ * screen on its own: the boxes behave as designed, 000000 shows the wrong
+ * code state and any other code shows the verified state and moves on to setup.
+ */
+export function VerifyPage() {
+  const navigate = useNavigate()
+  const [who] = useState(() => {
+    try {
+      return sessionStorage.getItem('lc-email') ?? ''
+    } catch {
+      return ''
+    }
+  })
+  const [msg, setMsg] = useState<{ text: string; bad?: boolean }>({ text: '' })
+  const [state, setState] = useState<'bad' | 'ok' | undefined>()
+  const [reset, setReset] = useState(0)
+  const busy = useRef(false)
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([])
+  useEffect(() => () => timers.current.forEach(clearTimeout), [])
+  const later = (fn: () => void, ms: number) => timers.current.push(setTimeout(fn, ms))
+  const [left, restart] = useCountdown(30)
+  const [toast, showToast] = useToast(2800)
+
+  const onMessage = useCallback((text: string, bad?: boolean) => setMsg({ text, bad }), [])
+
+  const verify = (code: string) => {
+    if (busy.current) return
+    busy.current = true
+    setMsg({ text: 'Checking…' })
+    const reduce = reducedMotion()
+    later(
+      () => {
+        if (code === '000000') {
+          busy.current = false
+          setState('bad')
+          setMsg({ text: "That code doesn't match. Check the latest email, or resend.", bad: true })
+          later(() => {
+            setState(undefined)
+            setReset((r) => r + 1)
+          }, 700)
+          return
+        }
+        setState('ok')
+        setMsg({ text: 'Setting up your workspace…' })
+        later(() => void navigate({ to: '/onboarding' }), reduce ? 400 : 1700)
+      },
+      reduce ? 0 : 450,
+    )
+  }
+
+  const resend = () => {
+    showToast('A new code is on its way' + (who ? ' to ' + who : ''))
+    setMsg({ text: '' })
+    setReset((r) => r + 1)
+    restart()
+  }
+
+  return (
+    <AccountPage
+      bar={
+        <AuBar plain>
+          <span className="alt">
+            Wrong email? <Link to="/signup">Change it</Link>
+          </span>
+        </AuBar>
+      }
+    >
+      <main className="pg-verify">
+        <div className="mail" aria-hidden="true">
+          <span className="ic" />
+          <div>
+            <b>
+              <span>{NAME}</span>
+              <small>now</small>
+            </b>
+            <p>
+              Your sign-in code is <span className="dots">••• •••</span>
+            </p>
+          </div>
+        </div>
+        <h1 className="au-h">Check your email.</h1>
+        <p className="au-sub">
+          We sent a 6-digit code to <b>{who || 'your inbox'}</b>. It expires in 10 minutes.
+        </p>
+
+        <CodeBoxes state={state} reset={reset} onComplete={verify} onMessage={onMessage} />
+        <p className={msg.bad ? 'msg bad' : 'msg'} role="status" aria-live="polite">
+          {msg.text}
+        </p>
+
+        <div className="row">
+          <span>
+            Didn't get it?{' '}
+            <button type="button" disabled={left > 0} onClick={resend}>
+              {left > 0 ? `Resend code in 0:${String(left).padStart(2, '0')}` : 'Resend code'}
+            </button>
+          </span>
+          <Link to="/signup">Use a different email</Link>
+        </div>
+        <p className="tip">
+          Tip: paste the whole code with <kbd>⌘V</kbd> or <kbd>Ctrl V</kbd>
+        </p>
+      </main>
+      {toast}
+    </AccountPage>
+  )
+}

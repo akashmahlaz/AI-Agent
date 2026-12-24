@@ -1,6 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { VerifyPage } from '@/account/verify'
+import { NAME } from '@/lib/brand'
 
-// Placeholder: replaced by the full page.
 export const Route = createFileRoute('/verify')({
-  component: () => <main>verify</main>,
+  head: () => ({ meta: [{ title: `Check your email · ${NAME}` }] }),
+  component: VerifyPage,
 })

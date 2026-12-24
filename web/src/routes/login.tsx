@@ -1,6 +1,7 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
-import { AuthForm } from '@/components/auth-form'
+import { LoginPage } from '@/account/login'
 import { getToken } from '@/lib/api'
+import { NAME } from '@/lib/brand'
 
 export const Route = createFileRoute('/login')({
   validateSearch: (s: Record<string, unknown>): { next?: string; github?: string } => ({
@@ -10,8 +11,9 @@ export const Route = createFileRoute('/login')({
   beforeLoad: () => {
     if (getToken()) throw redirect({ to: '/chat' })
   },
+  head: () => ({ meta: [{ title: `Log in · ${NAME}` }] }),
   component: () => {
     const { next, github } = Route.useSearch()
-    return <AuthForm mode="login" next={next} github={github} />
+    return <LoginPage next={next} github={github} />
   },
 })
