@@ -1,6 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { NAME } from '@/lib/brand'
+import { legalEntry } from '@/site/pages/legal/docs'
+import { LegalPage } from '@/site/pages/legal/legal-page'
+import { cookies } from '@/site/pages/legal/cookies.data'
 
-// Placeholder: replaced by the full page.
+const { doc } = legalEntry('cookies')
+
 export const Route = createFileRoute('/_site/cookies')({
-  component: () => <main className="atmos pagehead"><div className="wrap"><h1 className="h1">cookies</h1></div></main>,
+  head: () => ({ meta: [{ title: `${doc.title} · ${NAME}` }, { name: 'description', content: doc.description }] }),
+  component: () => <LegalPage doc={cookies} />,
 })

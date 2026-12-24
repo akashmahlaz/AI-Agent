@@ -1,6 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { NAME } from '@/lib/brand'
+import { CareersPage } from '@/site/pages/careers/careers-page'
 
-// Placeholder: replaced by the full page.
 export const Route = createFileRoute('/_site/careers')({
-  component: () => <main className="atmos pagehead"><div className="wrap"><h1 className="h1">careers</h1></div></main>,
+  head: () => ({
+    meta: [
+      { title: `Careers · ${NAME}` },
+      { name: 'description', content: 'Join a small remote team building the place where engineers and agents ship software together.' },
+    ],
+  }),
+  component: CareersPage,
 })
