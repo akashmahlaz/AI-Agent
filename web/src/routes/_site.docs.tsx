@@ -1,6 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { NAME } from '@/lib/brand'
+import { DocsPage } from '@/site/pages/docs/docs-page'
 
-// Placeholder: replaced by the full page.
 export const Route = createFileRoute('/_site/docs')({
-  component: () => <main className="atmos pagehead"><div className="wrap"><h1 className="h1">docs</h1></div></main>,
+  head: () => ({
+    meta: [
+      { title: `Docs · ${NAME}` },
+      { name: 'description', content: 'Documentation: connect GitHub, pick a repository and branch, write your first task, and review the work before you open a pull request.' },
+    ],
+  }),
+  component: DocsPage,
 })
