@@ -1,0 +1,122 @@
+/* Blog index styles, from the approved design. Scoped under .site main.pg-blog. */
+.site .pg-blog .pagehead{text-align:left;padding-bottom:56px}
+.site .pg-blog .pagehead .h1{max-width:12ch}
+.site .pg-blog .pagehead .lead{margin:20px 0 0}
+.site .pg-blog .headrow{display:flex;justify-content:space-between;align-items:end;gap:40px;flex-wrap:wrap}
+.site .pg-blog .stats{display:flex;gap:28px;font-size:14px;color:var(--soft)}
+.site .pg-blog .stats b{display:block;font:500 28px var(--sans);letter-spacing:-.03em;color:var(--ink)}
+
+/* covers drawn in CSS: each one a small painting with one product detail */
+.site .pg-blog .cover{position:relative;overflow:hidden;border-radius:18px;display:grid;place-items:center;isolation:isolate}
+.site .pg-blog .cover::after{content:"";position:absolute;inset:0;z-index:-1;background-image:radial-gradient(#0b0b10 .6px,transparent .7px);background-size:5px 5px;opacity:.07}
+.site .pg-blog .cv-review{background:radial-gradient(60% 70% at 80% 20%,#c9f0d8,transparent 70%),radial-gradient(60% 70% at 10% 90%,#ffd9c7,transparent 70%),#f3fbf6}
+.site .pg-blog .cv-team{background:radial-gradient(60% 70% at 15% 20%,#ffcfb8,transparent 70%),radial-gradient(60% 80% at 90% 90%,#c9d6ff,transparent 70%),#ffe9df}
+.site .pg-blog .cv-net{background:radial-gradient(60% 70% at 20% 85%,#cfe3ff,transparent 70%),radial-gradient(60% 70% at 85% 20%,#ffe0c2,transparent 70%),#eef4ff}
+.site .pg-blog .cv-task{background:radial-gradient(60% 70% at 85% 15%,#ffc4d8,transparent 70%),radial-gradient(70% 80% at 10% 90%,#d9ccff,transparent 70%),#f6eaff}
+.site .pg-blog .cv-restore{background:radial-gradient(60% 70% at 70% 80%,#d6e2ff,transparent 70%),radial-gradient(50% 60% at 20% 20%,#e6dcff,transparent 70%),#f4f2ff}
+.site .pg-blog .cv-phone{background:radial-gradient(60% 70% at 80% 80%,#ffd2c4,transparent 70%),radial-gradient(60% 70% at 15% 15%,#ffd1e2,transparent 70%),#fff3ee}
+.site .pg-blog .cv-choice{background:radial-gradient(60% 70% at 25% 25%,#ffe0c2,transparent 70%),radial-gradient(60% 70% at 85% 80%,#d4f0de,transparent 70%),#fffaf2}
+.site .pg-blog .cv-flaky{background:radial-gradient(60% 70% at 80% 20%,#ffd1e2,transparent 70%),radial-gradient(60% 70% at 20% 80%,#ffe9df,transparent 70%),#fff5f8}
+.site .pg-blog .cv-button{background:radial-gradient(60% 70% at 50% 110%,#ffc7da,transparent 70%),radial-gradient(60% 70% at 20% 10%,#d6e2ff,transparent 70%),#fbf7ff}
+.site .pg-blog .cv-week{background:radial-gradient(60% 70% at 15% 85%,#d2f0e4,transparent 70%),radial-gradient(60% 70% at 85% 15%,#cfdcff,transparent 70%),#f1f8ff}
+.site .pg-blog .cv-api{background:radial-gradient(60% 70% at 85% 85%,#e6dcff,transparent 70%),radial-gradient(60% 70% at 15% 15%,#ffd6c2,transparent 70%),#fbf6f3}
+.site .pg-blog .motif{background:#ffffffd9;backdrop-filter:blur(8px);border:1px solid #fff;border-radius:12px;box-shadow:0 18px 40px -22px #3a1f5a66;padding:10px 12px;font:12px/1.6 var(--mono);color:#2a2b33;white-space:nowrap}
+.site .pg-blog .motif .a{color:#178a4c}.site .pg-blog .motif .d{color:#c63d3d}
+.site .pg-blog .motif.agents{display:flex;gap:6px;padding:10px}
+.site .pg-blog .motif.agents .agent{width:30px;height:30px}
+
+/* featured */
+.site .pg-blog .feat{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:48px;align-items:center;margin-top:12px}
+.site .pg-blog .feat .cover{aspect-ratio:16/10.5;border-radius:24px}
+.site .pg-blog .feat .cover .stack{display:grid;gap:12px;width:min(78%,460px)}
+.site .pg-blog .feat .cover .glass{padding:14px 16px;font-size:13.5px}
+.site .pg-blog .feat .cover .ln{display:grid;grid-template-columns:26px 1fr;font:12px/1.8 var(--mono);white-space:pre;overflow:hidden;border-radius:4px}
+.site .pg-blog .feat .cover .ln span:first-child{color:#b1b2ba;text-align:right;padding-right:8px}
+.site .pg-blog .feat .cover .ln.a{background:#ecfdf3}.site .pg-blog .feat .cover .ln.d{background:#fef1f1}
+.site .pg-blog .feat .cover .rvw{display:grid;grid-template-columns:26px 1fr;gap:10px;align-items:start;transform:translateX(12%);transition:transform .8s cubic-bezier(.2,.7,.2,1)}
+.site .pg-blog .feat a:hover .rvw{transform:translateX(6%)}
+.site .pg-blog .feat .cover .rvw .agent{width:26px;height:26px;font-size:11px}
+.site .pg-blog .meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13.5px;color:var(--soft)}
+.site .pg-blog .meta .dot{width:3px;height:3px;border-radius:50%;background:currentColor;opacity:.5}
+.site .pg-blog .by{display:inline-flex;align-items:center;gap:8px;color:var(--ink)}
+.site .pg-blog .by i{width:22px;height:22px;border-radius:7px;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c);box-shadow:inset 0 0 0 5px #fff6}
+.site .pg-blog .feat h2{margin-top:16px;font-size:clamp(32px,3.6vw,48px);font-weight:500;letter-spacing:-.04em;line-height:1.05}
+.site .pg-blog .feat p.ex{margin-top:16px;color:#3a3b44;font-size:17px}
+.site .pg-blog .feat .link{margin-top:24px}
+
+/* filters */
+.site .pg-blog .bar{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-top:96px;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.site .pg-blog .bar h2{font-size:22px;font-weight:500;letter-spacing:-.02em}
+.site .pg-blog .cats{display:flex;gap:6px;flex-wrap:wrap}
+.site .pg-blog .cats button{height:34px;padding:0 14px;border-radius:999px;font-size:14px;color:#3a3b44;border:1px solid transparent;display:inline-flex;align-items:center;gap:8px;transition:background .2s}
+.site .pg-blog .cats button:hover{background:#0b0b1008}
+.site .pg-blog .cats button[aria-pressed=true]{background:var(--ink);color:#fff}
+.site .pg-blog .cats small{font:11.5px var(--mono);opacity:.6}
+
+/* post list */
+.site .pg-blog .list{list-style:none;margin:0;padding:0}
+.site .pg-blog .post{border-bottom:1px solid var(--line);animation:blog-in .45s cubic-bezier(.2,.7,.2,1) both}
+@keyframes blog-in{from{opacity:0;transform:translateY(8px)}}
+.site .pg-blog .post[hidden]{display:none}
+.site .pg-blog .post a{display:grid;grid-template-columns:120px 130px minmax(0,1fr) 90px;gap:24px;align-items:baseline;padding:28px 8px;transition:background .25s,padding .25s;border-radius:14px}
+.site .pg-blog .post a:hover,.site .pg-blog .post a:focus-visible{background:#fcf8f5}
+.site .pg-blog .post time{font:13px var(--mono);color:var(--faint)}
+.site .pg-blog .post .cat{font-size:13.5px;color:var(--soft);display:inline-flex;align-items:center;gap:8px}
+.site .pg-blog .post .cat i{width:7px;height:7px;border-radius:50%;background:var(--c)}
+.site .pg-blog .post h3{font-size:clamp(20px,2vw,25px);font-weight:500;letter-spacing:-.025em;line-height:1.2}
+.site .pg-blog .post p{margin-top:8px;color:var(--soft);font-size:15px;max-width:52em}
+.site .pg-blog .post .rt{text-align:right;font-size:13.5px;color:var(--faint)}
+.site .pg-blog .post .thumb{display:none}
+.site .pg-blog .post .ex-label{display:inline-block;margin-left:8px;vertical-align:middle}
+.site .pg-blog .none{display:none;padding:48px 0;color:var(--soft)}
+.site .pg-blog .none.show{display:block}
+
+/* the lamp: a cover that follows the pointer over the list */
+.site .pg-blog .lamp{position:fixed;left:0;top:0;width:240px;border-radius:18px;aspect-ratio:4/3;pointer-events:none;z-index:30;opacity:0;transform:translate(-50%,-50%) scale(.86) rotate(-3deg);transition:opacity .25s,transform .35s cubic-bezier(.2,.7,.2,1);box-shadow:0 40px 80px -30px #3a1f5a66}
+.site .pg-blog .lamp.on{opacity:1;transform:translate(-50%,-50%) scale(1) rotate(-2deg)}
+.site .pg-blog .lamp .cover{position:absolute;inset:0;border-radius:18px}
+
+/* newsletter */
+.site .pg-blog .news{margin-top:110px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:48px;align-items:center;padding:56px;border-radius:24px}
+.site .pg-blog .news form{display:flex;gap:10px}
+.site .pg-blog .news .err{color:var(--del);font-size:13.5px;margin-top:8px;min-height:20px}
+.site .pg-blog .news .ok{display:none}
+.site .pg-blog .news.done form,.site .pg-blog .news.done .err{display:none}.site .pg-blog .news.done .ok{display:block}
+.site .pg-blog .news label.chk{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--soft);margin-top:10px}
+
+@media(max-width:1000px){.site .pg-blog .post a{grid-template-columns:110px minmax(0,1fr);gap:6px 20px}.site .pg-blog .post .cat{grid-column:1;grid-row:2}.site .pg-blog .post .main{grid-column:2;grid-row:1/span 3}.site .pg-blog .post .rt{grid-column:1;grid-row:3;text-align:left}}
+@media(max-width:900px){
+  .site .pg-blog .feat{grid-template-columns:minmax(0,1fr);gap:28px}
+  .site .pg-blog .news{grid-template-columns:minmax(0,1fr);padding:30px;gap:20px}
+  .site .pg-blog .lamp{display:none}
+}
+@media(max-width:680px){
+  .site .pg-blog .pagehead{padding-bottom:36px}
+  .site .pg-blog .stats{gap:22px}
+  .site .pg-blog .feat .cover{aspect-ratio:4/3.4}
+  .site .pg-blog .feat .cover .stack{width:88%}
+  .site .pg-blog .feat .cover .rvw{transform:none}
+  .site .pg-blog .bar{margin-top:72px}
+  .site .pg-blog .cats{overflow-x:auto;flex-wrap:nowrap;width:100%;padding-bottom:4px;scrollbar-width:none}
+  .site .pg-blog .cats button{flex:none}
+  .site .pg-blog .post a{grid-template-columns:76px minmax(0,1fr);gap:4px 14px;padding:22px 0}
+  .site .pg-blog .post .thumb{display:grid;grid-column:1;grid-row:1/span 3;width:76px;height:76px;border-radius:14px}
+  .site .pg-blog .post .thumb .mini{display:grid;gap:4px;width:44px;padding:7px;border-radius:8px;background:#ffffffd9;box-shadow:0 8px 18px -10px #3a1f5a66}
+  .site .pg-blog .post .thumb .mini i{height:4px;border-radius:2px;background:#0b0b1022}
+  .site .pg-blog .post .thumb .mini i:first-child{width:60%;background:#0b0b1055}
+  .site .pg-blog .post .thumb .mini i:last-child{width:80%}
+  .site .pg-blog .feat .cover .ln{font-size:10.5px}
+  .site .pg-blog .post time{grid-column:2;grid-row:1;font-size:12px}
+  .site .pg-blog .post .cat{display:none}
+  .site .pg-blog .post .main{grid-column:2;grid-row:2}
+  .site .pg-blog .post .rt{display:none}
+  .site .pg-blog .post p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px}
+  .site .pg-blog .news form{flex-direction:column}
+  .site .pg-blog .news{padding:24px}
+}
+
+/* Browser defaults the design relies on, which the app's base styles reset. */
+.site .pg-blog .news label.chk input{margin:3px 3px 3px 4px}
+.site .pg-blog .news input::placeholder{color:#757575}
+.site .pg-blog h1,.site .pg-blog h2,.site .pg-blog p{text-wrap:wrap}
+.site .pg-blog ::before,.site .pg-blog ::after{box-sizing:content-box}

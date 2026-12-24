@@ -1,6 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { NAME } from '@/lib/brand'
+import { StatusPage } from '@/site/pages/status/status-page'
 
-// Placeholder: replaced by the full page.
 export const Route = createFileRoute('/_site/status')({
-  component: () => <main className="atmos pagehead"><div className="wrap"><h1 className="h1">status</h1></div></main>,
+  head: () => ({
+    meta: [
+      { title: `System status · ${NAME}` },
+      { name: 'description', content: 'Live status of the web app, agents, workspaces, the GitHub App and the API, with 90 days of uptime and incident history.' },
+    ],
+  }),
+  component: StatusPage,
 })
