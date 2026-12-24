@@ -1,0 +1,250 @@
+// The task thread: the user's messages and the team's turns, virtualized so
+// a 500-message chat costs about as much as a short one.
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import type { Message } from '@/lib/queries'
+import type { Block, StreamState } from '@/lib/stream'
+import { duration } from '@/lib/time'
+import { segment, type Role } from './team'
+import { editsOf, isFileRead, isReply, parsed, type ToolBlock } from './reply'
+import { ErrorLine, SummaryCard } from './cards'
+import { Turn, type TurnActions, type TurnItem } from './turn'
+
+interface Keyed {
+  key: string
+  block: Block
+}
+
+export interface LiveTurn {
+  key: string
+  role: Role
+  items: TurnItem[]
+  streaming?: string
+  waiting?: { label: string | null } | null
+}
+
+type Row =
+  | { key: string; kind: 'user'; text: string }
+  | { key: string; kind: 'summary'; text: string }
+  | { key: string; kind: 'turn'; role: Role; items: TurnItem[]; last: boolean; actions?: TurnActions }
+  | { key: string; kind: 'live'; turn: LiveTurn }
+  | { key: string; kind: 'worked'; ms: number }
+  | { key: string; kind: 'error'; text: string }
+
+export interface ChatActions {
+  confirm: (id: string, choice: string) => void
+  retry: () => void
+}
+
+/** Turns consecutive file reads into one "Read N files" row. */
+function toItems(entries: Keyed[]): TurnItem[] {
+  const out: TurnItem[] = []
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i]!
+    let j = i
+    while (j < entries.length && isFileRead(entries[j]!.block)) j++
+    if (j - i >= 2) {
+      out.push({ kind: 'reads', key: e.key, blocks: entries.slice(i, j).map((x) => x.block as ToolBlock) })
+      i = j - 1
+    } else out.push({ kind: 'block', key: e.key, block: e.block })
+  }
+  return out
+}
+
+/** The reply streaming now, as turns. */
+export function liveTurns(state: StreamState, busy: boolean): LiveTurn[] {
+  const entries = state.blocks.map((block, i) => ({ key: `live:${i}`, block }))
+  const turns: LiveTurn[] = segment(entries, (e) => e.block, state.done).map((s) => ({
+    key: s.items[0]!.key,
+    role: s.role,
+    items: toItems(s.items),
+  }))
+  const running = busy && !state.done
+  if (!running) return turns
+  const last = state.blocks[state.blocks.length - 1]
+  const typing = last?.kind === 'text' && state.openText === state.blocks.length - 1
+  // Something on screen already moves (thinking, a running tool, text with
+  // a caret); otherwise say that the agent is at work.
+  const moving = last && ((last.kind === 'reasoning' && !last.done) || (last.kind === 'tool' && last.state === 'running') || typing)
+  const tail = turns[turns.length - 1]
+  if (tail && typing) tail.streaming = `live:${state.blocks.length - 1}`
+  if (!moving) {
+    if (tail) tail.waiting = { label: state.status }
+    else turns.push({ key: 'live:wait', role: 'planner', items: [], waiting: { label: state.status } })
+  }
+  return turns
+}
+
+export function ChatList(props: {
+  scroller: React.RefObject<HTMLDivElement | null>
+  conversationId?: string
+  messages: Message[]
+  pending: string | null
+  live: LiveTurn[] | null
+  busy: boolean
+  error: string | null
+  /** Set when the last reply can be acted on (nothing is running). */
+  actions?: ChatActions
+  onReview?: (path?: string) => void
+}) {
+  const { scroller, conversationId, messages, pending, live, busy, error, actions, onReview } = props
+  const rows = useMemo(() => {
+    const r: Row[] = []
+    // An exchange is a user message and the replies that follow it. Its
+    // blocks split into turns by agent; it ends with the files it edited
+    // and how long it took.
+    let userAt: number | null = null
+    let replies: Message[] = []
+    const close = (open: boolean) => {
+      if (!replies.length) return
+      const entries: Keyed[] = replies.flatMap((m) => parsed(m).blocks.map((block, i) => ({ key: `${m._id}:${i}`, block })))
+      const blocks = entries.map((e) => e.block)
+      const turns = segment(entries, (e) => e.block, !open).map(
+        (s): Extract<Row, { kind: 'turn' }> => ({ key: s.items[0]!.key, kind: 'turn', role: s.role, items: toItems(s.items), last: false }),
+      )
+      const edits = open ? [] : editsOf(blocks)
+      if (edits.length) {
+        const item: TurnItem = { kind: 'edits', key: `edits:${replies[0]!._id}`, edits }
+        const tail = turns[turns.length - 1]
+        if (tail?.role === 'reviewer') tail.items = [...tail.items, item]
+        else turns.push({ key: item.key, kind: 'turn', role: 'reviewer', items: [item], last: false })
+      }
+      const tail = turns[turns.length - 1]
+      if (tail) {
+        tail.actions = {
+          text: blocks
+            .map((b) => (b.kind === 'text' ? b.text : ''))
+            .filter(Boolean)
+            .join('\n\n')
+            .trim(),
+          failed: blocks.at(-1)?.kind === 'error',
+        }
+      }
+      r.push(...turns)
+      const ms = userAt === null ? 0 : Date.parse(replies[replies.length - 1]!.createdAt) - userAt
+      if (!open && ms >= 1000) r.push({ key: `w-${replies[0]!._id}`, kind: 'worked', ms })
+      replies = []
+    }
+    for (const m of messages) {
+      if (isReply(m)) {
+        replies.push(m)
+        continue
+      }
+      close(false)
+      if (m.role === 'system') r.push({ key: m._id, kind: 'summary', text: m.content })
+      else {
+        userAt = Date.parse(m.createdAt)
+        r.push({ key: m._id, kind: 'user', text: m.content })
+      }
+    }
+    // A run joined on load is still writing the last exchange; after a new
+    // message (pending) the stored ones are all finished.
+    close(busy && !pending)
+    // The last exchange's turns can be acted on: confirm and retry.
+    for (let i = r.length - 1; i >= 0 && r[i]!.kind !== 'user'; i--) {
+      const row = r[i]!
+      if (row.kind === 'turn') row.last = true
+    }
+    if (pending) r.push({ key: 'pending', kind: 'user', text: pending })
+    for (const t of live ?? []) r.push({ key: t.key, kind: 'live', turn: t })
+    if (error) r.push({ key: 'error', kind: 'error', text: error })
+    return r
+  }, [messages, pending, live, busy, error])
+
+  const narrow = typeof window !== 'undefined' && window.innerWidth <= 820
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scroller.current,
+    estimateSize: () => 120,
+    getItemKey: (index) => rows[index]!.key,
+    paddingStart: narrow ? 20 : 28,
+    // Room under the last message for the composer that floats over it.
+    paddingEnd: 200,
+    scrollPaddingEnd: 178,
+    anchorTo: 'end',
+    followOnAppend: true,
+    scrollEndThreshold: 80,
+    overscan: 6,
+  })
+
+  // Open each conversation at its latest message.
+  const opened = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (rows.length === 0 || opened.current === conversationId) return
+    opened.current = conversationId
+    virtualizer.scrollToIndex(rows.length - 1, { align: 'end' })
+  }, [conversationId, rows.length, virtualizer])
+
+  // Stay at the bottom while rows arrive, are measured and a reply grows,
+  // unless the user scrolled up. A click inside (opening a tool row, say)
+  // stops following until the view is scrolled back down; sending a
+  // message always comes back down.
+  const stick = useRef(true)
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const onScroll = () => (stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120)
+    const onDown = () => (stick.current = false)
+    el.addEventListener('scroll', onScroll, { passive: true })
+    el.addEventListener('pointerdown', onDown)
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      el.removeEventListener('pointerdown', onDown)
+    }
+  }, [scroller])
+  // Before the scroll below runs, so the new message is followed at once.
+  useLayoutEffect(() => {
+    if (pending) stick.current = true
+  }, [pending])
+  const total = virtualizer.getTotalSize()
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  }, [scroller, rows.length, total])
+
+  return (
+    <div className="thread">
+      <div className="rows" style={{ height: total }}>
+        {virtualizer.getVirtualItems().map((item) => {
+          const row = rows[item.index]!
+          return (
+            <div
+              key={item.key}
+              ref={virtualizer.measureElement}
+              data-index={item.index}
+              className="row"
+              style={{ transform: `translateY(${item.start}px)` }}
+            >
+              {row.kind === 'user' ? (
+                <div className="u">{row.text}</div>
+              ) : row.kind === 'summary' ? (
+                <SummaryCard text={row.text} />
+              ) : row.kind === 'turn' ? (
+                <Turn
+                  role={row.role}
+                  items={row.items}
+                  onConfirm={row.last ? actions?.confirm : undefined}
+                  onReview={onReview}
+                  actions={row.actions && { ...row.actions, onRetry: row.last && row.actions ? actions?.retry : undefined }}
+                />
+              ) : row.kind === 'live' ? (
+                <Turn
+                  role={row.turn.role}
+                  items={row.turn.items}
+                  live
+                  streaming={row.turn.streaming}
+                  waiting={row.turn.waiting}
+                  onReview={onReview}
+                />
+              ) : row.kind === 'worked' ? (
+                <div className="worked">Worked for {duration(row.ms)}</div>
+              ) : (
+                <ErrorLine text={row.text} />
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}

@@ -1,6 +1,6 @@
-/* The main window, ported from the approved design (site/app.html).
-   Everything is scoped under .lcw so it never touches other pages. The
-   design's names map onto the tokens in styles.css. */
+/* The main window, ported from the approved design (site/app.html) with its
+   exact values. Everything is scoped under .lcw so it never touches other
+   pages. The design's names map onto the tokens in styles.css. */
 .lcw {
   --bg: var(--background); --side: var(--sidebar); --ink: var(--foreground); --soft: var(--muted-foreground);
   --line: var(--border); --line2: var(--input); --sel: var(--accent); --chip: var(--muted); --code: var(--code-bg);
@@ -15,32 +15,34 @@
 /* Resets sit in Tailwind's base layer, so utility classes on the settings
    pages and the files panel still win over them. */
 @layer base {
-  :where(.lcw) button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  :where(.lcw) button { font: inherit; color: inherit; background: none; border-width: 0; padding: 0; cursor: pointer; }
   :where(.lcw) button:disabled { cursor: default; }
   :where(.lcw) a { color: inherit; text-decoration: none; }
   :where(.lcw) :is(input, textarea) { font: inherit; color: inherit; }
   :where(.lcw) :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 8px; }
   :where(.lcw) :is(code, .mono) { font-family: var(--mono); font-size: 12.5px; }
   :where(.lcw) svg { flex: none; display: inline-block; }
+  /* The design wraps text plainly (no balance or pretty wrapping). */
+  :where(.lcw) p { margin: 0; text-wrap: wrap; }
 }
 .lcw .hidden { display: none !important; }
-.lcw .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
 /* sidebar */
 .lcw .side { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 12px 10px; gap: 4px; overflow: hidden; }
 .lcw .brand { display: flex; align-items: center; gap: 9px; padding: 6px 8px 12px; font: 600 16px var(--sans); letter-spacing: -.02em; }
-.lcw .brand a { display: contents; }
+/* The design's brand is a plain link: the browser's link color. */
+.lcw .brand a { display: contents; color: LinkText; }
 .lcw .mark { width: 20px; height: 20px; border-radius: 6px; background: conic-gradient(from 200deg, #ff8a5c, #ff5c8a, #7a8cff, #ffb35c, #ff8a5c); box-shadow: inset 0 0 0 4.5px #fff6; flex: none; }
 .lcw .brand .x { margin-left: auto; color: var(--faint); display: none; }
 .lcw .newtask { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--line2); box-shadow: 0 1px 2px #0000000a; font-weight: 500; }
 .lcw .newtask kbd { margin-left: auto; font: 11px var(--mono); color: var(--faint); }
 .lcw .search { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; color: var(--faint); border-radius: 10px; margin-bottom: 6px; }
 .lcw .search:hover, .lcw .search:focus-within { background: var(--hover); }
-.lcw .search input { flex: 1; height: 100%; border: 0; outline: 0; background: none; color: var(--ink); }
+.lcw .search input { flex: 1; height: 100%; border: 0; outline: 0; background: none; color: var(--ink); padding: 0; }
 .lcw .search input::placeholder { color: var(--faint); }
-.lcw .grp { font: 500 12px var(--sans); color: var(--faint); padding: 14px 10px 6px; display: flex; justify-content: space-between; }
+.lcw .group { font: 500 12px var(--sans); color: var(--faint); padding: 14px 10px 6px; display: flex; justify-content: space-between; }
 .lcw .tasks { overflow: auto; flex: 1; margin: 0 -4px; padding: 0 4px; }
-.lcw .tasks .note { padding: 8px 10px; color: var(--faint); font-size: 12.5px; }
+.lcw .tnote { padding: 8px 10px; color: var(--faint); font-size: 12.5px; }
 .lcw .trow { position: relative; }
 .lcw .task { display: grid; grid-template-columns: 16px 1fr auto; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 7px 10px; border-radius: 9px; }
 .lcw .task:hover, .lcw .trow:focus-within .task { background: var(--hover); }
@@ -49,6 +51,7 @@
 .lcw .task .t { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lcw .task small { display: block; color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lcw .task .m { font: 11.5px var(--mono); color: var(--faint); }
+.lcw .task .m .a { color: var(--add); } .lcw .task .m .d { color: var(--del); }
 .lcw .task .lead { color: var(--faint); margin: 0 auto; }
 .lcw .trow .del { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; border-radius: 7px; display: none; place-items: center; color: var(--faint); background: var(--side); }
 .lcw .trow .del:hover { color: var(--del); }
@@ -56,15 +59,17 @@
 .lcw .trow:hover .task .m { visibility: hidden; }
 .lcw .spin { width: 13px; height: 13px; border-radius: 50%; border: 1.6px solid var(--line2); border-top-color: #ff7a59; border-right-color: #7a8cff; animation: lc-sp 1s linear infinite; display: inline-block; flex: none; }
 @keyframes lc-sp { to { transform: rotate(1turn); } }
+.lcw .dotg { width: 8px; height: 8px; border-radius: 50%; background: var(--add); margin: 0 auto; }
+.lcw .merged { color: #8a63d2; }
 .lcw .me { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 8px 4px; border-top: 1px solid var(--line); margin-top: 6px; }
-.lcw .me .who-btn { display: flex; align-items: center; gap: 10px; flex: 1; text-align: left; border-radius: 8px; overflow: hidden; }
+.lcw .me .who-btn { display: flex; align-items: center; gap: 10px; text-align: left; border-radius: 8px; overflow: hidden; }
+.lcw .me .who-btn > span:last-child { line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lcw .me small { color: var(--faint); font-size: 12px; }
 .lcw .av { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font: 600 12px var(--sans); background: linear-gradient(135deg, #ffb38a, #ff7aa2); color: #fff; flex: none; }
-.lcw .me .who-btn > span:last-child { line-height: 1.25; overflow: hidden; }
-.lcw .me .nm { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lcw .me small { display: block; color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lcw .iconbtn { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--soft); flex: none; }
 .lcw .iconbtn:hover { background: var(--hover); color: var(--ink); }
 .lcw .iconbtn:disabled { opacity: .5; }
+.lcw .me .theme { margin-left: auto; }
 .lcw .me .pop { left: 0; bottom: calc(100% + 4px); width: 220px; }
 .lcw .scrim { display: none; }
 
@@ -72,6 +77,8 @@
 .lcw .main { display: flex; flex-direction: column; overflow: hidden; position: relative; min-height: 0; }
 .lcw .page { flex: 1; display: flex; min-height: 0; }
 .lcw .col { flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative; container-type: inline-size; }
+/* The design keeps the closed review panel's 1px border on every page. */
+.lcw .main > .col { border-right: 1px solid transparent; }
 .lcw .floatmenu { position: absolute; left: 10px; top: 13px; z-index: 10; display: none; }
 .lcw .top { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 18px; border-bottom: 1px solid var(--line); flex: none; }
 .lcw .top .menu { display: none; }
@@ -82,22 +89,33 @@
 .lcw .title small .live { color: var(--soft); }
 .lcw .title small > * { flex: none; }
 .lcw .title small .br { font-size: 11.5px; }
+.lcw .team { display: flex; padding-left: 8px; }
+.lcw .team span { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font: 600 11px var(--sans); border: 2px solid var(--bg); margin-left: -7px; position: relative; }
+.lcw .team span.busy::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid currentColor; opacity: .5; animation: lc-pulse 1.8s ease-out infinite; }
+@keyframes lc-pulse { from { transform: scale(.85); opacity: .6; } to { transform: scale(1.25); opacity: 0; } }
+.lcw .p1 { background: #ffe3d6; color: #c2552e; } .lcw .p2 { background: #dfe6ff; color: #3a54c9; }
+.lcw .p3 { background: #ffdeea; color: #c23b6c; } .lcw .p4 { background: #e2f3e8; color: #2d8a52; }
+.dark .lcw .p1 { background: #3a2219; } .dark .lcw .p2 { background: #1d2340; }
+.dark .lcw .p3 { background: #3a1a27; } .dark .lcw .p4 { background: #16301f; }
 .lcw .review { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line2); background: var(--card); font-weight: 500; }
-.lcw .review .a, .lcw .a { color: var(--add); font: 12px var(--mono); }
-.lcw .review .d, .lcw .d { color: var(--del); font: 12px var(--mono); }
+.lcw .a { color: var(--add); font: 12px var(--mono); }
+.lcw .d { color: var(--del); font: 12px var(--mono); }
+.lcw .review svg { color: var(--soft); }
 .lcw .review[aria-pressed=true] { background: var(--sel); }
-.lcw .pr { white-space: nowrap; flex: none; height: 34px; padding: 0 14px; border-radius: 9px; background: var(--ink); color: var(--bg); font-weight: 500; display: inline-flex; align-items: center; gap: 7px; }
+/* The design's Open PR buttons are links and keep the link underline. */
+.lcw .pr { white-space: nowrap; flex: none; height: 34px; padding: 0 14px; border-radius: 9px; background: var(--ink); color: var(--bg); font-weight: 500; display: inline-flex; align-items: center; gap: 7px; text-decoration: underline; }
 .lcw .pr:hover { opacity: .88; }
 .lcw .toperr { color: var(--del); font-size: 12px; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* thread */
 .lcw .scroll { flex: 1; overflow: auto; overflow-anchor: none; }
 .lcw .thread { max-width: 780px; margin: 0 auto; padding: 0 24px; }
 .lcw .rows { position: relative; width: 100%; }
 .lcw .row { position: absolute; left: 0; top: 0; width: 100%; padding-bottom: 22px; display: flex; flex-direction: column; }
 .lcw .u { align-self: flex-end; max-width: 78%; background: var(--user); padding: 10px 14px; border-radius: 16px 16px 4px 16px; font-size: 14.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.lcw .turn { display: flex; flex-direction: column; gap: 10px; }
+.lcw .turn { position: relative; display: flex; flex-direction: column; gap: 10px; }
 .lcw .who { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--faint); }
-.lcw .who .mark { width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 4px #fff6; }
+.lcw .tag { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font: 600 9.5px var(--sans); flex: none; }
 .lcw .turn .prose-chat { font-size: 14.5px; line-height: 1.65; }
 .lcw .turn .prose-chat code { background: var(--code); padding: 1px 5px; border-radius: 5px; font-size: 12.5px; }
 .lcw .turn .prose-chat pre { background: var(--code); border: 1px solid var(--line); border-radius: 12px; font-size: 12.5px; }
@@ -131,10 +149,10 @@
 .lcw .full .err { color: var(--del); }
 
 .lcw .diffcard { border: 1px solid var(--line); border-radius: 14px; background: var(--card); overflow: hidden; }
-.lcw .diffcard .h { display: flex; align-items: center; gap: 10px; padding: 11px 14px; }
-.lcw .diffcard .h + * { border-top: 1px solid var(--line); }
+.lcw .diffcard .h { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+.lcw .prcard .h { border-bottom: 0; }
 .lcw .diffcard .h b { font-weight: 500; }
-.lcw .diffcard .h .btn, .lcw .ccard .btn { margin-left: auto; height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line2); font-weight: 500; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.lcw .diffcard .h button, .lcw .diffcard .h .btn { margin-left: auto; height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line2); font-weight: 500; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .lcw .diffcard .h .muted { color: var(--faint); }
 .lcw a.diffcard:hover { border-color: var(--line2); }
 .lcw .files { list-style: none; margin: 0; padding: 6px 0; }
@@ -144,15 +162,15 @@
 .lcw .files .n { color: var(--faint); font: 12px var(--mono); }
 .lcw .worked { font-size: 12.5px; color: var(--faint); display: flex; gap: 8px; align-items: center; }
 .lcw .worked::before, .lcw .worked::after { content: ""; height: 1px; background: var(--line); flex: 1; }
-.lcw .streaming > .prose-chat > :last-child::after, .lcw .caret { content: ""; display: inline-block; width: 7px; height: 16px; background: var(--ink); vertical-align: -3px; margin-left: 2px; animation: lc-blink 1s steps(2) infinite; }
+.lcw .streaming > .prose-chat > :last-child::after { content: ""; display: inline-block; width: 7px; height: 16px; background: var(--ink); vertical-align: -3px; margin-left: 2px; animation: lc-blink 1s steps(2) infinite; }
 @keyframes lc-blink { 50% { opacity: 0; } }
 
-/* confirm card, summary, errors, message actions */
+/* confirm card, compaction summary, errors, copy and retry */
 .lcw .ccard { border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 .lcw .ccard b { font-weight: 500; }
 .lcw .ccard p { color: var(--soft); }
 .lcw .ccard .acts { display: flex; gap: 8px; }
-.lcw .ccard .btn { margin: 0; }
+.lcw .ccard .btn { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line2); font-weight: 500; font-size: 13px; }
 .lcw .ccard .btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .lcw .summ { border: 1px dashed var(--line2); border-radius: 12px; }
 .lcw .summ > button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 12px; color: var(--faint); font-size: 13.5px; text-align: left; }
@@ -160,8 +178,7 @@
 .lcw .errline { display: flex; align-items: flex-start; gap: 8px; color: var(--del); font-size: 13.5px; }
 .lcw .errline svg { margin-top: 3px; }
 .lcw .warnline { display: flex; align-items: flex-start; gap: 8px; color: var(--faint); font-size: 13.5px; }
-.lcw .turn { position: relative; }
-/* Copy and retry sit in the gap under a reply, so they take no room. */
+/* Copy and retry sit in the gap under a turn, so they take no room. */
 .lcw .acts-row { position: absolute; left: -5px; bottom: -22px; display: flex; gap: 2px; opacity: 0; transition: opacity .15s; z-index: 1; }
 .lcw .row:hover .acts-row, .lcw .acts-row:focus-within, .lcw .acts-row.keep { opacity: 1; }
 .lcw .acts-row .iconbtn { width: 22px; height: 22px; border-radius: 6px; color: var(--faint); }
@@ -189,7 +206,7 @@
 .lcw .chip .err { color: var(--del); }
 .lcw .crow .sp { flex: 1; }
 .lcw .cw { position: relative; min-width: 0; }
-.lcw .send { width: 34px; height: 34px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; transition: transform .15s, opacity .15s; flex: none; }
+.lcw .send { width: 34px; height: 34px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; transition: transform .15s; flex: none; }
 .lcw .send:active { transform: scale(.94); }
 .lcw .send:disabled { cursor: default; }
 .lcw .hint { max-width: 780px; margin: 8px auto 0; text-align: center; font-size: 11.5px; color: var(--faint); }
@@ -204,20 +221,21 @@
 .lcw .pop .list { max-height: 260px; overflow: auto; }
 .lcw .opt { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 8px; font-size: 13.5px; text-align: left; }
 .lcw .opt > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lcw .opt:hover, .lcw .opt.kb { background: var(--hover); }
+.lcw :is(button, a).opt:hover, .lcw .opt.kb { background: var(--hover); }
 .lcw .opt small { color: var(--faint); margin-left: auto; font-size: 12px; flex: none; }
 .lcw .opt .ck { margin-left: auto; color: var(--ink); }
 .lcw .opt.create { color: var(--blue); }
-.lcw .opt.create b { font-weight: 500; }
+.lcw .opt.create b { font-weight: 500; font-size: 12.5px; }
 .lcw .opt.mono { font-size: 12.5px; }
-.lcw .opt svg:first-child { color: var(--faint); }
-.lcw .opt.create svg:first-child { color: inherit; }
+.lcw .opt.agent { align-items: flex-start; }
+.lcw .opt.agent .tag { width: 22px; height: 22px; font-size: 10px; margin-top: 1px; }
+.lcw .opt.agent small { display: block; margin: 0; white-space: normal; }
 .lcw .pop hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 
-/* empty state */
-.lcw .empty { position: absolute; inset: 56px 0 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 24px 12vh; isolation: isolate; overflow: auto; }
+/* the New task page */
+.lcw .empty { position: absolute; inset: 56px 0 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 24px 12vh; isolation: isolate; }
 .lcw .empty::before { content: ""; position: absolute; z-index: -1; width: min(900px, 90%); height: 420px; top: 18%; left: 50%; transform: translateX(-50%); background: var(--glow); filter: blur(40px); opacity: .55; pointer-events: none; }
-.lcw .empty h1 { font: 500 clamp(28px, 3.6vw, 40px)/1.1 var(--sans); letter-spacing: -.035em; text-align: center; margin: 0 0 10px; }
+.lcw .empty h1 { font: 500 clamp(28px, 3.6vw, 40px)/1.1 var(--sans); letter-spacing: -.035em; text-align: center; margin: 0 0 10px; text-wrap: wrap; }
 .lcw .empty .lead { color: var(--soft); margin-bottom: 28px; text-align: center; }
 .lcw .empty .lead a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
 .lcw .empty .composer { width: 100%; }
@@ -226,11 +244,16 @@
 .lcw .ideas button { height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line2); background: var(--card); font-size: 13.5px; color: var(--soft); }
 .lcw .ideas button:hover { color: var(--ink); border-color: var(--faint); }
 
-/* review panel (kept for the review view; the files panel uses .panel too) */
+/* side panels: the files panel, and the review panel that slides open */
 .lcw .panel { width: min(520px, 42vw); border-left: 1px solid var(--line); background: var(--card); display: flex; flex-direction: column; flex: none; }
-.lcw .panel .ph { display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 14px 0 18px; border-bottom: 1px solid var(--line); flex: none; }
+.lcw .panel.rv { width: 0; overflow: hidden; border-left-color: transparent; transition: width .3s cubic-bezier(.2,.7,.2,1); }
+.lcw .panel.rv.open { width: min(520px, 42vw); border-left-color: var(--line); }
+.lcw .panel .ph { display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 14px 0 18px; border-bottom: 1px solid var(--line); flex: none; min-width: 360px; }
 .lcw .panel .ph b { font-weight: 500; }
 .lcw .panel .ph .iconbtn { margin-left: auto; }
+.lcw .panel .ph .iconbtn + .iconbtn { margin-left: -6px; }
+.lcw .pbody { flex: 1; overflow: auto; min-width: 360px; }
+.lcw .pnote { padding: 16px 18px; color: var(--faint); font-size: 13px; }
 .lcw .ftree { list-style: none; margin: 0; padding: 8px; border-bottom: 1px solid var(--line); }
 .lcw .ftree li button { display: flex; gap: 10px; width: 100%; padding: 6px 10px; border-radius: 8px; font: 12.5px var(--mono); color: var(--soft); text-align: left; }
 .lcw .ftree li button span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -243,11 +266,20 @@
 .lcw .ln.add { background: var(--addbg); } .lcw .ln.add b { color: var(--add); }
 .lcw .ln.del { background: var(--delbg); } .lcw .ln.del b { color: var(--del); }
 .lcw .ln b { font-weight: 400; }
-.lcw .pfoot { border-top: 1px solid var(--line); padding: 12px 14px; display: flex; gap: 10px; align-items: center; }
+.lcw .ln.hunk i { color: var(--line2); }
+.lcw .note { margin: 8px 16px 8px 52px; border: 1px solid var(--line2); border-radius: 12px; padding: 10px 12px; font: 13px/1.55 var(--sans); display: flex; gap: 10px; background: var(--bg); white-space: normal; }
+.lcw .note .tag { width: 22px; height: 22px; font-size: 10px; }
+.lcw .pfoot { border-top: 1px solid var(--line); padding: 12px 14px; display: flex; gap: 10px; align-items: center; min-width: 360px; }
+.lcw .pfoot .checks { font-size: 12.5px; color: var(--soft); display: flex; gap: 6px; align-items: center; }
+.lcw .pfoot .pr { margin-left: auto; }
 
-@container (max-width: 760px) { .lcw .chip.effort .ef { display: none; } }
+@container (max-width: 760px) { .lcw .team, .lcw .chip.agents { display: none; } .lcw .chip.effort .ef { display: none; } }
 @container (max-width: 520px) { .lcw .chip.effort { display: none; } .lcw .review .lbl { display: none; } }
-@media (max-width: 1100px) { .lcw .panel { position: fixed; right: 0; top: 0; bottom: 0; z-index: 40; width: min(520px, 100vw); box-shadow: -30px 0 60px -30px #0005; } }
+@media (max-width: 1100px) {
+  .lcw .panel { position: fixed; right: 0; top: 0; bottom: 0; z-index: 40; width: min(520px, 100vw); box-shadow: -30px 0 60px -30px #0005; }
+  .lcw .panel.rv { width: 0; box-shadow: none; }
+  .lcw .panel.rv.open { width: min(520px, 100vw); box-shadow: -30px 0 60px -30px #0005; }
+}
 @media (max-width: 820px) {
   .lcw, .lcw.collapsed { grid-template-columns: 1fr; }
   .lcw .side, .lcw.collapsed .side { visibility: visible; position: fixed; inset: 0 auto 0 0; width: min(300px, 86vw); z-index: 50; transform: translateX(-102%); transition: transform .28s cubic-bezier(.2,.7,.2,1); padding: 12px 10px; border-right: 1px solid var(--line); }
@@ -257,10 +289,11 @@
   .lcw .brand .x { display: grid; }
   .lcw .top { padding: 0 10px; }
   .lcw .top .menu, .lcw .floatmenu { display: grid; }
-  .lcw .review .lbl { display: none; }
+  .lcw .team, .lcw .review .lbl { display: none; }
   .lcw .thread { padding: 0 16px; }
   .lcw .dock { padding: 0 12px 12px; }
   .lcw .u { max-width: 88%; }
   .lcw .pop { width: min(300px, calc(100vw - 40px)); }
+  .lcw .chip.agents { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .lcw *, .lcw *::before, .lcw *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
