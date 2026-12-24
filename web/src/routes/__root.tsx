@@ -10,8 +10,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { charSet: 'utf-8' },
       { name: 'viewport', content: 'width=device-width, initial-scale=1' },
       { title: 'Operon' },
-      { name: 'description', content: 'Leave the change with Operon and go home. It works in the cloud and leaves a pull request.' },
-      { name: 'theme-color', content: '#F8F6F1' },
+      { name: 'description', content: 'Operon is a cloud coding agent. Pick a repo, describe a change, and review the pull request it opens.' },
+      { name: 'theme-color', content: '#FBFBFD' },
     ],
     links: [
       { rel: 'stylesheet', href: appCss },
