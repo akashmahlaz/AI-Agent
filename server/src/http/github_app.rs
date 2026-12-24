@@ -297,7 +297,9 @@ pub async fn branches(state: &AppState, user_id: Uuid, repo: &str) -> AppResult<
 
 #[derive(Serialize, Deserialize)]
 struct LinkState {
-    user_id: Uuid,
+    /// Who is linking GitHub; empty when GitHub is being used to sign in.
+    #[serde(default)]
+    user_id: Option<Uuid>,
     exp: i64,
     nonce: String,
 }
@@ -308,7 +310,7 @@ fn sign(secret: &str, payload: &[u8]) -> AppResult<String> {
     Ok(Base64UrlUnpadded::encode_string(&mac.finalize().into_bytes()))
 }
 
-fn encode_state(secret: &str, user_id: Uuid) -> AppResult<String> {
+fn encode_state(secret: &str, user_id: Option<Uuid>) -> AppResult<String> {
     let payload = LinkState {
         user_id,
         // Installing the app can take a few minutes of choosing repositories.
@@ -320,7 +322,7 @@ fn encode_state(secret: &str, user_id: Uuid) -> AppResult<String> {
     Ok(format!("{b64}.{}", sign(secret, b64.as_bytes())?))
 }
 
-fn decode_state(secret: &str, raw: &str) -> Option<Uuid> {
+fn decode_state(secret: &str, raw: &str) -> Option<Option<Uuid>> {
     let (b64, sig) = raw.split_once('.')?;
     if sign(secret, b64.as_bytes()).ok()? != sig {
         return None;
@@ -354,6 +356,16 @@ fn not_configured() -> AppError {
 /// Where to send the browser, plus the cookie that marks this browser as
 /// the one linking `user_id`.
 pub fn start(state: &AppState, user_id: Uuid) -> AppResult<(HeaderMap, String)> {
+    authorize(state, Some(user_id))
+}
+
+/// GET /auth/oauth/github/login: sign in, or sign up, with GitHub.
+pub async fn login(State(state): State<AppState>) -> AppResult<(HeaderMap, Redirect)> {
+    let (cookie, url) = authorize(&state, None)?;
+    Ok((cookie, Redirect::temporary(&url)))
+}
+
+fn authorize(state: &AppState, user_id: Option<Uuid>) -> AppResult<(HeaderMap, String)> {
     let cfg = app_config().ok_or_else(not_configured)?;
     let signed = encode_state(&state.config.jwt_secret, user_id)?;
     let redirect = format!("{}/auth/oauth/github/callback", state.config.oauth_redirect_base.trim_end_matches('/'));
@@ -404,7 +416,7 @@ pub async fn callback(
     if query.state.as_deref().is_some_and(|s| s != cookie) {
         return done("error");
     }
-    let Some(user_id) = decode_state(&state.config.jwt_secret, cookie) else { return done("error") };
+    let Some(linking) = decode_state(&state.config.jwt_secret, cookie) else { return done("error") };
     let Some(code) = query.code.as_deref() else { return done("error") };
 
     #[derive(Deserialize)]
@@ -422,6 +434,45 @@ pub async fn callback(
         .await
         .map_err(|e| AppError::ServiceUnavailable(format!("github oauth: {e}")))?;
     let Some(user_token) = exchanged.access_token else { return done("error") };
+
+    // Signing in with GitHub: find or make the account first, then link the
+    // app's installation to it if there is one.
+    let (user_id, after) = match linking {
+        Some(id) => (id, None),
+        None => {
+            let clear = || -> AppResult<HeaderMap> {
+                let mut h = HeaderMap::new();
+                h.insert(header::SET_COOKIE, link_cookie("", 0, state.config.cookie_secure)?);
+                Ok(h)
+            };
+            let me: Value = github_get(&user_token, "/user").await?;
+            let (Some(id), Some(login)) = (me.get("id").and_then(Value::as_i64), me.get("login").and_then(Value::as_str))
+            else {
+                return Ok((clear()?, Redirect::temporary(&format!("{web}/login?github=error"))));
+            };
+            // Only an address GitHub has verified, and only when the app may
+            // read it; otherwise GitHub's private no-reply address.
+            let email = github_get(&user_token, "/user/emails").await.ok().and_then(|v: Value| {
+                v.as_array()?
+                    .iter()
+                    .find(|e| e["primary"].as_bool() == Some(true) && e["verified"].as_bool() == Some(true))
+                    .and_then(|e| e["email"].as_str().map(str::to_owned))
+            });
+            let signed_in = super::auth::github_sign_in(
+                &state,
+                id,
+                login,
+                me.get("name").and_then(Value::as_str),
+                me.get("avatar_url").and_then(Value::as_str),
+                email.as_deref(),
+            )
+            .await?;
+            let Some((user_id, url)) = signed_in else {
+                return Ok((clear()?, Redirect::temporary(&format!("{web}/login?github=exists"))));
+            };
+            (user_id, Some(url))
+        }
+    };
 
     // Only installations GitHub says this user can reach count.
     let installs: Value = http()
@@ -446,6 +497,12 @@ pub async fn callback(
             Some((id, login))
         })
         .collect();
+    if let (Some(url), true) = (&after, list.is_empty()) {
+        // Signed in, with the app not installed yet: they connect it from the chat.
+        let mut h = HeaderMap::new();
+        h.insert(header::SET_COOKIE, link_cookie("", 0, state.config.cookie_secure)?);
+        return Ok((h, Redirect::temporary(url)));
+    }
     if list.is_empty() {
         // Not installed yet: install it, then GitHub comes back here. The
         // cookie stays, so the second visit is tied to this browser too.
@@ -474,7 +531,28 @@ pub async fn callback(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    done("connected")
+    match after {
+        Some(url) => {
+            let mut h = HeaderMap::new();
+            h.insert(header::SET_COOKIE, link_cookie("", 0, state.config.cookie_secure)?);
+            Ok((h, Redirect::temporary(&url)))
+        }
+        None => done("connected"),
+    }
+}
+
+async fn github_get(user_token: &str, path: &str) -> AppResult<Value> {
+    http()
+        .get(format!("{API}{path}"))
+        .header(header::ACCEPT, "application/vnd.github+json")
+        .bearer_auth(user_token)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| AppError::ServiceUnavailable(format!("github: {e}")))?
+        .json()
+        .await
+        .map_err(|e| AppError::ServiceUnavailable(format!("github: {e}")))
 }
 
 #[cfg(test)]
@@ -508,8 +586,11 @@ mod tests {
     #[test]
     fn link_state_round_trips_and_rejects_tampering() {
         let id = Uuid::now_v7();
-        let s = encode_state("secret", id).unwrap();
-        assert_eq!(decode_state("secret", &s), Some(id));
+        let s = encode_state("secret", Some(id)).unwrap();
+        assert_eq!(decode_state("secret", &s), Some(Some(id)));
+        // Signing in with GitHub carries no user yet.
+        let s2 = encode_state("secret", None).unwrap();
+        assert_eq!(decode_state("secret", &s2), Some(None));
         assert_eq!(decode_state("other", &s), None);
         let (b, sig) = s.split_once('.').unwrap();
         assert_eq!(decode_state("secret", &format!("{b}x.{sig}")), None);

@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { api, clearSession, getToken, getUser } from '@/lib/api'
 import { conversationsQuery, type Conversation } from '@/lib/queries'
 import { cn } from '@/lib/utils'
+import { InkFace } from '@/components/ink-face'
 
 export const Route = createFileRoute('/_app')({
   beforeLoad: ({ location }) => {
@@ -90,7 +91,7 @@ function Sidebar() {
   return (
     <>
       <div className="flex items-center gap-2.5 px-4 pb-2 pt-3.5 pl-12">
-        <img src="/logo.webp" alt="" width={28} height={28} className="size-7" />
+        <InkFace size={28} />
         <span className="text-[15px] font-semibold tracking-tight">Operon</span>
       </div>
       <div className="grid gap-2 px-3 py-2">

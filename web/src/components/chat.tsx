@@ -12,6 +12,7 @@ import { applyParts, cancelRun, createRun, emptyStream, followRun, uploadFile, t
 import { post } from '@/lib/api'
 import { connectGitHub } from '@/lib/github'
 import { cn } from '@/lib/utils'
+import { InkFace } from '@/components/ink-face'
 
 interface Props {
   conversationId?: string
@@ -185,7 +186,7 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         {empty ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-            <img src="/logo.webp" alt="" width={44} height={44} className="size-11" />
+            <InkFace size={44} />
             <h1 className="text-2xl font-semibold tracking-tight">What should we build?</h1>
             <p className="max-w-md text-sm text-muted-foreground">
               Describe the change. The agent reads your repo, writes the code and opens a pull request.
@@ -763,7 +764,12 @@ function Composer(props: {
   onSend: (prompt: string) => void
   onStop: () => void
 }) {
-  const [text, setText] = useState('')
+  // A note left on the home page before signing up comes along once.
+  const [text, setText] = useState(() => {
+    const draft = sessionStorage.getItem('operon:draft') ?? ''
+    if (draft) sessionStorage.removeItem('operon:draft')
+    return draft
+  })
   const ref = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const submit = () => {
