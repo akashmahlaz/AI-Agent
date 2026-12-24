@@ -1,0 +1,268 @@
+// The sidebar: New task, search, the tasks grouped as Running, Ready for
+// review and Earlier, and the user row with the theme switch and settings.
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
+import { useMutation, useQueries, useQuery } from '@tanstack/react-query'
+import * as Ic from '@/components/icons'
+import { api, clearSession, getUser } from '@/lib/api'
+import { NAME } from '@/lib/brand'
+import { splitDiff } from '@/lib/diff'
+import { conversationQuery, conversationsQuery, runsQuery, type Conversation, type ConversationDetail, type RunLog } from '@/lib/queries'
+import { ago } from '@/lib/time'
+import { findPr, type PrInfo } from './reply'
+import { changesQuery, type Changes } from './review-panel'
+
+const ACTIVE = new Set(['queued', 'running'])
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+// Billing is not wired to the server yet: the plan line is the design's.
+const PLAN_LINE = 'Pro · 3 agents free'
+
+type Kind = 'running' | 'ready' | 'earlier'
+
+interface Item {
+  c: Conversation
+  kind: Kind
+  run?: RunLog
+  pr?: PrInfo | null
+  counts?: { added: number; removed: number; created: number } | null
+}
+
+export function Sidebar({ onClose }: { onClose: () => void }) {
+  const navigate = useNavigate()
+  const params = useParams({ strict: false }) as { id?: string }
+  const [query, setQuery] = useState('')
+  const q = useDeferredValue(query.trim().toLowerCase())
+
+  // The server sends the list newest first; search filters it in memory,
+  // so typing never hits the server.
+  const { data: list = [], isLoading } = useQuery(conversationsQuery)
+  // Which tasks have a run going. Polled only while one does.
+  const { data: runs } = useQuery({
+    ...runsQuery,
+    refetchInterval: (query) => (query.state.data?.some((r) => ACTIVE.has(r.status)) ? 4000 : false),
+  })
+  const latestRun = useMemo(() => {
+    const m = new Map<string, RunLog>()
+    for (const r of runs ?? []) {
+      const had = m.get(r.conversationId)
+      if (!had || Date.parse(r.createdAt) > Date.parse(had.createdAt)) m.set(r.conversationId, r)
+    }
+    return m
+  }, [runs])
+
+  // What is already known about each repository task, without asking the
+  // server: its changes and pull request, from tasks opened this visit.
+  const repoIds = useMemo(() => list.filter((c) => c.repo).map((c) => c._id), [list])
+  const byId = useCallback(
+    <T,>(rs: { data?: unknown }[]) => new Map(rs.map((r, i) => [repoIds[i]!, r.data as T | undefined])),
+    [repoIds],
+  )
+  const changes = useQueries({ queries: repoIds.map((id) => changesQuery(id, false)), combine: byId<Changes> })
+  const details = useQueries({
+    queries: repoIds.map((id) => ({ ...conversationQuery(id), enabled: false })),
+    combine: byId<ConversationDetail>,
+  })
+
+  const groups = useMemo(() => {
+    const shown = q ? list.filter((c) => c.title.toLowerCase().includes(q)) : list
+    const g: Record<Kind, Item[]> = { running: [], ready: [], earlier: [] }
+    for (const c of shown) {
+      const run = latestRun.get(c._id)
+      const detail = details.get(c._id)
+      const pr = detail ? findPr(detail.messages) : undefined
+      const ch = changes.get(c._id)
+      const files = ch?.repo ? splitDiff(ch.diff) : []
+      const counts = ch
+        ? files.length + (ch.untracked?.length ?? 0) > 0
+          ? {
+              added: files.reduce((s, f) => s + f.added, 0),
+              removed: files.reduce((s, f) => s + f.removed, 0),
+              created: ch.untracked.length,
+            }
+          : null
+        : undefined
+      // Running: a run is going. Ready for review: a repository task whose
+      // work hasn't become a pull request, unless it is known to have no
+      // changes. Earlier: everything else.
+      const kind: Kind =
+        run && ACTIVE.has(run.status) ? 'running' : c.repo && !pr && counts !== null && run?.status !== 'failed' ? 'ready' : 'earlier'
+      g[kind].push({ c, kind, run, pr, counts })
+    }
+    return [
+      { label: 'Running', kind: 'running' as const, items: g.running },
+      { label: 'Ready for review', kind: 'ready' as const, items: g.ready },
+      { label: 'Earlier', kind: 'earlier' as const, items: g.earlier },
+    ].filter((x) => x.items.length > 0)
+  }, [list, q, latestRun, details, changes])
+
+  // Delete shows at once and rolls back if the server refuses.
+  const remove = useMutation({
+    mutationFn: (id: string) => api(`/agent/conversations/${id}`, { method: 'DELETE' }),
+    onMutate: async (id, context) => {
+      await context.client.cancelQueries({ queryKey: conversationsQuery.queryKey })
+      const previous = context.client.getQueryData<Conversation[]>(conversationsQuery.queryKey)
+      context.client.setQueryData<Conversation[]>(conversationsQuery.queryKey, (old) => old?.filter((c) => c._id !== id))
+      return { previous }
+    },
+    onError: (_err, _id, onMutateResult, context) =>
+      context.client.setQueryData(conversationsQuery.queryKey, onMutateResult?.previous),
+    onSettled: (_data, _err, _id, _result, context) =>
+      context.client.invalidateQueries({ queryKey: conversationsQuery.queryKey }),
+  })
+
+  return (
+    <>
+      <div className="brand">
+        <Link to="/" aria-label={`${NAME} home`}>
+          <span className="mark" />
+          <span>{NAME}</span>
+        </Link>
+        <button type="button" className="iconbtn x" aria-label="Close sidebar" onClick={onClose}>
+          <Ic.Close />
+        </button>
+      </div>
+      <Link to="/chat" className="newtask">
+        <Ic.Plus />
+        New task
+        <kbd>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+      </Link>
+      <label className="search">
+        <Ic.SearchIc s={15} />
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tasks" aria-label="Search tasks" />
+      </label>
+      <nav className="tasks" aria-label="Tasks">
+        {isLoading && <p className="tnote">Loading tasks…</p>}
+        {!isLoading && groups.length === 0 && <p className="tnote">{q ? 'No tasks match.' : 'No tasks yet.'}</p>}
+        {groups.map((g) => (
+          <div key={g.kind}>
+            <div className="group">
+              {g.label} {g.kind === 'running' && <span>{g.items.length}</span>}
+            </div>
+            {g.items.map((it) => (
+              <div key={it.c._id} className="trow">
+                <Link to="/chat/$id" params={{ id: it.c._id }} className={'task' + (params.id === it.c._id ? ' on' : '')}>
+                  <TaskIcon it={it} />
+                  <span>
+                    <span className="t">{it.c.title}</span>
+                    <TaskLine it={it} />
+                  </span>
+                  <TaskMeta it={it} />
+                </Link>
+                <button
+                  type="button"
+                  className="del"
+                  aria-label={`Delete ${it.c.title}`}
+                  onClick={() => {
+                    if (!confirm(`Delete "${it.c.title}"?`)) return
+                    remove.mutate(it.c._id)
+                    if (params.id === it.c._id) void navigate({ to: '/chat' })
+                  }}
+                >
+                  <Ic.Trash />
+                </button>
+              </div>
+            ))}
+          </div>
+        ))}
+      </nav>
+      <Me />
+    </>
+  )
+}
+
+function TaskIcon({ it }: { it: Item }) {
+  if (it.kind === 'running') return <span className="spin" role="img" aria-label="Running" />
+  if (it.kind === 'ready') return <span className="dotg" role="img" aria-label="Ready for review" />
+  if (it.pr) return <Ic.Merged className="merged" />
+  return it.c.repo ? <Ic.Branch className="lead" /> : <Ic.Bubble className="lead" />
+}
+
+function TaskLine({ it }: { it: Item }) {
+  const repo = it.c.repo?.split('/')[1]
+  const pr = it.pr ? (it.pr.number !== undefined ? `pull request #${it.pr.number}` : 'pull request') : null
+  const line = [repo, pr].filter(Boolean).join(' · ')
+  return line ? <small>{line}</small> : null
+}
+
+function TaskMeta({ it }: { it: Item }) {
+  if (it.kind === 'running') return <span className="m">{ago(it.run?.startedAt ?? it.run?.createdAt ?? it.c.updatedAt)}</span>
+  if (it.kind === 'ready' && it.counts && it.counts.added + it.counts.removed > 0)
+    return (
+      <span className="m">
+        <span className="a">+{it.counts.added}</span> <span className="d">−{it.counts.removed}</span>
+      </span>
+    )
+  return <span className="m">{ago(it.c.updatedAt)}</span>
+}
+
+function Me() {
+  const user = getUser()
+  const name = user?.display_name ?? user?.name ?? 'You'
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const close = useCallback(() => setOpen(false), [])
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && close()
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open, close])
+  const toggleTheme = () => {
+    const d = document.documentElement.classList.toggle('dark')
+    try {
+      localStorage.setItem('lc-theme', d ? 'dark' : 'light')
+    } catch {
+      /* private mode: the choice lasts for this page only */
+    }
+  }
+  return (
+    <div className="me" ref={ref}>
+      <button type="button" className="who-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <span className="av">{(name === 'You' ? (user?.email ?? 'U') : name).slice(0, 1).toUpperCase()}</span>
+        <span>
+          {name}
+          <br />
+          <small>{PLAN_LINE}</small>
+        </span>
+      </button>
+      <button type="button" className="iconbtn theme" aria-label="Switch light or dark" onClick={toggleTheme}>
+        <Ic.Moon />
+      </button>
+      <Link to="/settings" className="iconbtn" aria-label="Settings">
+        <Ic.Gear />
+      </Link>
+      {open && (
+        <div className="pop" role="menu">
+          <Link to="/activity" className="opt" role="menuitem" onClick={close}>
+            <Ic.Pulse />
+            <span>Activity</span>
+          </Link>
+          <Link to="/settings" className="opt" role="menuitem" onClick={close}>
+            <Ic.Gear />
+            <span>Settings</span>
+          </Link>
+          <hr />
+          <button
+            type="button"
+            className="opt"
+            role="menuitem"
+            onClick={() => {
+              clearSession()
+              // A full reload drops every cache from memory, so the next
+              // account never sees this one's tasks.
+              location.replace('/login')
+            }}
+          >
+            <Ic.SignOut />
+            <span>Sign out</span>
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -46,3 +46,40 @@ export function patchFiles(diff: string): { path: string; added: number; removed
   }
   return out
 }
+
+export interface DiffLine {
+  kind: 'add' | 'del' | 'ctx' | 'hunk'
+  /** The line's number: the old file's for removed lines, the new file's otherwise. */
+  n?: number
+  text: string
+}
+
+/** One file's unified diff as numbered lines, file headers left out. */
+export function diffLines(fileDiff: string): DiffLine[] {
+  const out: DiffLine[] = []
+  let oldN = 0
+  let newN = 0
+  let inHunk = false
+  const lines = fileDiff.split('\n')
+  // A trailing newline would read as one more empty context line.
+  if (lines[lines.length - 1] === '') lines.pop()
+  for (const line of lines) {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line)
+    if (hunk) {
+      oldN = Number(hunk[1])
+      newN = Number(hunk[2])
+      inHunk = true
+      out.push({ kind: 'hunk', text: line })
+    } else if (!inHunk || line.startsWith('\\')) {
+      continue
+    } else if (line.startsWith('+')) {
+      out.push({ kind: 'add', n: newN++, text: line.slice(1) })
+    } else if (line.startsWith('-')) {
+      out.push({ kind: 'del', n: oldN++, text: line.slice(1) })
+    } else if (line.startsWith(' ') || line === '') {
+      out.push({ kind: 'ctx', n: newN++, text: line.slice(1) })
+      oldN++
+    }
+  }
+  return out
+}

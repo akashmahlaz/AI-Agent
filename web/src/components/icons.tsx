@@ -16,7 +16,6 @@ export const SearchIc = (p: P) => <I {...p}><circle cx="7" cy="7" r="4.5" /><pat
 export const Close = (p: P) => <I {...p}><path d="M4 4l8 8M12 4l-8 8" /></I>
 export const Menu = (p: P) => <I s={18} {...p}><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7" /></I>
 export const Moon = (p: P) => <I w={1.5} {...p}><path d="M13.5 9.5A5.5 5.5 0 016.5 2.5a5.5 5.5 0 107 7z" /></I>
-export const Sun = (p: P) => <I w={1.5} {...p}><circle cx="8" cy="8" r="3" /><path d="M8 1.5V3M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1" /></I>
 export const Gear = (p: P) => <I w={1.5} {...p}><circle cx="8" cy="8" r="2.2" /><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4" /></I>
 export const Pulse = (p: P) => <I w={1.5} {...p}><path d="M1.5 8h3l2-5 3 10 2-5h3" /></I>
 export const SignOut = (p: P) => <I w={1.5} {...p}><path d="M6.5 2.5h-3v11h3M10 5l3 3-3 3M13 8H6" /></I>
@@ -41,6 +40,12 @@ export const Stop = ({ s = 12 }: P) => (
   <svg width={s} height={s} viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2.5" fill="currentColor" /></svg>
 )
 export const Branch = (p: P) => <I s={13} {...p}><circle cx="4.5" cy="3.5" r="1.6" /><circle cx="4.5" cy="12.5" r="1.6" /><circle cx="11.5" cy="5.5" r="1.6" /><path d="M4.5 5v6M11.5 7c0 3-7 2-7 4" /></I>
+export const Merged = (p: P) => (
+  <I s={14} {...p}><circle cx="4" cy="3.5" r="1.6" /><circle cx="4" cy="12.5" r="1.6" /><circle cx="12" cy="8" r="1.6" /><path d="M4 5v6M4 5.5c0 2.5 2 2.5 6.4 2.5" /></I>
+)
+export const People = (p: P) => (
+  <I s={14} w={1.5} {...p}><circle cx="5.5" cy="6" r="2.2" /><circle cx="11" cy="6.5" r="1.8" /><path d="M1.8 13c.5-2.2 2-3.2 3.7-3.2S8.7 10.8 9.2 13M9.6 9.8c1.9-.4 3.9.4 4.6 3.2" /></I>
+)
 export const Bubble = (p: P) => <I s={14} w={1.5} {...p}><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z" /></I>
 export const PrIcon = (p: P) => (
   <I s={14} {...p}><circle cx="4" cy="3.5" r="1.6" /><circle cx="4" cy="12.5" r="1.6" /><circle cx="12" cy="12.5" r="1.6" /><path d="M4 5v6M12 11V7.5c0-2-1-3-3-3H7" /><path d="M8.5 3L7 4.5 8.5 6" /></I>
