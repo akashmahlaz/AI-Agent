@@ -1,3 +1,4 @@
+import { NAME } from '@/lib/brand'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -59,12 +60,12 @@ export function AuthForm({ mode, next, github }: { mode: Mode; next?: string; gi
   return (
     <div className="wash flex min-h-dvh flex-col">
       <header className="flex h-[68px] items-center justify-between px-[18px] text-[14.5px] sm:px-8">
-        <Link to="/" className="flex items-center gap-[9px] rounded-lg text-[21px] font-[640] tracking-[-0.02em]" aria-label="Operon home">
-          <Logo size={26} />
-          operon
+        <Link to="/" className="flex items-center gap-[9px] rounded-lg text-[18px] font-semibold tracking-[-0.02em]" aria-label={`${NAME} home`}>
+          <Logo size={22} />
+          {NAME}
         </Link>
         <p className="text-muted-foreground">
-          <span className="max-sm:hidden">{isSignup ? 'Already have an account? ' : 'New to Operon? '}</span>
+          <span className="max-sm:hidden">{isSignup ? 'Already have an account? ' : `New to ${NAME}? `}</span>
           <Link to={isSignup ? '/login' : '/signup'} className="font-medium text-foreground underline-offset-[3px] hover:underline">
             {isSignup ? 'Log in' : 'Create an account'}
           </Link>
@@ -72,8 +73,8 @@ export function AuthForm({ mode, next, github }: { mode: Mode; next?: string; gi
       </header>
       <main className="grid flex-1 place-items-center px-5 pb-24 pt-6 sm:pb-36">
         <div className="auth-shadow w-full max-w-[400px] rounded-[20px] border bg-card px-[22px] pb-6 pt-7 sm:rounded-3xl sm:px-8 sm:pb-8 sm:pt-9">
-          <h1 className="font-serif text-[34px] font-light leading-[1.1] tracking-[-0.025em]">
-            {isSignup ? 'Create your account' : 'Log in to Operon'}
+          <h1 className="text-[34px] font-medium leading-[1.1] tracking-[-0.04em]">
+            {isSignup ? 'Create your account' : `Log in to ${NAME}`}
           </h1>
           <p className="mt-2 text-[15.5px] text-muted-foreground">
             {isSignup ? 'Your first task takes a minute to start.' : 'Pick up where your tasks left off.'}

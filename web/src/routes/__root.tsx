@@ -9,9 +9,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: 'utf-8' },
       { name: 'viewport', content: 'width=device-width, initial-scale=1' },
-      { title: 'Operon' },
-      { name: 'description', content: 'Operon is a cloud coding agent. Pick a repo, describe a change, and review the pull request it opens.' },
-      { name: 'theme-color', content: '#FBFBFD' },
+      { title: 'lovecode' },
+      { name: 'description', content: 'Your engineering team, in the cloud. Agents plan, write, test and review work on your repositories, and you open the pull request.' },
+      { name: 'theme-color', content: '#fcfbfa' },
     ],
     links: [
       { rel: 'stylesheet', href: appCss },
@@ -38,6 +38,8 @@ function RootDocument({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <head>
+        {/* Dark mode is a choice kept in localStorage; set it before paint. */}
+        <script dangerouslySetInnerHTML={{ __html: "try{if(localStorage.getItem('lc-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}" }} />
         <HeadContent />
       </head>
       <body>

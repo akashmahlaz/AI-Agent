@@ -1,35 +1,61 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useThrottler } from '@tanstack/react-pacer'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowUp, Check, ChevronDown, ChevronRight, CircleAlert, Cloud, Copy, ExternalLink, FileText, FolderGit2, GitPullRequest, LoaderCircle, Lock, Paperclip, RotateCcw, Square, TriangleAlert, Wrench, X } from 'lucide-react'
-import { Button } from '@/components/ui/button'
 import { Markdown, preloadMarkdown } from '@/components/markdown'
 import { queryClient } from '@/lib/query'
-import { conversationsQuery, githubQuery, githubReposQuery, providersQuery, type Message, type MessagePart } from '@/lib/queries'
+import {
+  conversationsQuery,
+  githubBranchesQuery,
+  githubQuery,
+  githubReposQuery,
+  providersQuery,
+  type ConversationDetail,
+  type Message,
+  type MessagePart,
+} from '@/lib/queries'
 import { applyParts, cancelRun, createRun, emptyStream, followRun, uploadFile, type Block, type StreamState } from '@/lib/stream'
 import { post } from '@/lib/api'
 import { connectGitHub } from '@/lib/github'
-import { cn } from '@/lib/utils'
-import { Logo } from '@/components/logo'
+import { modelSupportsReasoning, reasoningFor, type ReasoningLevel } from '@/lib/reasoning'
+import { useSidebar } from '@/lib/sidebar'
+import { patchFiles } from '@/lib/diff'
+import { ago, duration } from '@/lib/time'
+import { NAME } from '@/lib/brand'
+import * as Ic from '@/components/icons'
+import './chat.css'
 
 interface Props {
-  conversationId?: string
-  messages?: Message[]
+  /** The open chat; absent on the New task page. */
+  conversation?: ConversationDetail
   /** A run to attach to on mount (set right after a new chat starts). */
   runId?: string
-  /** owner/name of the repo this chat works on, if any. */
-  repo?: string
+  /** Buttons for the right of the top bar (files, compact). */
+  toolbar?: ReactNode
+  /** Opens the files panel on its Changes tab. */
+  onReview?: () => void
 }
 
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/
+const BRANCH_RE = /^(?!-)(?!.*\.\.)[\w./-]+$/
+const EFFORT: Record<ReasoningLevel, string> = { none: 'Fast', auto: 'Medium effort', high: 'High effort' }
+const IDEAS = ['Fix a failing test', 'Add tests for a module', 'Find slow database queries', 'Explain how this repo works']
 
-export function Chat({ conversationId, messages = [], runId, repo }: Props) {
+export function Chat({ conversation, runId, toolbar, onReview }: Props) {
+  const conversationId = conversation?._id
+  const messages = useMemo(() => conversation?.messages ?? [], [conversation])
   const navigate = useNavigate()
+  const sidebar = useSidebar()
   const [pending, setPending] = useState<{ prompt: string } | null>(null)
   const [stream, setStream] = useState<StreamState | null>(null)
   const [activeRun, setActiveRun] = useState<string | null>(runId ?? null)
+  // When the current run started, for "Working 12s". A run joined on load
+  // started with the last message the user sent.
+  const [runStart, setRunStart] = useState(() => {
+    const last = messages.findLast((m) => m.role === 'user')
+    return last ? Date.parse(last.createdAt) : Date.now()
+  })
   const [error, setError] = useState<string | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const { data: providers } = useQuery(providersQuery)
@@ -38,8 +64,14 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
     [providers],
   )
   const [model, setModel] = useState<string>('')
-  // The repo is chosen when a chat starts and stays with it.
+  const [level, setLevel] = useState<ReasoningLevel>(() => {
+    const saved = localStorage.getItem('lc-effort')
+    return saved === 'none' || saved === 'high' ? saved : 'auto'
+  })
+  // The repo and branches are chosen when a chat starts and stay with it.
   const [newRepo, setNewRepo] = useState('')
+  const [base, setBase] = useState('')
+  const [workBranch, setWorkBranch] = useState('')
   // Prefer the saved default, but only if its provider is connected.
   const fallback = providers?.defaultModel && models.includes(providers.defaultModel) ? providers.defaultModel : models[0]
   const chosenModel = model || fallback || ''
@@ -68,6 +100,7 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
     url.searchParams.delete('github')
     history.replaceState(history.state, '', url.pathname + url.search)
     void queryClient.invalidateQueries({ queryKey: githubQuery.queryKey })
+    void queryClient.invalidateQueries({ queryKey: githubReposQuery.queryKey })
     if (outcome !== 'connected') setError("GitHub wasn't connected. Try Connect GitHub again.")
   }, [])
 
@@ -76,6 +109,9 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
     if (!activeRun) return
     const ctrl = new AbortController()
     setStream(emptyStream())
+    // Show the chat as running in the sidebar (a new chat appears there now).
+    void queryClient.invalidateQueries({ queryKey: ['runs'] })
+    void queryClient.invalidateQueries({ queryKey: conversationsQuery.queryKey })
     followRun(
       activeRun,
       (events) => {
@@ -93,8 +129,12 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
         }
         throttler.flush()
         if (conversationId) await queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
-        // The run may have changed files: refresh the files panel if it's open.
-        if (conversationId) void queryClient.invalidateQueries({ predicate: (q) => ['files', 'changes'].includes(q.queryKey[0] as string) && q.queryKey[1] === conversationId })
+        // The run may have changed files: refresh the files panel and counts.
+        if (conversationId)
+          void queryClient.invalidateQueries({
+            predicate: (q) => ['files', 'changes'].includes(q.queryKey[0] as string) && q.queryKey[1] === conversationId,
+          })
+        void queryClient.invalidateQueries({ queryKey: ['runs'] })
         await queryClient.invalidateQueries({ queryKey: conversationsQuery.queryKey })
         setPending(null)
         setStream(null)
@@ -128,6 +168,7 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
   async function send(prompt: string) {
     setError(null)
     setPending({ prompt })
+    setRunStart(Date.now())
     const attached = files.filter((f) => f.url)
     try {
       const chosenRepo = conversationId ? undefined : newRepo.trim() || undefined
@@ -136,7 +177,10 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
         prompt,
         conversation_id: conversationId,
         model: chosenModel || undefined,
+        reasoning_level: chosenModel ? reasoningFor(chosenModel, level) : undefined,
         repo: chosenRepo,
+        branch: chosenRepo ? base || undefined : undefined,
+        work_branch: chosenRepo ? workBranch || undefined : undefined,
         channel: 'coding',
         attachments: attached.length
           ? attached.map((f) => ({ url: f.url!, mimeType: f.type || undefined, name: f.name }))
@@ -158,7 +202,7 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
   const busy = !!pending || !!activeRun
   const actions = useMemo<ChatActions | undefined>(() => {
     if (!conversationId) return undefined
-    const lastPrompt = [...messages].reverse().find((m) => m.role === 'user')?.content
+    const lastPrompt = messages.findLast((m) => m.role === 'user')?.content
     return {
       confirm: (id, choice) => {
         void post(`/agent/conversations/${conversationId}/confirm`, { confirmationId: id, choice })
@@ -173,70 +217,210 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId, messages])
   // Escape stops the running reply, even while typing the next message.
+  // A menu that handles Escape first marks the event as used.
   useEffect(() => {
     if (!activeRun) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && void cancelRun(activeRun)
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && void cancelRun(activeRun)
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [activeRun])
   const empty = messages.length === 0 && !pending && !stream
+  const pr = useMemo(() => findPr(messages), [messages])
+  const [seed, setSeed] = useState<{ text: string; n: number }>()
+
+  const composer = (
+    <Composer
+      busy={busy}
+      placeholder={empty ? 'Describe a task' : 'Ask for a change'}
+      seed={seed}
+      models={models}
+      model={model}
+      chosenModel={chosenModel}
+      onModel={setModel}
+      level={level}
+      onLevel={(l) => {
+        setLevel(l)
+        localStorage.setItem('lc-effort', l)
+      }}
+      conversation={conversation}
+      newRepo={newRepo}
+      onNewRepo={(r) => {
+        setNewRepo(r)
+        setBase('')
+        setWorkBranch('')
+      }}
+      base={base}
+      workBranch={workBranch}
+      onBranch={(b, created) => {
+        if (created) setWorkBranch(b)
+        else {
+          setBase(b)
+          setWorkBranch('')
+        }
+      }}
+      files={files}
+      uploading={uploading}
+      onAttach={attach}
+      onRemoveFile={(key) => setFiles((f) => f.filter((x) => x.key !== key))}
+      onSend={send}
+      onStop={() => activeRun && void cancelRun(activeRun)}
+    />
+  )
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
-        {empty ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-            <Logo size={40} className="text-foreground" />
-            <h1 className="text-2xl font-semibold tracking-tight">What should we build?</h1>
-            <p className="max-w-md text-sm text-muted-foreground">
-              Describe the change. The agent reads your repo, writes the code and opens a pull request.
-            </p>
-            {providers && models.length === 0 && (
-              <p className="text-sm">
-                <Link to="/settings" className="font-medium text-primary hover:underline">
-                  Connect a model provider
-                </Link>{' '}
-                to start.
-              </p>
-            )}
-            {error && <ErrorLine text={error} />}
-          </div>
-        ) : (
-          <ChatList
-            scroller={scroller}
-            conversationId={conversationId}
-            messages={messages}
-            pending={pending && !messages.some((m) => m.role === 'user' && m.content === pending.prompt) ? pending.prompt : null}
-            stream={stream}
-            error={error}
-            actions={busy ? undefined : actions}
-          />
+    <div className="col">
+      <div className="top">
+        <button type="button" className="iconbtn menu" aria-label="Open sidebar" onClick={sidebar.show}>
+          <Ic.Menu />
+        </button>
+        <div className="title">
+          <b>{conversation && !empty ? conversation.title : 'New task'}</b>
+          {conversation && !empty && <SubLine conversation={conversation} busy={busy} runStart={runStart} pr={pr} />}
+        </div>
+        {toolbar}
+        {pr && (
+          <a className="pr" href={pr.url} target="_blank" rel="noopener noreferrer">
+            <Ic.PrIcon />
+            View pull request
+          </a>
         )}
       </div>
-      <Composer
-        busy={busy}
-        models={models}
-        model={chosenModel}
-        onModel={setModel}
-        repo={repo}
-        newRepo={conversationId ? undefined : newRepo}
-        onNewRepo={setNewRepo}
-        files={files}
-        uploading={uploading}
-        onAttach={attach}
-        onRemoveFile={(key) => setFiles((f) => f.filter((x) => x.key !== key))}
-        onSend={send}
-        onStop={() => activeRun && void cancelRun(activeRun)}
-      />
+      {empty ? (
+        <section className="empty" aria-label="New task">
+          <h1>What should we build today?</h1>
+          <p className="lead">
+            {providers && models.length === 0 ? (
+              <>
+                <Link to="/settings">Connect a model provider</Link> to start.
+              </>
+            ) : (
+              <>Describe the work. {NAME} reads your code, makes the change, and opens a pull request for your review.</>
+            )}
+          </p>
+          {composer}
+          <div className="ideas">
+            {IDEAS.map((t) => (
+              <button key={t} type="button" onClick={() => setSeed((s) => ({ text: t, n: (s?.n ?? 0) + 1 }))}>
+                {t}
+              </button>
+            ))}
+          </div>
+          {error && <ErrorLine text={error} />}
+        </section>
+      ) : (
+        <>
+          <div ref={scroller} className="scroll">
+            <ChatList
+              scroller={scroller}
+              conversationId={conversationId}
+              messages={messages}
+              pending={
+                pending && !messages.some((m) => m.role === 'user' && m.content === pending.prompt) ? pending.prompt : null
+              }
+              stream={stream}
+              busy={busy}
+              error={error}
+              actions={busy ? undefined : actions}
+              onReview={onReview}
+            />
+          </div>
+          <div className="dock">
+            {composer}
+            <p className="hint">Each task runs in its own private cloud workspace. Nothing reaches your repository until a pull request is opened.</p>
+          </div>
+        </>
+      )}
     </div>
   )
 }
 
+/** "kirana-app · lc/upi-checkout · Working 12s" under the title. */
+function SubLine({ conversation, busy, runStart, pr }: { conversation: ConversationDetail; busy: boolean; runStart: number; pr: PrInfo | null }) {
+  const branch = conversation.workBranch || conversation.branch
+  const parts: ReactNode[] = []
+  if (conversation.repo) parts.push(<span key="r" title={conversation.repo}>{conversation.repo.split('/')[1]}</span>)
+  if (branch) parts.push(<span key="b" className="mono br">{branch}</span>)
+  const updated = ago(conversation.updatedAt)
+  parts.push(
+    <span key="s" className="live">
+      {busy ? (
+        <>
+          Working <Elapsed since={runStart} />
+        </>
+      ) : pr ? (
+        pr.number !== undefined ? `Pull request #${pr.number}` : 'Pull request open'
+      ) : updated === 'now' ? (
+        'Updated just now'
+      ) : (
+        `Updated ${/\d$/.test(updated) ? updated : updated + ' ago'}`
+      )}
+    </span>,
+  )
+  // The dot before the branch hides with the branch on phones.
+  return (
+    <small>
+      {parts.flatMap((p, i) =>
+        i === 0 ? [p] : [<span key={`s${i}`} className={branch && i === parts.length - 2 ? 'sep2' : undefined}>·</span>, p],
+      )}
+    </small>
+  )
+}
+
+/** Time since `since`, ticking once a second. */
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  return <>{duration(Math.max(0, now - since))}</>
+}
+
 type Row =
-  | { key: string; kind: 'message'; message: Message }
+  | { key: string; kind: 'message'; message: Message; who: boolean; last: boolean }
   | { key: string; kind: 'pending'; text: string }
-  | { key: string; kind: 'live'; state: StreamState }
+  | { key: string; kind: 'live'; state: StreamState; who: boolean }
+  | { key: string; kind: 'edits'; edits: Edit[] }
+  | { key: string; kind: 'worked'; ms: number }
   | { key: string; kind: 'error'; text: string }
+
+interface Edit {
+  path: string
+  added?: number
+  removed?: number
+}
+
+// Parsed parts per stored message, shared by the rows and the message view.
+const parsedCache = new WeakMap<Message, StreamState>()
+function parsed(m: Message): StreamState {
+  let s = parsedCache.get(m)
+  if (!s) parsedCache.set(m, (s = applyParts(emptyStream(), m.parts ?? [])))
+  return s
+}
+const isReply = (m: Message) => m.role !== 'user' && m.role !== 'system'
+
+/** The files a turn's edit tools changed, from the tools' own inputs. */
+function editsOf(replies: Message[]): Edit[] {
+  const byPath = new Map<string, Edit>()
+  for (const m of replies)
+    for (const b of parsed(m).blocks) {
+      if (b.kind !== 'tool' || b.state !== 'done') continue
+      const a = argsOf(b)
+      if (b.name === 'apply_patch' && typeof a.diff === 'string') {
+        for (const f of patchFiles(a.diff)) {
+          const e = byPath.get(f.path)
+          if (!e) byPath.set(f.path, { ...f })
+          else if (e.added !== undefined) {
+            e.added += f.added
+            e.removed = (e.removed ?? 0) + f.removed
+          }
+        }
+      } else if (b.name === 'write_file' && typeof a.path === 'string') {
+        byPath.set(a.path, { path: a.path })
+      }
+    }
+  return [...byPath.values()]
+}
 
 // Only the messages on screen are in the DOM, so a 500-message chat costs
 // about as much memory and layout work as a short one. End anchoring keeps
@@ -248,26 +432,58 @@ function ChatList(props: {
   messages: Message[]
   pending: string | null
   stream: StreamState | null
+  busy: boolean
   error: string | null
   /** Set when the last reply can be acted on (nothing is running). */
   actions?: ChatActions
+  onReview?: () => void
 }) {
-  const { scroller, conversationId, messages, pending, stream, error, actions } = props
-  // Copy, retry and confirmation buttons belong to the last reply only.
-  const lastReply = messages.findLastIndex((m) => m.role === 'assistant')
+  const { scroller, conversationId, messages, pending, stream, busy, error, actions, onReview } = props
   const rows = useMemo(() => {
-    const r: Row[] = messages.map((m) => ({ key: m._id, kind: 'message', message: m }))
+    const r: Row[] = []
+    // A turn is a user message and the replies that follow it. Each turn
+    // ends with the files it edited and how long it took.
+    let userAt: number | null = null
+    let replies: Message[] = []
+    const close = (endKey: string, live: boolean) => {
+      if (replies.length && !live) {
+        const edits = editsOf(replies)
+        if (edits.length) r.push({ key: `e-${endKey}`, kind: 'edits', edits })
+        const ms = userAt === null ? 0 : Date.parse(replies[replies.length - 1]!.createdAt) - userAt
+        if (ms >= 1000) r.push({ key: `w-${endKey}`, kind: 'worked', ms })
+      }
+      replies = []
+    }
+    messages.forEach((m, i) => {
+      if (m.role === 'user') {
+        close(m._id, false)
+        userAt = Date.parse(m.createdAt)
+      }
+      const reply = isReply(m)
+      const prev = messages[i - 1]
+      r.push({ key: m._id, kind: 'message', message: m, who: reply && !(prev && isReply(prev)), last: false })
+      if (reply) replies.push(m)
+    })
+    close('end', busy)
+    const lastReply = r.findLastIndex((x) => x.kind === 'message' && isReply(x.message))
+    if (lastReply >= 0) (r[lastReply] as Extract<Row, { kind: 'message' }>).last = true
     if (pending) r.push({ key: 'pending', kind: 'pending', text: pending })
-    if (stream) r.push({ key: 'live', kind: 'live', state: stream })
+    const tail = messages[messages.length - 1]
+    if (stream) r.push({ key: 'live', kind: 'live', state: stream, who: !!pending || !tail || !isReply(tail) })
     if (error) r.push({ key: 'error', kind: 'error', text: error })
     return r
-  }, [messages, pending, stream, error])
+  }, [messages, pending, stream, busy, error])
 
+  const narrow = typeof window !== 'undefined' && window.innerWidth <= 820
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroller.current,
     estimateSize: () => 120,
     getItemKey: (index) => rows[index]!.key,
+    paddingStart: narrow ? 20 : 28,
+    // Room under the last message for the composer that floats over it.
+    paddingEnd: 200,
+    scrollPaddingEnd: 178,
     anchorTo: 'end',
     followOnAppend: true,
     scrollEndThreshold: 80,
@@ -282,9 +498,35 @@ function ChatList(props: {
     virtualizer.scrollToIndex(rows.length - 1, { align: 'end' })
   }, [conversationId, rows.length, virtualizer])
 
+  // Stay at the bottom while rows arrive, are measured and a reply grows,
+  // unless the user scrolled up. A click inside (opening a tool row, say)
+  // stops following until the view is scrolled back down; sending a
+  // message always comes back down.
+  const stick = useRef(true)
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const onScroll = () => (stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120)
+    const onDown = () => (stick.current = false)
+    el.addEventListener('scroll', onScroll, { passive: true })
+    el.addEventListener('pointerdown', onDown)
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      el.removeEventListener('pointerdown', onDown)
+    }
+  }, [scroller])
+  useEffect(() => {
+    if (pending) stick.current = true
+  }, [pending])
+  const total = virtualizer.getTotalSize()
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  }, [scroller, rows.length, total])
+
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pb-6 pt-14">
-      <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+    <div className="thread">
+      <div className="rows" style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((item) => {
           const row = rows[item.index]!
           return (
@@ -292,15 +534,21 @@ function ChatList(props: {
               key={item.key}
               ref={virtualizer.measureElement}
               data-index={item.index}
-              className="absolute left-0 top-0 w-full pb-6"
+              className="row"
               style={{ transform: `translateY(${item.start}px)` }}
             >
               {row.kind === 'message' ? (
-                <StoredMessage message={row.message} actions={item.index === lastReply ? actions : undefined} />
+                <StoredMessage message={row.message} who={row.who} actions={row.last ? actions : undefined} />
               ) : row.kind === 'pending' ? (
-                <UserBubble text={row.text} />
+                <div className="u">{row.text}</div>
               ) : row.kind === 'live' ? (
-                <Blocks state={row.state} live />
+                <Turn who={row.who}>
+                  <Blocks state={row.state} live />
+                </Turn>
+              ) : row.kind === 'edits' ? (
+                <Edits edits={row.edits} onReview={onReview} />
+              ) : row.kind === 'worked' ? (
+                <div className="worked">Worked for {duration(row.ms)}</div>
               ) : (
                 <ErrorLine text={row.text} />
               )}
@@ -325,19 +573,30 @@ export interface ChatActions {
   retry: () => void
 }
 
-const StoredMessage = memo(function StoredMessage({ message, actions }: { message: Message; actions?: ChatActions }) {
-  const state = useMemo(
-    () => (message.role === 'user' || message.role === 'system' ? null : applyParts(emptyStream(), message.parts ?? [])),
-    [message.role, message.parts],
+function Turn({ who, children }: { who: boolean; children: ReactNode }) {
+  return (
+    <div className="turn">
+      {who && (
+        <div className="who">
+          <span className="mark" />
+          {NAME}
+        </div>
+      )}
+      {children}
+    </div>
   )
+}
+
+const StoredMessage = memo(function StoredMessage({ message, who, actions }: { message: Message; who: boolean; actions?: ChatActions }) {
   if (message.role === 'system') return <SummaryCard text={message.content} />
-  if (!state) return <UserBubble text={message.content} />
+  if (message.role === 'user') return <div className="u">{message.content}</div>
+  const state = parsed(message)
   const text = state.blocks.map((b) => (b.kind === 'text' ? b.text : '')).join('\n\n').trim() || message.content
   return (
-    <div className="group/msg grid gap-1.5">
+    <Turn who={who}>
       {state.blocks.length === 0 && message.content ? <Markdown text={message.content} /> : <Blocks state={state} onConfirm={actions?.confirm} />}
-      <MessageActions text={text} onRetry={actions?.retry} />
-    </div>
+      <MessageActions text={text} onRetry={actions?.retry} failed={state.blocks.at(-1)?.kind === 'error'} />
+    </Turn>
   )
 })
 
@@ -345,18 +604,13 @@ const StoredMessage = memo(function StoredMessage({ message, actions }: { messag
 function SummaryCard({ text }: { text: string }) {
   const [open, setOpen] = useState(false)
   return (
-    <div className="rounded-lg border border-dashed text-sm">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-muted-foreground"
-      >
-        <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
+    <div className="summ">
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="think">
+        <Ic.ChevR />
         Summary of earlier messages
       </button>
       {open && (
-        <div className="border-t px-3 py-2">
+        <div className="turn">
           <Markdown text={text} />
         </div>
       )}
@@ -364,20 +618,16 @@ function SummaryCard({ text }: { text: string }) {
   )
 }
 
-function MessageActions({ text, onRetry }: { text: string; onRetry?: () => void }) {
+function MessageActions({ text, onRetry, failed }: { text: string; onRetry?: () => void; failed?: boolean }) {
   const [copied, setCopied] = useState(false)
   if (!text && !onRetry) return null
+  // Retry stays in view after a failed reply; otherwise both show on hover.
   return (
-    <div
-      className={cn(
-        'flex gap-0.5 text-muted-foreground opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100',
-        onRetry && 'opacity-100',
-      )}
-    >
+    <div className={'acts-row' + (onRetry && failed ? ' keep' : '')}>
       {text && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
+        <button
+          type="button"
+          className="iconbtn"
           aria-label={copied ? 'Copied' : 'Copy reply'}
           onClick={() => {
             navigator.clipboard.writeText(text).then(
@@ -389,13 +639,13 @@ function MessageActions({ text, onRetry }: { text: string; onRetry?: () => void 
             )
           }}
         >
-          {copied ? <Check /> : <Copy />}
-        </Button>
+          {copied ? <Ic.Check /> : <Ic.Copy />}
+        </button>
       )}
       {onRetry && (
-        <Button variant="ghost" size="icon-sm" aria-label="Retry" onClick={onRetry}>
-          <RotateCcw />
-        </Button>
+        <button type="button" className="iconbtn" aria-label="Retry" onClick={onRetry}>
+          <Ic.Retry />
+        </button>
       )}
     </div>
   )
@@ -403,64 +653,118 @@ function MessageActions({ text, onRetry }: { text: string; onRetry?: () => void 
 
 function ErrorLine({ text }: { text: string }) {
   return (
-    <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
-      <CircleAlert className="size-4 shrink-0" /> {text}
+    <p role="alert" className="errline">
+      <Ic.Alert s={14} /> {text}
     </p>
   )
 }
 
-function UserBubble({ text }: { text: string }) {
+/** "Edited 3 files +41 −17": the files a turn changed. */
+function Edits({ edits, onReview }: { edits: Edit[]; onReview?: () => void }) {
+  const added = edits.reduce((n, e) => n + (e.added ?? 0), 0)
+  const removed = edits.reduce((n, e) => n + (e.removed ?? 0), 0)
   return (
-    <div className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm text-primary-foreground">
-      {text}
+    <div className="diffcard">
+      <div className="h">
+        <Ic.Doc />
+        <b>
+          Edited {edits.length} {edits.length === 1 ? 'file' : 'files'}
+        </b>
+        {added > 0 && <span className="a">+{added}</span>}
+        {removed > 0 && <span className="d">−{removed}</span>}
+        {onReview && (
+          <button type="button" className="btn" onClick={onReview}>
+            Review
+          </button>
+        )}
+      </div>
+      <ul className="files">
+        {edits.slice(0, 3).map((e) => (
+          <li key={e.path}>
+            <span>{e.path}</span>
+            {e.added === undefined ? (
+              <span className="n">written</span>
+            ) : (
+              <>
+                {e.added > 0 && <span className="a">+{e.added}</span>}
+                {(e.removed ?? 0) > 0 && <span className="d">−{e.removed}</span>}
+              </>
+            )}
+          </li>
+        ))}
+        {edits.length > 3 && (
+          <li className="more">
+            +{edits.length - 3} more {edits.length - 3 === 1 ? 'file' : 'files'}
+          </li>
+        )}
+      </ul>
     </div>
   )
 }
 
 function Blocks({ state, live, onConfirm }: { state: StreamState; live?: boolean; onConfirm?: ChatActions['confirm'] }) {
+  const last = state.blocks[state.blocks.length - 1]
+  const running = live && !state.done
+  // Something on screen already moves (thinking, a running tool, text with a
+  // caret); otherwise say that the agent is at work.
+  const moving =
+    last &&
+    ((last.kind === 'reasoning' && !last.done) ||
+      (last.kind === 'tool' && last.state === 'running') ||
+      (last.kind === 'text' && state.openText === state.blocks.length - 1))
   return (
-    <div className="grid gap-3 text-[15px]">
+    <>
       {state.blocks.map((b, i) =>
         b.kind === 'confirm' ? (
           <ConfirmCard key={i} block={b} onChoose={onConfirm} />
         ) : (
-          <BlockView key={i} block={b} live={live && !state.done && i === state.blocks.length - 1} />
+          <BlockView key={i} block={b} live={live} streaming={running && i === state.blocks.length - 1} />
         ),
       )}
-      {live && !state.done && (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <LoaderCircle className="size-4 animate-spin" /> {state.status ?? 'Working…'}
-        </p>
+      {running && !moving && (
+        <span className="think shimmer" key={`w${state.blocks.length}`}>
+          {state.status ?? <WaitLabel />}
+        </span>
       )}
-    </div>
+    </>
   )
 }
 
-const BlockView = memo(function BlockView({ block, live }: { block: Block; live?: boolean }) {
+function WaitLabel() {
+  const [since] = useState(Date.now)
+  return (
+    <>
+      Thinking… <Elapsed since={since} />
+    </>
+  )
+}
+
+// How long thinking and tools took is known only while they stream. These
+// keep it for this visit, so a finished reply still says "Thought for 6s".
+const reasonMs = new Map<string, number>()
+const toolMs = new Map<string, number>()
+const reasonKey = (t: string) => `${t.length}:${t.slice(0, 160)}`
+
+const BlockView = memo(function BlockView({ block, live, streaming }: { block: Block; live?: boolean; streaming?: boolean }) {
   switch (block.kind) {
     case 'text':
-      return <Markdown text={block.text} live={live} />
-    case 'reasoning':
       return (
-        <details className="rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-          <summary className="cursor-pointer select-none">{block.done ? 'Thought' : 'Thinking…'}</summary>
-          <p className="mt-2 whitespace-pre-wrap">{block.text}</p>
-        </details>
+        <div className={streaming ? 'streaming' : undefined}>
+          <Markdown text={block.text} live={streaming} />
+        </div>
       )
+    case 'reasoning':
+      return <Reasoning block={block} live={live} />
     case 'tool': {
       const pr = block.name === 'publish_changes' ? prLink(block.result) : null
-      return pr ? <PullRequestCard url={pr.url} number={pr.number} updated={pr.updated} /> : <ToolCard block={block} />
+      return pr ? <PullRequestCard {...pr} /> : <ToolRow block={block} live={live} />
     }
     case 'error':
-      return (
-        <p className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          <CircleAlert className="mt-0.5 size-4 shrink-0" /> {block.text}
-        </p>
-      )
+      return <ErrorLine text={block.text} />
     case 'warning':
       return (
-        <p className="flex items-start gap-2 text-sm text-muted-foreground">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0" /> {block.text}
+        <p className="warnline">
+          <Ic.Alert s={14} /> {block.text}
         </p>
       )
     default:
@@ -468,25 +772,41 @@ const BlockView = memo(function BlockView({ block, live }: { block: Block; live?
   }
 })
 
-function ConfirmCard({
-  block,
-  onChoose,
-}: {
-  block: Extract<Block, { kind: 'confirm' }>
-  onChoose?: ChatActions['confirm']
-}) {
+function Reasoning({ block, live }: { block: Extract<Block, { kind: 'reasoning' }>; live?: boolean }) {
+  const [open, setOpen] = useState(false)
+  if (live && !block.done)
+    return (
+      <span className="think shimmer">
+        Thinking… <Elapsed since={block.start} />
+      </span>
+    )
+  const key = reasonKey(block.text)
+  if (live && block.ms !== undefined) reasonMs.set(key, block.ms)
+  const ms = live ? block.ms : reasonMs.get(key)
+  if (!block.text.trim()) return ms === undefined ? null : <span className="think">Thought for {duration(ms)}</span>
   return (
-    <div className="grid gap-2 rounded-lg border bg-card px-3 py-2.5 text-sm">
+    <>
+      <button type="button" className="think" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {ms === undefined ? 'Thought' : `Thought for ${duration(ms)}`} <Ic.ChevR />
+      </button>
+      {open && <div className="reason">{block.text}</div>}
+    </>
+  )
+}
+
+function ConfirmCard({ block, onChoose }: { block: Extract<Block, { kind: 'confirm' }>; onChoose?: ChatActions['confirm'] }) {
+  return (
+    <div className="ccard">
       <div>
-        <p className="font-medium">{block.title}</p>
-        {block.message && <p className="text-muted-foreground">{block.message}</p>}
+        <b>{block.title}</b>
+        {block.message && <p>{block.message}</p>}
       </div>
       {onChoose && (
-        <div className="flex gap-2">
+        <div className="acts">
           {block.buttons.map((label, i) => (
-            <Button key={label} size="sm" variant={i === 0 ? 'default' : 'outline'} onClick={() => onChoose(block.id, label)}>
+            <button key={label} type="button" className={'btn' + (i === 0 ? ' primary' : '')} onClick={() => onChoose(block.id, label)}>
               {label}
-            </Button>
+            </button>
           ))}
         </div>
       )}
@@ -494,7 +814,9 @@ function ConfirmCard({
   )
 }
 
-function prLink(result: unknown): { url: string; number?: number; updated: boolean } | null {
+type PrInfo = { url: string; number?: number; updated: boolean }
+
+function prLink(result: unknown): PrInfo | null {
   if (!result || typeof result !== 'object') return null
   const r = result as Record<string, unknown>
   // Only GitHub pull request links are shown as a link.
@@ -502,20 +824,34 @@ function prLink(result: unknown): { url: string; number?: number; updated: boole
   return { url: r.pr_url, number: typeof r.pr_number === 'number' ? r.pr_number : undefined, updated: r.updated_existing === true }
 }
 
-function PullRequestCard({ url, number, updated }: { url: string; number?: number; updated: boolean }) {
+/** The chat's latest pull request, if it opened one. */
+function findPr(messages: Message[]): PrInfo | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!
+    if (!isReply(m)) continue
+    const blocks = parsed(m).blocks
+    for (let j = blocks.length - 1; j >= 0; j--) {
+      const b = blocks[j]!
+      if (b.kind === 'tool' && b.name === 'publish_changes') {
+        const pr = prLink(b.result)
+        if (pr) return pr
+      }
+    }
+  }
+  return null
+}
+
+function PullRequestCard({ url, number, updated }: PrInfo) {
   return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2.5 text-sm hover:border-ring"
-    >
-      <GitPullRequest className="size-4 shrink-0 text-success" />
-      <span className="min-w-0 flex-1">
-        <span className="font-medium">{updated ? 'Pull request updated' : 'Pull request opened'}</span>
-        {number !== undefined && <span className="text-muted-foreground"> #{number}</span>}
-      </span>
-      <ExternalLink className="size-4 shrink-0 text-muted-foreground" />
+    <a className="diffcard" href={url} target="_blank" rel="noopener noreferrer">
+      <div className="h">
+        <Ic.PrIcon s={15} />
+        <b>{updated ? 'Pull request updated' : 'Pull request opened'}</b>
+        {number !== undefined && <span className="muted">#{number}</span>}
+        <span className="btn">
+          View <Ic.Out s={12} />
+        </span>
+      </div>
     </a>
   )
 }
@@ -533,107 +869,143 @@ function fenced(lang: string, body: string) {
   return `${fence}${lang}\n${body.length > 20_000 ? body.slice(0, 20_000) + '\n… (cut for display)' : body}\n${fence}`
 }
 
-function editAsCode(name: string, args: unknown): string | null {
-  if (!args || typeof args !== 'object') return null
-  const a = args as Record<string, unknown>
-  if (name === 'apply_patch' && typeof a.diff === 'string') return fenced('diff', a.diff)
-  if (name === 'write_file' && typeof a.contents === 'string') {
+type ToolBlock = Extract<Block, { kind: 'tool' }>
+const argsOf = (b: ToolBlock) => (b.args && typeof b.args === 'object' ? (b.args as Record<string, unknown>) : {})
+
+function editAsCode(b: ToolBlock): string | null {
+  const a = argsOf(b)
+  if (b.name === 'apply_patch' && typeof a.diff === 'string') return fenced('diff', a.diff)
+  if (b.name === 'write_file' && typeof a.contents === 'string') {
     const ext = typeof a.path === 'string' ? (a.path.split('.').pop() ?? '').toLowerCase() : ''
     return fenced(EXT_LANG[ext] ?? '', a.contents)
   }
   return null
 }
 
-function ToolCard({ block }: { block: Extract<Block, { kind: 'tool' }> }) {
+const SHELL_KEYS = ['stdout', 'stderr', 'output']
+
+/** The readable text of a tool's output. */
+function outputText(result: unknown): string {
+  if (result === undefined || result === null) return ''
+  if (typeof result === 'string') return result
+  if (typeof result === 'object') {
+    const r = result as Record<string, unknown>
+    const picked = [...SHELL_KEYS, 'text', 'message'].map((k) => (typeof r[k] === 'string' ? (r[k] as string) : '')).filter(Boolean)
+    if (picked.length) return picked.join('\n')
+  }
+  return JSON.stringify(result, null, 2)
+}
+
+const lastLines = (s: string, n = 2) =>
+  s
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim())
+    .slice(-n)
+
+/** The 1 to 2 lines a collapsed tool row shows: new code, or the end of a command's output. */
+function tailOf(b: ToolBlock): string {
+  const a = argsOf(b)
+  if (b.name === 'apply_patch' && typeof a.diff === 'string')
+    return lastLines(a.diff.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).map((l) => '+ ' + l.slice(1)).join('\n')).join('\n')
+  if (b.name === 'write_file' && typeof a.contents === 'string')
+    return lastLines(a.contents).map((l) => '+ ' + l).join('\n')
+  if (typeof b.result === 'string') return /read/.test(b.name) ? '' : lastLines(b.result).join('\n')
+  const r = b.result as Record<string, unknown> | undefined
+  if (r && typeof r === 'object' && SHELL_KEYS.some((k) => typeof r[k] === 'string')) return lastLines(outputText(r)).join('\n')
+  return ''
+}
+
+/** "Ran `npm test`" with the code part in bold, as the design writes it. */
+function labelOf(b: ToolBlock): ReactNode {
+  if (b.name === 'apply_patch') {
+    const a = argsOf(b)
+    const files = typeof a.diff === 'string' ? patchFiles(a.diff) : []
+    if (files.length)
+      return (
+        <>
+          {b.state === 'running' ? 'Editing' : 'Edited'} <b>{files[0]!.path}</b>
+          {files.length > 1 && ` and ${files.length - 1} more`}
+        </>
+      )
+  }
+  return (b.label || b.name).split(/`([^`]+)`/).map((p, i) => (i % 2 ? <b key={i}>{p}</b> : p))
+}
+
+function ToolIcon({ name }: { name: string }) {
+  if (/write|patch|edit/.test(name)) return <Ic.Pencil className="ic" />
+  if (/exec|run|shell|command|task/.test(name)) return <Ic.Term className="ic" />
+  if (/search|find|grep/.test(name)) return <Ic.SearchIc s={15} className="ic" />
+  if (/list|dir|contents/.test(name)) return <Ic.Folder className="ic" />
+  if (/read|file/.test(name)) return <Ic.Doc className="ic" />
+  if (/web|http|fetch|url/.test(name)) return <Ic.Globe className="ic" />
+  return <Ic.Wrench className="ic" />
+}
+
+function ToolRow({ block, live }: { block: ToolBlock; live?: boolean }) {
   const [open, setOpen] = useState(false)
-  const code = open ? editAsCode(block.name, block.args) : null
-  const Icon = block.state === 'running' ? LoaderCircle : block.state === 'error' ? CircleAlert : Check
+  if (live && block.ms !== undefined) toolMs.set(block.id, block.ms)
+  const ms = live ? block.ms : toolMs.get(block.id)
+  const tail = block.state === 'error' ? '' : tailOf(block)
+  const code = open ? editAsCode(block) : null
+  const full = open && !code ? outputText(block.result) || (block.args !== undefined ? JSON.stringify(block.args, null, 2) : '') : ''
   return (
-    <div className="rounded-lg border bg-card text-sm">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left"
-        aria-expanded={open}
-      >
-        <Wrench className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate">{block.label || block.name}</span>
-        <Icon
-          className={cn(
-            'size-4 shrink-0',
-            block.state === 'running' && 'animate-spin text-muted-foreground',
-            block.state === 'error' && 'text-destructive',
-            block.state === 'done' && 'text-success',
-          )}
-        />
-        <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+    <div className={'tool' + (open ? ' open' : '')}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {block.state === 'running' ? (
+          <span className="spin" role="img" aria-label="Running" />
+        ) : block.state === 'error' ? (
+          <Ic.Alert className="ic err" />
+        ) : (
+          <ToolIcon name={block.name} />
+        )}
+        <span className="name">{labelOf(block)}</span>
+        {live && block.state === 'running' ? (
+          <span className="dur">
+            <Elapsed since={block.start} />
+          </span>
+        ) : (
+          ms !== undefined && <span className="dur">{duration(ms)}</span>
+        )}
+        <Ic.ChevR className="chev" />
       </button>
-      {open && (
-        <div className="grid gap-2 border-t px-3 py-2">
-          {code ? <Markdown text={code} /> : block.args !== undefined && <Json label="Input" value={block.args} />}
-          {block.error && <p className="text-destructive">{block.error}</p>}
-          {block.result !== undefined && <Json label="Output" value={block.result} />}
-        </div>
-      )}
+      {!open && block.state === 'error' && block.error && <div className="tail err">{block.error}</div>}
+      {!open && tail && <div className="tail">{tail}</div>}
+      {open &&
+        (code ? (
+          <div className="full code">
+            <Markdown text={code} />
+          </div>
+        ) : (
+          <div className="full">
+            {full.length > 8000 ? full.slice(0, 8000) + '\n… (cut for display)' : full}
+            {block.error && <span className="err">{(full ? '\n' : '') + block.error}</span>}
+          </div>
+        ))}
     </div>
   )
 }
 
-function Json({ label, value }: { label: string; value: unknown }) {
-  // Large tool outputs are cut for display only; nothing is lost server-side.
-  const text = useMemo(() => {
-    const s = typeof value === 'string' ? value : JSON.stringify(value, null, 2)
-    return s.length > 8000 ? s.slice(0, 8000) + '\n… (cut for display)' : s
-  }, [value])
-  return (
-    <div>
-      <p className="mb-1 text-xs font-medium text-muted-foreground">{label}</p>
-      <pre className="max-h-72 overflow-auto rounded-md bg-muted p-2 font-mono text-xs">{text}</pre>
-    </div>
-  )
-}
-
-// A plain input with a native datalist: the browser draws the suggestions,
-// so the picker costs a few hundred bytes. Repos load on first focus only.
-// The row above the input, like Codex: where the agent runs and which
-// GitHub repository it works on. Connecting GitHub happens right here.
-function EnvironmentBar({ repo, newRepo, onNewRepo }: { repo?: string; newRepo?: string; onNewRepo: (r: string) => void }) {
-  const { data: gh, isLoading } = useQuery(githubQuery)
-  return (
-    <div className="mx-3 flex min-w-0 items-center gap-1 rounded-t-xl border border-b-0 bg-muted/50 px-2 py-1 text-xs text-muted-foreground">
-      <span className="flex h-7 items-center gap-1.5 px-1.5" title="Each run works in its own isolated cloud sandbox">
-        <Cloud className="size-3.5" />
-        Cloud
-      </span>
-      <span className="h-4 w-px bg-border" aria-hidden />
-      {repo ? (
-        <span className="flex h-7 min-w-0 items-center gap-1.5 px-1.5" title="Repository">
-          <FolderGit2 className="size-3.5 shrink-0" />
-          <span className="truncate">{repo}</span>
-        </span>
-      ) : newRepo === undefined || isLoading ? null : gh?.connected ? (
-        <RepoMenu value={newRepo} onChange={onNewRepo} />
-      ) : (
-        <ConnectGitHub app={!!gh?.app} />
-      )}
-    </div>
-  )
-}
-
-function useDismiss(open: boolean, close: () => void) {
+// Closes a menu on a click outside it or on Escape. Escape is marked as
+// used so it doesn't also stop the running reply.
+function useMenu() {
+  const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
-    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && close()
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false)
     document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open, close])
-  return ref
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [open])
+  const onKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key !== 'Escape' || !open) return
+      e.preventDefault()
+      setOpen(false)
+    },
+    [open],
+  )
+  return { open, setOpen, ref, onKeyDown }
 }
 
 function ConnectGitHub({ app }: { app: boolean }) {
@@ -648,48 +1020,43 @@ function ConnectGitHub({ app }: { app: boolean }) {
     }
   }
   return (
-    <div className="flex min-w-0 items-center">
-      <button
-        type="button"
-        onClick={() => void connect()}
-        disabled={state.busy}
-        className="flex h-7 items-center gap-1.5 rounded-md px-1.5 font-medium text-foreground hover:bg-background"
-      >
-        {state.busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <GitHubMark />}
-        Connect GitHub
-      </button>
-      {state.error && <span className="ml-1 truncate text-destructive">{state.error}</span>}
-    </div>
+    <button type="button" className="chip" onClick={() => void connect()} disabled={state.busy} title={state.error}>
+      {state.busy ? <span className="spin" /> : <Ic.GitHub />}
+      <b>Connect GitHub</b>
+      {state.error && <span className="err">{state.error}</span>}
+    </button>
   )
 }
 
-function RepoMenu({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const [open, setOpen] = useState(false)
+const check = <Ic.Check className="ck" />
+
+function RepoChip({ value, onChange, manageUrl }: { value: string; onChange: (v: string) => void; manageUrl?: string | null }) {
+  const menu = useMenu()
   const [q, setQ] = useState('')
-  const ref = useDismiss(open, () => setOpen(false))
-  const { data, isLoading, error } = useQuery({ ...githubReposQuery, enabled: open })
+  const { data, isLoading, error } = useQuery({ ...githubReposQuery, enabled: menu.open })
   const query = q.trim().toLowerCase()
   const repos = (data?.repos ?? []).filter((r) => !query || r.full_name.toLowerCase().includes(query)).slice(0, 100)
   const pick = (r: string) => {
     onChange(r)
-    setOpen(false)
+    menu.setOpen(false)
     setQ('')
   }
   return (
-    <div ref={ref} className="relative min-w-0">
+    <div className="cw" ref={menu.ref} onKeyDown={menu.onKeyDown}>
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        aria-label="Repository"
-        className={cn('flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 hover:bg-background', value && 'text-foreground')}
+        className="chip"
+        aria-haspopup="listbox"
+        aria-expanded={menu.open}
+        aria-label={value ? `Repository ${value}` : 'Choose a repository'}
+        onClick={() => menu.setOpen((o) => !o)}
       >
-        <FolderGit2 className="size-3.5 shrink-0" />
-        <span className="truncate">{value || 'Choose repository'}</span>
-        <ChevronDown className="size-3 shrink-0" />
+        <Ic.GitHub />
+        <b>{value ? value.split('/')[1] : 'Choose repository'}</b>
+        <Ic.ChevD />
       </button>
-      {open && (
-        <div className="absolute bottom-full left-0 z-20 mb-2 w-80 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg">
+      {menu.open && (
+        <div className="pop" role="listbox" aria-label="Repositories">
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -704,59 +1071,202 @@ function RepoMenu({ value, onChange }: { value: string; onChange: (v: string) =>
             placeholder="Find a repository"
             aria-label="Find a repository"
             autoFocus
-            className="h-10 w-full border-b bg-transparent px-3 text-sm outline-none"
           />
-          <ul className="max-h-72 overflow-y-auto py-1 text-sm">
-            <li>
-              <button type="button" onClick={() => pick('')} className="flex w-full px-3 py-1.5 text-left text-muted-foreground hover:bg-muted">
-                No repository
-              </button>
-            </li>
-            {isLoading && <li className="px-3 py-2 text-muted-foreground">Loading your repositories…</li>}
-            {error && <li className="px-3 py-2 text-muted-foreground">Couldn't load your repositories. Type owner/name and press Enter.</li>}
+          <div className="lab">Your repositories</div>
+          <div className="list">
+            {isLoading && <div className="lab">Loading your repositories…</div>}
+            {error && <div className="lab">Couldn't load your repositories. Type owner/name and press Enter.</div>}
             {repos.map((r) => (
-              <li key={r.full_name}>
-                <button
-                  type="button"
-                  onClick={() => pick(r.full_name)}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
-                >
-                  <span className="min-w-0 flex-1 truncate">{r.full_name}</span>
-                  {r.private && <Lock className="size-3 shrink-0 text-muted-foreground" />}
-                  {r.full_name === value && <Check className="size-3.5 shrink-0 text-primary" />}
-                </button>
-              </li>
+              <button key={r.full_name} type="button" className="opt" role="option" aria-selected={r.full_name === value} onClick={() => pick(r.full_name)}>
+                <span>{r.full_name.split('/')[1]}</span>
+                {r.full_name === value ? check : <small>{r.full_name.split('/')[0] + (r.private ? ' · private' : '')}</small>}
+              </button>
             ))}
-            {data && repos.length === 0 && !isLoading && (
-              <li className="px-3 py-2 text-muted-foreground">
-                {REPO_RE.test(q.trim()) ? 'Press Enter to use this repository' : 'No repository matches'}
-              </li>
+            {data && repos.length === 0 && (
+              <div className="lab">{REPO_RE.test(q.trim()) ? 'Press Enter to use this repository' : 'No repository matches'}</div>
             )}
-          </ul>
+            {value && (
+              <button type="button" className="opt" onClick={() => pick('')}>
+                <span>Work without a repository</span>
+              </button>
+            )}
+          </div>
+          <hr />
+          <button
+            type="button"
+            className="opt create"
+            onClick={() => (manageUrl ? void window.open(manageUrl, '_blank', 'noopener') : void connectGitHub())}
+          >
+            <Ic.Plus s={14} />
+            Connect more repositories on GitHub
+          </button>
         </div>
       )}
     </div>
   )
 }
 
-function GitHubMark() {
+function BranchChip({ repo, base, work, onPick }: { repo: string; base: string; work: string; onPick: (b: string, created: boolean) => void }) {
+  const menu = useMenu()
+  const [q, setQ] = useState('')
+  const { data, isLoading, error } = useQuery(githubBranchesQuery(repo))
+  const from = base || data?.default || 'main'
+  const typed = q.trim()
+  const all = data?.branches ?? []
+  const list = all.filter((b) => !typed || b.toLowerCase().includes(typed.toLowerCase())).slice(0, 100)
+  const canCreate = !!typed && BRANCH_RE.test(typed) && !all.includes(typed) && typed !== work
+  const pick = (b: string, created: boolean) => {
+    onPick(b, created)
+    menu.setOpen(false)
+    setQ('')
+  }
   return (
-    <svg viewBox="0 0 16 16" className="size-3.5" fill="currentColor" aria-hidden>
-      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
-    </svg>
+    <div className="cw" ref={menu.ref} onKeyDown={menu.onKeyDown}>
+      <button
+        type="button"
+        className="chip"
+        aria-haspopup="listbox"
+        aria-expanded={menu.open}
+        aria-label={`Branch ${work || from}`}
+        onClick={() => menu.setOpen((o) => !o)}
+      >
+        <Ic.Branch />
+        <b className="mono">{work || from}</b>
+        <Ic.ChevD />
+      </button>
+      {menu.open && (
+        <div className="pop" role="listbox" aria-label="Branches">
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return
+              e.preventDefault()
+              if (canCreate) pick(typed, true)
+              else if (list[0]) pick(list[0], false)
+            }}
+            placeholder="Find or create a branch"
+            aria-label="Find or create a branch"
+            autoFocus
+          />
+          <div className="lab">Branches in {repo.split('/')[1]}</div>
+          <div className="list">
+            {isLoading && <div className="lab">Loading branches…</div>}
+            {error && <div className="lab">Couldn't load branches. Type a name to create one.</div>}
+            {work && (
+              <button type="button" className="opt mono" role="option" aria-selected onClick={() => pick(work, true)}>
+                <span>{work}</span>
+                <small>new, from {from}</small>
+                {check}
+              </button>
+            )}
+            {list.map((b) => (
+              <button key={b} type="button" className="opt mono" role="option" aria-selected={!work && b === from} onClick={() => pick(b, false)}>
+                <span>{b}</span>
+                {!work && b === from ? check : b === data?.default ? <small>default</small> : null}
+              </button>
+            ))}
+          </div>
+          {canCreate ? (
+            <>
+              <hr />
+              <button type="button" className="opt create" onClick={() => pick(typed, true)}>
+                <Ic.Plus s={14} />
+                <span>
+                  Create branch <b className="mono">{typed}</b> from {from}
+                </span>
+              </button>
+            </>
+          ) : (
+            !typed && (
+              <>
+                <hr />
+                <div className="lab">Type a name to create a new branch</div>
+              </>
+            )
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ModelChip(props: {
+  models: string[]
+  model: string
+  chosenModel: string
+  onModel: (m: string) => void
+  level: ReasoningLevel
+  onLevel: (l: ReasoningLevel) => void
+}) {
+  const menu = useMenu()
+  const thinks = !!props.chosenModel && modelSupportsReasoning(props.chosenModel)
+  const short = (m: string) => m.slice(m.indexOf('/') + 1)
+  if (props.models.length === 0) return null
+  return (
+    <div className="cw" ref={menu.ref} onKeyDown={menu.onKeyDown}>
+      <button type="button" className="chip effort" aria-haspopup="menu" aria-expanded={menu.open} aria-label="Model and effort" onClick={() => menu.setOpen((o) => !o)}>
+        <span>{props.model ? short(props.model) : 'Auto'}</span>
+        {thinks && (
+          <>
+            <span className="ef" style={{ opacity: 0.5 }}>
+              ·
+            </span>
+            <span className="ef">{EFFORT[props.level]}</span>
+          </>
+        )}
+        <Ic.ChevD />
+      </button>
+      {menu.open && (
+        <div className="pop right" role="menu">
+          <div className="lab">Model</div>
+          <div className="list">
+            <button type="button" className="opt" role="menuitemradio" aria-checked={!props.model} onClick={() => props.onModel('')}>
+              <span>Auto</span>
+              {!props.model ? check : <small>your default</small>}
+            </button>
+            {props.models.map((m) => (
+              <button key={m} type="button" className="opt" role="menuitemradio" aria-checked={props.model === m} onClick={() => props.onModel(m)}>
+                <span>{short(m)}</span>
+                {props.model === m ? check : <small>{m.slice(0, m.indexOf('/'))}</small>}
+              </button>
+            ))}
+          </div>
+          {thinks && (
+            <>
+              <hr />
+              <div className="lab">Effort</div>
+              {(['none', 'auto', 'high'] as const).map((l) => (
+                <button key={l} type="button" className="opt" role="menuitemradio" aria-checked={props.level === l} onClick={() => props.onLevel(l)}>
+                  <span>{EFFORT[l]}</span>
+                  {props.level === l && check}
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 
 function Composer(props: {
   busy: boolean
+  placeholder: string
+  seed?: { text: string; n: number }
   models: string[]
   model: string
+  chosenModel: string
   onModel: (m: string) => void
-  /** The chat's repo, shown read-only once a chat has started. */
-  repo?: string
-  /** The repo picked for a new chat; undefined once the chat exists. */
-  newRepo?: string
+  level: ReasoningLevel
+  onLevel: (l: ReasoningLevel) => void
+  /** The open chat: its repo and branch show read-only. */
+  conversation?: ConversationDetail
+  newRepo: string
   onNewRepo: (repo: string) => void
+  base: string
+  workBranch: string
+  onBranch: (b: string, created: boolean) => void
   files: Attachment[]
   uploading: boolean
   onAttach: (files: FileList | File[]) => void
@@ -772,6 +1282,12 @@ function Composer(props: {
   })
   const ref = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
+  const { data: gh, isLoading: ghLoading } = useQuery({ ...githubQuery, enabled: !props.conversation })
+  useEffect(() => {
+    if (!props.seed) return
+    setText(props.seed.text)
+    ref.current?.focus()
+  }, [props.seed])
   const submit = () => {
     const prompt = text.trim()
     if (!prompt || props.busy || props.uploading) return
@@ -783,106 +1299,116 @@ function Composer(props: {
     const el = ref.current
     if (!el) return
     el.style.height = 'auto'
-    el.style.height = Math.min(el.scrollHeight, 240) + 'px'
+    el.style.height = Math.min(el.scrollHeight, 200) + 'px'
   }, [text])
 
+  const c = props.conversation
+  const chatBranch = c?.workBranch || c?.branch
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pb-4">
-      <EnvironmentBar repo={props.repo} newRepo={props.newRepo} onNewRepo={props.onNewRepo} />
-      <form
-        className="rounded-2xl border bg-card p-2 shadow-sm focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30"
-        onSubmit={(e) => {
+    <form
+      className="composer"
+      onSubmit={(e) => {
+        e.preventDefault()
+        submit()
+      }}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return
+        e.preventDefault()
+        props.onAttach(e.dataTransfer.files)
+      }}
+    >
+      {props.files.length > 0 && (
+        <ul className="att">
+          {props.files.map((f) => (
+            <li key={f.key} className={f.error ? 'bad' : undefined} title={f.error ?? f.name}>
+              {f.url || f.error ? <Ic.Doc s={13} /> : <span className="spin" />}
+              <span>{f.name}</span>
+              <button type="button" aria-label={`Remove ${f.name}`} onClick={() => props.onRemoveFile(f.key)}>
+                <Ic.Close s={12} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <textarea
+        ref={ref}
+        rows={1}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onPaste={(e) => {
+          // Pasted screenshots and files attach; pasted text stays text.
+          if (!e.clipboardData.files.length) return
           e.preventDefault()
-          submit()
+          props.onAttach(e.clipboardData.files)
         }}
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          if (!e.dataTransfer.files.length) return
-          e.preventDefault()
-          props.onAttach(e.dataTransfer.files)
-        }}
-      >
-        {props.files.length > 0 && (
-          <ul className="flex flex-wrap gap-1.5 px-1 pb-1.5">
-            {props.files.map((f) => (
-              <li
-                key={f.key}
-                className={cn(
-                  'flex max-w-56 items-center gap-1.5 rounded-md bg-muted py-1 pl-2 pr-1 text-xs',
-                  f.error && 'text-destructive',
-                )}
-                title={f.error ?? f.name}
-              >
-                {f.url || f.error ? <FileText className="size-3.5 shrink-0" /> : <LoaderCircle className="size-3.5 shrink-0 animate-spin" />}
-                <span className="truncate">{f.name}</span>
-                <button type="button" aria-label={`Remove ${f.name}`} className="rounded p-0.5 hover:bg-background" onClick={() => props.onRemoveFile(f.key)}>
-                  <X className="size-3" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <textarea
-          ref={ref}
-          rows={1}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onPaste={(e) => {
-            // Pasted screenshots and files attach; pasted text stays text.
-            if (!e.clipboardData.files.length) return
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
-            props.onAttach(e.clipboardData.files)
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              submit()
-            }
-          }}
-          placeholder="Ask the agent to change your code…"
-          aria-label="Message"
-          className="block max-h-60 w-full resize-none bg-transparent px-2 py-1.5 text-[15px] outline-none placeholder:text-muted-foreground"
+            submit()
+          }
+        }}
+        placeholder={props.placeholder}
+        aria-label="Message"
+      />
+      <div className="crow">
+        {c ? (
+          <>
+            {c.repo && (
+              <span className="chip" title={c.repo}>
+                <Ic.GitHub />
+                <b>{c.repo.split('/')[1]}</b>
+              </span>
+            )}
+            {c.repo && chatBranch && (
+              <span className="chip" title="Branch">
+                <Ic.Branch />
+                <b className="mono">{chatBranch}</b>
+              </span>
+            )}
+          </>
+        ) : ghLoading ? null : gh?.connected ? (
+          <>
+            <RepoChip value={props.newRepo} onChange={props.onNewRepo} manageUrl={gh.manageUrl} />
+            {REPO_RE.test(props.newRepo) && (
+              <BranchChip key={props.newRepo} repo={props.newRepo} base={props.base} work={props.workBranch} onPick={props.onBranch} />
+            )}
+          </>
+        ) : (
+          <ConnectGitHub app={!!gh?.app} />
+        )}
+        <span className="sp" />
+        <ModelChip
+          models={props.models}
+          model={props.model}
+          chosenModel={props.chosenModel}
+          onModel={props.onModel}
+          level={props.level}
+          onLevel={props.onLevel}
         />
-        <div className="flex items-center justify-between gap-2 pt-1">
-          <div className="flex min-w-0 items-center gap-1">
-          <input
-            ref={picker}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => {
-              if (e.target.files?.length) props.onAttach(e.target.files)
-              e.target.value = ''
-            }}
-          />
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="Attach files" onClick={() => picker.current?.click()}>
-            <Paperclip />
-          </Button>
-          <select
-            value={props.model}
-            onChange={(e) => props.onModel(e.target.value)}
-            aria-label="Model"
-            className="h-8 min-w-0 max-w-48 truncate rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:bg-muted"
-          >
-            {props.model && !props.models.includes(props.model) && <option value={props.model}>{props.model}</option>}
-            {props.models.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-          </div>
-          {props.busy ? (
-            <Button type="button" size="icon-sm" variant="secondary" onClick={props.onStop} aria-label="Stop">
-              <Square className="fill-current" />
-            </Button>
-          ) : (
-            <Button type="submit" size="icon-sm" disabled={!text.trim() || props.uploading} aria-label="Send">
-              <ArrowUp />
-            </Button>
-          )}
-        </div>
-      </form>
-    </div>
+        <input
+          ref={picker}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            if (e.target.files?.length) props.onAttach(e.target.files)
+            e.target.value = ''
+          }}
+        />
+        <button type="button" className="iconbtn" aria-label="Attach a file" onClick={() => picker.current?.click()}>
+          <Ic.Attach />
+        </button>
+        {props.busy ? (
+          <button type="button" className="send" onClick={props.onStop} aria-label="Stop">
+            <Ic.Stop />
+          </button>
+        ) : (
+          <button type="submit" className="send" disabled={!text.trim() || props.uploading} aria-label="Send">
+            <Ic.Send />
+          </button>
+        )}
+      </div>
+    </form>
   )
 }

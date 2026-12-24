@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Product: from a sentence to a pull request · {NAME}</title>
+<meta name="description" content="How a task goes from one sentence to a reviewed pull request: a team of agents plans, writes, tests and reviews inside a private cloud workspace, and nothing reaches your repository until you open the pull request.">
+<link rel="stylesheet" href="/site.css">
+<style>
+main.pg-product{--add:#178a4c;--del:#c63d3d;--addbg:#e9f8ef;--delbg:#fdeeee;--plan:#c2552e;--code:#3a54c9;--test:#c23b6c;--rev:#2d8a52}
+.pg-product .ctas{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:32px}
+.pg-product .who-tag{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;font:600 10px var(--sans);flex:none}
+.pg-product .t-plan{background:#ffe3d6;color:var(--plan)}.pg-product .t-code{background:#dfe6ff;color:var(--code)}.pg-product .t-test{background:#ffdeea;color:var(--test)}.pg-product .t-rev{background:#e2f3e8;color:var(--rev)}
+.pg-product .sec{padding-top:120px}
+.pg-product .sec-head{max-width:720px}
+.pg-product .sec-head .h2{margin-top:14px}
+.pg-product .sec-head .lead{margin-top:18px}
+
+/* hero sentence ribbon */
+.pg-product .ribbon{margin:56px auto 0;max-width:860px;display:flex;align-items:center;gap:10px;justify-content:center;flex-wrap:wrap;font-size:14px;color:var(--soft)}
+.pg-product .ribbon span{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 14px;border-radius:999px;background:#ffffffb3;border:1px solid #fff;backdrop-filter:blur(8px)}
+.pg-product .ribbon i{font-style:normal;color:#b9b9c2}
+
+/* the journey: sticky product window driven by scroll */
+.pg-product .journey{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:64px;margin-top:72px;align-items:start}
+.pg-product .chapters{display:grid}
+.pg-product .ch{min-height:72vh;padding:12vh 0;display:flex;flex-direction:column;justify-content:center;opacity:.32;transition:opacity .4s}
+.pg-product .ch.on{opacity:1}
+.pg-product .ch:first-child{padding-top:4vh}
+.pg-product .ch .num{font:500 13px var(--mono);color:var(--faint);display:flex;align-items:center;gap:10px}
+.pg-product .ch .num::after{content:"";height:1px;flex:1;max-width:60px;background:var(--line)}
+.pg-product .ch h3{margin-top:14px}
+.pg-product .ch p{margin-top:12px;color:var(--soft);font-size:17px}
+.pg-product .ch ul{margin:16px 0 0;padding:0;list-style:none;display:grid;gap:8px;font-size:15px;color:#3a3b44}
+.pg-product .ch li{display:flex;gap:10px;align-items:flex-start}
+.pg-product .ch li::before{content:"";width:6px;height:6px;border-radius:50%;background:#d0cfd6;margin-top:9px;flex:none}
+.pg-product .mini{display:none}
+.pg-product .stage{position:sticky;top:96px;height:min(640px,calc(100vh - 128px))}
+.pg-product .stage .paint{height:100%;padding:28px;display:flex}
+.pg-product .lw{flex:1;display:flex;flex-direction:column;background:#fcfbfa;border-radius:16px;border:1px solid #fff;box-shadow:0 30px 70px -30px #3a1f5a66,0 2px 6px #0000000d;overflow:hidden;font-size:13.5px}
+.pg-product .lw-bar{display:flex;align-items:center;gap:12px;height:48px;padding:0 14px;border-bottom:1px solid #ebe9e6;background:#fff;flex:none}
+.pg-product .lw-bar .dots{display:flex;gap:6px}.pg-product .lw-bar .dots i{width:10px;height:10px;border-radius:50%;background:#e4e2df}
+.pg-product .lw-bar .ttl{display:flex;flex-direction:column;line-height:1.2;overflow:hidden}
+.pg-product .lw-bar .ttl b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pg-product .lw-bar .ttl small{color:var(--faint);font-size:11.5px;white-space:nowrap}
+.pg-product .lw-bar .clock{margin-left:auto;display:flex;align-items:center;gap:8px;font:12px var(--mono);color:var(--soft);white-space:nowrap}
+.pg-product .rail{display:flex;gap:4px;padding:10px 14px;border-bottom:1px solid #ebe9e6;background:#fff;flex:none}
+.pg-product .rail i{flex:1;height:4px;border-radius:4px;background:#efedea;transition:background .5s}
+.pg-product .rail i.done:nth-child(1){background:#c9c9d1}.pg-product .rail i.done:nth-child(2){background:#ffbfa3}.pg-product .rail i.done:nth-child(3){background:#aebfff}.pg-product .rail i.done:nth-child(4){background:#ffb0cb}.pg-product .rail i.done:nth-child(5){background:#a9dcbb}.pg-product .rail i.done:nth-child(6){background:#0b0b10}
+.pg-product .lw-body{flex:1;overflow:hidden;padding:22px;position:relative}
+.pg-product .lw-dock{flex:none;margin:0 16px 16px;border:1px solid #e2dfdb;border-radius:16px;background:#fff;padding:12px 12px 10px;color:var(--faint);font-size:13px}
+.pg-product .lw-dock div{display:flex;gap:6px;margin-top:10px;align-items:center}
+.pg-product .scene{display:flex;flex-direction:column;gap:14px;animation:scene .5s cubic-bezier(.2,.7,.2,1) both}
+@keyframes scene{from{opacity:0;transform:translateY(12px)}}
+.pg-product .who{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--faint)}
+.pg-product .u{align-self:flex-end;max-width:85%;background:#f1efec;padding:10px 14px;border-radius:16px 16px 4px 16px;font-size:14px}
+.pg-product .card{border:1px solid #ebe9e6;border-radius:12px;background:#fff;overflow:hidden}
+.pg-product .card-h{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid #ebe9e6;font-size:13px}
+.pg-product .card-h b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pg-product .card-h .r{flex:none}
+.pg-product .card-h .r{margin-left:auto;font:12px var(--mono);color:var(--faint)}
+.pg-product .row{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:13px;border-top:1px solid #f3f1ee}
+.pg-product .row:first-of-type{border-top:0}
+.pg-product .row .tx{flex:1;min-width:0}
+.pg-product .row .r{flex:none;margin-left:auto;font:12px var(--mono);color:var(--faint);white-space:nowrap}
+.pg-product .a{color:var(--add)}.pg-product .d{color:var(--del)}
+.pg-product .mono-s{font:12.5px var(--mono)}
+.pg-product .ck{color:var(--add);flex:none}
+.pg-product .x{color:var(--del);flex:none}
+.pg-product .typing-line{font-size:15px;min-height:72px;padding:16px 18px 6px}
+.pg-product .caret{display:inline-block;width:2px;height:1.05em;background:#0b0b10;vertical-align:-2px;margin-left:1px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.pg-product .composer{border-radius:18px;background:#fff;border:1px solid #e2dfdb;box-shadow:0 10px 30px -14px #2a1a4a33}
+.pg-product .crow{display:flex;gap:6px;padding:8px 10px 10px;flex-wrap:wrap;align-items:center}
+.pg-product .chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:9px;background:#f3f1ee;font-size:12.5px;color:var(--soft);white-space:nowrap}
+.pg-product .chip b{font-weight:500;color:var(--ink)}
+.pg-product .chip.new{background:#e9f8ef;color:var(--add)}
+.pg-product .send{margin-left:auto;width:30px;height:30px;border-radius:50%;background:#0b0b10;color:#fff;display:grid;place-items:center}
+.pg-product .lanes{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pg-product .lane .bar2{height:4px;border-radius:4px;background:#efedea;margin:10px 12px 12px;overflow:hidden}
+.pg-product .lane .bar2 i{display:block;height:100%;border-radius:4px;background:#aebfff;animation:grow 2.4s ease-out both}
+@keyframes grow{from{width:8%}}
+.pg-product .term{background:#f5f3f0;border-radius:12px;padding:12px 14px;font:12.5px/1.75 var(--mono);color:#3a3b44;white-space:pre-wrap}
+.pg-product .term .pass{color:var(--add)}.pg-product .term .fail{color:var(--del)}
+.pg-product .ln{display:grid;grid-template-columns:30px 14px 1fr;font:12.5px/1.8 var(--mono);white-space:pre;overflow:hidden;padding-right:10px}
+.pg-product .ln i{font-style:normal;color:#b1b2ba;text-align:right;padding-right:8px}
+.pg-product .ln.add{background:var(--addbg)}.pg-product .ln.del{background:var(--delbg)}
+.pg-product .ln.add b{color:var(--add)}.pg-product .ln.del b{color:var(--del)}
+.pg-product .ln b{font-weight:400}
+.pg-product .note{margin:8px 12px 8px 44px;border:1px solid #ebe9e6;border-radius:10px;padding:9px 11px;display:flex;gap:9px;font-size:13px;background:#fcfbfa}
+.pg-product .pr-btn{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 16px;border-radius:10px;background:#0b0b10;color:#fff;font-weight:500;font-size:14px}
+.pg-product .pr-btn[disabled]{background:#178a4c;cursor:default}
+.pg-product .pr-done{display:none;align-items:center;gap:8px;font-size:13px;color:var(--add)}
+.pg-product .pr-done.show{display:flex}
+
+/* the team */
+.pg-product .team{display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px;margin-top:56px}
+.pg-product .roster{display:grid;gap:8px;align-content:start}
+.pg-product .roster button{display:grid;grid-template-columns:40px 1fr;gap:14px;align-items:center;text-align:left;padding:14px;border-radius:16px;border:1px solid var(--line);background:#fff;transition:border-color .2s,box-shadow .2s,transform .2s}
+.pg-product .roster button:hover{border-color:#dcdbe2}
+.pg-product .roster button[aria-selected=true]{border-color:transparent;box-shadow:0 0 0 2px var(--ink);transform:translateX(4px)}
+.pg-product .roster .agent{width:40px;height:40px;border-radius:12px;font-size:15px}
+.pg-product .roster b{font-weight:500;display:block}
+.pg-product .roster small{color:var(--soft);font-size:13.5px}
+.pg-product .profile{min-height:440px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:center}
+.pg-product .profile .job h3{margin-top:10px}
+.pg-product .profile .job p{margin-top:12px;color:#3a3b44}
+.pg-product .profile dl{margin:22px 0 0;display:grid;gap:14px}
+.pg-product .profile dt{font:500 12px var(--sans);color:var(--soft);text-transform:uppercase;letter-spacing:.06em}
+.pg-product .profile dd{margin:4px 0 0;font-size:15px}
+.pg-product .profile .glass{padding:18px;font-size:14px}
+.pg-product .profile .glass p{margin-top:8px;color:#3a3b44;line-height:1.6}
+.pg-product .profile .glass code{background:#0b0b100a;padding:1px 5px;border-radius:5px}
+.pg-product .fadein{animation:scene .45s cubic-bezier(.2,.7,.2,1) both}
+
+/* workspace */
+.pg-product .ws{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:56px;align-items:center;margin-top:56px}
+.pg-product .box-wrap{position:relative;padding:44px 36px;min-height:460px;display:flex;flex-direction:column;justify-content:center}
+.pg-product .sandbox{position:relative;border-radius:20px;border:1.5px dashed #0b0b1040;background:#ffffffb8;backdrop-filter:blur(10px);padding:22px;display:grid;gap:12px}
+.pg-product .sandbox .lbl{position:absolute;top:-12px;left:18px;background:#0b0b10;color:#fff;font:500 12px var(--sans);height:24px;padding:0 10px;border-radius:999px;display:inline-flex;align-items:center;gap:6px}
+.pg-product .inside{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.pg-product .inside div{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;font-size:13px}
+.pg-product .inside b{display:block;font-weight:500;margin-bottom:2px}
+.pg-product .inside span{color:var(--soft);font-size:12.5px}
+.pg-product .log{background:#0b0b100a;border-radius:12px;padding:10px 12px;font:12.5px/1.7 var(--mono);color:#3a3b44;min-height:96px}
+.pg-product .log .no{color:var(--del)}
+.pg-product .outside{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.pg-product .outside span{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:999px;background:#ffffffcc;font-size:13px;color:var(--soft);border:1px solid #fff}
+.pg-product .outside s{text-decoration-color:#c63d3d88}
+.pg-product .facts{display:grid;gap:22px}
+.pg-product .facts h3{font-size:19px;font-weight:500;letter-spacing:-.02em}
+.pg-product .facts p{margin-top:6px;color:var(--soft)}
+
+/* phone */
+.pg-product .phone-row{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:56px;align-items:center;margin-top:56px}
+.pg-product .phone-stage{display:grid;place-items:center;min-height:620px}
+.pg-product .phone{width:300px;height:600px;border-radius:46px;background:#0b0b10;padding:10px;box-shadow:0 40px 80px -30px #1a2a5a66}
+.pg-product .screen{height:100%;border-radius:38px;background:#fcfbfa;overflow:hidden;display:flex;flex-direction:column}
+.pg-product .sbar{display:flex;justify-content:space-between;padding:14px 22px 6px;font:600 12px var(--sans)}
+.pg-product .shead{padding:8px 16px 12px;border-bottom:1px solid #ebe9e6}
+.pg-product .shead b{display:block;font-weight:500;font-size:15px}
+.pg-product .shead small{color:var(--faint);font-size:12px}
+.pg-product .sfeed{flex:1;padding:14px;display:flex;flex-direction:column;gap:10px;justify-content:flex-end;overflow:hidden;font-size:13px}
+.pg-product .bub{background:#fff;border:1px solid #ebe9e6;border-radius:14px;padding:10px 12px;line-height:1.5}
+.pg-product .bub .who{margin-bottom:4px}
+.pg-product .bub.me{align-self:flex-end;background:#0b0b10;color:#fff;border-color:#0b0b10;border-radius:14px 14px 4px 14px;max-width:85%}
+.pg-product .qbtns{display:flex;gap:8px;margin-top:10px}
+.pg-product .qbtns button{height:32px;padding:0 12px;border-radius:9px;background:#f3f1ee;font-size:13px;font-weight:500}
+.pg-product .qbtns button.pri{background:#0b0b10;color:#fff}
+.pg-product .qbtns button[disabled]{opacity:.45;cursor:default}
+.pg-product .sinput{margin:0 12px 14px;height:42px;border-radius:21px;border:1px solid #e2dfdb;background:#fff;display:flex;align-items:center;padding:0 6px 0 14px;color:var(--faint);font-size:13px}
+.pg-product .sinput i{margin-left:auto;width:30px;height:30px;border-radius:50%;background:#0b0b10;color:#fff;display:grid;place-items:center;font-style:normal}
+.pg-product .steps3{display:grid;gap:18px;margin-top:28px}
+.pg-product .steps3>div{display:grid;grid-template-columns:32px 1fr;gap:14px}
+.pg-product .steps3 span{width:32px;height:32px;border-radius:10px;background:#f3f1ee;display:grid;place-items:center;font:500 13px var(--mono)}
+.pg-product .steps3 b{font-weight:500}
+.pg-product .steps3 p{color:var(--soft);font-size:15px;margin-top:2px}
+
+/* review */
+.pg-product .review{margin-top:56px}
+.pg-product .review .paint{padding:48px}
+.pg-product .rv-win{max-width:1000px;margin:0 auto;background:#fcfbfa;border-radius:16px;border:1px solid #fff;box-shadow:0 30px 70px -30px #3a1f5a66;overflow:hidden;display:grid;grid-template-columns:260px minmax(0,1fr)}
+.pg-product .rv-side{border-right:1px solid #ebe9e6;padding:18px;background:#fff;display:flex;flex-direction:column;gap:16px}
+.pg-product .rv-side h4{font:500 12px var(--sans);color:var(--faint);text-transform:uppercase;letter-spacing:.06em}
+.pg-product .rv-side p{font-size:13.5px;color:#3a3b44;line-height:1.55}
+.pg-product .rv-side ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:7px;font-size:13px}
+.pg-product .rv-side li{display:flex;gap:8px;align-items:center}
+.pg-product .rv-main{padding:18px;display:flex;flex-direction:column;gap:12px;min-height:420px}
+.pg-product .rv-foot{margin-top:auto;display:flex;align-items:center;gap:14px;flex-wrap:wrap;border-top:1px solid #ebe9e6;padding-top:14px}
+.pg-product .rv-foot .gate{font-size:13px;color:var(--soft);display:flex;align-items:center;gap:8px}
+.pg-product .rv-foot .pr-btn{margin-left:auto}
+.pg-product .three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px;margin-top:48px;border-top:1px solid var(--line);padding-top:32px}
+.pg-product .three b{font-weight:500;font-size:17px;letter-spacing:-.01em}
+.pg-product .three p{margin-top:6px;color:var(--soft);font-size:15px}
+
+/* setup */
+.pg-product .setup{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:56px;margin-top:56px;align-items:start}
+.pg-product .setup ol{list-style:none;margin:0;padding:0;display:grid;border-top:1px solid var(--line)}
+.pg-product .setup li{display:grid;grid-template-columns:72px minmax(0,1fr) minmax(0,1.1fr);gap:24px;padding:28px 0;border-bottom:1px solid var(--line);align-items:center}
+.pg-product .setup .n{font:500 34px var(--sans);letter-spacing:-.04em;color:#d0cfd6}
+.pg-product .setup li>div>b{font-weight:500;font-size:18px;letter-spacing:-.02em}
+.pg-product .setup li p{color:var(--soft);font-size:15px;margin-top:4px}
+.pg-product .setup .ui{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:13px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pg-product .close{margin-top:140px;padding:110px 0;text-align:center}
+.pg-product .close .ctas{margin-top:28px}
+
+@media(max-width:1060px){.pg-product .rv-win{grid-template-columns:1fr}.pg-product .rv-side{border-right:0;border-bottom:1px solid #ebe9e6}}
+@media(max-width:900px){
+  .pg-product .journey{grid-template-columns:minmax(0,1fr);gap:0;margin-top:40px}
+  .pg-product .stage{display:none}
+  .pg-product .ch{min-height:0;padding:36px 0;opacity:1}
+  .pg-product .ch:first-child{padding-top:0}
+  .pg-product .mini{display:block;margin-top:22px;border-radius:16px;padding:16px}
+  .pg-product .mini .lw{min-height:0}
+  .pg-product .team,.pg-product .profile,.pg-product .ws,.pg-product .phone-row,.pg-product .setup{grid-template-columns:minmax(0,1fr)}
+  .pg-product .roster{grid-template-columns:1fr 1fr}
+  .pg-product .roster button[aria-selected=true]{transform:none}
+  .pg-product .profile{min-height:0}
+  .pg-product .phone-stage{min-height:0;order:2}
+  .pg-product .review .paint{padding:16px}
+  .pg-product .three{grid-template-columns:1fr;gap:20px}
+  .pg-product .setup li{grid-template-columns:48px minmax(0,1fr)}
+  .pg-product .setup .ui{grid-column:2}
+  .pg-product .sec{padding-top:88px}
+}
+@media(max-width:680px){
+  .pg-product .roster{grid-template-columns:1fr}
+  .pg-product .roster button{padding:10px 12px}
+  .pg-product .inside{grid-template-columns:1fr}
+  .pg-product .box-wrap{padding:28px 16px;min-height:0}
+  .pg-product .lanes{grid-template-columns:1fr}
+  .pg-product .lw-body{padding:14px}
+  .pg-product .lw-bar .clock{display:none}
+  .pg-product .phone{transform:scale(.92)}
+  .pg-product .rv-main{padding:12px;min-height:0}
+  .pg-product .rv-foot .pr-btn{margin-left:0}
+  .pg-product .note{margin-left:12px}
+}
+</style>
+</head>
+<body>
+<header data-site-header></header>
+<main class="pg-product">
+
+  <section class="atmos pagehead">
+    <div class="wrap">
+      <span class="pill"><b></b><span>How <span data-name></span> works</span></span>
+      <h1 class="h1" style="margin:24px auto 0;max-width:14ch">From one sentence to a reviewed pull request</h1>
+      <p class="lead">You describe the work the way you'd brief a colleague. A team of agents plans it, writes it, tries to break it and reads every line, inside a private workspace. Then it waits for you.</p>
+      <div class="ctas"><a class="btn" href="/signup">Start building</a><a class="btn ghost" href="/chat">Open the app</a></div>
+      <div class="ribbon" aria-label="The six steps of a task">
+        <span>You ask</span><i>→</i><span>Planner splits</span><i>→</i><span>Coders write</span><i>→</i><span>Tester breaks</span><i>→</i><span>Reviewer reads</span><i>→</i><span>You open the PR</span>
+      </div>
+    </div>
+    <div class="fade"></div>
+  </section>
+
+  <!-- The journey -->
+  <section class="wrap" id="journey" style="padding-top:40px">
+    <div class="sec-head">
+      <span class="eyebrow">One task, start to finish</span>
+      <h2 class="h2">Follow a real task through the team</h2>
+      <p class="lead">This is one task on a checkout codebase, about fourteen minutes of work. Scroll, and the window on the right moves with the story.</p>
+    </div>
+    <div class="journey">
+      <div class="chapters" id="chapters">
+        <article class="ch" data-i="0">
+          <span class="num">01 · You</span>
+          <h3 class="h3">Write one sentence</h3>
+          <p>Say what you want and why, in plain words. Pick the repository and the branch the work should land on, or create a fresh branch from main.</p>
+          <ul><li>No ticket template, no prompt tricks</li><li>Attach a screenshot or a log if it helps</li><li>Choose Auto, Fast or Deep for how hard the team should think</li></ul>
+          <div class="mini paint p1"></div>
+        </article>
+        <article class="ch" data-i="1">
+          <span class="num">02 · Planner</span>
+          <h3 class="h3">The Planner reads before anyone writes</h3>
+          <p>It reads the parts of your code that matter, works out what has to change, and splits the work into pieces that can run side by side. You see the plan before code is written, and you can change it.</p>
+          <div class="mini paint p2"></div>
+        </article>
+        <article class="ch" data-i="2">
+          <span class="num">03 · Coders</span>
+          <h3 class="h3">Coders take a piece each</h3>
+          <p>Two or more Coders work in parallel in the same workspace, each on their own part. They follow the patterns already in your codebase instead of inventing new ones.</p>
+          <div class="mini paint p3"></div>
+        </article>
+        <article class="ch" data-i="3">
+          <span class="num">04 · Tester</span>
+          <h3 class="h3">The Tester tries to break it</h3>
+          <p>It runs your test suite, then writes new cases aimed at the edges: empty values, other countries, returning users. When something fails, the work goes back to the Coder with the failing case attached.</p>
+          <div class="mini paint p4"></div>
+        </article>
+        <article class="ch" data-i="4">
+          <span class="num">05 · Reviewer</span>
+          <h3 class="h3">The Reviewer reads every line</h3>
+          <p>Not a skim. It reads the whole change against your instructions and your code style, leaves comments where a person would, and asks for fixes before you ever see the diff.</p>
+          <div class="mini paint p2"></div>
+        </article>
+        <article class="ch" data-i="5">
+          <span class="num">06 · You again</span>
+          <h3 class="h3">You open the pull request</h3>
+          <p>The finished work waits in the workspace with a plain summary, the test results and the reviewer's notes. Nothing touches your repository until you press the button. Try it.</p>
+          <div class="mini paint p1"></div>
+        </article>
+      </div>
+      <div class="stage" aria-hidden="false">
+        <div class="paint p3">
+          <div class="lw" id="lw" aria-live="polite">
+            <div class="lw-bar">
+              <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+              <div class="ttl"><b>Add UPI payments at checkout</b><small>kirana-app · lc/upi-checkout</small></div>
+              <span class="clock"><span class="spin" id="clockSpin"></span><span id="clock">0:00</span></span>
+            </div>
+            <div class="rail" id="rail" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="lw-body" id="lwBody"></div>
+            <div class="lw-dock" aria-hidden="true">Ask for a change, @mention an agent…<div><span class="chip"><b>kirana-app</b></span><span class="chip mono-s">lc/upi-checkout</span><span class="chip">Team · 4</span><span class="send">↑</span></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- The team -->
+  <section class="sec wrap" id="team">
+    <div class="sec-head reveal">
+      <span class="eyebrow">The agent team</span>
+      <h2 class="h2">Four roles, each with one job</h2>
+      <p class="lead">A single agent that plans, writes and grades its own work tends to agree with itself. Splitting the roles gives every change a second and third pair of eyes, the way a good team works.</p>
+    </div>
+    <div class="team reveal">
+      <div class="roster" role="tablist" aria-label="Agents">
+        <button role="tab" aria-selected="true" aria-controls="profile" data-agent="plan"><span class="agent a-plan">P</span><span><b>Planner</b><small>Reads, splits, decides order</small></span></button>
+        <button role="tab" aria-selected="false" aria-controls="profile" data-agent="code"><span class="agent a-code">C</span><span><b>Coder</b><small>Writes one piece at a time</small></span></button>
+        <button role="tab" aria-selected="false" aria-controls="profile" data-agent="test"><span class="agent a-test">T</span><span><b>Tester</b><small>Breaks things on purpose</small></span></button>
+        <button role="tab" aria-selected="false" aria-controls="profile" data-agent="review"><span class="agent a-review">R</span><span><b>Reviewer</b><small>Reads every line</small></span></button>
+      </div>
+      <div class="paint p1 profile" id="profile" role="tabpanel"></div>
+    </div>
+  </section>
+
+  <!-- The workspace -->
+  <section class="sec wrap" id="workspace">
+    <div class="sec-head reveal">
+      <span class="eyebrow">The private workspace</span>
+      <h2 class="h2">Every task gets its own sealed room</h2>
+      <p class="lead">Each task runs in a fresh cloud workspace with a copy of your branch, your tools and your tests. It has no network and no way to reach anything else, including your other tasks.</p>
+    </div>
+    <div class="ws">
+      <div class="paint p2 box-wrap reveal">
+        <div class="sandbox">
+          <span class="lbl"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>Workspace · Add UPI payments</span>
+          <div class="inside">
+            <div><b>Your branch</b><span>kirana-app @ lc/upi-checkout</span></div>
+            <div><b>Your tools</b><span>pnpm, node, your scripts</span></div>
+            <div><b>Your tests</b><span>212 tests, run on every change</span></div>
+          </div>
+          <div class="log" id="wslog" aria-live="polite"></div>
+        </div>
+        <div class="outside" aria-label="What the workspace cannot reach">
+          <span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#c63d3d" stroke-width="2" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><s>The internet</s></span>
+          <span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#c63d3d" stroke-width="2" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><s>Your other tasks</s></span>
+          <span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#c63d3d" stroke-width="2" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><s>Your repository, directly</s></span>
+        </div>
+      </div>
+      <div class="facts reveal">
+        <div><h3>It keeps going when you close the laptop</h3><p>The workspace lives in the cloud, not on your machine. Shut the lid, catch a train, come back to finished work.</p></div>
+        <div><h3>It survives restarts</h3><p>Progress is saved as the team works. If a workspace has to restart, the task picks up from the last step instead of starting over.</p></div>
+        <div><h3>It can't leak what it can't reach</h3><p>With no network, nothing in the workspace can send your code anywhere. The only way out is the pull request you open.</p></div>
+        <div><h3>It's thrown away when you're done</h3><p>Close or merge the task and its workspace is deleted. The next task starts clean.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Phone -->
+  <section class="sec wrap" id="phone">
+    <div class="phone-row">
+      <div class="reveal">
+        <span class="eyebrow">Your phone</span>
+        <h2 class="h2" style="margin-top:14px">Steer from wherever you are</h2>
+        <p class="lead" style="margin-top:18px">The team asks when it's genuinely unsure, not every five minutes. You get a short question with the context attached, and you answer with a tap or a sentence.</p>
+        <div class="steps3">
+          <div><span>1</span><div><b>Follow along</b><p>Every running task, its agents and their progress, live.</p></div></div>
+          <div><span>2</span><div><b>Answer a question</b><p>A tap is enough. The team carries on the moment you reply.</p></div></div>
+          <div><span>3</span><div><b>Review on the go</b><p>Read the summary and the test results. Open the pull request when you're back at a desk, or right there.</p></div></div>
+        </div>
+      </div>
+      <div class="paint p3 phone-stage reveal">
+        <div class="phone">
+          <div class="screen">
+            <div class="sbar" aria-hidden="true"><span>9:41</span><span>●●●</span></div>
+            <div class="shead"><b>Add UPI payments</b><small>kirana-app · Tester is asking</small></div>
+            <div class="sfeed" id="sfeed">
+              <div class="bub"><div class="who"><span class="who-tag t-code">C</span>Coder</div>Checkout now sorts payment methods by shipping country.</div>
+              <div class="bub"><div class="who"><span class="who-tag t-test">T</span>Tester</div>Customers without a shipping country yet see cards first and no UPI. Should UPI show for them too?
+                <div class="qbtns" id="qbtns"><button class="pri" data-a="Show UPI last for them">Show it last</button><button data-a="Leave it hidden">Leave it hidden</button></div>
+              </div>
+            </div>
+            <div class="sinput" aria-hidden="true">Reply to the team…<i>↑</i></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Review -->
+  <section class="sec wrap review" id="review">
+    <div class="sec-head reveal">
+      <span class="eyebrow">Review</span>
+      <h2 class="h2">Read it like a teammate's work</h2>
+      <p class="lead">Every change arrives with what was done in plain words, what was tested, and what the Reviewer thought. You read, you ask for changes, or you open the pull request.</p>
+    </div>
+    <div class="paint p4 reveal" style="margin-top:48px">
+      <div class="rv-win">
+        <aside class="rv-side">
+          <div><h4>Summary</h4><p>UPI is added as a payment method with VPA validation. Checkout orders methods by shipping country, so India sees UPI first. Customers with no country see UPI last.</p></div>
+          <div><h4>Checks</h4><ul>
+            <li><svg class="ck" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3.5 8.5l3 3 6-7"/></svg>212 tests passed</li>
+            <li><svg class="ck" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3.5 8.5l3 3 6-7"/></svg>14 new tests</li>
+            <li><svg class="ck" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3.5 8.5l3 3 6-7"/></svg>Type check and lint clean</li>
+            <li><svg class="ck" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3.5 8.5l3 3 6-7"/></svg>Reviewed, 1 note resolved</li></ul></div>
+          <div><h4>Files</h4><ul class="mono-s" style="font-size:12px">
+            <li>PaymentMethods.tsx <span class="a" style="margin-left:auto">+118</span><span class="d">−22</span></li>
+            <li>upi.ts <span class="a" style="margin-left:auto">+96</span></li>
+            <li>create.ts <span class="a" style="margin-left:auto">+41</span><span class="d">−17</span></li>
+            <li style="color:var(--faint)">+6 more</li></ul></div>
+        </aside>
+        <div class="rv-main">
+          <div class="card">
+            <div class="card-h"><b class="mono-s">src/checkout/PaymentMethods.tsx</b><span class="r"><span class="a">+118</span> <span class="d">−22</span></span></div>
+            <div class="ln"><i>40</i><b> </b>export function PaymentMethods({ country }) {</div>
+            <div class="ln del"><i>41</i><b>−</b>  const methods = [card, netbanking]</div>
+            <div class="ln add"><i>41</i><b>+</b>  const inIndia = country === 'IN'</div>
+            <div class="ln add"><i>42</i><b>+</b>  const methods = inIndia</div>
+            <div class="ln add"><i>43</i><b>+</b>    ? [upi, card, netbanking]</div>
+            <div class="ln add"><i>44</i><b>+</b>    : [card, netbanking, upi]</div>
+            <div class="note"><span class="who-tag t-rev">R</span><div><b style="font-weight:500">Reviewer</b> · Checked that saved cards still show first for returning customers outside India. Renamed <code class="mono-s">isIN</code> to <code class="mono-s">inIndia</code> to match the rest of the file.</div></div>
+            <div class="ln"><i>45</i><b> </b>  return &lt;MethodList methods={methods} /&gt;</div>
+          </div>
+          <div class="rv-foot">
+            <span class="gate"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>Still in the workspace. Your repository is unchanged.</span>
+            <a class="pr-btn" href="/chat">Open in the app</a>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="three reveal">
+      <div><b>Ask for changes in words</b><p>Reply in the thread. The team picks it up, reruns the tests and the Reviewer reads the new diff.</p></div>
+      <div><b>Comment on a line</b><p>Leave a note on any line of the diff, exactly as you would on a colleague's pull request.</p></div>
+      <div><b>You hold the merge</b><p>Agents never push to your default branch and never merge. The pull request opens under your name, when you say so.</p></div>
+    </div>
+  </section>
+
+  <!-- Setup -->
+  <section class="sec wrap" id="setup">
+    <div class="setup">
+      <div class="reveal">
+        <span class="eyebrow">Getting started</span>
+        <h2 class="h2" style="margin-top:14px">Five minutes to your first task</h2>
+        <p class="lead" style="margin-top:18px">No new tooling on your machine. Everything happens in the browser or the app.</p>
+      </div>
+      <ol class="reveal">
+        <li><span class="n">1</span><div><b>Install the GitHub App</b><p>Choose exactly which repositories the team may read. You can change it any time on GitHub.</p></div>
+          <div class="ui"><span class="chip"><b>GitHub</b></span><span class="chip">Only select repositories</span><span class="chip new">3 selected</span></div></li>
+        <li><span class="n">2</span><div><b>Pick a repository and a branch</b><p>Work on an existing branch, or let the task create a new one from main.</p></div>
+          <div class="ui"><span class="chip"><b>kirana-app</b></span><span class="chip mono-s">main</span><span class="chip new">+ lc/upi-checkout</span></div></li>
+        <li><span class="n">3</span><div><b>Bring your model keys</b><p>Add keys from the providers you already use, or point to your own compatible endpoint. Usage is billed by your provider, never marked up.</p></div>
+          <div class="ui"><span class="chip">Provider key <b>••••a91c</b></span><span class="chip">Auto</span><span class="chip">Fast</span><span class="chip">Deep</span></div></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="atmos close">
+    <div class="wrap">
+      <h2 class="h2">Give the team its first task</h2>
+      <p class="lead" style="margin-top:16px">Start with the bug that's been sitting in the backlog. See what comes back.</p>
+      <div class="ctas"><a class="btn" href="/signup">Start building</a><a class="btn ghost" href="/pricing.html">See pricing</a></div>
+    </div>
+    <div class="fade"></div>
+  </section>
+</main>
+<footer data-site-footer></footer>
+<script src="/site.js"></script>
+<script>
+(() => {
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)]
+const ck = '<svg class="ck" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>'
+const xx = '<svg class="x" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>'
+const tag = (k, l) => `<span class="who-tag t-${k}">${l}</span>`
+const SENT = 'Add UPI as a payment option at checkout. Show it first for customers in India, keep cards first everywhere else.'
+
+const scenes = [
+  () => `<div class="scene"><div class="composer"><div class="typing-line" data-type>${reduce ? SENT : ''}<span class="caret"></span></div>
+      <div class="crow"><span class="chip"><b>kirana-app</b></span><span class="chip new">+ lc/upi-checkout <span style="opacity:.7">from main</span></span><span class="chip">Team · 4</span><span class="chip">Auto</span><span class="send" aria-hidden="true">↑</span></div></div>
+      <p style="color:var(--faint);font-size:12.5px;text-align:center">A new branch is created in the workspace. Your repository is not touched.</p></div>`,
+  () => `<div class="scene"><div class="u">${SENT}</div>
+      <div class="who">${tag('plan','P')}Planner · thought for 6s</div>
+      <div class="card"><div class="row">${ck}<span class="tx">Read <b style="font-weight:500">23 files</b> in src/checkout</span><span class="r">2s</span></div></div>
+      <div class="card"><div class="card-h"><b>Plan</b><span class="r">4 parts</span></div>
+        <div class="row">${tag('code','C')}<span class="tx">Order methods by shipping country</span><span class="r">Coder 1</span></div>
+        <div class="row">${tag('code','C')}<span class="tx">UPI field with VPA validation</span><span class="r">Coder 1</span></div>
+        <div class="row">${tag('code','C')}<span class="tx">Accept <span class="mono-s">method: "upi"</span> in the order API</span><span class="r">Coder 2</span></div>
+        <div class="row">${tag('test','T')}<span class="tx">Cases for India, the US, returning customers</span><span class="r">Tester</span></div></div></div>`,
+  () => `<div class="scene"><div class="who">${tag('code','C')}Two Coders working in parallel</div>
+      <div class="lanes">
+        <div class="card lane"><div class="card-h">${tag('code','C1')}<b>Checkout UI</b></div>
+          <div class="row mono-s"><span class="tx">PaymentMethods.tsx</span><span class="r"><span class="a">+118</span> <span class="d">−22</span></span></div>
+          <div class="row mono-s"><span class="tx">upi.ts</span><span class="r"><span class="a">+96</span></span></div>
+          <div class="row mono-s"><span class="tx">Summary.tsx</span><span class="r"><span class="a">+24</span> <span class="d">−11</span></span></div>
+          <div class="bar2"><i style="width:82%"></i></div></div>
+        <div class="card lane"><div class="card-h">${tag('code','C2')}<b>Order API</b></div>
+          <div class="row mono-s"><span class="tx">orders/create.ts</span><span class="r"><span class="a">+41</span> <span class="d">−17</span></span></div>
+          <div class="row mono-s"><span class="tx">orders/schema.ts</span><span class="r"><span class="a">+19</span> <span class="d">−4</span></span></div>
+          <div class="row mono-s" style="color:var(--faint)"><span class="spin"></span><span class="tx">writing validation…</span></div>
+          <div class="bar2"><i style="width:64%"></i></div></div>
+      </div>
+      <p style="font-size:14px;line-height:1.6;color:#3a3b44">Following the existing pattern in <span class="mono-s">card.ts</span> for method objects, so UPI plugs into the same list.</p></div>`,
+  () => `<div class="scene"><div class="who">${tag('test','T')}Tester · ran pnpm test checkout</div>
+      <div class="term"><span class="pass">✓</span> methods.test.ts › India sees UPI first
+<span class="pass">✓</span> methods.test.ts › US sees cards first
+<span class="pass">✓</span> methods.test.ts › returning customer keeps saved card
+<span class="fail">✗</span> methods.test.ts › no country yet
+  expected UPI in list, received [card, netbanking]</div>
+      <div class="card"><div class="row">${xx}<span class="tx">Sent back to Coder 1 with the failing case</span><span class="r">9:30</span></div>
+        <div class="row">${tag('code','C')}<span class="tx">Empty country now shows UPI last</span><span class="r">10:58</span></div>
+        <div class="row">${ck}<span class="tx"><b style="font-weight:500">212 passed</b>, 0 failed · 14 new tests</span><span class="r">36.2s</span></div></div></div>`,
+  () => `<div class="scene"><div class="who">${tag('rev','R')}Reviewer · read all 9 files</div>
+      <div class="card"><div class="card-h"><b class="mono-s">PaymentMethods.tsx</b><span class="r"><span class="a">+118</span> <span class="d">−22</span></span></div>
+        <div class="ln del"><i>41</i><b>−</b>  const methods = [card, netbanking]</div>
+        <div class="ln add"><i>41</i><b>+</b>  const isIN = country === 'IN'</div>
+        <div class="note">${tag('rev','R')}<div>The rest of this file says <span class="mono-s">inIndia</span>. Rename for consistency.</div></div>
+        <div class="ln add"><i>42</i><b>+</b>  const methods = isIN</div></div>
+      <div class="card"><div class="row">${ck}<span class="tx">Coder renamed it, tests rerun, 212 passed</span><span class="r">13:40</span></div>
+        <div class="row">${ck}<span class="tx">No other notes. Ready for you.</span><span class="r">13:52</span></div></div></div>`,
+  () => `<div class="scene"><div class="card"><div class="card-h"><b>Ready for your review</b><span class="r">13m 52s</span></div>
+        <div class="row">${ck}<span class="tx">UPI at checkout, ordered by shipping country</span></div>
+        <div class="row">${ck}<span class="tx">212 tests passed, 14 new</span></div>
+        <div class="row">${ck}<span class="tx">Reviewed, 1 note resolved</span></div>
+        <div class="row mono-s"><span>lc/upi-checkout → main</span><span class="r"><span class="a">+412</span> <span class="d">−88</span> · 9 files</span></div></div>
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap"><button class="pr-btn" data-pr>Open pull request</button>
+        <span class="pr-done" data-prdone>${ck}Pull request #128 opened on GitHub, under your name.</span></div>
+      <p style="font-size:13px;color:var(--faint)">Until you press it, the work lives only in the workspace.</p></div>`
+]
+const clocks = ['0:00', '0:41', '6:12', '9:30', '12:05', '13:52']
+
+function wirePR(root) {
+  root.querySelectorAll('[data-pr]').forEach(b => b.onclick = () => { b.disabled = true; b.textContent = 'Opened'; b.parentElement.querySelector('[data-prdone]').classList.add('show') })
+}
+let typer
+function typeIn(root) {
+  const el = root.querySelector('[data-type]'); if (!el || reduce) return
+  clearInterval(typer); let i = 0
+  typer = setInterval(() => { i += 2; el.innerHTML = SENT.slice(0, i) + '<span class="caret"></span>'; if (i >= SENT.length) clearInterval(typer) }, 28)
+}
+// mobile: each chapter shows its own scene
+$$('.ch').forEach(ch => { const i = +ch.dataset.i, m = ch.querySelector('.mini'); m.innerHTML = `<div class="lw"><div class="lw-body">${scenes[i]().replace('<span class="caret"></span>', '').replace('data-type>' + (reduce ? SENT : ''), '>' + SENT)}</div></div>`; wirePR(m) })
+// desktop: one sticky window
+const body = $('#lwBody'), rail = $$('#rail i'), clock = $('#clock')
+let cur = -1
+function show(i) {
+  if (i === cur) return; cur = i
+  body.innerHTML = scenes[i](); wirePR(body); if (i === 0) typeIn(body)
+  rail.forEach((r, k) => r.classList.toggle('done', k <= i))
+  clock.textContent = clocks[i]
+  $('.lw-dock').style.display = i === 0 ? 'none' : ''
+  $('#clockSpin').style.visibility = i === 5 ? 'hidden' : 'visible'
+  $$('.ch').forEach(c => c.classList.toggle('on', +c.dataset.i === i))
+}
+show(0)
+const io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && show(+e.target.dataset.i)), { rootMargin: '-45% 0px -45% 0px' })
+$$('.ch').forEach(c => io.observe(c))
+
+// team profiles
+const agents = {
+  plan: { l: 'P', c: 'a-plan', k: 'plan', n: 'Planner', job: 'Turns your sentence into a plan the team can run in parallel.',
+    does: 'Reads the code your task touches, finds the existing patterns, splits the work and decides what can run side by side.',
+    never: 'Writes the code itself. Keeping the plan separate keeps it honest.',
+    say: 'Checkout picks methods from a fixed list in <code>PaymentMethods.tsx</code>. The shipping country is already on the session, so ordering can key off that. Split: one Coder on the UI, one on the API, the Tester on country edge cases.' },
+  code: { l: 'C', c: 'a-code', k: 'code', n: 'Coder', job: 'Writes one well-scoped piece of the change, the way your codebase already does it.',
+    does: 'Edits files, runs the build and the tests for its own piece, and fixes what the Tester and the Reviewer send back.',
+    never: 'Merges, pushes to your default branch, or rewrites code outside its piece without asking.',
+    say: 'Following the method objects in <code>card.ts</code>, so UPI plugs into the same list. VPA looks like <code>name@bank</code>; validating it on blur, not on every key.' },
+  test: { l: 'T', c: 'a-test', k: 'test', n: 'Tester', job: 'Tries to prove the change wrong before you have to.',
+    does: 'Runs your suite, writes new cases aimed at the edges, and sends failures back with the exact case that broke.',
+    never: 'Marks a test as skipped or loosens an assertion to make it pass.',
+    say: 'Found one: a customer with no shipping country yet sees no UPI at all. Sent it back to Coder 1 with the failing case. 211 of 212 passing until then.' },
+  review: { l: 'R', c: 'a-review', k: 'rev', n: 'Reviewer', job: 'Reads every changed line against your instructions and your style.',
+    does: 'Leaves line comments, asks for fixes, checks that the summary matches the diff, and only then marks the work ready.',
+    never: 'Approves its own team’s work without reading it, or hides a note to look clean.',
+    say: 'Read all 9 files. One rename for consistency, already fixed. Saved cards still show first for returning customers outside India. Ready for you.' }
+}
+const profile = $('#profile'), paints = { plan: 'p1', code: 'p3', test: 'p2', review: 'p4' }
+function pick(k) {
+  const a = agents[k]
+  $$('.roster button').forEach(b => { const on = b.dataset.agent === k; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1 })
+  profile.className = 'paint profile ' + paints[k]
+  profile.innerHTML = `<div class="job fadein"><span class="agent ${a.c}" style="width:44px;height:44px;border-radius:13px;font-size:16px">${a.l}</span>
+    <h3 class="h3">${a.n}</h3><p>${a.job}</p>
+    <dl><div><dt>Does</dt><dd>${a.does}</dd></div><div><dt>Never</dt><dd>${a.never}</dd></div></dl></div>
+    <div class="glass fadein"><div class="who">${tag(a.k, a.l)}${a.n} · in the task thread</div><p>${a.say}</p></div>`
+}
+pick('plan')
+$$('.roster button').forEach((b, i, all) => {
+  b.onclick = () => pick(b.dataset.agent)
+  b.onkeydown = e => { const d = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0; if (d) { e.preventDefault(); const n = all[(i + d + all.length) % all.length]; n.focus(); pick(n.dataset.agent) } }
+})
+
+// workspace log
+const lines = [['$ pnpm test checkout', ''], ['212 passed · 36.2s', ''], ['$ curl https://example.com/upload', ''], ['blocked: this workspace has no network', 'no'], ['$ cat ../other-task/.env', ''], ['blocked: other workspaces are not visible', 'no']]
+const log = $('#wslog'); let li = 0
+function tick() { if (li >= lines.length) { li = 0; log.innerHTML = '' } const [t, c] = lines[li++]; const d = document.createElement('div'); d.textContent = t; if (c) d.className = c; log.append(d); if (log.children.length > 4) log.firstChild.remove() }
+if (reduce) lines.forEach(([t, c]) => { const d = document.createElement('div'); d.textContent = t; if (c) d.className = c; log.append(d) })
+else { for (let k = 0; k < 2; k++) tick(); setInterval(tick, 1500) }
+
+// phone: answer the Tester
+$$('#qbtns button').forEach(b => b.onclick = () => {
+  $$('#qbtns button').forEach(x => x.disabled = true)
+  const feed = $('#sfeed'), me = document.createElement('div'); me.className = 'bub me'; me.textContent = b.dataset.a; feed.append(me)
+  setTimeout(() => { const r = document.createElement('div'); r.className = 'bub'; r.innerHTML = `<div class="who">${tag('code','C')}Coder</div>${b.dataset.a.startsWith('Show') ? 'On it. UPI will show last when there’s no country yet.' : 'Understood. Leaving it as it is and noting it in the summary.'}`; feed.append(r); [...feed.children].slice(0, -3).forEach(x => x.remove()) }, reduce ? 0 : 900)
+})
+})()
+</script>
+</body>
+</html>

@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Download: Mac and phone apps · {NAME}</title>
+<meta name="description" content="The Mac app and the phone apps are on their way. Join the waitlist to hear the day they're ready. Everything already works in the browser.">
+<link rel="stylesheet" href="/site.css">
+<style>
+main.pg-dl{--add:#178a4c}
+.pg-dl .ctas{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:32px}
+.pg-dl .sec{padding-top:130px}
+.pg-dl .sec-head{max-width:720px}
+.pg-dl .sec-head .h2{margin-top:14px}
+.pg-dl .sec-head .lead{margin-top:18px}
+.pg-dl .soon{display:inline-flex;align-items:center;gap:8px;height:26px;padding:0 10px;border-radius:999px;background:#fff3c4;color:#7a5a00;font:500 12.5px var(--sans)}
+
+/* the scene */
+.pg-dl .scene{max-width:1100px;margin:64px auto 0;padding:0 24px;position:relative}
+.pg-dl .desk{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:56px;align-items:end;justify-items:center}
+.pg-dl .laptop{width:100%;max-width:700px;perspective:1600px;perspective-origin:50% 100%}
+.pg-dl .lid{position:relative;margin:0 auto;width:86%;aspect-ratio:16/10.4;border-radius:18px 18px 6px 6px;background:#1b1b20;padding:12px 12px 16px;transform-origin:50% 100%;transition:transform 1.4s cubic-bezier(.6,.05,.3,1);transform-style:preserve-3d;box-shadow:0 0 0 1px #00000022}
+.pg-dl .lid .face{position:relative;height:100%;border-radius:8px;overflow:hidden;background:#fcfbfa;transition:filter 1s}
+.pg-dl .lid .back{position:absolute;inset:0;border-radius:18px 18px 6px 6px;background:linear-gradient(#d9d8dd,#c7c6cc);transform:rotateX(180deg);backface-visibility:hidden;display:grid;place-items:center}
+.pg-dl .lid .back i{width:34px;height:34px;border-radius:10px;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c);box-shadow:inset 0 0 0 8px #fff6;opacity:.8}
+.pg-dl .closed .lid{transform:rotateX(-90deg)}
+.pg-dl .laptop{position:relative}
+.pg-dl .sleep{position:absolute;left:50%;bottom:64px;transform:translate(-50%,10px);opacity:0;transition:opacity .6s .9s,transform .6s .9s;display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 14px;border-radius:999px;background:#ffffffcc;border:1px solid #fff;backdrop-filter:blur(8px);font-size:13.5px;color:#3a3b44;white-space:nowrap;box-shadow:0 10px 30px -14px #2a1a4a55}
+.pg-dl .closed .sleep{opacity:1;transform:translate(-50%,0)}
+.pg-dl .sleep i{width:7px;height:7px;border-radius:50%;background:#7ad1a0;animation:breathe 2.4s ease-in-out infinite}
+.pg-dl .closed .lid .face{filter:brightness(.2)}
+.pg-dl .base{position:relative;height:18px;border-radius:2px 2px 14px 14px;background:linear-gradient(#e4e3e8,#bdbcc3);box-shadow:0 30px 50px -20px #2a1a4a66}
+.pg-dl .base::before{content:"";position:absolute;left:50%;top:0;width:16%;height:7px;transform:translateX(-50%);border-radius:0 0 8px 8px;background:#a9a8b0}
+.pg-dl .base .led{position:absolute;right:12%;top:6px;width:5px;height:5px;border-radius:50%;background:#c9c9d1;transition:background .4s}
+.pg-dl .closed .base .led{background:#7ad1a0;box-shadow:0 0 8px #7ad1a0;animation:breathe 2.4s ease-in-out infinite}
+@keyframes breathe{50%{opacity:.35}}
+/* tiny app inside the laptop */
+.pg-dl .mini-app{display:grid;grid-template-columns:30% 1fr;height:100%;font-size:11px;text-align:left}
+.pg-dl .mini-side{background:#f6f4f2;border-right:1px solid #ebe9e6;padding:10px 8px;display:flex;flex-direction:column;gap:3px}
+.pg-dl .mini-side .nt{background:#fff;border:1px solid #e2dfdb;border-radius:6px;padding:4px 6px;font-weight:500;margin-bottom:6px}
+.pg-dl .mini-side .t{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;white-space:nowrap;overflow:hidden}
+.pg-dl .mini-side .t.on{background:#0b0b100f}
+.pg-dl .mini-side .t .spin{width:9px;height:9px;border-width:1.3px}
+.pg-dl .mini-side .dot{width:6px;height:6px;border-radius:50%;background:var(--add);flex:none;margin:0 1.5px}
+.pg-dl .mini-main{padding:12px 14px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.pg-dl .mini-main .u{align-self:flex-end;background:#f1efec;border-radius:10px 10px 3px 10px;padding:6px 9px;max-width:80%}
+.pg-dl .mini-main .who{color:var(--faint);display:flex;gap:5px;align-items:center}
+.pg-dl .mini-main .who b{width:13px;height:13px;border-radius:50%;display:grid;place-items:center;font-size:7px;font-weight:600}
+.pg-dl .mini-main .card{border:1px solid #ebe9e6;border-radius:8px;background:#fff;padding:6px 8px;display:flex;justify-content:space-between}
+.pg-dl .mini-main .card .a{color:var(--add);font-family:var(--mono)}
+.pg-dl .mini-main .wb{margin-top:auto;border:1px solid #ebe9e6;border-radius:8px;background:#fff;padding:8px 10px;color:var(--faint)}
+.pg-dl .welcome{position:absolute;inset:0;display:grid;place-items:center;background:#fcfbfaee;opacity:0;pointer-events:none;transition:opacity .5s;text-align:center;font-size:14px}
+.pg-dl .welcome b{display:block;font-weight:500;font-size:18px;letter-spacing:-.02em}
+.pg-dl .welcome.show{opacity:1}
+
+/* phone */
+.pg-dl .phone{width:230px;height:470px;border-radius:40px;background:#0b0b10;padding:9px;box-shadow:0 40px 80px -30px #1a2a5a66;position:relative}
+.pg-dl .screen{height:100%;border-radius:32px;background:#fcfbfa;overflow:hidden;position:relative;display:flex;flex-direction:column;text-align:left}
+.pg-dl .sbar{display:flex;justify-content:space-between;padding:12px 18px 4px;font:600 11px var(--sans)}
+.pg-dl .ph-h{padding:8px 14px 10px}
+.pg-dl .ph-h b{display:block;font-size:18px;font-weight:500;letter-spacing:-.02em}
+.pg-dl .ph-h small{font-size:11.5px;color:var(--faint)}
+.pg-dl .ph-list{padding:0 12px;display:grid;gap:8px}
+.pg-dl .ph-task{background:#fff;border:1px solid #ebe9e6;border-radius:14px;padding:10px 11px;font-size:12px}
+.pg-dl .ph-task .top{display:flex;align-items:center;gap:7px;font-weight:500}
+.pg-dl .ph-task .top .spin{width:10px;height:10px;border-width:1.4px}
+.pg-dl .ph-task .top .dot{width:7px;height:7px;border-radius:50%;background:var(--add);flex:none}
+.pg-dl .ph-task .step{color:var(--soft);margin-top:4px;font-size:11.5px;min-height:16px}
+.pg-dl .ph-task .pb{height:3px;border-radius:3px;background:#efedea;margin-top:8px;overflow:hidden}
+.pg-dl .ph-task .pb i{display:block;height:100%;background:linear-gradient(90deg,#ffbfa3,#ffb0cb,#aebfff);transition:width .6s ease}
+.pg-dl .notif{position:absolute;top:8px;left:8px;right:8px;background:#0b0b10;color:#fff;border-radius:16px;padding:10px 11px;font-size:11.5px;display:flex;gap:9px;align-items:center;transform:translateY(-130%);transition:transform .6s cubic-bezier(.2,.8,.2,1);z-index:2}
+.pg-dl .notif.show{transform:none}
+.pg-dl .notif i{width:24px;height:24px;border-radius:7px;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c);flex:none}
+.pg-dl .notif b{font-weight:500}
+.pg-dl .away{position:absolute;bottom:12px;left:12px;right:12px;text-align:center;font:500 11px var(--mono);color:var(--faint)}
+
+.pg-dl .control{display:flex;flex-direction:column;align-items:center;gap:12px;margin-top:40px}
+.pg-dl .lidbtn{height:50px;padding:0 24px;border-radius:999px;background:#0b0b10;color:#fff;font:500 15.5px var(--sans);display:inline-flex;align-items:center;gap:10px;box-shadow:0 14px 30px -14px #0b0b1088}
+.pg-dl .lidbtn:hover{opacity:.9}
+.pg-dl .status{font-size:14.5px;color:#3a3b44;min-height:24px;text-align:center}
+
+/* surfaces */
+.pg-dl .surf{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:56px;align-items:center;margin-top:56px}
+.pg-dl .surf.flip{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
+.pg-dl .surf.flip .copy{order:2}
+.pg-dl .copy h3{margin-top:12px}
+.pg-dl .copy p{margin-top:12px;color:var(--soft);font-size:17px}
+.pg-dl .copy ul{list-style:none;margin:20px 0 0;padding:0;display:grid;gap:10px;font-size:15.5px}
+.pg-dl .copy li{display:grid;grid-template-columns:22px 1fr;gap:10px}
+.pg-dl .copy li svg{margin-top:4px}
+.pg-dl kbd{font:500 12px var(--mono);background:var(--chipbg);border-radius:6px;padding:1px 6px;border:1px solid #e6e3df}
+.pg-dl .menubar-stage{padding:28px;min-height:420px;display:flex;flex-direction:column}
+.pg-dl .menubar{height:30px;border-radius:10px;background:#ffffffb3;backdrop-filter:blur(12px);display:flex;align-items:center;gap:16px;padding:0 12px;font-size:12.5px;border:1px solid #fff}
+.pg-dl .menubar .sp{margin-left:auto}
+.pg-dl .menubar .icon{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 7px;border-radius:6px;background:#0b0b100f}
+.pg-dl .menubar .icon i{width:13px;height:13px;border-radius:4px;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c)}
+.pg-dl .drop{align-self:flex-end;margin:8px 70px 0 0;width:320px;background:#fffffff2;border-radius:14px;box-shadow:0 30px 60px -20px #3a1f5a66,0 0 0 1px #0b0b1010;padding:8px;font-size:13px}
+.pg-dl .drop .row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px}
+.pg-dl .drop .row:hover{background:#0b0b100a}
+.pg-dl .drop .row small{margin-left:auto;color:var(--faint);font:11.5px var(--mono)}
+.pg-dl .drop .row .dot{width:8px;height:8px;border-radius:50%;background:var(--add);flex:none;margin:0 2px}
+.pg-dl .drop hr{border:0;border-top:1px solid var(--line);margin:6px 4px}
+.pg-dl .drop .lab{font-size:11.5px;color:var(--faint);padding:6px 10px 2px}
+.pg-dl .drop .new{display:flex;align-items:center;gap:8px;padding:8px 10px;color:var(--soft)}
+.pg-dl .drop .new kbd{margin-left:auto}
+.pg-dl .lock-stage{padding:28px;display:grid;place-items:center;min-height:420px}
+.pg-dl .lock{width:300px;display:grid;gap:10px}
+.pg-dl .lock .time{text-align:center;font-size:56px;font-weight:500;letter-spacing:-.04em;color:#fff;text-shadow:0 2px 20px #0002;line-height:1}
+.pg-dl .lock .date{text-align:center;color:#ffffffe6;font-size:14px;margin-bottom:10px}
+.pg-dl .ln{background:#ffffffcc;backdrop-filter:blur(14px);border-radius:18px;padding:12px 13px;font-size:13px;border:1px solid #ffffffaa}
+.pg-dl .ln .h{display:flex;align-items:center;gap:8px;color:var(--soft);font-size:12px}
+.pg-dl .ln .h i{width:18px;height:18px;border-radius:5px;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c)}
+.pg-dl .ln .h small{margin-left:auto}
+.pg-dl .ln b{display:block;font-weight:500;margin-top:6px}
+.pg-dl .ln .acts{display:flex;gap:6px;margin-top:10px}
+.pg-dl .ln .acts span{flex:1;text-align:center;height:30px;line-height:30px;border-radius:9px;background:#0b0b100d;font-weight:500;font-size:12.5px}
+.pg-dl .p-lock{background:radial-gradient(70% 60% at 30% 20%,#ffb89a,transparent 70%),radial-gradient(70% 70% at 80% 80%,#9fb3ff,transparent 70%),radial-gradient(60% 60% at 80% 10%,#ff9fc0,transparent 70%),#e9c9e6}
+
+/* today in the browser */
+.pg-dl .today{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:32px;align-items:center;padding:40px;margin-top:0}
+.pg-dl .today p{color:#3a3b44;margin-top:10px;max-width:58ch}
+
+/* waitlist */
+.pg-dl .wl{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:56px;align-items:start}
+.pg-dl .wl .facts{display:grid;gap:18px;margin-top:28px}
+.pg-dl .wl .facts div{display:grid;grid-template-columns:22px 1fr;gap:12px;font-size:15px;color:#3a3b44}
+.pg-dl .wl .facts svg{margin-top:3px}
+.pg-dl form{padding:32px;display:grid;gap:20px}
+.pg-dl fieldset{border:0;padding:0;margin:0;display:grid;gap:10px}
+.pg-dl legend{font:500 14px var(--sans);padding:0;margin-bottom:8px}
+.pg-dl .plats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.pg-dl .plat{position:relative}
+.pg-dl .plat input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.pg-dl .plat span{display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 10px;border-radius:14px;border:1px solid #e2e2e8;background:#fff;font-size:14px;transition:box-shadow .2s,border-color .2s}
+.pg-dl .plat input:checked+span{border-color:transparent;box-shadow:0 0 0 2px #0b0b10}
+.pg-dl .plat input:focus-visible+span{outline:2px solid var(--blue);outline-offset:3px}
+.pg-dl .plat svg{color:#3a3b44}
+.pg-dl select.input{appearance:none;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%2355565f' stroke-width='2'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 14px center;padding-right:36px}
+.pg-dl .err{color:#c63d3d;font-size:13px;min-height:0}
+.pg-dl .input[aria-invalid=true]{border-color:#c63d3d}
+.pg-dl .fine{font-size:13px;color:var(--soft)}
+.pg-dl .fine a{text-decoration:underline}
+.pg-dl .done{padding:40px;text-align:center;display:none}
+.pg-dl .done.show{display:block;animation:scene .5s cubic-bezier(.2,.7,.2,1) both}
+@keyframes scene{from{opacity:0;transform:translateY(12px)}}
+.pg-dl .done .ok{width:56px;height:56px;border-radius:50%;margin:0 auto;background:#e9f8ef;display:grid;place-items:center}
+.pg-dl .done h3{margin-top:18px}
+.pg-dl .done p{margin-top:10px;color:#3a3b44}
+.pg-dl .done .chips{display:flex;gap:8px;justify-content:center;margin-top:16px;flex-wrap:wrap}
+
+/* requirements + faq */
+.pg-dl .req{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--line);margin-top:48px}
+.pg-dl .req div{padding:26px 24px 0 0}
+.pg-dl .req b{font-weight:500;font-size:18px;letter-spacing:-.02em;display:flex;align-items:center;gap:10px}
+.pg-dl .req ul{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:6px;color:var(--soft);font-size:15px}
+.pg-dl .faq{margin-top:48px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 56px}
+.pg-dl .faq h3{font-size:18px;font-weight:500;letter-spacing:-.02em}
+.pg-dl .faq p{margin-top:8px;color:var(--soft)}
+.pg-dl .faq a{text-decoration:underline}
+.pg-dl .close{margin-top:130px;padding:110px 0;text-align:center}
+
+@media(max-width:900px){
+  .pg-dl .desk{grid-template-columns:minmax(0,1fr);gap:40px}
+  .pg-dl .surf,.pg-dl .surf.flip,.pg-dl .wl{grid-template-columns:minmax(0,1fr);gap:28px}
+  .pg-dl .surf.flip .copy{order:0}
+  .pg-dl .today{grid-template-columns:minmax(0,1fr);padding:24px}
+  .pg-dl .req{grid-template-columns:1fr}
+  .pg-dl .faq{grid-template-columns:1fr;gap:24px}
+  .pg-dl .drop{margin-right:10px}
+  .pg-dl .sec{padding-top:96px}
+}
+@media(max-width:680px){
+  .pg-dl .scene{padding:0 16px}
+  .pg-dl .lid{border-radius:12px 12px 4px 4px;padding:7px 7px 10px}
+  .pg-dl .mini-app{font-size:8px}
+  .pg-dl .mini-side{padding:6px 5px}
+  .pg-dl .mini-main{padding:8px}
+  .pg-dl .mini-main .wb{display:none}
+  .pg-dl .base{height:12px}
+  .pg-dl form{padding:20px}
+  .pg-dl .plats{grid-template-columns:1fr 1fr 1fr;gap:8px}
+  .pg-dl .plat span{padding:12px 6px;font-size:13px}
+  .pg-dl .menubar-stage,.pg-dl .lock-stage{padding:16px;min-height:0}
+  .pg-dl .menubar .hide-s{display:none}
+  .pg-dl .drop{width:100%;margin:8px 0 0}
+  .pg-dl .lock{width:100%}
+}
+</style>
+</head>
+<body>
+<header data-site-header></header>
+<main class="pg-dl">
+
+  <section class="atmos pagehead" style="padding-bottom:40px">
+    <div class="wrap">
+      <span class="pill"><b></b>Mac and phone apps · coming soon</span>
+      <h1 class="h1" style="margin:24px auto 0;max-width:13ch">Start at your desk. Finish from anywhere.</h1>
+      <p class="lead">The Mac app and the phone apps aren't out yet. Join the waitlist and we'll email you once, the day they're ready. Until then, everything works in your browser.</p>
+      <div class="ctas"><a class="btn" href="#waitlist">Join the waitlist</a><a class="btn ghost" href="/chat">Open in the browser</a></div>
+    </div>
+
+    <div class="scene" id="scene">
+      <div class="desk">
+        <div class="laptop" id="laptop" aria-hidden="true">
+          <div class="lid">
+            <div class="face">
+              <div class="mini-app">
+                <div class="mini-side">
+                  <div class="nt">＋ New task</div>
+                  <div class="t on"><span class="spin"></span>Add UPI payments</div>
+                  <div class="t"><span class="spin" style="animation-delay:-.4s"></span>Upgrade to React 19</div>
+                  <div class="t"><span class="dot"></span>Hindi language menu</div>
+                  <div class="t"><span class="dot"></span>Invoice GST rounding</div>
+                </div>
+                <div class="mini-main">
+                  <div class="u">Add UPI as a payment option at checkout. Show it first in India.</div>
+                  <div class="who"><b class="a-plan">P</b>Planner · split into 4 parts</div>
+                  <div class="who"><b class="a-code">C</b>Coders · editing 9 files</div>
+                  <div class="card"><span>Edited 9 files</span><span class="a">+412 −88</span></div>
+                  <div class="who"><b class="a-test">T</b>Tester · running 212 tests</div>
+                  <div class="wb">Ask for a change, @mention an agent…</div>
+                </div>
+              </div>
+              <div class="welcome" id="welcome"><div><b>Welcome back</b>1 task is ready for your review.</div></div>
+            </div>
+            <div class="back"><i></i></div>
+          </div>
+          <div class="base"><span class="led"></span></div>
+          <span class="sleep"><i></i>Laptop asleep · the team is still working</span>
+        </div>
+        <div class="phone" aria-hidden="true">
+          <div class="screen">
+            <div class="notif" id="notif"><i></i><div><b>Add UPI payments</b><br>Ready for your review</div></div>
+            <div class="sbar"><span>9:41</span><span>●●●</span></div>
+            <div class="ph-h"><b>Tasks</b><small id="phSub">2 running</small></div>
+            <div class="ph-list">
+              <div class="ph-task"><div class="top" id="t1top"><span class="spin"></span>Add UPI payments</div><div class="step" id="t1step">Tester · running 212 tests</div><div class="pb"><i id="t1pb" style="width:62%"></i></div></div>
+              <div class="ph-task"><div class="top" id="t2top"><span class="spin" style="animation-delay:-.4s"></span>Upgrade to React 19</div><div class="step" id="t2step">Coder · updating 31 files</div><div class="pb"><i id="t2pb" style="width:34%"></i></div></div>
+              <div class="ph-task"><div class="top"><span class="dot"></span>Hindi language menu</div><div class="step">Ready for review · +186 −12</div></div>
+            </div>
+            <div class="away" id="away">At your desk</div>
+          </div>
+        </div>
+      </div>
+      <div class="control">
+        <button class="lidbtn" id="lidbtn" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2.5" y="3" width="11" height="7.5" rx="1.2"/><path d="M1 12.5h14"/></svg><span>Close the laptop</span></button>
+        <p class="status" id="status" aria-live="polite">Two tasks are running. Go on, close it.</p>
+      </div>
+    </div>
+    <div class="fade"></div>
+  </section>
+
+  <!-- Mac -->
+  <section class="sec wrap" id="mac">
+    <div class="surf">
+      <div class="paint p1 menubar-stage reveal" aria-hidden="true">
+        <div class="menubar"><span class="hide-s">Finder</span><span class="hide-s">File</span><span class="hide-s">Edit</span><span class="sp"></span><span class="icon"><i></i>2 running</span><span class="hide-s">Tue 10:42</span></div>
+        <div class="drop">
+          <div class="lab">Running</div>
+          <div class="row"><span class="spin"></span>Add UPI payments<small>Tester · 12m</small></div>
+          <div class="row"><span class="spin" style="animation-delay:-.4s"></span>Upgrade to React 19<small>Coder · 21m</small></div>
+          <hr>
+          <div class="lab">Ready for review</div>
+          <div class="row"><span class="dot"></span>Hindi language menu<small>+186 −12</small></div>
+          <hr>
+          <div class="new">＋ New task from anywhere<kbd>⌥ Space</kbd></div>
+        </div>
+      </div>
+      <div class="copy reveal">
+        <span class="soon">Mac app · coming soon</span>
+        <h3 class="h2" style="font-size:clamp(30px,3.4vw,44px)">Your team, one keystroke away</h3>
+        <p>A native Mac app that lives in the menu bar. It shows what's running, tells you when something needs you, and starts a task from wherever you are.</p>
+        <ul>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#178a4c" stroke-width="2" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg><span>Press <kbd>⌥ Space</kbd> anywhere to hand off a task</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#178a4c" stroke-width="2" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg><span>Drop a screenshot or a log file straight into a task</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#178a4c" stroke-width="2" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg><span>Quiet notifications, only when a task is ready or has a question</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#178a4c" stroke-width="2" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg><span>Review the diff and open the pull request without a browser tab</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Phone -->
+  <section class="sec wrap" id="phone">
+    <div class="surf flip">
+      <div class="paint p-lock lock-stage reveal" aria-hidden="true">
+        <div class="lock">
+          <div class="time">7:58</div><div class="date">Wednesday, on the train</div>
+          <div class="ln"><div class="h"><i></i><span data-name></span><small>now</small></div><b>Tester has a question</b>Customers with no shipping country yet: show UPI last, or hide it?<div class="acts"><span>Show it last</span><span>Hide it</span></div></div>
+          <div class="ln"><div class="h"><i></i><span data-name></span><small>6:12</small></div><b>Upgrade to React 19 is ready</b>31 files · 418 tests passed · reviewed</div>
+        </div>
+      </div>
+      <div class="copy reveal">
+        <span class="soon">iPhone and Android · coming soon</span>
+        <h3 class="h2" style="font-size:clamp(30px,3.4vw,44px)">Answer the team from your lock screen</h3>
+        <p>When an agent is genuinely unsure, it asks. You answer from the notification and the work carries on before your train reaches the next stop.</p>
+        <ul>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#178a4c" stroke-width="2" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg><span>Follow every running task and agent, live</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#178a4c" stroke-width="2" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg><span>Reply with a tap, or type a sentence to steer</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#178a4c" stroke-width="2" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg><span>Read summaries, test results and diffs on a small screen</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#178a4c" stroke-width="2" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg><span>Start a task by voice when an idea won't wait</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Today -->
+  <section class="sec wrap">
+    <div class="paint p3 today reveal">
+      <div>
+        <span class="eyebrow">Available today</span>
+        <h2 class="h3" style="margin-top:8px">No app needed to get started</h2>
+        <p>The browser app does everything the native apps will: start tasks, follow the team, review and open pull requests. Add it to your home screen on a phone for quick access in the meantime.</p>
+      </div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap"><a class="btn" href="/chat">Open in the browser</a><a class="btn ghost" href="/signup">Create an account</a></div>
+    </div>
+  </section>
+
+  <!-- Waitlist -->
+  <section class="sec wrap" id="waitlist">
+    <div class="wl">
+      <div class="reveal">
+        <span class="eyebrow">Waitlist</span>
+        <h2 class="h2" style="margin-top:14px">Be first to know</h2>
+        <p class="lead" style="margin-top:18px">Tell us which apps you want. We'll send one email when they're ready, and invite a small group to try them early.</p>
+        <div class="facts">
+          <div><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 4.5h12v8H2z"/><path d="M2 5l6 4.5L14 5"/></svg><span>One email at launch. No newsletter, no sequence.</span></div>
+          <div><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg><span>We don't have a date yet, so we won't make one up.</span></div>
+          <div><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg><span>The apps come with Pro, Team and Enterprise plans.</span></div>
+        </div>
+      </div>
+      <div class="reveal">
+        <form class="panel" id="wlForm" novalidate>
+          <div class="field">
+            <label for="email">Work or personal email</label>
+            <input class="input" id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" aria-describedby="emailErr" required>
+            <span class="err" id="emailErr" role="alert"></span>
+          </div>
+          <fieldset aria-describedby="platErr">
+            <legend>Which apps do you want?</legend>
+            <div class="plats">
+              <label class="plat"><input type="checkbox" name="plat" value="Mac" checked><span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="11" rx="1.5"/><path d="M1.5 19h21"/></svg>Mac</span></label>
+              <label class="plat"><input type="checkbox" name="plat" value="iPhone"><span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 5h3"/></svg>iPhone</span></label>
+              <label class="plat"><input type="checkbox" name="plat" value="Android"><span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><circle cx="12" cy="18.5" r=".8" fill="currentColor"/></svg>Android</span></label>
+            </div>
+            <span class="err" id="platErr" role="alert"></span>
+          </fieldset>
+          <div class="field">
+            <label for="how">How do you work? <span style="color:var(--faint);font-weight:400">Optional</span></label>
+            <select class="input" id="how" name="how">
+              <option value="">Choose one</option>
+              <option>On my own</option>
+              <option>In a small team</option>
+              <option>In a larger engineering organization</option>
+            </select>
+          </div>
+          <label style="display:flex;gap:10px;align-items:flex-start;font-size:14px;color:#3a3b44"><input type="checkbox" name="early" style="margin-top:4px;accent-color:#0b0b10">I'd like to try early versions and share feedback.</label>
+          <button class="btn" type="submit">Join the waitlist</button>
+          <p class="fine">We'll use your email only to tell you about the apps. Read the <a href="/privacy.html">privacy policy</a>.</p>
+        </form>
+        <div class="panel done" id="wlDone" tabindex="-1">
+          <div class="ok"><svg width="26" height="26" viewBox="0 0 16 16" fill="none" stroke="#178a4c" stroke-width="2" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg></div>
+          <h3 class="h3">You're on the list</h3>
+          <p id="doneText">We'll email you the day the apps are ready.</p>
+          <div class="chips" id="doneChips"></div>
+          <div style="margin-top:24px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap"><a class="btn" href="/chat">Open in the browser</a><button class="btn ghost" type="button" id="again">Change my answers</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Requirements + FAQ -->
+  <section class="sec wrap" id="requirements">
+    <div class="sec-head reveal">
+      <span class="eyebrow">Planned requirements</span>
+      <h2 class="h2">What you'll need</h2>
+      <p class="lead">These may change before launch. The apps are light: your code and the heavy work stay in the cloud workspace.</p>
+    </div>
+    <div class="req reveal">
+      <div><b><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="11" rx="1.5"/><path d="M1.5 19h21"/></svg>Mac</b><ul><li>macOS 14 Sonoma or later</li><li>Apple silicon or Intel</li><li>About 60 MB of space</li></ul></div>
+      <div><b><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 5h3"/></svg>iPhone</b><ul><li>iOS 17 or later</li><li>Notifications for questions and reviews</li><li>Works on iPad too</li></ul></div>
+      <div><b><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><circle cx="12" cy="18.5" r=".8" fill="currentColor"/></svg>Android</b><ul><li>Android 10 or later</li><li>Notifications for questions and reviews</li><li>Phones and tablets</li></ul></div>
+    </div>
+    <div class="faq reveal">
+      <div><h3>When will the apps be ready?</h3><p>We're building them now and don't have a date to share. Join the waitlist and you'll hear the same day they are.</p></div>
+      <div><h3>Do I need an app to use <span data-name></span>?</h3><p>No. The <a href="/chat">browser app</a> does everything. The native apps add the menu bar, a global shortcut and notifications.</p></div>
+      <div><h3>Will my code be stored on my devices?</h3><p>No. The apps show summaries, test results and diffs. Your code stays in the task's private cloud workspace, and nothing reaches your repository until you open the pull request.</p></div>
+      <div><h3>Will the apps cost extra?</h3><p>No. They're included with Pro, Team and Enterprise. See <a href="/pricing.html">pricing</a> for what each plan includes.</p></div>
+    </div>
+  </section>
+
+  <section class="atmos close">
+    <div class="wrap">
+      <h2 class="h2">Close the laptop. The work goes on.</h2>
+      <p class="lead" style="margin-top:16px">Start in the browser today. The apps will meet you where you are.</p>
+      <div class="ctas"><a class="btn" href="/signup">Start building</a><a class="btn ghost" href="#waitlist">Join the waitlist</a></div>
+    </div>
+    <div class="fade"></div>
+  </section>
+</main>
+<footer data-site-footer></footer>
+<script src="/site.js"></script>
+<script>
+(() => {
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)]
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+
+// close the laptop
+const laptop = $('#laptop'), btn = $('#lidbtn'), status = $('#status')
+const steps1 = [[62, 'Tester · running 212 tests'], [74, 'Tester · found an edge case'], [82, 'Coder · fixing the empty country'], [92, 'Reviewer · reading 9 files'], [100, 'Ready for review · +412 −88']]
+const steps2 = [[34, 'Coder · updating 31 files'], [45, 'Coder · updating 31 files'], [55, 'Tester · running 418 tests'], [63, 'Tester · running 418 tests'], [70, 'Tester · 401 of 418 passed']]
+let timers = [], closed = false
+const clear = () => { timers.forEach(clearTimeout); timers = [] }
+function setStep(k) {
+  $('#t1pb').style.width = steps1[k][0] + '%'; $('#t1step').textContent = steps1[k][1]
+  $('#t2pb').style.width = steps2[k][0] + '%'; $('#t2step').textContent = steps2[k][1]
+  $('#away').textContent = k === 0 ? 'Laptop closed' : `Laptop closed · ${[0, 3, 6, 10, 14][k]} min`
+  if (k === 4) {
+    $('#t1top').innerHTML = '<span class="dot"></span>Add UPI payments'
+    $('#phSub').textContent = '1 running · 1 ready'
+    $('#notif').classList.add('show')
+    status.textContent = 'Fourteen minutes later, the first task is ready. Your laptop never woke up.'
+  }
+}
+function close() {
+  closed = true; laptop.classList.add('closed'); $('#welcome').classList.remove('show')
+  btn.setAttribute('aria-pressed', 'true'); btn.querySelector('span').textContent = 'Open the laptop'
+  status.textContent = 'Laptop closed. The workspaces are in the cloud, so the team keeps going.'
+  const gap = reduce ? 0 : 1300
+  ;[0, 1, 2, 3, 4].forEach(k => timers.push(setTimeout(() => setStep(k), 800 + k * gap)))
+}
+function open() {
+  closed = false; clear(); laptop.classList.remove('closed')
+  btn.setAttribute('aria-pressed', 'false'); btn.querySelector('span').textContent = 'Close the laptop'
+  setStep(4); $('#away').textContent = 'At your desk'
+  timers.push(setTimeout(() => $('#welcome').classList.add('show'), reduce ? 0 : 900))
+  timers.push(setTimeout(() => $('#notif').classList.remove('show'), 2500))
+  status.textContent = 'Welcome back. One task is waiting for your review, the other is still running.'
+}
+function reset() {
+  $('#t1top').innerHTML = '<span class="spin"></span>Add UPI payments'; $('#phSub').textContent = '2 running'
+  $('#notif').classList.remove('show'); $('#welcome').classList.remove('show')
+  $('#t1pb').style.width = '62%'; $('#t1step').textContent = steps1[0][1]; $('#t2pb').style.width = '34%'; $('#t2step').textContent = steps2[0][1]
+}
+btn.onclick = () => { if (closed) open(); else { reset(); close() } }
+
+// waitlist form (nothing leaves the page)
+const form = $('#wlForm'), email = $('#email'), done = $('#wlDone')
+const valid = v => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)
+email.addEventListener('input', () => { if (email.getAttribute('aria-invalid') === 'true' && valid(email.value.trim())) { email.removeAttribute('aria-invalid'); $('#emailErr').textContent = '' } })
+form.addEventListener('submit', e => {
+  e.preventDefault()
+  let ok = true
+  const v = email.value.trim(), plats = $$('input[name=plat]:checked').map(i => i.value)
+  if (!valid(v)) { ok = false; email.setAttribute('aria-invalid', 'true'); $('#emailErr').textContent = v ? 'That email doesn\u2019t look right. Check for a typo.' : 'Enter your email so we can tell you when the apps are ready.' }
+  else { email.removeAttribute('aria-invalid'); $('#emailErr').textContent = '' }
+  if (!plats.length) { ok = false; $('#platErr').textContent = 'Choose at least one app.' } else $('#platErr').textContent = ''
+  if (!ok) { (!valid(v) ? email : form.querySelector('input[name=plat]')).focus(); return }
+  $('#doneText').textContent = `We'll email ${v} the day ${plats.length > 1 ? 'these apps are' : 'this app is'} ready.`
+  $('#doneChips').innerHTML = plats.map(p => `<span class="tag">${esc(p)}</span>`).join('') + (form.early.checked ? '<span class="tag">Early versions</span>' : '')
+  form.style.display = 'none'; done.classList.add('show'); done.focus()
+})
+$('#again').onclick = () => { done.classList.remove('show'); form.style.display = ''; email.focus() }
+})()
+</script>
+</body>
+</html>
