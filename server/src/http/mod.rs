@@ -6,6 +6,7 @@ mod codex;
 mod conversations;
 mod error;
 mod files;
+mod github_app;
 mod health;
 mod integrations;
 mod logs;
@@ -42,7 +43,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/oauth/google/callback", get(auth::google_oauth_callback))
         .route("/auth/methods", get(auth::methods))
         .route("/auth/oauth/github", get(auth::github_oauth_start))
-        .route("/auth/oauth/github/callback", get(auth::github_oauth_callback))
+        .route("/auth/oauth/github/callback", get(github_app::callback))
         .route("/auth/internal/exchange", post(auth::internal_exchange))
         .route("/agent/runs", post(agent::create_run))
         .route("/agent/runs/{id}/sse", get(agent::sse_run))
@@ -65,7 +66,7 @@ pub fn router(state: AppState) -> Router {
         .route("/integrations/telegram/status", get(integrations::telegram_status))
         .route("/integrations/github/status", get(integrations::github_status))
         .route("/integrations/github/repos", get(integrations::github_repos))
-        .route("/integrations/github/connect", get(auth::github_connect_url))
+        .route("/integrations/github/connect", get(github_app::connect_url))
         .route("/integrations/github/token", post(integrations::github_connect_token))
         .route("/integrations/github/disconnect", post(integrations::github_disconnect))
         .route("/integrations/whatsapp/onboarding", get(integrations::whatsapp_onboarding))

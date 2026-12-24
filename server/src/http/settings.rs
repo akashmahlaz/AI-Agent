@@ -37,7 +37,7 @@ pub async fn providers(
 ) -> AppResult<Json<serde_json::Value>> {
     let user_id = require_user(&state, &headers)?;
     let rows = sqlx::query(
-        "select id, provider, models, default_model, updated_at from provider_profiles where user_id = $1 order by updated_at desc",
+        "select id, provider, models, default_model, base_url, updated_at from provider_profiles where user_id = $1 order by updated_at desc",
     )
     .bind(user_id)
     .fetch_all(&state.db)
@@ -51,10 +51,12 @@ pub async fn providers(
             let models: serde_json::Value = row.try_get("models")?;
             let default_model: Option<String> = row.try_get("default_model")?;
             let updated_at: chrono::DateTime<chrono::Utc> = row.try_get("updated_at")?;
+            let base_url: Option<String> = row.try_get("base_url")?;
             Ok(json!({
                 "profileId": profile_id,
                 "provider": provider,
                 "tokenRef": format!("rust:{}", provider),
+                "baseUrl": base_url,
                 "models": models.as_array().cloned().unwrap_or_default(),
                 "defaultModel": default_model,
                 "updatedAt": updated_at,
@@ -115,30 +117,43 @@ pub async fn update_provider(
         return Ok(Json(json!({ "ok": true, "defaultModel": model })));
     }
 
+    let saved = sqlx::query("select api_key_ciphertext, base_url from provider_profiles where user_id = $1 and provider = $2")
+        .bind(user_id)
+        .bind(&provider)
+        .fetch_optional(&state.db)
+        .await?;
     let api_key = if let Some(key) = payload.api_key.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         key.to_owned()
     } else {
-        let row = sqlx::query("select api_key_ciphertext from provider_profiles where user_id = $1 and provider = $2")
-            .bind(user_id)
-            .bind(&provider)
-            .fetch_optional(&state.db)
-            .await?
-            .ok_or_else(|| AppError::BadRequest("provider is not connected".into()))?;
-        row.try_get::<Option<String>, _>("api_key_ciphertext")?
+        saved
+            .as_ref()
+            .ok_or_else(|| AppError::BadRequest("provider is not connected".into()))?
+            .try_get::<Option<String>, _>("api_key_ciphertext")?
             .ok_or_else(|| AppError::BadRequest("provider has no saved key".into()))?
     };
+    // A new key comes with the endpoint the dialog shows (empty means the
+    // provider's own); a refresh keeps the saved one.
+    let base_url: Option<String> = if payload.api_key.as_deref().is_some_and(|k| !k.trim().is_empty()) {
+        payload.base_url.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned)
+    } else {
+        saved.as_ref().and_then(|r| r.try_get::<Option<String>, _>("base_url").ok().flatten())
+    };
+    if let Some(url) = base_url.as_deref() {
+        check_custom_endpoint(url).await?;
+    }
 
-    let model_ids = fetch_models(&provider, &api_key, payload.base_url.as_deref()).await?;
+    let model_ids = fetch_models(&provider, &api_key, base_url.as_deref()).await?;
     let default_model = payload
         .model
         .unwrap_or_else(|| model_ids.first().map(|model| format!("{provider}/{model}")).unwrap_or_else(|| format!("{provider}/manual")));
     let models_json = json!(model_ids);
 
     let row = sqlx::query(
-        "insert into provider_profiles (id, user_id, provider, api_key_ciphertext, models, default_model)
-             values ($1, $2, $3, $4, $5, $6)
+        "insert into provider_profiles (id, user_id, provider, api_key_ciphertext, models, default_model, base_url)
+             values ($1, $2, $3, $4, $5, $6, $7)
              on conflict (user_id, provider) do update
                  set api_key_ciphertext = coalesce(excluded.api_key_ciphertext, provider_profiles.api_key_ciphertext),
+                     base_url = excluded.base_url,
                      models = excluded.models,
                      default_model = coalesce(provider_profiles.default_model, excluded.default_model),
                      updated_at = now()
@@ -150,6 +165,7 @@ pub async fn update_provider(
     .bind(Some(api_key))
     .bind(&models_json)
     .bind(&default_model)
+    .bind(&base_url)
     .fetch_one(&state.db)
     .await?;
 
@@ -167,7 +183,7 @@ pub async fn update_provider(
             "profileId": profile_id,
             "provider": provider,
             "tokenRef": format!("rust:{}", provider),
-            "baseUrl": payload.base_url,
+            "baseUrl": base_url,
             "models": persisted_models,
             "defaultModel": persisted_default,
             "updatedAt": updated_at
@@ -189,8 +205,25 @@ pub async fn delete_provider_profile(
     Ok(Json(json!({ "ok": true })))
 }
 
+/// A user's own endpoint receives their key and is called by the server, so
+/// it must be https on a public address: never an internal service or the
+/// cloud metadata address. Runs check it again and call it through a client
+/// that only connects to public addresses.
+pub async fn check_custom_endpoint(url: &str) -> AppResult<()> {
+    let owned = url.to_owned();
+    let parsed = tokio::task::spawn_blocking(move || crate::agent::net_guard::check_url_blocking(&owned))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+        .map_err(|e| AppError::BadRequest(format!("base URL: {e}")))?;
+    if parsed.scheme() != "https" {
+        return Err(AppError::BadRequest("base URL must start with https://".into()));
+    }
+    Ok(())
+}
+
 async fn fetch_models(provider: &str, api_key: &str, base_url: Option<&str>) -> AppResult<Vec<String>> {
-    let client = reqwest::Client::new();
+    // A custom endpoint is fetched through the public-only client.
+    let client = if base_url.is_some() { crate::agent::net_guard::client().clone() } else { reqwest::Client::new() };
     let models = match provider {
         "github-code" => {
             client
@@ -204,12 +237,12 @@ async fn fetch_models(provider: &str, api_key: &str, base_url: Option<&str>) -> 
                 .map_err(|err| AppError::ServiceUnavailable(format!("github token validation: {err}")))?;
             Vec::new()
         }
-        "google" => {
+        "google" if base_url.is_none() => {
             let url = format!("https://generativelanguage.googleapis.com/v1beta/models?key={api_key}");
             let value: serde_json::Value = client.get(url).send().await.map_err(|err| AppError::ServiceUnavailable(format!("model fetch: {err}")))?.error_for_status().map_err(|err| AppError::ServiceUnavailable(format!("model fetch: {err}")))?.json().await.map_err(|err| AppError::ServiceUnavailable(format!("model parse: {err}")))?;
             value.get("models").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|m| m.get("name").and_then(|v| v.as_str()).map(|name| name.trim_start_matches("models/").to_owned())).collect()
         }
-        "anthropic" => {
+        "anthropic" if base_url.is_none() => {
             let value: serde_json::Value = client.get("https://api.anthropic.com/v1/models").header("x-api-key", api_key).header("anthropic-version", "2023-06-01").send().await.map_err(|err| AppError::ServiceUnavailable(format!("model fetch: {err}")))?.error_for_status().map_err(|err| AppError::ServiceUnavailable(format!("model fetch: {err}")))?.json().await.map_err(|err| AppError::ServiceUnavailable(format!("model parse: {err}")))?;
             value.get("data").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|m| m.get("id").and_then(|v| v.as_str()).map(str::to_owned)).collect()
         }

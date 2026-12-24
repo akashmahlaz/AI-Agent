@@ -1,0 +1,477 @@
+//! Connecting GitHub through a GitHub App, the way Codex does it: the user
+//! installs the app on the repositories they choose, and the server works
+//! with short-lived installation tokens it mints itself. Nobody pastes a
+//! token, and access ends when they uninstall the app or remove a repo.
+//!
+//! Flow: `GET /integrations/github/connect` returns GitHub's authorize URL
+//! and sets an HttpOnly cookie that carries the signed-in user, signed with
+//! the server's secret. GitHub sends the browser back to
+//! `/auth/oauth/github/callback` with a code. The server trades it for a
+//! user token only to ask GitHub which installations of this app the user
+//! can reach (an `installation_id` in a URL can be forged), stores those,
+//! and forgets the user token. With no installation yet, it sends the
+//! browser on to install the app; GitHub then returns to the same callback.
+
+use std::{collections::HashMap, sync::Mutex, time::Duration};
+
+use axum::{
+    Json,
+    extract::{Query, State},
+    http::{HeaderMap, HeaderValue, header},
+    response::Redirect,
+};
+use base64ct::{Base64, Base64UrlUnpadded, Encoding};
+use chrono::Utc;
+use hmac::{Hmac, KeyInit, Mac};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::Sha256;
+use sqlx::Row;
+use uuid::Uuid;
+
+use crate::{
+    http::error::{AppError, AppResult},
+    state::AppState,
+};
+
+const LINK_COOKIE: &str = "operon_gh_link";
+const API: &str = "https://api.github.com";
+
+fn http() -> &'static reqwest::Client {
+    static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .user_agent("operonx")
+            .build()
+            .expect("building GitHub HTTP client")
+    });
+    &CLIENT
+}
+
+/// The GitHub App's settings, when all of them are configured.
+pub struct AppConfig {
+    pub app_id: String,
+    pub slug: String,
+    pub client_id: String,
+    pub client_secret: String,
+    key: aws_lc_rs::signature::RsaKeyPair,
+}
+
+pub fn app_config() -> Option<&'static AppConfig> {
+    static CONFIG: std::sync::LazyLock<Option<AppConfig>> = std::sync::LazyLock::new(|| {
+        let var = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+        let (app_id, slug, client_id, client_secret, pem) = (
+            var("OPERON_GITHUB_APP_ID")?,
+            var("OPERON_GITHUB_APP_SLUG")?,
+            var("GITHUB_CLIENT_ID")?,
+            var("GITHUB_CLIENT_SECRET")?,
+            var("OPERON_GITHUB_APP_PRIVATE_KEY")?,
+        );
+        match parse_private_key(&pem) {
+            Ok(key) => Some(AppConfig { app_id, slug, client_id, client_secret, key }),
+            Err(err) => {
+                tracing::error!(error = %err, "OPERON_GITHUB_APP_PRIVATE_KEY could not be read; GitHub App disabled");
+                None
+            }
+        }
+    });
+    CONFIG.as_ref()
+}
+
+/// GitHub hands out PKCS#1 PEM keys ("RSA PRIVATE KEY"); PKCS#8 also works.
+/// Escaped newlines are accepted, for keys stored on one line, and so is
+/// the whole PEM base64-encoded.
+fn parse_private_key(pem: &str) -> Result<aws_lc_rs::signature::RsaKeyPair, String> {
+    // Also accepted base64-encoded whole, which is how the deploy passes it
+    // (an environment file can't hold a multi-line value).
+    let pem = if pem.contains("-----BEGIN") {
+        pem.to_owned()
+    } else {
+        String::from_utf8(Base64::decode_vec(pem.trim()).map_err(|_| "not a PEM key".to_owned())?).map_err(|_| "not a PEM key".to_owned())?
+    };
+    let pem = pem.replace("\\n", "\n");
+    let body: String = pem.lines().filter(|l| !l.starts_with("-----")).map(str::trim).collect();
+    let der = Base64::decode_vec(&body).map_err(|_| "not base64 PEM".to_owned())?;
+    if pem.contains("BEGIN RSA PRIVATE KEY") {
+        aws_lc_rs::signature::RsaKeyPair::from_der(&der).map_err(|e| e.to_string())
+    } else {
+        aws_lc_rs::signature::RsaKeyPair::from_pkcs8(&der).map_err(|e| e.to_string())
+    }
+}
+
+/// A JWT that authenticates as the app itself (RS256, at most 10 minutes).
+fn app_jwt(cfg: &AppConfig) -> AppResult<String> {
+    let now = Utc::now().timestamp();
+    let header = Base64UrlUnpadded::encode_string(br#"{"alg":"RS256","typ":"JWT"}"#);
+    // Backdated a minute for clock drift, as GitHub recommends.
+    let claims = json!({ "iat": now - 60, "exp": now + 540, "iss": cfg.app_id });
+    let claims = Base64UrlUnpadded::encode_string(claims.to_string().as_bytes());
+    let signing_input = format!("{header}.{claims}");
+    let mut sig = vec![0u8; cfg.key.public_modulus_len()];
+    cfg.key
+        .sign(
+            &aws_lc_rs::signature::RSA_PKCS1_SHA256,
+            &aws_lc_rs::rand::SystemRandom::new(),
+            signing_input.as_bytes(),
+            &mut sig,
+        )
+        .map_err(|_| AppError::Internal("signing GitHub App token".into()))?;
+    Ok(format!("{signing_input}.{}", Base64UrlUnpadded::encode_string(&sig)))
+}
+
+/// An installation token (valid an hour), cached until 5 minutes before it
+/// expires so each run doesn't ask GitHub again.
+async fn installation_token(cfg: &AppConfig, installation_id: i64) -> AppResult<String> {
+    static CACHE: std::sync::LazyLock<Mutex<HashMap<i64, (String, i64)>>> =
+        std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+    let now = Utc::now().timestamp();
+    if let Some((token, exp)) = CACHE.lock().expect("token cache").get(&installation_id) {
+        if *exp - 300 > now {
+            return Ok(token.clone());
+        }
+    }
+    #[derive(Deserialize)]
+    struct Minted {
+        token: String,
+        expires_at: chrono::DateTime<Utc>,
+    }
+    let resp = http()
+        .post(format!("{API}/app/installations/{installation_id}/access_tokens"))
+        .header(header::ACCEPT, "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .bearer_auth(app_jwt(cfg)?)
+        .send()
+        .await
+        .map_err(|e| AppError::ServiceUnavailable(format!("github app token: {e}")))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        return Err(AppError::ServiceUnavailable(format!("github app token: GitHub answered {status}")));
+    }
+    let minted: Minted = resp
+        .json()
+        .await
+        .map_err(|e| AppError::ServiceUnavailable(format!("github app token: {e}")))?;
+    CACHE
+        .lock()
+        .expect("token cache")
+        .insert(installation_id, (minted.token.clone(), minted.expires_at.timestamp()));
+    Ok(minted.token)
+}
+
+/// The user's linked installation, if any: (installation id, account login).
+async fn linked_installation(state: &AppState, user_id: Uuid) -> AppResult<Option<(i64, Option<String>)>> {
+    let row = sqlx::query(
+        "select provider_account_id, scopes from oauth_accounts
+             where user_id = $1 and provider = 'github_app' order by updated_at desc limit 1",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(row.and_then(|r| {
+        let account: String = r.try_get("provider_account_id").ok()?;
+        let id = account.split(':').next()?.parse().ok()?;
+        let scopes: Vec<String> = r.try_get("scopes").unwrap_or_default();
+        Some((id, scopes.into_iter().next()))
+    }))
+}
+
+/// The token for the user's GitHub work: a fresh installation token when the
+/// app is linked, else a token linked the older way (kept so existing
+/// accounts keep working).
+pub async fn token_for_user(state: &AppState, user_id: Uuid) -> AppResult<Option<String>> {
+    if let (Some(cfg), Some((installation, _))) = (app_config(), linked_installation(state, user_id).await?) {
+        return installation_token(cfg, installation).await.map(Some);
+    }
+    let row = sqlx::query(
+        "select access_token_ciphertext from oauth_accounts
+             where user_id = $1 and provider = 'github' order by updated_at desc limit 1",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(row
+        .and_then(|r| r.try_get::<Option<String>, _>("access_token_ciphertext").ok().flatten())
+        .filter(|t| !t.is_empty()))
+}
+
+/// Whether the user has GitHub linked, and through what.
+pub async fn status(state: &AppState, user_id: Uuid) -> AppResult<Value> {
+    let configured = app_config().is_some();
+    if let Some((installation, login)) = linked_installation(state, user_id).await? {
+        return Ok(json!({
+            "connected": configured,
+            "app": configured,
+            "login": login,
+            "installationId": installation,
+            "manageUrl": app_config().map(|c| format!("https://github.com/apps/{}/installations/new", c.slug)),
+        }));
+    }
+    let legacy = sqlx::query_scalar::<_, i64>("select count(*) from oauth_accounts where user_id = $1 and provider = 'github'")
+        .bind(user_id)
+        .fetch_one(&state.db)
+        .await?;
+    Ok(json!({ "connected": legacy > 0, "app": configured }))
+}
+
+/// The repositories the user can work on: the ones the app is installed on,
+/// or, for an older token, the user's own.
+pub async fn repos(state: &AppState, user_id: Uuid) -> AppResult<Value> {
+    if let (Some(cfg), Some((installation, _))) = (app_config(), linked_installation(state, user_id).await?) {
+        let token = installation_token(cfg, installation).await?;
+        let mut out = Vec::new();
+        for page in 1..=5 {
+            let v: Value = http()
+                .get(format!("{API}/installation/repositories?per_page=100&page={page}"))
+                .header(header::ACCEPT, "application/vnd.github+json")
+                .bearer_auth(&token)
+                .send()
+                .await
+                .and_then(|r| r.error_for_status())
+                .map_err(|e| AppError::ServiceUnavailable(format!("github repos: {e}")))?
+                .json()
+                .await
+                .map_err(|e| AppError::ServiceUnavailable(format!("github repos: {e}")))?;
+            let batch = v.get("repositories").and_then(Value::as_array).cloned().unwrap_or_default();
+            let done = batch.len() < 100;
+            out.extend(batch.into_iter().map(|r| {
+                json!({
+                    "full_name": r.get("full_name"),
+                    "private": r.get("private"),
+                    "default_branch": r.get("default_branch"),
+                    "updated_at": r.get("updated_at"),
+                })
+            }));
+            if done {
+                break;
+            }
+        }
+        return Ok(json!({ "repos": out }));
+    }
+    let Some(token) = token_for_user(state, user_id).await? else {
+        return Ok(json!({ "repos": [] }));
+    };
+    crate::agent::github::list_repos(http(), &token, None, 100)
+        .await
+        .map_err(|e| AppError::ServiceUnavailable(format!("github repos: {e}")))
+}
+
+#[derive(Serialize, Deserialize)]
+struct LinkState {
+    user_id: Uuid,
+    exp: i64,
+    nonce: String,
+}
+
+fn sign(secret: &str, payload: &[u8]) -> AppResult<String> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).map_err(|_| AppError::Internal("internal error".into()))?;
+    mac.update(payload);
+    Ok(Base64UrlUnpadded::encode_string(&mac.finalize().into_bytes()))
+}
+
+fn encode_state(secret: &str, user_id: Uuid) -> AppResult<String> {
+    let payload = LinkState {
+        user_id,
+        // Installing the app can take a few minutes of choosing repositories.
+        exp: Utc::now().timestamp() + 30 * 60,
+        nonce: Uuid::new_v4().simple().to_string(),
+    };
+    let json = serde_json::to_vec(&payload).map_err(|_| AppError::Internal("internal error".into()))?;
+    let b64 = Base64UrlUnpadded::encode_string(&json);
+    Ok(format!("{b64}.{}", sign(secret, b64.as_bytes())?))
+}
+
+fn decode_state(secret: &str, raw: &str) -> Option<Uuid> {
+    let (b64, sig) = raw.split_once('.')?;
+    if sign(secret, b64.as_bytes()).ok()? != sig {
+        return None;
+    }
+    let payload: LinkState = serde_json::from_slice(&Base64UrlUnpadded::decode_vec(b64).ok()?).ok()?;
+    (payload.exp >= Utc::now().timestamp()).then_some(payload.user_id)
+}
+
+fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v)
+}
+
+fn link_cookie(value: &str, max_age: i64, secure: bool) -> AppResult<HeaderValue> {
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{LINK_COOKIE}={value}; HttpOnly; SameSite=Lax; Path=/auth/oauth/github; Max-Age={max_age}{secure}")
+        .parse()
+        .map_err(|_| AppError::Internal("internal error".into()))
+}
+
+fn not_configured() -> AppError {
+    AppError::ServiceUnavailable("the GitHub App is not set up on this server".into())
+}
+
+/// Where to send the browser, plus the cookie that marks this browser as
+/// the one linking `user_id`.
+pub fn start(state: &AppState, user_id: Uuid) -> AppResult<(HeaderMap, String)> {
+    let cfg = app_config().ok_or_else(not_configured)?;
+    let signed = encode_state(&state.config.jwt_secret, user_id)?;
+    let redirect = format!("{}/auth/oauth/github/callback", state.config.oauth_redirect_base.trim_end_matches('/'));
+    let url = reqwest::Url::parse_with_params(
+        "https://github.com/login/oauth/authorize",
+        &[("client_id", cfg.client_id.as_str()), ("redirect_uri", redirect.as_str()), ("state", signed.as_str())],
+    )
+    .map_err(|_| AppError::Internal("internal error".into()))?;
+    let mut headers = HeaderMap::new();
+    headers.insert(header::SET_COOKIE, link_cookie(&signed, 30 * 60, state.config.cookie_secure)?);
+    Ok((headers, url.to_string()))
+}
+
+/// GET /integrations/github/connect
+pub async fn connect_url(State(state): State<AppState>, headers: HeaderMap) -> AppResult<(HeaderMap, Json<Value>)> {
+    let token = super::token_from_request(&headers).ok_or(AppError::Unauthorized)?;
+    let user_id = super::decode_claims_public(&state, token)?;
+    let (cookie, url) = start(&state, user_id)?;
+    Ok((cookie, Json(json!({ "url": url }))))
+}
+
+#[derive(Deserialize)]
+pub struct CallbackQuery {
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    installation_id: Option<String>,
+}
+
+/// GET /auth/oauth/github/callback
+pub async fn callback(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<CallbackQuery>,
+) -> AppResult<(HeaderMap, Redirect)> {
+    let web = state.config.web_origin.trim_end_matches('/').to_owned();
+    let done = |outcome: &str| -> AppResult<(HeaderMap, Redirect)> {
+        let mut h = HeaderMap::new();
+        h.insert(header::SET_COOKIE, link_cookie("", 0, state.config.cookie_secure)?);
+        Ok((h, Redirect::temporary(&format!("{web}/chat?github={outcome}"))))
+    };
+    let Some(cfg) = app_config() else { return done("error") };
+    // The cookie proves this browser started the link; GitHub's state, when
+    // it comes back (it does from the authorize step), must match it.
+    let Some(cookie) = cookie_value(&headers, LINK_COOKIE) else { return done("error") };
+    if query.state.as_deref().is_some_and(|s| s != cookie) {
+        return done("error");
+    }
+    let Some(user_id) = decode_state(&state.config.jwt_secret, cookie) else { return done("error") };
+    let Some(code) = query.code.as_deref() else { return done("error") };
+
+    #[derive(Deserialize)]
+    struct Exchanged {
+        access_token: Option<String>,
+    }
+    let exchanged: Exchanged = http()
+        .post("https://github.com/login/oauth/access_token")
+        .header(header::ACCEPT, "application/json")
+        .form(&[("client_id", cfg.client_id.as_str()), ("client_secret", cfg.client_secret.as_str()), ("code", code)])
+        .send()
+        .await
+        .map_err(|e| AppError::ServiceUnavailable(format!("github oauth: {e}")))?
+        .json()
+        .await
+        .map_err(|e| AppError::ServiceUnavailable(format!("github oauth: {e}")))?;
+    let Some(user_token) = exchanged.access_token else { return done("error") };
+
+    // Only installations GitHub says this user can reach count.
+    let installs: Value = http()
+        .get(format!("{API}/user/installations?per_page=100"))
+        .header(header::ACCEPT, "application/vnd.github+json")
+        .bearer_auth(&user_token)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| AppError::ServiceUnavailable(format!("github installations: {e}")))?
+        .json()
+        .await
+        .map_err(|e| AppError::ServiceUnavailable(format!("github installations: {e}")))?;
+    let list: Vec<(i64, String)> = installs
+        .get("installations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|i| {
+            let id = i.get("id")?.as_i64()?;
+            let login = i.pointer("/account/login").and_then(Value::as_str).unwrap_or_default().to_owned();
+            Some((id, login))
+        })
+        .collect();
+    if list.is_empty() {
+        // Not installed yet: install it, then GitHub comes back here. The
+        // cookie stays, so the second visit is tied to this browser too.
+        return Ok((HeaderMap::new(), Redirect::temporary(&format!("https://github.com/apps/{}/installations/new", cfg.slug))));
+    }
+    let wanted = query.installation_id.as_deref().and_then(|s| s.parse::<i64>().ok());
+    let (installation, login) = wanted
+        .and_then(|w| list.iter().find(|(id, _)| *id == w).cloned())
+        .unwrap_or_else(|| list[0].clone());
+
+    let mut tx = state.db.begin().await?;
+    sqlx::query("delete from oauth_accounts where user_id = $1 and provider in ('github_app', 'github')")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "insert into oauth_accounts (id, user_id, provider, provider_account_id, scopes)
+             values ($1, $2, 'github_app', $3, $4)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(user_id)
+    // One row per user, so two people on one organisation's install don't
+    // overwrite each other.
+    .bind(format!("{installation}:{user_id}"))
+    .bind(vec![login])
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    done("connected")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aws_lc_rs::signature::{KeyPair, RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
+
+    #[test]
+    fn signs_an_app_jwt_with_a_github_style_key() {
+        // GitHub gives out PKCS#1 PEM keys; make one the same way.
+        let out = match std::process::Command::new("openssl").args(["genrsa", "-traditional", "2048"]).output() {
+            Ok(o) if o.status.success() => o.stdout,
+            _ => return eprintln!("openssl not available; skipping"),
+        };
+        let pem = String::from_utf8(out).unwrap();
+        assert!(pem.contains("BEGIN RSA PRIVATE KEY"));
+        // Stored on one line with escaped newlines, as a secret often is.
+        let key = parse_private_key(&pem.replace('\n', "\\n")).unwrap();
+        assert!(parse_private_key(&Base64::encode_string(pem.as_bytes())).is_ok());
+        let public = key.public_key().as_ref().to_vec();
+        let cfg = AppConfig { app_id: "123".into(), slug: "s".into(), client_id: "c".into(), client_secret: "x".into(), key };
+        let jwt = app_jwt(&cfg).unwrap();
+        let (input, sig) = jwt.rsplit_once('.').unwrap();
+        let sig = Base64UrlUnpadded::decode_vec(sig).unwrap();
+        UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, &public).verify(input.as_bytes(), &sig).unwrap();
+        let claims: Value = serde_json::from_slice(&Base64UrlUnpadded::decode_vec(input.split('.').nth(1).unwrap()).unwrap()).unwrap();
+        assert_eq!(claims["iss"], "123");
+        assert!(claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap() <= 600);
+    }
+
+    #[test]
+    fn link_state_round_trips_and_rejects_tampering() {
+        let id = Uuid::now_v7();
+        let s = encode_state("secret", id).unwrap();
+        assert_eq!(decode_state("secret", &s), Some(id));
+        assert_eq!(decode_state("other", &s), None);
+        let (b, sig) = s.split_once('.').unwrap();
+        assert_eq!(decode_state("secret", &format!("{b}x.{sig}")), None);
+    }
+}

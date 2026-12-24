@@ -382,6 +382,9 @@ pub struct RunnerSpec {
     pub model: String,
     pub openai_api_key: String,
     pub base_url: String,
+    /// The base URL is the user's own, so calls go through a client that
+    /// only connects to public addresses.
+    pub custom_endpoint: bool,
     pub workspace: Workspace,
     pub github_token: Option<String>,
     pub initial_user_message: String,
@@ -467,20 +470,30 @@ fn system_message(spec: &RunnerSpec) -> String {
     text
 }
 
-fn llm_client() -> &'static Client {
-    static CLIENT: std::sync::LazyLock<Client> = std::sync::LazyLock::new(|| {
-        Client::builder()
-            // Long-running streams (many tool steps) can exceed 2 minutes.
-            .timeout(std::time::Duration::from_secs(600))
-            .connect_timeout(std::time::Duration::from_secs(15))
-            // TCP keepalives stop provider load balancers from silently
-            // dropping idle connections while the model is thinking.
-            .tcp_keepalive(std::time::Duration::from_secs(30))
-            .pool_idle_timeout(std::time::Duration::from_secs(90))
+fn llm_client_builder() -> reqwest::ClientBuilder {
+    Client::builder()
+        // Long-running streams (many tool steps) can exceed 2 minutes.
+        .timeout(std::time::Duration::from_secs(600))
+        .connect_timeout(std::time::Duration::from_secs(15))
+        // TCP keepalives stop provider load balancers from silently
+        // dropping idle connections while the model is thinking.
+        .tcp_keepalive(std::time::Duration::from_secs(30))
+        .pool_idle_timeout(std::time::Duration::from_secs(90))
+}
+
+fn llm_client(custom_endpoint: bool) -> &'static Client {
+    static CLIENT: std::sync::LazyLock<Client> =
+        std::sync::LazyLock::new(|| llm_client_builder().build().expect("building LLM HTTP client"));
+    // A user's own endpoint: public addresses only, and no redirects that
+    // could lead somewhere else.
+    static GUARDED: std::sync::LazyLock<Client> = std::sync::LazyLock::new(|| {
+        llm_client_builder()
+            .dns_resolver(std::sync::Arc::new(super::net_guard::PublicOnlyResolver))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
-            .expect("building LLM HTTP client")
+            .expect("building guarded LLM HTTP client")
     });
-    &CLIENT
+    if custom_endpoint { &GUARDED } else { &CLIENT }
 }
 
 async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
@@ -509,7 +522,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
 
     // One pooled client for every run: provider connections (TCP + TLS) are
     // reused across runs and steps instead of handshaking on each run.
-    let client = llm_client().clone();
+    let client = llm_client(spec.custom_endpoint).clone();
 
     let mut agent_ctx = AgentContext::new(
         spec.workspace.clone(),
@@ -1552,6 +1565,7 @@ async fn execute_subagent(
         model: parent_spec.model.clone(),
         openai_api_key: parent_spec.openai_api_key.clone(),
         base_url: parent_spec.base_url.clone(),
+        custom_endpoint: parent_spec.custom_endpoint,
         workspace: parent_ctx.workspace.clone(),
         github_token: parent_ctx.github_token.clone(),
         initial_user_message: prompt.to_string(),

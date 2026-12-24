@@ -73,7 +73,8 @@ export const githubReposQuery = {
 
 export const githubQuery = {
   queryKey: ['github-status'] as const,
-  queryFn: () => api<{ connected: boolean; login?: string | null; oauth?: boolean }>('/integrations/github/status'),
+  queryFn: () =>
+    api<{ connected: boolean; login?: string | null; app?: boolean; manageUrl?: string | null }>('/integrations/github/status'),
 }
 
 export const personaQuery = {
