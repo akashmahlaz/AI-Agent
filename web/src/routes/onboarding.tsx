@@ -1,6 +1,12 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
+import { OnboardingPage } from '@/account/onboarding/onboarding'
+import { getToken } from '@/lib/api'
+import { NAME } from '@/lib/brand'
 
-// Placeholder: replaced by the full page.
 export const Route = createFileRoute('/onboarding')({
-  component: () => <main>onboarding</main>,
+  beforeLoad: ({ location }) => {
+    if (!getToken()) throw redirect({ to: '/login', search: { next: location.href } })
+  },
+  head: () => ({ meta: [{ title: `Set up your workspace · ${NAME}` }] }),
+  component: OnboardingPage,
 })

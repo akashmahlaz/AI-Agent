@@ -1,0 +1,39 @@
+/* Check your email: the arriving mail and the six code boxes that fold into "Email verified". */
+.site main.pg-verify{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:110px 20px 70px;position:relative;isolation:isolate;overflow:hidden;text-align:center}
+.site main.pg-verify::before{content:"";position:absolute;z-index:-1;width:min(980px,120%);height:520px;top:50%;left:50%;transform:translate(-50%,-38%);background:radial-gradient(40% 70% at 25% 40%,#ffd9c7,transparent 70%),radial-gradient(40% 70% at 75% 30%,#ffd1e2,transparent 70%),radial-gradient(50% 80% at 55% 85%,#d9e4ff,transparent 70%);filter:blur(40px);opacity:.75}
+.site main.pg-verify .mail{display:flex;align-items:center;gap:12px;width:100%;max-width:400px;margin:0 auto 40px;padding:12px 14px;border-radius:18px;background:#ffffffe6;border:1px solid #fff;box-shadow:0 24px 50px -26px #3a1f5a66,0 2px 6px #0000000a;text-align:left;font-size:13.5px;animation:verify-drop .8s cubic-bezier(.2,.8,.2,1) .2s both}
+@keyframes verify-drop{from{opacity:0;transform:translateY(-24px) scale(.97)}}
+.site main.pg-verify .mail .ic{width:38px;height:38px;border-radius:11px;flex:none;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c);box-shadow:inset 0 0 0 9px #fff8}
+.site main.pg-verify .mail>div{flex:1}
+.site main.pg-verify .mail b{font-weight:500;display:flex;justify-content:space-between;gap:8px}
+.site main.pg-verify .mail b small{font-weight:400;color:var(--faint);font-size:12px}
+.site main.pg-verify .mail p{color:var(--soft)}
+.site main.pg-verify .mail .dots{letter-spacing:.2em;color:var(--ink);font-family:var(--mono)}
+.site main.pg-verify .au-h{font-size:clamp(34px,4vw,48px);font-weight:500;line-height:1.05;letter-spacing:-.045em}
+.site main.pg-verify .au-sub{margin:14px auto 0;color:var(--soft);font-size:16.5px;max-width:30em}
+.site main.pg-verify .au-sub b{color:var(--ink);font-weight:500;word-break:break-all}
+.site main.pg-verify .code{--w:58px;--gap:10px;position:relative;display:flex;justify-content:center;gap:var(--gap);margin:36px auto 0}
+.site main.pg-verify .code .sep{width:14px;display:grid;place-items:center;color:var(--faint)}
+.site main.pg-verify .code .sep::before{content:"";width:10px;height:2px;border-radius:2px;background:#d8d5d0}
+.site main.pg-verify .code input{width:var(--w);height:70px;border-radius:16px;border:1px solid #e2dfdb;background:#fff;text-align:center;font:500 28px var(--mono);color:var(--ink);outline:0;caret-color:#ff7a59;transition:border-color .15s,box-shadow .15s,transform .45s cubic-bezier(.6,0,.3,1),opacity .35s;box-shadow:0 1px 2px #0000000a}
+.site main.pg-verify .code input:focus{border-color:#0b0b1055;box-shadow:0 0 0 4px #3b6cff1a}
+.site main.pg-verify .code input.has{border-color:transparent;background:linear-gradient(#fff,#fff) padding-box,linear-gradient(135deg,#ffb999,#ff9fc1,#9fb6ff) border-box;border:1.5px solid transparent;animation:verify-tap .22s ease-out}
+@keyframes verify-tap{50%{transform:scale(1.06)}}
+.site main.pg-verify .code.bad input{border-color:#e0484888;animation:verify-shake .4s}
+@keyframes verify-shake{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+.site main.pg-verify .code.ok input{opacity:0;transform:translateX(calc(var(--k) * (var(--w) + var(--gap)))) scale(.5)}
+.site main.pg-verify .code.ok .sep{opacity:0}
+.site main.pg-verify .pass{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(.7);opacity:0;display:inline-flex;align-items:center;gap:10px;height:56px;padding:0 24px;border-radius:999px;background:linear-gradient(#fff,#fff) padding-box,linear-gradient(135deg,#ff8a5c,#ff5c8a,#7a8cff) border-box;border:1.5px solid transparent;font:500 17px var(--sans);white-space:nowrap;transition:opacity .35s .3s,transform .45s cubic-bezier(.3,1.5,.5,1) .3s;pointer-events:none;box-shadow:0 20px 40px -20px #3a1f5a66}
+.site main.pg-verify .pass i{width:26px;height:26px;border-radius:50%;background:#178a4c;color:#fff;display:grid;place-items:center}
+.site main.pg-verify .code.ok .pass{opacity:1;transform:translate(-50%,-50%)}
+.site main.pg-verify .msg{min-height:22px;margin-top:16px;font-size:14px;color:var(--soft)}
+.site main.pg-verify .msg.bad{color:#c63d3d}
+.site main.pg-verify .row{display:flex;justify-content:center;gap:10px 22px;flex-wrap:wrap;margin-top:22px;font-size:14px;color:var(--soft)}
+.site main.pg-verify .row button,.site main.pg-verify .row a{color:var(--ink);font-weight:500}
+.site main.pg-verify .row button[disabled]{color:var(--faint);font-weight:400;cursor:default}
+.site main.pg-verify .row button{font-variant-numeric:tabular-nums}
+.site main.pg-verify .tip{margin-top:44px;font-size:13px;color:var(--faint);display:flex;gap:8px;align-items:center;justify-content:center}
+.site main.pg-verify .tip kbd{font:12px var(--mono);background:#fff;border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--soft)}
+@media(max-width:520px){.site main.pg-verify .code{--w:44px;--gap:7px}.site main.pg-verify .code input{height:56px;font-size:22px;border-radius:13px}.site main.pg-verify .code .sep{width:8px}.site main.pg-verify .code .sep::before{width:7px}}
+@media(hover:none){.site main.pg-verify .tip{display:none}}
+@media(prefers-reduced-motion:reduce){.site main.pg-verify .mail{animation:none}}
