@@ -28,10 +28,18 @@ async fn main() -> Result<()> {
         db::migrate(&pool).await?;
         tracing::info!("database migrations applied");
     }
+    // Close runs a previous process left unfinished, before anyone can
+    // open them and wait on a stream that will never end.
+    match agent::recovery::recover_interrupted_runs(&pool).await {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!(runs = n, "closed runs left unfinished by a restart"),
+        Err(err) => tracing::error!("could not close unfinished runs: {err:#}"),
+    }
 
+    let agents = AgentRegistry::new();
     let state = AppState {
         codex: CodexBridge::new(config.codex_command.clone()),
-        agents: AgentRegistry::new(),
+        agents: agents.clone(),
         config: config.clone(),
         db: pool,
     };
@@ -51,8 +59,10 @@ async fn main() -> Result<()> {
 
     tracing::info!(addr = %bound_addr, "operonx api listening");
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(drain(agents.clone()))
         .await?;
+    // Streams have closed; give any run still working its last moments.
+    wait_for_runs(&agents, DRAIN_LIMIT).await;
 
     Ok(())
 }
@@ -101,6 +111,31 @@ async fn bind_with_dev_fallback(preferred: SocketAddr) -> Result<(TcpListener, S
 
 fn is_addr_in_use(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::AddrInUse
+}
+
+/// How long a stop (a deploy) waits for running replies to finish. The
+/// service manager's stop timeout must be longer.
+const DRAIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(150);
+
+/// On a stop signal: refuse new runs, and stop accepting connections. Open
+/// run streams close by themselves when their runs end. If something still
+/// holds on past the limit, exit anyway; restart recovery tidies up.
+async fn drain(agents: AgentRegistry) {
+    shutdown_signal().await;
+    agent::runner::DRAINING.store(true, std::sync::atomic::Ordering::SeqCst);
+    tracing::info!(live_runs = agents.len(), "stopping: waiting for running replies to finish");
+    tokio::spawn(async {
+        tokio::time::sleep(DRAIN_LIMIT + std::time::Duration::from_secs(10)).await;
+        tracing::warn!("stop took too long; exiting");
+        std::process::exit(0);
+    });
+}
+
+async fn wait_for_runs(agents: &AgentRegistry, limit: std::time::Duration) {
+    let started = std::time::Instant::now();
+    while agents.len() > 0 && started.elapsed() < limit {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
 }
 
 async fn shutdown_signal() {

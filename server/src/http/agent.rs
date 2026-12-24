@@ -107,6 +107,11 @@ pub async fn create_run(
         None => provider_base_url(&provider),
     };
 
+    if runner::DRAINING.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(AppError::ServiceUnavailable(
+            "The server is restarting for an update. Try again in a minute.".into(),
+        ));
+    }
     let prompt = payload.prompt.trim();
     if prompt.is_empty() {
         return Err(AppError::BadRequest("prompt is required".into()));
@@ -128,13 +133,18 @@ pub async fn create_run(
         Some(_) => return Err(AppError::BadRequest("invalid branch name".into())),
         None => None,
     };
+    let work_branch = match payload.work_branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+        Some(b) if valid_branch(b) => Some(b.to_owned()),
+        Some(_) => return Err(AppError::BadRequest("invalid branch name".into())),
+        None => None,
+    };
 
-    let (conversation_id, repo) = match payload.conversation_id {
+    let (conversation_id, repo, branch, work_branch) = match payload.conversation_id {
         Some(id) => {
             // verify the user owns it, and update the title to the first prompt
             // if it still has the default "New Chat" title (front-end creates
             // the conversation document before sending the first message).
-            let row = sqlx::query("select user_id, title, repo from conversations where id = $1")
+            let row = sqlx::query("select user_id, title, repo, branch, work_branch from conversations where id = $1")
                 .bind(id)
                 .fetch_optional(&state.db)
                 .await?;
@@ -155,9 +165,11 @@ pub async fn create_run(
                         .execute(&state.db)
                         .await?;
                     }
-                    // A conversation keeps the repo it started with.
+                    // A conversation keeps the repo and branches it started with.
                     let repo: Option<String> = r.try_get("repo")?;
-                    (id, repo)
+                    let saved_branch: Option<String> = r.try_get("branch")?;
+                    let saved_work: Option<String> = r.try_get("work_branch")?;
+                    (id, repo, saved_branch, saved_work)
                 }
                 None => return Err(AppError::BadRequest("unknown conversation".into())),
             }
@@ -165,16 +177,19 @@ pub async fn create_run(
         None => {
             let id = Uuid::now_v7();
             sqlx::query(
-                "insert into conversations (id, user_id, title, channel, repo) values ($1, $2, $3, $4, $5)",
+                "insert into conversations (id, user_id, title, channel, repo, branch, work_branch) values ($1, $2, $3, $4, $5, $6, $7)",
             )
             .bind(id)
             .bind(user_id)
             .bind(truncate_title(prompt))
             .bind(channel)
             .bind(new_repo.as_deref())
+            .bind(new_repo.as_ref().and(branch.as_deref()))
+            .bind(new_repo.as_ref().and(work_branch.as_deref()))
             .execute(&state.db)
             .await?;
-            (id, new_repo)
+            let (b, w) = if new_repo.is_some() { (branch, work_branch) } else { (None, None) };
+            (id, new_repo, b, w)
         }
     };
 
@@ -252,6 +267,7 @@ pub async fn create_run(
         instructions: super::settings::load_instructions(&state.db, user_id).await,
         repo,
         branch,
+        work_branch,
     });
 
     Ok(Json(CreateRunResponse {
@@ -380,8 +396,9 @@ pub async fn sse_run(
             }
             // Finished (or finished between the status read and the replay).
             _ if replay_finished || is_terminal => replay_stream.chain(done()).boxed(),
-            // Not running and not finished, e.g. the server restarted mid-run.
-            _ => replay_stream.boxed(),
+            // Not live and not marked finished: the run's process is gone
+            // (startup recovery closes these). End the stream anyway.
+            _ => replay_stream.chain(done()).boxed(),
         };
 
     Ok(Sse::new(combined).keep_alive(

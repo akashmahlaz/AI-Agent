@@ -27,4 +27,9 @@ impl AgentRegistry {
     pub fn remove(&self, run_id: &RunId) {
         self.inner.remove(run_id);
     }
+
+    /// How many runs are live in this process.
+    pub fn len(&self) -> usize {
+        self.inner.len()
+    }
 }

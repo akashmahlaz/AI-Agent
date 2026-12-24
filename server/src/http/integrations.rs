@@ -75,6 +75,29 @@ pub async fn github_repos(
 }
 
 #[derive(Deserialize)]
+pub struct BranchesQuery {
+    pub repo: String,
+}
+
+pub async fn github_branches(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<BranchesQuery>,
+) -> AppResult<Json<serde_json::Value>> {
+    let token = super::token_from_request(&headers).ok_or(AppError::Unauthorized)?;
+    let user_id = super::decode_claims_public(&state, token)?;
+    let repo = q.repo.trim();
+    let ok = repo.split_once('/').is_some_and(|(o, n)| {
+        let part = |s: &str| !s.is_empty() && s.len() <= 100 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        part(o) && part(n) && !n.contains('/') && n != "." && n != ".."
+    });
+    if !ok {
+        return Err(AppError::BadRequest("repo must look like owner/name".into()));
+    }
+    Ok(Json(super::github_app::branches(&state, user_id, repo).await?))
+}
+
+#[derive(Deserialize)]
 pub struct ConnectTokenPayload {
     pub token: String,
 }

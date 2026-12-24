@@ -1,0 +1,115 @@
+//! Runs left unfinished by a server restart.
+//!
+//! A run lives in the process that started it. If that process stops in the
+//! middle (a deploy, a crash), its row stays "running" and any client
+//! watching it would wait forever. At startup, before serving, each such run
+//! is closed: the part of the reply it had streamed is saved as a message
+//! (its events are already in `run_events`), followed by a note that it was
+//! cut off, and the run gets terminal events so a replay ends cleanly.
+
+use anyhow::Result;
+use serde_json::{Value, json};
+use sqlx::{Pool, Postgres, Row};
+use uuid::Uuid;
+
+const NOTE: &str = "This reply stopped because the server restarted. Press retry to run it again.";
+
+/// Event types worth keeping in the saved message; the rest (usage,
+/// progress, provider ids) only mattered while it streamed.
+fn keep(kind: &str) -> bool {
+    kind.starts_with("text-")
+        || kind.starts_with("reasoning-")
+        || kind.starts_with("tool-call-")
+        || kind == "warning"
+}
+
+pub async fn recover_interrupted_runs(db: &Pool<Postgres>) -> Result<usize> {
+    let runs = sqlx::query(
+        "update runs set status = 'failed', last_error = 'interrupted: the server restarted',
+                completed_at = now(), updated_at = now()
+          where status in ('queued', 'running', 'paused')
+          returning id, conversation_id, user_id, model, parent_run_id",
+    )
+    .fetch_all(db)
+    .await?;
+
+    for run in &runs {
+        let run_id: Uuid = run.try_get("id")?;
+        let conversation_id: Uuid = run.try_get("conversation_id")?;
+        let user_id: Uuid = run.try_get("user_id")?;
+        let model: String = run.try_get("model")?;
+        let parent: Option<Uuid> = run.try_get("parent_run_id")?;
+
+        // A subagent's output belongs to its parent's reply, so only a
+        // top-level run gets a message of its own.
+        if parent.is_none() {
+            // Steps saved before the restart are already messages; keep only
+            // the events after the last step-saved marker.
+            let rows = sqlx::query(
+                "select payload from run_events
+                  where run_id = $1 and sequence > coalesce(
+                    (select max(sequence) from run_events where run_id = $1 and event_type = 'step-saved'), 0)
+                  order by sequence",
+            )
+            .bind(run_id)
+            .fetch_all(db)
+            .await?;
+            let mut text = String::new();
+            let mut parts: Vec<Value> = Vec::new();
+            for row in rows {
+                let frame: Value = row.try_get("payload")?;
+                let kind = frame.get("type").and_then(Value::as_str).unwrap_or_default();
+                if !keep(kind) {
+                    continue;
+                }
+                if kind == "text-delta" {
+                    if let Some(t) = frame.pointer("/data/text").and_then(Value::as_str) {
+                        text.push_str(t);
+                    }
+                }
+                parts.push(frame);
+            }
+            parts.push(json!({ "type": "stream-error", "message": NOTE }));
+            sqlx::query(
+                "insert into messages (id, conversation_id, user_id, role, content, parts, model)
+                 values ($1, $2, $3, 'assistant', $4, $5, $6)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(conversation_id)
+            .bind(user_id)
+            .bind(&text)
+            .bind(Value::Array(parts))
+            .bind(&model)
+            .execute(db)
+            .await?;
+        }
+
+        // End the event log, so anyone replaying the run gets a clean finish.
+        let last: i64 =
+            sqlx::query_scalar("select coalesce(max(sequence), 0) from run_events where run_id = $1")
+                .bind(run_id)
+                .fetch_one(db)
+                .await?;
+        for (offset, frame) in [
+            json!({ "type": "stream-error", "data": { "message": NOTE } }),
+            json!({ "type": "message-end", "data": {} }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let kind = frame["type"].as_str().unwrap_or_default().to_owned();
+            sqlx::query(
+                "insert into run_events (id, run_id, sequence, event_type, payload)
+                 values ($1, $2, $3, $4, $5) on conflict (run_id, sequence) do nothing",
+            )
+            .bind(Uuid::now_v7())
+            .bind(run_id)
+            .bind(last + 1 + offset as i64)
+            .bind(kind)
+            .bind(frame)
+            .execute(db)
+            .await?;
+        }
+    }
+    Ok(runs.len())
+}
