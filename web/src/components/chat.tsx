@@ -12,7 +12,7 @@ import { applyParts, cancelRun, createRun, emptyStream, followRun, uploadFile, t
 import { post } from '@/lib/api'
 import { connectGitHub } from '@/lib/github'
 import { cn } from '@/lib/utils'
-import { InkFace } from '@/components/ink-face'
+import { Logo } from '@/components/logo'
 
 interface Props {
   conversationId?: string
@@ -186,7 +186,7 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         {empty ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-            <InkFace size={44} />
+            <Logo size={40} className="text-foreground" />
             <h1 className="text-2xl font-semibold tracking-tight">What should we build?</h1>
             <p className="max-w-md text-sm text-muted-foreground">
               Describe the change. The agent reads your repo, writes the code and opens a pull request.
