@@ -1,0 +1,383 @@
+// Model providers: the routing map from each agent to a provider, the
+// provider list where real keys are connected, tested and removed, and a
+// custom OpenAI-compatible endpoint. Uses the same /providers API as before.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo, useState, type FormEvent } from 'react'
+import { apiFetch } from '@/lib/api'
+import { providersQuery } from '@/lib/queries'
+import { providerCatalog, type ProviderMeta } from '@/components/settings/provider-catalog'
+import s from '../settings.module.css'
+import { cx, Sec, useStore } from '../store'
+import { ProviderMark, RoutingMap } from './routing-map'
+
+export interface Profile {
+  profileId: string
+  provider: string
+  tokenRef?: string
+  baseUrl?: string | null
+  models: string[]
+  defaultModel: string | null
+  updatedAt: string
+}
+export interface ProviderState {
+  providers?: ProviderMeta[]
+  profiles: Profile[]
+  defaultModel: string
+}
+export interface Row {
+  id: string
+  name: string
+  desc: string
+  meta?: ProviderMeta
+  profile?: Profile
+}
+
+/** POST /providers, with the server's message as the error. */
+export async function providerPost<T>(body: unknown): Promise<T> {
+  const res = await apiFetch('/providers', { method: 'POST', body: JSON.stringify(body) })
+  const data = (await res.json().catch(() => ({}))) as T & { message?: string; error?: string }
+  if (!res.ok) throw new Error(data.message || data.error || 'The provider did not answer')
+  return data
+}
+
+const shortDate = (iso: string) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(new Date(iso))
+const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong')
+
+export function Providers() {
+  const store = useStore()
+  const client = useQueryClient()
+  const { data, error } = useQuery(providersQuery)
+  const state = data as ProviderState | undefined
+  const [find, setFind] = useState('')
+  const [openForm, setOpenForm] = useState<string | null>(null)
+
+  // The catalog, then any custom endpoints the server has keys for.
+  const rows = useMemo<Row[]>(() => {
+    const profiles = state?.profiles ?? []
+    const byId = new Map(profiles.map((p) => [p.provider, p]))
+    const catalog = state?.providers?.length ? state.providers : providerCatalog
+    const list: Row[] = catalog.map((m) => ({ id: m.id, name: m.name, desc: m.shortDescription, meta: m, profile: byId.get(m.id) }))
+    for (const p of profiles)
+      if (!catalog.some((m) => m.id === p.provider))
+        list.push({ id: p.provider, name: p.provider.replace(/^custom-/, '').replace(/-/g, ' '), desc: p.baseUrl ? new URL(p.baseUrl).host : 'Custom endpoint', profile: p })
+    // Connected providers lead the list, as in the design.
+    return [...list.filter((r) => r.profile), ...list.filter((r) => !r.profile)]
+  }, [state])
+  const connected = rows.filter((r) => r.profile)
+  const defaultModel = state?.defaultModel ?? ''
+  const defaultProvider = defaultModel.split('/')[0] ?? ''
+
+  const setCache = (fn: (old: ProviderState) => ProviderState) =>
+    client.setQueryData<ProviderState>(providersQuery.queryKey, (old) => fn(old ?? { profiles: [], defaultModel: '' }))
+  const refresh = () => client.invalidateQueries({ queryKey: providersQuery.queryKey })
+
+  const connect = async (row: Row, apiKey: string, baseUrl: string, model?: string) => {
+    const res = await providerPost<{ profile: Profile; models?: { id?: string }[]; defaultModel?: string }>({
+      provider: row.id,
+      apiKey,
+      baseUrl: baseUrl || undefined,
+      model,
+    })
+    const models = (res.models ?? []).map((m) => m.id).filter((x): x is string => Boolean(x))
+    setCache((old) => ({
+      ...old,
+      profiles: [...old.profiles.filter((p) => p.provider !== row.id), { ...res.profile, models }],
+      defaultModel: old.profiles.length ? old.defaultModel : (res.defaultModel ?? old.defaultModel),
+    }))
+    void refresh()
+  }
+
+  const disconnect = async (row: Row) => {
+    const r = await store.dialog({
+      title: `Disconnect ${row.name}?`,
+      text: 'Its key is deleted. Agents routed to it move to your first connected provider.',
+      actions: [
+        ['Cancel', 'cancel'],
+        ['Disconnect', 'ok', 'redfill'],
+      ],
+    })
+    if (r !== 'ok') return
+    const profileId = row.profile?.profileId ?? `${row.id}:api_key`
+    const res = await apiFetch(`/providers/${encodeURIComponent(row.id)}/profiles/${encodeURIComponent(profileId)}`, { method: 'DELETE' })
+    if (!res.ok) return store.toast(`Could not disconnect ${row.name}`)
+    setCache((old) => ({
+      ...old,
+      profiles: old.profiles.filter((p) => p.provider !== row.id),
+      defaultModel: old.defaultModel.startsWith(`${row.id}/`) ? '' : old.defaultModel,
+    }))
+    void refresh()
+    store.toast(`${row.name} disconnected`)
+  }
+
+  const setDefault = async (spec: string) => {
+    await providerPost({ action: 'set-default', model: spec })
+    setCache((old) => ({ ...old, defaultModel: spec }))
+  }
+
+  const q = find.trim().toLowerCase()
+  const shown = rows.filter((r) => r.name.toLowerCase().includes(q))
+
+  return (
+    <Sec id="providers" desc="Bring your own keys. Each agent can think with a different provider, and you pay the provider directly, with no markup from us.">
+      <RoutingMap connected={connected} defaultModel={defaultModel} setDefault={setDefault} />
+      <div className={s.blk}>
+        <h2>
+          Providers<span className={s.sp} />
+          <input className={cx(s.inp, s.findp)} placeholder="Find a provider" aria-label="Find a provider" style={{ height: 34 }} value={find} onChange={(e) => setFind(e.target.value)} />
+        </h2>
+        <div className={cx(s.card, s.plist)}>
+          {error && <div className={s.empty}>Providers are unavailable: {error.message}</div>}
+          {shown.map((row) => (
+            <ProviderRow
+              key={row.id}
+              row={row}
+              open={openForm === row.id}
+              isDefault={defaultProvider === row.id}
+              defaultModel={defaultModel}
+              onOpen={() => setOpenForm(row.id)}
+              onCancel={() => setOpenForm(null)}
+              onConnect={async (key, url) => {
+                await connect(row, key, url)
+                setOpenForm(null)
+                store.toast(`${row.name} connected. You can route agents to it now.`)
+              }}
+              onDisconnect={() => void disconnect(row)}
+              onDefault={(spec) =>
+                setDefault(spec).then(
+                  () => store.toast(`Default model set to ${spec}`),
+                  (e: unknown) => store.toast(errText(e)),
+                )
+              }
+            />
+          ))}
+          {!shown.length && <div className={s.empty}>No provider matches. Add it as a custom provider below.</div>}
+        </div>
+        <p className={s.note}>Keys are encrypted at rest and only decrypted inside the gateway for the length of a call. They are never shown again after you save them.</p>
+      </div>
+      <CustomProvider onAdd={connect} />
+    </Sec>
+  )
+}
+
+function ProviderRow({
+  row,
+  open,
+  isDefault,
+  defaultModel,
+  onOpen,
+  onCancel,
+  onConnect,
+  onDisconnect,
+  onDefault,
+}: {
+  row: Row
+  open: boolean
+  isDefault: boolean
+  defaultModel: string
+  onOpen: () => void
+  onCancel: () => void
+  onConnect: (key: string, url: string) => Promise<void>
+  onDisconnect: () => void
+  onDefault: (spec: string) => void
+}) {
+  const p = row.profile
+  const models = p?.models.length ? p.models : (row.meta?.models ?? [])
+  return (
+    <div className={s.row}>
+      <ProviderMark id={row.id} name={row.name} />
+      <div className={s.rl}>
+        <b>{row.name}</b>
+        <small>
+          {p ? `Key saved · added ${shortDate(p.updatedAt)}${p.models.length ? ` · ${p.models.length} model${p.models.length === 1 ? '' : 's'}` : ''}` : row.desc}
+        </small>
+        {p && isDefault && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: 13, color: 'var(--soft)' }}>
+            Default model
+            <select className={s.sel} style={{ height: 30, width: 'auto', maxWidth: 260 }} value={defaultModel.split('/').slice(1).join('/')} onChange={(e) => onDefault(`${row.id}/${e.target.value}`)}>
+              {!models.includes(defaultModel.split('/').slice(1).join('/')) && <option>{defaultModel.split('/').slice(1).join('/')}</option>}
+              {models.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {open && <ConnectForm row={row} onConnect={onConnect} />}
+      </div>
+      <div className={s.rc}>
+        {p ? (
+          <>
+            <span className={cx(s.tag, s.ok)}>
+              <i />
+              Connected
+            </span>
+            <button type="button" className={cx(s.btn, s.sm)} onClick={onDisconnect}>
+              Disconnect
+            </button>
+          </>
+        ) : open ? (
+          <button type="button" className={cx(s.btn, s.sm)} onClick={onCancel}>
+            Cancel
+          </button>
+        ) : (
+          <button type="button" className={cx(s.btn, s.sm)} onClick={onOpen}>
+            Connect
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** The key, and the endpoint if it is not the provider's own. The server checks the key by listing models. */
+function ConnectForm({ row, onConnect }: { row: Row; onConnect: (key: string, url: string) => Promise<void> }) {
+  const [key, setKey] = useState('')
+  const [url, setUrl] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const save = async () => {
+    const k = key.trim()
+    if (k.length < 8 || /\s/.test(k)) return setErr('That key looks too short. Paste the whole key, with no spaces.')
+    if (url.trim() && !/^https:\/\/\S+$/.test(url.trim())) return setErr('Use an https address.')
+    setErr(null)
+    setBusy(true)
+    try {
+      await onConnect(k, url.trim())
+    } catch (e) {
+      setErr(errText(e))
+      setBusy(false)
+    }
+  }
+  return (
+    <div className={cx(s.pform, s.wide)}>
+      <input
+        className={cx(s.inp, 'mono', err && s.bad)}
+        type="password"
+        placeholder={`Paste your ${row.name} API key`}
+        aria-label={`${row.name} API key`}
+        autoComplete="off"
+        autoFocus
+        value={key}
+        onChange={(e) => setKey(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && void save()}
+      />
+      <input
+        className={cx(s.inp, 'mono')}
+        placeholder={row.meta?.defaultBaseUrl ?? 'Base URL (optional)'}
+        aria-label="Base URL, optional"
+        value={url}
+        onChange={(e) => setUrl(e.target.value)}
+      />
+      <button type="button" className={cx(s.btn, s.pri, s.sm)} style={{ height: 34 }} disabled={busy} onClick={() => void save()}>
+        {busy ? (
+          <>
+            <span className={s.spin} />
+            Checking
+          </>
+        ) : (
+          'Save key'
+        )}
+      </button>
+      {err && <span className={s.err}>{err}</span>}
+    </div>
+  )
+}
+
+/** Any OpenAI-compatible endpoint, saved as its own provider. */
+function CustomProvider({ onAdd }: { onAdd: (row: Row, key: string, url: string, model?: string) => Promise<void> }) {
+  const store = useStore()
+  const empty = { name: '', style: 'OpenAI-compatible chat', url: '', header: 'Authorization', key: '', fast: '', deep: '' }
+  const [f, setF] = useState(empty)
+  const [bad, setBad] = useState<Record<string, boolean>>({})
+  const [state, setState] = useState('We send one short test request before saving.')
+  const [busy, setBusy] = useState(false)
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const b = {
+      name: !f.name.trim(),
+      style: f.style !== 'OpenAI-compatible chat',
+      url: !/^https:\/\/[^\s/]+\.[^\s]+$/.test(f.url.trim()),
+      header: f.header.trim().toLowerCase() !== 'authorization',
+      key: f.key.trim().length < 16,
+      deep: !f.fast.trim() && !f.deep.trim(),
+    }
+    setBad(b)
+    if (Object.values(b).some(Boolean)) return
+    const host = new URL(f.url.trim()).host
+    const id = 'custom-' + f.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+    setBusy(true)
+    setState('Calling ' + host + '…')
+    const t0 = performance.now()
+    try {
+      await onAdd({ id, name: f.name.trim(), desc: host }, f.key.trim(), f.url.trim(), `${id}/${f.deep.trim() || f.fast.trim()}`)
+      setF(empty)
+      setState(`Added. It answered in ${Math.round(performance.now() - t0)} ms.`)
+      store.toast('Custom provider added')
+    } catch (err) {
+      setState(errText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const field = (k: keyof typeof empty) => ({ value: f[k], onChange: (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value }) })
+  return (
+    <div className={cx(s.blk, s.custom)}>
+      <h2>
+        Custom provider <small>Any endpoint that speaks a supported API</small>
+      </h2>
+      <form className={s.card} noValidate onSubmit={submit}>
+        <div className={s.form2}>
+          <div className={s.fld}>
+            <label htmlFor="cName">Name</label>
+            <input className={cx(s.inp, bad.name && s.bad)} id="cName" placeholder="Internal gateway" {...field('name')} />
+            {bad.name && <span className={s.err}>Give it a name.</span>}
+          </div>
+          <div className={s.fld}>
+            <label htmlFor="cStyle">API style</label>
+            <select className={s.sel} id="cStyle" {...field('style')}>
+              <option>OpenAI-compatible chat</option>
+              <option>Anthropic-compatible messages</option>
+            </select>
+            {bad.style && <span className={s.err}>This server speaks to OpenAI-compatible endpoints for now.</span>}
+          </div>
+          <div className={cx(s.fld, s.full)}>
+            <label htmlFor="cUrl">Base URL</label>
+            <input className={cx(s.inp, 'mono', bad.url && s.bad)} id="cUrl" placeholder="https://llm.internal.example.com/v1" {...field('url')} />
+            {bad.url && <span className={s.err}>Use an https address.</span>}
+          </div>
+          <div className={s.fld}>
+            <label htmlFor="cHeader">Auth header</label>
+            <input className={cx(s.inp, 'mono', bad.header && s.bad)} id="cHeader" {...field('header')} />
+            {bad.header && <span className={s.err}>The key is sent as a Bearer token in Authorization.</span>}
+          </div>
+          <div className={s.fld}>
+            <label htmlFor="cKey">API key</label>
+            <input className={cx(s.inp, 'mono', bad.key && s.bad)} id="cKey" type="password" placeholder="Paste a key" autoComplete="off" {...field('key')} />
+            {bad.key && <span className={s.err}>Paste a key of at least 16 characters.</span>}
+          </div>
+          <div className={s.fld}>
+            <label htmlFor="cFast">Model for Fast</label>
+            <input className={cx(s.inp, 'mono')} id="cFast" placeholder="your-model-id" {...field('fast')} />
+          </div>
+          <div className={s.fld}>
+            <label htmlFor="cDeep">Model for Deep</label>
+            <input className={cx(s.inp, 'mono', bad.deep && s.bad)} id="cDeep" placeholder="your-model-id" {...field('deep')} />
+            {bad.deep && <span className={s.err}>Add at least one model ID.</span>}
+          </div>
+        </div>
+        <div className={s.cfoot}>
+          <small>{state}</small>
+          <button className={cx(s.btn, s.pri)} type="submit" disabled={busy}>
+            {busy ? (
+              <>
+                <span className={s.spin} />
+                Sending a test request
+              </>
+            ) : (
+              'Test and add'
+            )}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
