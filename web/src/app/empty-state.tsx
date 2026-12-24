@@ -18,7 +18,7 @@ export function EmptyState(props: {
       <p className="lead">
         {props.noModels ? (
           <>
-            <Link to="/settings">Connect a model provider</Link> to start.
+            <Link to="/settings" search={{ section: 'providers' }}>Connect a model provider</Link> to start.
           </>
         ) : (
           'Describe the work. Agents plan it, write it, test it, and bring it back for your review.'

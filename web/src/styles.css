@@ -161,15 +161,3 @@
 .tok-invalid { color: var(--destructive); }
 .tok-tagName { color: var(--th-tag); }
 .tok-attributeName { color: var(--th-attr); }
-
-/* ---- Sign-up and log-in backdrop: the home page's painted sunrise with a
-   fine grain, fading into the page. ---- */
-.wash { position: relative; isolation: isolate; overflow-x: clip; background: #fff7f3; color: #0b0b10; }
-.wash::before {
-  content: ""; position: absolute; z-index: -1; inset: 0; pointer-events: none;
-  background: radial-gradient(60% 55% at 18% 18%,#ffd6c2 0%,transparent 60%),radial-gradient(55% 60% at 85% 10%,#ffc7da 0%,transparent 62%),radial-gradient(70% 60% at 55% 55%,#d6e2ff 0%,transparent 70%),radial-gradient(50% 50% at 10% 70%,#e6dcff 0%,transparent 70%);
-}
-.wash::after { content: ""; position: absolute; z-index: -1; inset: 0; pointer-events: none; background-image: radial-gradient(#0b0b10 .6px, transparent .7px); background-size: 5px 5px; opacity: .06; }
-.auth-shadow { box-shadow: 0 1px 2px #0000000d, 0 30px 60px -30px #3a1f5a55; }
-.pill-navy { background: #0b0b10; color: #fff; }
-.pill-navy:hover { opacity: .88; }
