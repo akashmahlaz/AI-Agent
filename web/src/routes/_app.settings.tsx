@@ -1,16 +1,23 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { useState } from 'react'
+import { createFileRoute, Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm } from '@tanstack/react-form'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { ProvidersSettings } from '@/components/providers-settings'
+import { ProvidersSettings } from '@/components/settings/providers-settings'
+import { Toaster } from '@/components/ui/sonner'
 import { api, post } from '@/lib/api'
 import { githubQuery, memoryQuery, personaQuery, providersQuery, skillsQuery, type Memory } from '@/lib/queries'
-import { X } from 'lucide-react'
+import { FileText, FolderGit2, ShieldCheck, Sparkles, X } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import { connectGitHub } from '@/lib/github'
 
 export const Route = createFileRoute('/_app/settings')({
+  validateSearch: (s: Record<string, unknown>): { tab?: Tab } => ({
+    tab: TABS.some((t) => t.id === s.tab) ? (s.tab as Tab) : undefined,
+  }),
   loader: ({ context }) => {
     void context.queryClient.prefetchQuery(providersQuery)
     void context.queryClient.prefetchQuery(githubQuery)
@@ -21,17 +28,55 @@ export const Route = createFileRoute('/_app/settings')({
   component: SettingsPage,
 })
 
+const TABS = [
+  { id: 'providers', label: 'Providers', icon: ShieldCheck },
+  { id: 'github', label: 'GitHub', icon: FolderGit2 },
+  { id: 'instructions', label: 'Instructions', icon: FileText },
+  { id: 'memory', label: 'Memory', icon: Sparkles },
+] as const
+type Tab = (typeof TABS)[number]['id']
+
+// The same header and tab bar as the old app's settings layout.
 function SettingsPage() {
+  const { tab = 'providers' } = Route.useSearch()
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto grid max-w-2xl gap-8 px-4 pb-10 pt-14">
-        <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-        <ModelProviders />
-        <GitHub />
-        <Instructions />
-        <Memories />
-        <Skills />
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <header className="border-b border-border bg-background/80 backdrop-blur-sm">
+        <div className="mx-auto max-w-5xl px-4 pt-14 pb-5 lg:px-6">
+          <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
+          <p className="mt-0.5 text-sm text-muted-foreground">Manage providers, GitHub, and how your agent works</p>
+        </div>
+        <nav className="mx-auto flex max-w-5xl gap-1 overflow-x-auto px-4 lg:px-6">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <Link
+              key={id}
+              to="/settings"
+              search={{ tab: id }}
+              className={cn(
+                'group relative -mb-px flex items-center gap-2 border-b-2 px-3 py-3 text-sm transition-colors',
+                tab === id ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Icon className="size-4" />
+              {label}
+            </Link>
+          ))}
+        </nav>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto grid max-w-5xl gap-8 px-4 py-6 lg:px-6">
+          {tab === 'providers' && <ProvidersSettings />}
+          {tab === 'github' && <GitHub />}
+          {tab === 'instructions' && <Instructions />}
+          {tab === 'memory' && (
+            <>
+              <Memories />
+              <Skills />
+            </>
+          )}
+        </div>
       </div>
+      <Toaster position="bottom-right" />
     </div>
   )
 }
@@ -50,91 +95,46 @@ function Section({ title, hint, children }: { title: string; hint: string; child
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong')
 
-function ModelProviders() {
-  return (
-    <Section title="Model providers" hint="Your keys stay on the server and are only sent to that provider.">
-      <ProvidersSettings />
-    </Section>
-  )
-}
-
 function GitHub() {
   const qc = useQueryClient()
   const { data } = useQuery(githubQuery)
+  const [error, setError] = useState<string | null>(null)
   const disconnect = useMutation({
     mutationFn: () => api('/integrations/github/disconnect', { method: 'POST' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: githubQuery.queryKey }),
   })
-  const form = useForm({
-    defaultValues: { token: '' },
-    validators: {
-      onSubmitAsync: async ({ value }) => {
-        if (!value.token.trim()) return { form: 'Paste a GitHub token' }
-        try {
-          await post('/integrations/github/token', { token: value.token.trim() })
-          return null
-        } catch (e) {
-          return { form: errorText(e) }
-        }
-      },
-    },
-    onSubmit: async ({ formApi }) => {
-      formApi.reset()
-      await qc.invalidateQueries({ queryKey: githubQuery.queryKey })
-    },
-  })
-
-  if (data?.connected) {
-    return (
-      <Section title="GitHub" hint="The agent uses this to read repos and open pull requests.">
-        <div className="flex items-center justify-between text-sm">
-          <span>
-            Connected as <span className="font-medium">{data.login ?? 'your account'}</span>
-          </span>
-          <Button variant="outline" size="sm" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
-            Disconnect
-          </Button>
-        </div>
-      </Section>
-    )
+  const connect = () => {
+    setError(null)
+    connectGitHub().catch((e: unknown) => setError(errorText(e)))
   }
   return (
-    <Section title="GitHub" hint="Paste a fine-grained personal access token with access to the repos you want to work on.">
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void form.handleSubmit()
-        }}
-      >
-        <form.Field
-          name="token"
-          children={(f) => (
-            <Input
-              type="password"
-              autoComplete="off"
-              aria-label="GitHub token"
-              placeholder="github_pat_…"
-              value={f.state.value}
-              onChange={(e) => f.handleChange(e.target.value)}
-            />
-          )}
-        />
-        <form.Subscribe
-          selector={(s) => s.isSubmitting}
-          children={(submitting) => (
-            <Button type="submit" disabled={submitting}>
-              Connect
+    <Section title="GitHub" hint="Install the Operon GitHub App on the repositories the agent may work on. It reads them and opens pull requests; nothing else.">
+      {data?.connected ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+          <span>
+            Connected{data.login ? <> to <span className="font-medium">{data.login}</span></> : null}
+          </span>
+          <div className="flex gap-2">
+            {data.manageUrl && (
+              <Button variant="outline" size="sm" asChild>
+                <a href={data.manageUrl} target="_blank" rel="noreferrer">
+                  Choose repositories
+                </a>
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
+              Disconnect
             </Button>
-          )}
-        />
-      </form>
-      <form.Subscribe
-          selector={(s) => s.errorMap.onSubmit}
-          children={(err) =>
-            typeof err === 'string' ? <p className="text-sm text-destructive sm:col-span-3">{err}</p> : null
-          }
-        />
+          </div>
+        </div>
+      ) : data?.app === false ? (
+        <p className="text-sm text-muted-foreground">The GitHub App isn't set up on this server yet.</p>
+      ) : (
+        <div>
+          <Button onClick={connect}>Connect GitHub</Button>
+        </div>
+      )}
+      {error && <p className="text-sm text-destructive">{error}</p>}
     </Section>
   )
 }

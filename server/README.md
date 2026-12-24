@@ -85,6 +85,28 @@ and `GET .../changes` (the diff since the clone, run inside the sandbox).
 Every path is resolved inside the workspace; `..`, absolute paths and
 symlinks that lead outside it are refused, for the agent's tools too.
 
+## Connecting GitHub (GitHub App)
+
+Users connect GitHub by installing your GitHub App on the repositories they
+choose; nobody pastes a token. Set all five, or the Connect GitHub button
+says the app isn't set up:
+
+- `OPERON_GITHUB_APP_ID`, `OPERON_GITHUB_APP_SLUG` (the name in its URL)
+- `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` (from the app's page)
+- `OPERON_GITHUB_APP_PRIVATE_KEY`: the app's private key, as PEM or the
+  whole PEM base64-encoded
+
+The app's callback URL is `<OPERON_OAUTH_REDIRECT_BASE>/auth/oauth/github/callback`
+with "Request user authorization (OAuth) during installation" on. The
+server checks with GitHub which installations the user can reach (the
+`installation_id` in a URL can be forged), then works with installation
+tokens it mints for an hour at a time. Repository permissions needed:
+Contents and Pull requests, read and write.
+
+A user's own provider endpoint (Settings > Providers, Base URL) must be
+https on a public address; runs call it through a client that only
+connects to public addresses.
+
 ## Instructions, memory and compacting
 
 `GET|PUT /persona` holds each user's standing instructions (up to 8,000

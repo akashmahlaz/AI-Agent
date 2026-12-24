@@ -67,10 +67,11 @@ pub async fn create_run(
     };
 
     // Resolve API key: prefer stored profile key, fall back to env OPENAI_API_KEY.
+    let custom_base: Option<String>;
     let api_key: String = {
         use sqlx::Row;
         let row = sqlx::query(
-            "select api_key_ciphertext from provider_profiles where user_id = $1 and provider = $2",
+            "select api_key_ciphertext, base_url from provider_profiles where user_id = $1 and provider = $2",
         )
         .bind(user_id)
         .bind(&provider)
@@ -82,18 +83,29 @@ pub async fn create_run(
         let server_key = (provider == "openai")
             .then(|| state.config.openai_api_key.clone())
             .flatten();
-        let user_key = match row {
+        let user_key = match &row {
             Some(r) => r
                 .try_get::<Option<String>, _>("api_key_ciphertext")?
                 .filter(|k| !k.is_empty()),
             None => None,
         };
+        custom_base = row
+            .as_ref()
+            .and_then(|r| r.try_get::<Option<String>, _>("base_url").ok().flatten())
+            .filter(|u| !u.is_empty());
         user_key.or(server_key).ok_or_else(|| {
             AppError::ServiceUnavailable(format!("no API key for provider '{provider}'"))
         })?
     };
 
-    let base_url = provider_base_url(&provider);
+    let custom_endpoint = custom_base.is_some();
+    let base_url = match custom_base {
+        Some(url) => {
+            super::settings::check_custom_endpoint(&url).await?;
+            url
+        }
+        None => provider_base_url(&provider),
+    };
 
     let prompt = payload.prompt.trim();
     if prompt.is_empty() {
@@ -203,22 +215,12 @@ pub async fn create_run(
 
     // Best-effort GitHub token lookup. If the user hasn't connected GitHub
     // we leave it None and the GitHub tools return a clear error to the model.
-    let github_token: Option<String> = {
-        use sqlx::Row;
-        let row = sqlx::query(
-            "select access_token_ciphertext from oauth_accounts where user_id = $1 and provider = 'github' order by updated_at desc limit 1",
-        )
-        .bind(user_id)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten();
-        row.and_then(|r| {
-            r.try_get::<Option<String>, _>("access_token_ciphertext")
-                .ok()
-                .flatten()
-        })
-        .filter(|t| !t.is_empty())
+    let github_token: Option<String> = match super::github_app::token_for_user(&state, user_id).await {
+        Ok(token) => token,
+        Err(err) => {
+            tracing::warn!(user_id = %user_id, error = %err, "github token unavailable for run");
+            None
+        }
     };
 
     // spawn() registers the run itself and unregisters it when it ends.
@@ -230,6 +232,7 @@ pub async fn create_run(
         model: model_id,
         openai_api_key: api_key,
         base_url,
+        custom_endpoint,
         workspace,
         github_token,
         initial_user_message: prompt.to_owned(),
@@ -282,6 +285,13 @@ fn default_provider_base_url(provider: &str) -> &'static str {
         "github" => "https://models.inference.ai.azure.com",
         "minimax" => "https://api.minimax.io/v1",
         "anthropic" => "https://api.anthropic.com/v1",
+        "qwen" => "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        "cohere" => "https://api.cohere.ai/compatibility/v1",
+        "fireworks" => "https://api.fireworks.ai/inference/v1",
+        "perplexity" => "https://api.perplexity.ai",
+        "together" => "https://api.together.xyz/v1",
+        "nebius" => "https://api.studio.nebius.com/v1",
+        "akash" => "https://chatapi.akash.network/api/v1",
         "google" => "https://generativelanguage.googleapis.com/v1beta/openai",
         _ => "https://api.openai.com/v1",
     }
