@@ -1,10 +1,11 @@
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
-import { Chat } from '@/components/chat'
-import { Doc, Fold } from '@/components/icons'
+import { Chat } from '@/app/chat'
+import { ReviewPanel, changesQuery } from '@/app/review-panel'
+import { Fold } from '@/components/icons'
 import { conversationQuery } from '@/lib/queries'
-import { api, apiFetch } from '@/lib/api'
+import { apiFetch } from '@/lib/api'
 import { queryClient } from '@/lib/query'
 import { splitDiff } from '@/lib/diff'
 
@@ -13,27 +14,24 @@ export const Route = createFileRoute('/_app/chat/$id')({
     run: typeof s.run === 'string' ? s.run : undefined,
   }),
   loader: ({ context, params }) => context.queryClient.ensureQueryData(conversationQuery(params.id)),
-  component: ConversationPage,
+  component: TaskPage,
 })
 
 // The files panel (and its editor) is a separate chunk, fetched on first open.
 const WorkspacePanel = lazy(() => import('@/components/workspace-panel'))
 const preload = () => void import('@/components/workspace-panel')
 
-function ConversationPage() {
+function TaskPage() {
   const { id } = Route.useParams()
   const { run } = Route.useSearch()
   const { data } = useSuspenseQuery(conversationQuery(id))
-  const [panel, setPanel] = useState<'files' | 'changes' | null>(null)
+  const [panel, setPanel] = useState<'review' | 'files' | null>(null)
+  const [focus, setFocus] = useState<{ path?: string; n: number }>()
   const [compact, setCompact] = useState<{ busy: boolean; error?: string }>({ busy: false })
 
-  // What the agent changed in this chat's copy of the repo, as Review +A −D.
-  // Same query as the panel's Changes tab, so opening it is instant.
-  const { data: changes } = useQuery({
-    queryKey: ['changes', id],
-    queryFn: () => api<{ repo: boolean; diff: string; untracked: string[] }>(`/agent/conversations/${id}/changes`),
-    enabled: !!data.repo,
-  })
+  // What the agent changed in the task's copy of the repo, as Review +A −D.
+  // The review panel reads the same query, so opening it is instant.
+  const { data: changes } = useQuery(changesQuery(id, !!data.repo))
   const counts = useMemo(() => {
     if (!changes?.repo) return null
     const files = splitDiff(changes.diff)
@@ -44,6 +42,18 @@ function ConversationPage() {
       created: changes.untracked.length,
     }
   }, [changes])
+
+  // Escape closes the open panel before it can stop the running reply.
+  useEffect(() => {
+    if (!panel) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      e.preventDefault()
+      setPanel(null)
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [panel])
 
   // Replaces all but the last 8 messages with a summary. The server streams
   // progress; only the end result matters here.
@@ -62,7 +72,7 @@ function ConversationPage() {
     }
   }
 
-  const toolbar = (
+  const extra = (
     <>
       {compact.error && (
         <span className="toperr" role="alert">
@@ -81,50 +91,47 @@ function ConversationPage() {
           {compact.busy ? <span className="spin" /> : <Fold />}
         </button>
       )}
-      <button
-        type="button"
-        className="review"
-        aria-pressed={!!panel}
-        aria-label={counts ? 'Review changes' : 'Files'}
-        onMouseEnter={preload}
-        onFocus={preload}
-        onClick={() => setPanel((p) => (p ? null : counts ? 'changes' : 'files'))}
-      >
-        {counts ? (
-          <>
-            <span className="lbl">Review</span>
-            {counts.added + counts.removed === 0 ? (
-              <span className="a">{counts.created} new</span>
-            ) : (
-              <>
-                <span className="a">+{counts.added}</span>
-                <span className="d">−{counts.removed}</span>
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <Doc />
-            <span className="lbl">Files</span>
-          </>
-        )}
-      </button>
     </>
   )
 
-  // Keyed by id so switching chats resets the composer and stream state.
+  // Keyed by id so switching tasks resets the composer and stream state.
   return (
     <div className="page">
       <Chat
         key={id}
         conversation={data}
         runId={run}
-        toolbar={toolbar}
-        onReview={data.repo ? () => setPanel('changes') : undefined}
+        extra={extra}
+        counts={counts}
+        panel={{
+          open: !!panel,
+          onReview: (path?: string) => {
+            if (path) {
+              setFocus((f) => ({ path, n: (f?.n ?? 0) + 1 }))
+              setPanel('review')
+            } else setPanel((p) => (p === 'review' ? null : 'review'))
+          },
+          onFiles: () => setPanel((p) => (p === 'files' ? null : 'files')),
+          onPreload: preload,
+        }}
       />
-      {panel && (
+      {data.repo && (
+        <ReviewPanel
+          key={id}
+          conversationId={id}
+          open={panel === 'review'}
+          focus={focus}
+          messages={data.messages}
+          onClose={() => setPanel(null)}
+          onFiles={() => {
+            preload()
+            setPanel('files')
+          }}
+        />
+      )}
+      {panel === 'files' && (
         <Suspense fallback={null}>
-          <WorkspacePanel key={`${id}-${panel}`} conversationId={id} initialTab={panel} onClose={() => setPanel(null)} />
+          <WorkspacePanel key={id} conversationId={id} initialTab={counts ? 'changes' : 'files'} onClose={() => setPanel(null)} />
         </Suspense>
       )}
     </div>
