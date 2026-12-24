@@ -65,7 +65,7 @@ export function StepRepo(p: Props) {
           ) : list.length === 0 ? (
             <div className="none">
               {p.repos.length === 0 ? "The app can't see any repositories yet. " : `No repository called “${p.find}”. `}
-              <Link className="ulink" to="/settings" search={{ tab: 'github' }}>
+              <Link className="ulink" to="/settings" search={{ section: 'github' }}>
                 Manage GitHub access
               </Link>
             </div>

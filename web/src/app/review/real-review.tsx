@@ -9,13 +9,11 @@ import type { PrRequest } from './pull-request'
 import s from './review.module.css'
 import { ReviewPage } from './review-page'
 import { buildReal, type Changes } from './source'
+import { changesQuery } from './queries'
+export { changesQuery }
 import type { LiveAgent } from './use-review'
 
 /** The same cache entries the files panel uses, so both stay in step. */
-export const changesQuery = (id: string) => ({
-  queryKey: ['changes', id] as const,
-  queryFn: () => api<Changes>(`/agent/conversations/${id}/changes`),
-})
 const fileQuery = (id: string, path: string) => ({
   queryKey: ['file', id, path] as const,
   queryFn: () => api<{ content: string }>(`/agent/conversations/${id}/files/content?path=${encodeURIComponent(path)}`),

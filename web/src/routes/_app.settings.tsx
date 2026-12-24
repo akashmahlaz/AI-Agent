@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { NAME } from '@/lib/brand'
 import { githubQuery, memoryQuery, personaQuery, providersQuery, skillsQuery } from '@/lib/queries'
-import { SECTIONS, SECTION_NAMES, type SectionId } from '@/app/settings/settings.data'
+import { SECTIONS, SECTION_NAMES, type SectionId } from '@/app/settings/sections'
 import { SettingsPage } from '@/app/settings/settings-page'
 
 // /settings?section=account (the default), notifications, team, providers…

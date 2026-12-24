@@ -37,7 +37,7 @@ function RootDocument({ children }: { children: ReactNode }) {
     <html lang="en">
       <head>
         {/* Dark mode is a choice kept in localStorage; set it before paint. */}
-        <script dangerouslySetInnerHTML={{ __html: "try{if(localStorage.getItem('lc-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}" }} />
+        <script dangerouslySetInnerHTML={{ __html: "try{var t=localStorage.getItem('lc-theme');if(t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark')}catch(e){}" }} />
         <HeadContent />
       </head>
       <body>

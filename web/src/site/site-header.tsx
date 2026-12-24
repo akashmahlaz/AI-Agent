@@ -1,3 +1,4 @@
+import './site.css'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { NAME } from '@/lib/brand'

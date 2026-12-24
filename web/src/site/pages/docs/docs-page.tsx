@@ -376,7 +376,7 @@ function ProvidersSection() {
       <h2 id="t-pr">Model providers</h2>
       <p className="intro">
         Bring the keys you already pay for. Add one or more providers in{' '}
-        <Link className="il" to="/settings">
+        <Link className="il" to="/settings" search={{ section: 'providers' }}>
           Settings → Providers
         </Link>
         , and every agent on every task can use them. Keys are encrypted at rest and are never visible inside a workspace.
@@ -402,7 +402,7 @@ function ApiSection() {
       </h2>
       <p className="intro">
         Start tasks from your own scripts, CI or chat tools. The API uses JSON over HTTPS. Create a token in{' '}
-        <Link className="il" to="/settings">
+        <Link className="il" to="/settings" search={{ section: 'keys' }}>
           Settings → API
         </Link>
         , where you also find your base URL, and send it as a bearer token.
