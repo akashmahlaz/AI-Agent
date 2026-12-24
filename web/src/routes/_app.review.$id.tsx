@@ -2,9 +2,9 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { NAME } from '@/lib/brand'
 import { conversationQuery } from '@/lib/queries'
-import { changesQuery, RealReview } from '@/app/review/real-review'
+import { RealReview } from '@/app/review/real-review'
+import { changesQuery, SAMPLE_ID } from '@/app/review/queries'
 import { ReviewPage } from '@/app/review/review-page'
-import { SAMPLE_ID } from '@/app/review/review.data'
 import { buildSample } from '@/app/review/source'
 
 // /review/$id reviews a task's changes before its pull request opens.

@@ -2,22 +2,7 @@
 // team, billing, usage, API keys, notifications, sessions and the GitHub
 // App's permissions. Everything here stays on the page; nothing is sent.
 
-export const SECTIONS = ['account', 'notifications', 'instructions', 'memory', 'team', 'providers', 'github', 'keys', 'billing', 'usage', 'danger'] as const
-export type SectionId = (typeof SECTIONS)[number]
-
-export const SECTION_NAMES: Record<SectionId, string> = {
-  account: 'Account',
-  notifications: 'Notifications',
-  instructions: 'Instructions',
-  memory: 'Memory',
-  team: 'Team and members',
-  providers: 'Model providers',
-  github: 'GitHub',
-  keys: 'API keys',
-  billing: 'Billing',
-  usage: 'Usage',
-  danger: 'Danger zone',
-}
+export { SECTIONS, SECTION_NAMES, type SectionId } from './sections'
 
 export const AVATAR_GRADIENTS = [
   'linear-gradient(135deg,#ffb38a,#ff7aa2)',

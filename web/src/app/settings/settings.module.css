@@ -97,7 +97,7 @@
 .inp:focus,.sel:focus{border-color:var(--faint);box-shadow:0 0 0 4px #3b6cff1a}
 .inp.bad{border-color:var(--del)}
 .inp.mono{font-family:var(--mono);font-size:13px}
-.fld{display:grid;gap:6px}
+.fld{display:grid;gap:6px;align-content:start}
 .fld label{font:500 13px var(--sans)}
 .fld .hint{font-size:12.5px;color:var(--faint)}
 .fld .err{font-size:12.5px;color:var(--del)}
@@ -367,5 +367,4 @@ tr.revoking td{opacity:.45;text-decoration:line-through}
 /* The app's sidebar can be hidden on a wide screen too; the menu button opens it. */
 :global(.lcw.collapsed) .top .menu{display:grid}
 /* This page draws its own menu button in the top bar. */
-:global(.main):has(> .root) > :global(.floatmenu){display:none!important}
 @media (prefers-reduced-motion:reduce){.root *,.root *::before,.root *::after,.dialog{animation-duration:.01ms!important;animation-iteration-count:1!important;transition:none!important}}

@@ -5,7 +5,6 @@ import { conversationsQuery } from '@/lib/queries'
 import { SidebarContext } from '@/lib/sidebar'
 import { Menu } from '@/components/icons'
 import { Sidebar } from '@/app/sidebar'
-import '@/components/chat.css'
 
 export const Route = createFileRoute('/_app')({
   beforeLoad: ({ location }) => {
@@ -50,8 +49,8 @@ function AppLayout() {
     }),
     [],
   )
-  // Task pages draw the menu button in their own top bar.
-  const chat = pathname === '/chat' || pathname.startsWith('/chat/')
+  // Task, review and settings pages draw the menu button in their own top bar.
+  const ownMenu = ['/chat', '/review', '/settings'].some((p) => pathname === p || pathname.startsWith(p + '/'))
   return (
     <SidebarContext.Provider value={sidebar}>
       <div className={'lcw' + (collapsed ? ' collapsed' : '')}>
@@ -60,7 +59,7 @@ function AppLayout() {
         </aside>
         <div className={'scrim' + (drawer ? ' open' : '')} onClick={() => setDrawer(false)} aria-hidden />
         <main className="main">
-          {!chat && (
+          {!ownMenu && (
             <button type="button" className="iconbtn floatmenu" aria-label="Open sidebar" onClick={sidebar.show}>
               <Menu />
             </button>

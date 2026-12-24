@@ -1,3 +1,4 @@
+import '@/components/chat.css'
 // The sidebar: New task, search, the tasks grouped as Running, Ready for
 // review and Earlier, and the user row with the theme switch and settings.
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
