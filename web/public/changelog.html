@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Changelog · {NAME}</title>
+<meta name="description" content="Every release in the order we shipped it: what changed, why, and what it looks like.">
+<link rel="stylesheet" href="/site.css">
+<style>
+.pg-log .pagehead{padding-bottom:40px}
+.pg-log .pagehead .h1{max-width:13ch;margin-left:auto;margin-right:auto}
+
+/* year river: a map of the year's releases */
+.pg-log .river{margin:44px auto 0;max-width:980px;padding:18px 22px 14px;border-radius:20px;text-align:left}
+.pg-log .river .top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:13.5px;color:var(--soft)}
+.pg-log .river .top b{color:var(--ink);font-weight:500}
+.pg-log .months{position:relative;display:grid;grid-template-columns:repeat(12,1fr);margin-top:18px;height:74px}
+.pg-log .months::before{content:"";position:absolute;left:0;right:0;top:34px;height:2px;border-radius:2px;background:linear-gradient(90deg,#ffd9c7,#ffd1e2,#cfdcff,#d4f0de)}
+.pg-log .months span{font:11.5px var(--mono);color:var(--faint);align-self:end;text-align:center}
+.pg-log .drop{position:absolute;top:35px;transform:translate(-50%,-50%);width:var(--s,14px);height:var(--s,14px);border-radius:50%;background:#fff;border:2px solid var(--c,#0b0b10);box-shadow:0 4px 12px -4px #0003;transition:transform .2s}
+.pg-log .drop:hover,.pg-log .drop:focus-visible{transform:translate(-50%,-50%) scale(1.25)}
+.pg-log .drop.on{background:var(--c)}
+.pg-log .drop em{position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);font:500 11.5px var(--mono);font-style:normal;color:var(--ink);white-space:nowrap;opacity:0;transition:opacity .2s;pointer-events:none;background:#fff;padding:2px 7px;border-radius:6px;box-shadow:0 4px 12px -6px #0004}
+.pg-log .drop:hover em,.pg-log .drop:focus-visible em,.pg-log .drop.on em{opacity:1}
+
+/* filters */
+.pg-log .filters{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:28px}
+.pg-log .filters button{height:36px;padding:0 14px;border-radius:999px;border:1px solid #0b0b1018;background:#ffffffb3;font-size:14px;color:#3a3b44;display:inline-flex;align-items:center;gap:8px}
+.pg-log .filters button i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.pg-log .filters button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+/* timeline */
+.pg-log .tl{position:relative;max-width:1080px;margin:40px auto 0;padding:0 24px}
+.pg-log .rail{position:absolute;left:calc(24px + 212px);top:0;bottom:0;width:2px;background:var(--line);border-radius:2px}
+.pg-log .rail i{position:absolute;left:0;top:0;width:2px;height:var(--fill,0px);border-radius:2px;background:linear-gradient(#ff8a5c,#ff5c8a 35%,#7a8cff 70%,#3ccf7a)}
+.pg-log .entry{display:grid;grid-template-columns:212px minmax(0,1fr);position:relative;padding-bottom:96px}
+.pg-log .entry[hidden]{display:none}
+.pg-log .when{position:sticky;top:96px;align-self:start;padding-right:36px;text-align:right}
+.pg-log .when time{display:block;font-size:15px;font-weight:500}
+.pg-log .when .v{display:inline-block;margin-top:6px;font:12px var(--mono);color:var(--soft);padding:2px 8px;border-radius:6px;background:var(--chipbg)}
+.pg-log .entry::before{content:"";position:absolute;left:-6px;top:4px;margin-left:212px;width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid #d9d7d3;transition:border-color .4s,background .4s,box-shadow .4s;z-index:1}
+.pg-log .entry.lit::before{border-color:var(--c);background:var(--c);box-shadow:0 0 0 6px color-mix(in srgb,var(--c) 22%,transparent)}
+.pg-log .body{padding-left:48px}
+.pg-log .tags{display:flex;gap:6px;flex-wrap:wrap}
+.pg-log .tags .tag i{width:7px;height:7px;border-radius:50%;background:var(--c);margin-right:6px}
+.pg-log .body h2{margin-top:14px;font-size:clamp(26px,2.8vw,34px);font-weight:500;letter-spacing:-.035em;line-height:1.12}
+.pg-log .body>p{margin-top:12px;color:#3a3b44;font-size:16.5px;max-width:40em}
+.pg-log .vis{margin-top:24px;border-radius:20px;padding:30px;display:grid;place-items:center;min-height:260px}
+.pg-log .card{width:100%;max-width:520px;padding:16px;font-size:14px}
+.pg-log .also{margin-top:20px;display:grid;grid-template-columns:auto 1fr;gap:8px 12px;font-size:14.5px;color:#3a3b44;max-width:42em}
+.pg-log .also dt{font:500 11.5px var(--mono);padding:2px 7px;border-radius:6px;height:fit-content;margin-top:1px}
+.pg-log .also dd{margin:0}
+.pg-log .also .new{background:#eef3ff;color:#3156d3}.pg-log .also .fix{background:#fff1e8;color:#b0521f}.pg-log .also .imp{background:#e9f8ef;color:#178a4c}
+
+/* visuals inside entries */
+.pg-log .mono{font-family:var(--mono)}
+.pg-log .ln{display:grid;grid-template-columns:30px 1fr;font:12.5px/1.8 var(--mono);white-space:pre;overflow:hidden;border-radius:4px}
+.pg-log .ln span:first-child{color:#b1b2ba;text-align:right;padding-right:10px}
+.pg-log .ln.a{background:#ecfdf3}.pg-log .ln.d{background:#fef1f1}
+.pg-log .cmt{margin:8px 0 8px 30px;display:grid;grid-template-columns:24px 1fr;gap:10px;padding:10px 12px;border-radius:12px;background:#fafafa;border:1px solid var(--line);font-size:13px}
+.pg-log .cmt .agent{width:24px;height:24px;font-size:10.5px;border-radius:7px}
+.pg-log .block{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;font-size:13px}
+.pg-log .block b{font-weight:500}
+.pg-log .block .tag{background:#fdeeee;color:#c63d3d}
+.pg-log .phone{width:250px;border-radius:34px;background:#0b0b10;padding:9px;box-shadow:0 30px 60px -30px #1a2a5a66}
+.pg-log .phone .scr{border-radius:26px;padding:40px 12px 14px;background:linear-gradient(160deg,#ffe3d6,#e3e8ff);min-height:250px;position:relative}
+.pg-log .phone .clock{text-align:center;font-size:40px;font-weight:500;letter-spacing:-.04em;color:#0b0b10b0}
+.pg-log .notif{margin-top:16px;background:#ffffffd9;backdrop-filter:blur(10px);border-radius:16px;padding:10px 12px;font-size:12.5px}
+.pg-log .notif .h{display:flex;gap:8px;align-items:center;color:var(--soft);font-size:11.5px}
+.pg-log .notif .h i{width:16px;height:16px;border-radius:5px;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c)}
+.pg-log .notif b{display:block;font-weight:500;margin-top:4px;color:var(--ink)}
+.pg-log .notif .rep{margin-top:8px;display:flex;gap:6px;align-items:center;background:#0b0b100a;border-radius:10px;padding:6px 8px;color:var(--ink)}
+.pg-log .notif .rep span:last-child{margin-left:auto;width:20px;height:20px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:11px}
+.pg-log .runbar{position:relative;height:44px;border-radius:10px;background:#0b0b1008;overflow:hidden;margin-top:12px}
+.pg-log .runbar .seg{position:absolute;top:8px;bottom:8px;border-radius:6px}
+.pg-log .runbar .blip{position:absolute;top:0;bottom:0;width:2px;background:repeating-linear-gradient(#c63d3d 0 4px,transparent 4px 7px)}
+.pg-log .legend{display:flex;justify-content:space-between;font:11.5px var(--mono);color:var(--faint);margin-top:8px}
+.pg-log .seg3{display:inline-flex;padding:3px;border-radius:10px;background:#0b0b100a;gap:2px}
+.pg-log .seg3 span{padding:5px 14px;border-radius:8px;font-size:13px;color:var(--soft)}
+.pg-log .seg3 span.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px #0001;font-weight:500}
+.pg-log .prov{display:grid;gap:6px;margin-top:12px}
+.pg-log .prov div{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;background:#0b0b1006;font-size:13.5px}
+.pg-log .prov small{margin-left:auto;font:12px var(--mono);color:var(--faint)}
+.pg-log .prov .k{width:8px;height:8px;border-radius:50%;background:var(--add)}
+.pg-log .ag{display:grid;grid-template-columns:30px 1fr auto;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:13.5px}
+.pg-log .ag:first-of-type{border-top:0}
+.pg-log .ag .agent{width:30px;height:30px}
+.pg-log .ag small{font:11.5px var(--mono);color:var(--faint)}
+.pg-log .bp{display:grid;gap:4px;margin-top:10px}
+.pg-log .bp div{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:9px;font:13px var(--mono)}
+.pg-log .bp div.new{background:#fff5ef;color:#9a4a22}
+.pg-log .bp input{all:unset;font:13px var(--mono);flex:1;border-bottom:1px dashed #0b0b1033;padding-bottom:2px}
+.pg-log pre{margin:0;font:12.5px/1.7 var(--mono);white-space:pre;overflow-x:auto;color:#2a2b33}
+.pg-log pre .k{color:#b4498a}.pg-log pre .s{color:#1f7a4d}.pg-log pre .c{color:#9a9ba3}
+.pg-log .runs{display:grid;grid-template-columns:repeat(25,1fr);gap:3px;margin-top:12px}
+.pg-log .runs i{aspect-ratio:1;border-radius:2px;background:#cdeedb}
+.pg-log .runs i.f{background:#f6b4b4}
+.pg-log .runs.fixed i.f{background:#cdeedb;animation:heal .6s ease forwards}
+@keyframes heal{from{background:#f6b4b4;transform:scale(1.6)}to{background:#7fd6a4}}
+
+.pg-log .older{max-width:1080px;margin:0 auto;padding:0 24px}
+.pg-log .older .in{margin-left:260px;padding:22px 24px;border-radius:18px;border:1px solid var(--line);display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.pg-log .older b{font-weight:500}
+.pg-log .older p{color:var(--soft);font-size:14.5px;flex:1;min-width:240px}
+
+.pg-log .sub{margin-top:96px}
+.pg-log .sub .paint{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center;padding:48px}
+.pg-log .sub form{display:flex;gap:10px}
+.pg-log .sub .err{color:var(--del);font-size:13.5px;margin-top:8px;min-height:20px}
+.pg-log .sub .ok{display:none;font-size:15px}
+.pg-log .sub.done form,.pg-log .sub.done .err{display:none}.pg-log .sub.done .ok{display:block}
+.pg-log .empty{display:none;text-align:center;color:var(--soft);padding:40px 0 80px}
+.pg-log .empty.show{display:block}
+
+@media(max-width:900px){
+  .pg-log .rail{left:20px}
+  .pg-log .entry{grid-template-columns:minmax(0,1fr);padding-left:28px;padding-bottom:72px}
+  .pg-log .entry::before{margin-left:0;left:-10px}
+  .pg-log .when{position:static;text-align:left;padding:0 0 12px;display:flex;gap:10px;align-items:center}
+  .pg-log .when .v{margin-top:0}
+  .pg-log .body{padding-left:0}
+  .pg-log .older .in{margin-left:28px}
+  .pg-log .sub .paint{grid-template-columns:1fr;gap:20px;padding:28px}
+  .pg-log .months span:nth-child(even){visibility:hidden}
+}
+@media(max-width:680px){
+  .pg-log .tl,.pg-log .older{padding:0 16px}
+  .pg-log .rail{left:12px}
+  .pg-log .vis{padding:16px;min-height:0}
+  .pg-log .river{padding:14px 14px 10px}
+  .pg-log .sub form{flex-direction:column}
+  .pg-log .runs{grid-template-columns:repeat(20,1fr)}
+  .pg-log .ln{font-size:10.5px;grid-template-columns:22px 1fr}
+  .pg-log .cmt{margin-left:0}
+  .pg-log .card{padding:12px}
+  .pg-log pre{font-size:11px}
+}
+</style>
+</head>
+<body>
+<header data-site-header></header>
+<main class="pg-log">
+  <section class="atmos pagehead"><div class="wrap">
+    <span class="pill"><b></b>Latest: 2.4, 18 December 2026</span>
+    <h1 class="h1" style="margin-top:24px">Every release, in the order we shipped it</h1>
+    <p class="lead">What changed, why we changed it, and what it looks like on your screen. Scroll down the year, or jump to a release from the map.</p>
+
+    <div class="river glass" aria-label="Releases in 2026">
+      <div class="top"><span><b>2026</b> · 8 releases</span><span id="riverNow">Jump to a release</span></div>
+      <div class="months" id="months">
+        <span>Jan</span><span>Feb</span><span>Mar</span><span>Apr</span><span>May</span><span>Jun</span><span>Jul</span><span>Aug</span><span>Sep</span><span>Oct</span><span>Nov</span><span>Dec</span>
+      </div>
+    </div>
+
+    <div class="filters" role="group" aria-label="Filter releases by area">
+      <button type="button" aria-pressed="true" data-f="all">All areas</button>
+      <button type="button" aria-pressed="false" data-f="agents" style="--c:#ffb894"><i></i>Agents</button>
+      <button type="button" aria-pressed="false" data-f="review" style="--c:#8fd6a8"><i></i>Review</button>
+      <button type="button" aria-pressed="false" data-f="workspaces" style="--c:#9fb6ff"><i></i>Workspaces</button>
+      <button type="button" aria-pressed="false" data-f="mobile" style="--c:#ff9fc0"><i></i>Mobile</button>
+      <button type="button" aria-pressed="false" data-f="api" style="--c:#c3b2ff"><i></i>API and GitHub</button>
+    </div>
+  </div><div class="fade"></div></section>
+
+  <div class="tl" id="tl">
+    <div class="rail" aria-hidden="true"><i id="railFill"></i></div>
+
+    <article class="entry" id="v2-4" data-area="review" data-date="2026-12-18" style="--c:#8fd6a8">
+      <div class="when"><time datetime="2026-12-18">18 Dec 2026</time><span class="v">v2.4</span></div>
+      <div class="body">
+        <div class="tags"><span class="tag"><i></i>Review</span><span class="tag">Agents</span></div>
+        <h2>The Reviewer now reads every line, and can say no</h2>
+        <p>The Reviewer used to leave a summary. Now it comments on the exact lines it is worried about, the way a careful colleague would, and it can block a task from reaching your review until the Coder answers. Most tasks still pass first time. The ones that don't are the ones you wanted caught.</p>
+        <div class="vis paint p4"><div class="card glass" role="img" aria-label="A diff with a blocking comment from the Reviewer">
+          <div class="block"><b>billing/rounding.ts</b><span class="tag">Blocked · 1 comment</span></div>
+          <div class="ln"><span>18</span><span>export function lineTotal(qty, price) {</span></div>
+          <div class="ln d"><span>19</span><span>-  return Math.round(qty * price)</span></div>
+          <div class="ln a"><span>19</span><span>+  return Math.round(qty * price * 100) / 100</span></div>
+          <div class="cmt"><span class="agent a-review">R</span><div><b style="font-weight:500">Reviewer</b> · This still rounds each line. Invoices total the lines first, so a 40-line order can drift by a cent. Round once at the end.</div></div>
+          <div class="ln"><span>20</span><span>}</span></div>
+        </div></div>
+        <dl class="also">
+          <dt class="new">New</dt><dd>Blocking reviews, with a reason you can read and overrule.</dd>
+          <dt class="imp">Better</dt><dd>Reviewer comments carry over into the pull request on GitHub.</dd>
+          <dt class="fix">Fixed</dt><dd>Long diffs no longer collapse unchanged files you had expanded.</dd>
+        </dl>
+      </div>
+    </article>
+
+    <article class="entry" id="v2-3" data-area="mobile" data-date="2026-12-04" style="--c:#ff9fc0">
+      <div class="when"><time datetime="2026-12-04">4 Dec 2026</time><span class="v">v2.3</span></div>
+      <div class="body">
+        <div class="tags"><span class="tag"><i></i>Mobile</span></div>
+        <h2>Steer from your phone, straight from the notification</h2>
+        <p>When a task needs a decision, you get a notification you can answer without opening anything. Reply in a sentence, approve the plan, or pause the team. Your answer lands in the thread exactly as if you had typed it at your desk.</p>
+        <div class="vis paint p2"><div class="phone" role="img" aria-label="A lock screen notification asking for a decision, with a reply field">
+          <div class="scr"><div class="clock">9:41</div>
+            <div class="notif"><div class="h"><i></i><span data-name></span> · now</div><b>Add UPI payments needs you</b>Planner: keep cards first for returning users outside India?
+              <div class="rep"><span>Yes, keep cards first</span><span>↑</span></div></div>
+          </div>
+        </div></div>
+        <dl class="also">
+          <dt class="new">New</dt><dd>Reply, approve and pause from lock screen notifications.</dd>
+          <dt class="imp">Better</dt><dd>Notifications group by task, so four agents finishing at once is one alert.</dd>
+          <dt class="fix">Fixed</dt><dd>Diff view on small screens now wraps long lines instead of scrolling sideways.</dd>
+        </dl>
+      </div>
+    </article>
+
+    <article class="entry" id="v2-2" data-area="workspaces" data-date="2026-11-20" style="--c:#9fb6ff">
+      <div class="when"><time datetime="2026-11-20">20 Nov 2026</time><span class="v">v2.2</span></div>
+      <div class="body">
+        <div class="tags"><span class="tag"><i></i>Workspaces</span></div>
+        <h2>Workspaces that shrug off a restart</h2>
+        <p>Workspaces now save their state continuously, not only when an agent finishes a step. If the machine underneath is restarted, the workspace comes back on another one where it left off, and the team carries on mid-sentence. You will mostly notice this by not noticing it.</p>
+        <div class="vis paint p3"><div class="card glass" role="img" aria-label="A six hour task bar with one restart, restored in nine seconds">
+          <div style="display:flex;justify-content:space-between;gap:12px;font-size:13.5px"><b style="font-weight:500">Upgrade to React 19</b><span class="mono" style="font-size:12px;color:var(--soft)">5h 12m active</span></div>
+          <div class="runbar">
+            <span class="seg" style="left:1%;width:47%;background:linear-gradient(90deg,#cfdcff,#b9caff)"></span>
+            <span class="blip" style="left:48.5%"></span>
+            <span class="seg" style="left:49.5%;width:49.5%;background:linear-gradient(90deg,#b9caff,#cfdcff)"></span>
+          </div>
+          <div class="legend"><span>09:02 start</span><span style="color:#c63d3d">11:34 host restart · restored in 9 s</span><span>14:14 ready</span></div>
+        </div></div>
+        <dl class="also">
+          <dt class="new">New</dt><dd>Continuous workspace snapshots, kept for 14 days after the last change.</dd>
+          <dt class="imp">Better</dt><dd>Workspaces start 40% faster thanks to cached dependency layers.</dd>
+          <dt class="fix">Fixed</dt><dd>Slow workspace start-up in one region, see the <a href="/status.html" style="text-decoration:underline">14 Nov incident</a>.</dd>
+        </dl>
+      </div>
+    </article>
+
+    <article class="entry" id="v2-1" data-area="agents" data-date="2026-11-06" style="--c:#ffb894">
+      <div class="when"><time datetime="2026-11-06">6 Nov 2026</time><span class="v">v2.1</span></div>
+      <div class="body">
+        <div class="tags"><span class="tag"><i></i>Agents</span><span class="tag">Providers</span></div>
+        <h2>Bring your own keys, then choose Auto, Fast or Deep</h2>
+        <p>Add the model providers you already pay for, including your own self-hosted endpoint. Then stop thinking about which model to pick: choose how the work should feel and we route each step to the best fit your keys allow. Set it per task, or per role.</p>
+        <div class="vis paint p1"><div class="card glass" role="img" aria-label="A three-way choice of Auto, Fast and Deep with two connected providers">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><b style="font-weight:500">Reviewer runs on</b><span class="seg3"><span>Auto</span><span>Fast</span><span class="on">Deep</span></span></div>
+          <div class="prov">
+            <div><span class="k"></span>Primary provider<small>key ···· 4f2a</small></div>
+            <div><span class="k"></span>Self-hosted endpoint<small>internal</small></div>
+            <div style="color:var(--soft)"><span class="k" style="background:#d9d7d3"></span>Add a provider<small>＋</small></div>
+          </div>
+        </div></div>
+        <dl class="also">
+          <dt class="new">New</dt><dd>Per-task spend caps. A task that reaches its cap pauses and asks.</dd>
+          <dt class="imp">Better</dt><dd>Keys are encrypted at rest and never enter a workspace.</dd>
+        </dl>
+      </div>
+    </article>
+
+    <article class="entry" id="v2-0" data-area="agents" data-date="2026-10-23" style="--c:#ffb894">
+      <div class="when"><time datetime="2026-10-23">23 Oct 2026</time><span class="v">v2.0</span></div>
+      <div class="body">
+        <div class="tags"><span class="tag"><i></i>Agents</span><span class="tag">Major</span></div>
+        <h2>Agents now work as a team on one task</h2>
+        <p>One agent doing everything made one kind of mistake over and over: it marked its own homework. Version 2.0 splits the job into four roles that share a workspace and check each other. A Planner, one or more Coders, a Tester and a Reviewer, all visible in one thread you can join at any time.</p>
+        <div class="vis paint p2"><div class="card glass" role="img" aria-label="Four agents and what each is doing">
+          <div class="ag"><span class="agent a-plan">P</span><span>Planner · split the work into 3 parts</span><small>done</small></div>
+          <div class="ag"><span class="agent a-code">C</span><span>Coder · writing the VPA validation</span><small><span class="spin"></span></small></div>
+          <div class="ag"><span class="agent a-test">T</span><span>Tester · 14 tests, 2 edge cases found</span><small><span class="spin" style="border-top-color:#ff5c8a"></span></small></div>
+          <div class="ag"><span class="agent a-review">R</span><span>Reviewer · waiting for the first draft</span><small>queued</small></div>
+        </div></div>
+        <dl class="also">
+          <dt class="new">New</dt><dd>@mention any agent to send it a message directly.</dd>
+          <dt class="new">New</dt><dd>Edit the Planner's plan before any code is written.</dd>
+          <dt class="imp">Better</dt><dd>Large tasks run several Coders in parallel on the same branch.</dd>
+        </dl>
+      </div>
+    </article>
+
+    <article class="entry" id="v1-9" data-area="api" data-date="2026-10-02" style="--c:#c3b2ff">
+      <div class="when"><time datetime="2026-10-02">2 Oct 2026</time><span class="v">v1.9</span></div>
+      <div class="body">
+        <div class="tags"><span class="tag"><i></i>GitHub</span></div>
+        <h2>Create a new branch right from the composer</h2>
+        <p>Type a branch name that doesn't exist yet and the picker offers to create it. The branch lives only inside the workspace until you open the pull request, so a half-finished idea never shows up in your repository.</p>
+        <div class="vis paint p3"><div class="card glass" role="img" aria-label="A branch picker offering to create a new branch">
+          <b style="font-weight:500">Branch</b>
+          <div class="bp">
+            <div>⑂ main <span style="margin-left:auto;color:var(--faint)">default</span></div>
+            <div>⑂ release/4.2</div>
+            <div class="new">＋ <span id="bpName">agents/search-index</span><span style="margin-left:auto;font-family:var(--sans);font-size:12.5px">Create branch</span></div>
+          </div>
+        </div></div>
+        <dl class="also">
+          <dt class="new">New</dt><dd>Create branches from the composer and the API.</dd>
+          <dt class="fix">Fixed</dt><dd>Repositories with more than 1,000 branches load the picker instantly.</dd>
+        </dl>
+      </div>
+    </article>
+
+    <article class="entry" id="v1-8" data-area="api" data-date="2026-09-11" style="--c:#c3b2ff">
+      <div class="when"><time datetime="2026-09-11">11 Sep 2026</time><span class="v">v1.8</span></div>
+      <div class="body">
+        <div class="tags"><span class="tag"><i></i>API</span><span class="tag">Preview</span></div>
+        <h2>Start tasks from your own tools with the Tasks API</h2>
+        <p>Kick off a task from CI when a nightly build fails, from a chat command, or from your issue tracker. Follow along with a stream of events and open the pull request with one more call. Read the <a href="/docs.html#api" style="text-decoration:underline">API reference</a>.</p>
+        <div class="vis paint p4"><div class="card glass" role="img" aria-label="Example request to create a task">
+<pre><span class="c"># when the nightly build fails</span>
+curl -X POST <span class="s">"$API_URL/v1/tasks"</span> \
+  -H <span class="s">"Authorization: Bearer $API_TOKEN"</span> \
+  -d <span class="s">'{"repository":"your-org/checkout",
+       "prompt":"Nightly build failed. Fix it."}'</span></pre>
+        </div></div>
+        <dl class="also">
+          <dt class="new">New</dt><dd>Server-sent events for every message, test run and status change.</dd>
+          <dt class="new">New</dt><dd>Personal and team API tokens, revocable at any time.</dd>
+        </dl>
+      </div>
+    </article>
+
+    <article class="entry" id="v1-7" data-area="agents" data-date="2026-08-21" style="--c:#ffb894">
+      <div class="when"><time datetime="2026-08-21">21 Aug 2026</time><span class="v">v1.7</span></div>
+      <div class="body">
+        <div class="tags"><span class="tag"><i></i>Agents</span><span class="tag">Testing</span></div>
+        <h2>The Tester tries to break things on purpose</h2>
+        <p>A test that passes once proves very little. The Tester now runs new and changed tests many times in a row and with odd inputs, looking for the one failure in fifty. When it finds one, the work goes back to the Coder before it ever reaches you.</p>
+        <div class="vis paint p1"><div class="card glass" role="img" aria-label="Two hundred test runs. Three failed before the fix and all pass after it">
+          <div style="display:flex;justify-content:space-between;gap:12px;font-size:13.5px;align-items:center"><b style="font-weight:500">tests/login.test.ts × 200</b><button type="button" class="tag" id="healBtn" style="cursor:pointer">Apply the fix</button></div>
+          <div class="runs" id="runs"></div>
+          <div class="legend"><span id="runsTxt">197 passed · 3 failed</span><span>race in session refresh</span></div>
+        </div></div>
+        <dl class="also">
+          <dt class="new">New</dt><dd>Repeated runs and flaky test detection.</dd>
+          <dt class="imp">Better</dt><dd>Test output is summarised in plain words at the top of every review.</dd>
+        </dl>
+      </div>
+    </article>
+    <p class="empty" id="empty">No releases in this area yet. <button type="button" class="link" id="clearF">Show all areas</button></p>
+  </div>
+
+  <div class="older reveal"><div class="in">
+    <b>Before August 2026</b>
+    <p>Earlier releases covered the first private beta: single-agent tasks, the GitHub App, and the review view. Their notes are kept in the docs archive.</p>
+    <a class="link" href="/docs.html">Open the docs</a>
+  </div></div>
+
+  <section class="sub wrap" id="subscribe">
+    <div class="paint p3 reveal">
+      <div><h2 class="h3">Release notes, once a fortnight</h2><p class="muted" style="margin-top:10px">One short email when a release ships. No marketing, unsubscribe in one click.</p></div>
+      <div>
+        <form id="subForm" novalidate>
+          <label for="subEmail" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Work email</label>
+          <input class="input" id="subEmail" type="email" placeholder="you@company.com" autocomplete="email" style="background:#fffd">
+          <button class="btn" type="submit">Subscribe</button>
+        </form>
+        <p class="err" id="subErr" role="alert"></p>
+        <p class="ok" role="status">✓ You're on the list. The next notes arrive with 2.5.</p>
+      </div>
+    </div>
+  </section>
+</main>
+<footer data-site-footer></footer>
+<script src="/site.js"></script>
+<script>
+{
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+const entries = [...document.querySelectorAll('.entry')]
+const months = document.getElementById('months'), riverNow = document.getElementById('riverNow')
+
+// year river: one drop per release, placed by day of year
+entries.forEach(e => {
+  const d = new Date(e.dataset.date + 'T12:00:00'), start = new Date('2026-01-01T00:00:00')
+  const pct = (d - start) / (365 * 864e5) * 100
+  const a = document.createElement('a')
+  a.className = 'drop'; a.href = '#' + e.id
+  a.style.left = pct + '%'; a.style.setProperty('--c', getComputedStyle(e).getPropertyValue('--c'))
+  if (e.querySelector('.tag + .tag')?.textContent === 'Major') a.style.setProperty('--s', '20px')
+  const v = e.querySelector('.v').textContent
+  a.innerHTML = `<em>${v}</em>`
+  a.setAttribute('aria-label', `${v}, ${e.querySelector('time').textContent}: ${e.querySelector('h2').textContent}`)
+  e._drop = a; months.appendChild(a)
+})
+
+// rail fill and lit dots while scrolling
+const tl = document.getElementById('tl'), fill = document.getElementById('railFill')
+function onScroll() {
+  const r = tl.getBoundingClientRect(), mid = innerHeight * .45
+  fill.style.height = Math.max(0, Math.min(r.height, mid - r.top)) + 'px'
+  let cur = null
+  entries.forEach(e => { const lit = !e.hidden && e.getBoundingClientRect().top < mid; e.classList.toggle('lit', lit); if (lit) cur = e })
+  entries.forEach(e => e._drop.classList.toggle('on', e === cur))
+  riverNow.textContent = cur ? `Reading ${cur.querySelector('.v').textContent} · ${cur.querySelector('time').textContent}` : 'Jump to a release'
+}
+addEventListener('scroll', onScroll, { passive: true }); addEventListener('resize', onScroll); onScroll()
+
+// filters
+const fbtns = [...document.querySelectorAll('.filters button')], empty = document.getElementById('empty')
+function filter(f) {
+  fbtns.forEach(b => b.setAttribute('aria-pressed', b.dataset.f === f))
+  let n = 0
+  entries.forEach(e => { const show = f === 'all' || e.dataset.area === f; e.hidden = !show; e._drop.style.opacity = show ? 1 : .25; if (show) n++ })
+  empty.classList.toggle('show', !n); onScroll()
+}
+fbtns.forEach(b => b.onclick = () => filter(b.dataset.f))
+document.getElementById('clearF').onclick = () => filter('all')
+
+// 200 test runs, three failures that heal
+const runs = document.getElementById('runs'), fails = [37, 118, 171]
+for (let i = 0; i < 200; i++) { const s = document.createElement('i'); if (fails.includes(i)) s.className = 'f'; runs.appendChild(s) }
+const heal = document.getElementById('healBtn'), txt = document.getElementById('runsTxt')
+heal.onclick = () => {
+  const fixed = runs.classList.toggle('fixed')
+  txt.textContent = fixed ? '200 passed · 0 failed' : '197 passed · 3 failed'
+  heal.textContent = fixed ? 'Show before' : 'Apply the fix'
+}
+if ('IntersectionObserver' in window && !reduce) {
+  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { setTimeout(() => { if (!runs.classList.contains('fixed')) heal.click() }, 1400); io.disconnect() } }), { threshold: .6 })
+  io.observe(runs)
+}
+
+// subscribe form, validated in the page only
+const form = document.getElementById('subForm'), em = document.getElementById('subEmail'), err = document.getElementById('subErr')
+form.onsubmit = e => {
+  e.preventDefault()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em.value.trim())) { err.textContent = 'Please enter a valid email address.'; em.focus(); return }
+  form.closest('.sub').classList.add('done')
+}
+}
+</script>
+</body>
+</html>

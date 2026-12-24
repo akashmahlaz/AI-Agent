@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>About · {NAME}</title>
+<meta name="description" content="Why we exist and what we believe about people and agents building software together.">
+<link rel="stylesheet" href="/site.css">
+<style>
+main.pg-about .hero{padding:168px 0 96px;text-align:left}
+main.pg-about .hero h1{font-size:clamp(44px,7vw,104px);font-weight:500;line-height:.98;letter-spacing:-.05em;max-width:12ch;margin-top:26px}
+main.pg-about .hero h1 em{font-style:normal;background:linear-gradient(100deg,#ff7a4d 0%,#ff5c8a 45%,#6f7fff 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+main.pg-about .hero .lead{max-width:34em;margin-top:28px}
+main.pg-about .hero .meta{display:flex;gap:28px;flex-wrap:wrap;margin-top:44px;font-size:14px;color:var(--soft)}
+main.pg-about .hero .meta b{display:block;font:500 15px var(--sans);color:var(--ink)}
+
+/* opening story */
+main.pg-about .story{padding-top:40px;padding-bottom:20px}
+main.pg-about .story .first{font-size:clamp(26px,3vw,38px);line-height:1.22;letter-spacing:-.03em;font-weight:500;max-width:22ch}
+main.pg-about .story .cols{display:grid;grid-template-columns:1fr 1fr;gap:28px 56px;margin-top:44px;color:#3a3b44;font-size:17.5px;line-height:1.7}
+main.pg-about .story .cols p+p{margin-top:18px}
+main.pg-about .story .pull{border-left:2px solid #ffc7b0;padding-left:20px;color:var(--ink);font-size:19px;line-height:1.55;margin-top:26px}
+
+/* the relay */
+main.pg-about .relay{margin-top:110px}
+main.pg-about .relay .head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap}
+main.pg-about .relay .head p{max-width:34em;color:var(--soft);margin-top:14px;font-size:17px}
+main.pg-about .stage{margin-top:40px;padding:44px 44px 36px;border-radius:26px}
+main.pg-about .lanes{position:relative;height:210px}
+main.pg-about .lanes .lab{position:absolute;left:0;font:500 12px var(--sans);color:var(--soft);display:flex;align-items:center;gap:8px;letter-spacing:.02em}
+main.pg-about .lanes .lab.you{top:14px}.lanes .lab.team{bottom:14px}
+main.pg-about .lanes .lab i{width:8px;height:8px;border-radius:50%;background:var(--ink)}
+main.pg-about .lanes .lab.team i{background:conic-gradient(#ffd9c7 0 25%,#cfdcff 0 50%,#ffd1e2 0 75%,#d4f0de 0)}
+main.pg-about .track{position:absolute;left:96px;right:24px;top:0;bottom:0}
+main.pg-about .track svg{position:absolute;inset:22px 0;width:100%;height:calc(100% - 44px);overflow:visible}
+main.pg-about .track .base{stroke:#0b0b1022;stroke-width:1.5;fill:none;stroke-dasharray:3 5}
+main.pg-about .track .seg{stroke:url(#rl);stroke-width:2.5;stroke-linecap:round;opacity:0;transition:opacity .6s}
+main.pg-about .track .seg.on{opacity:1}
+main.pg-about .dash{position:absolute;left:0;right:0;border-top:1px dashed #0b0b1014}
+main.pg-about .dash.a{top:22px}.dash.b{bottom:22px}
+main.pg-about .node{position:absolute;transform:translate(-50%,-50%);width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font:600 13px var(--sans);background:#fff;border:1px solid #fff;box-shadow:0 10px 24px -14px #3a1f5a66;transition:transform .35s cubic-bezier(.2,.7,.2,1),box-shadow .35s;color:var(--ink)}
+main.pg-about .node.h{background:var(--ink);color:#fff;border-color:var(--ink)}
+main.pg-about .node[aria-selected=true]{transform:translate(-50%,-50%) scale(1.18);box-shadow:0 0 0 6px #ffffffa8,0 14px 30px -12px #3a1f5a88}
+main.pg-about .node .cap{position:absolute;top:calc(100% + 10px);left:50%;transform:translateX(-50%);white-space:nowrap;font:500 12.5px var(--sans);color:var(--soft)}
+main.pg-about .node.h .cap{top:auto;bottom:calc(100% + 10px)}
+main.pg-about .node[aria-selected=true] .cap{color:var(--ink)}
+main.pg-about .baton{position:absolute;width:62px;height:62px;border-radius:19px;border:2px solid #ff5c8a;box-shadow:0 0 22px 2px #ff8a5c66;transform:translate(-50%,-50%);transition:left .7s cubic-bezier(.2,.7,.2,1),top .7s cubic-bezier(.2,.7,.2,1);pointer-events:none;z-index:2}
+main.pg-about .detail{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:24px;margin-top:40px;align-items:stretch}
+main.pg-about .detail .glass{padding:24px 26px}
+main.pg-about .detail .step{font:500 12.5px var(--mono);color:var(--soft)}
+main.pg-about .detail h3{margin-top:10px}
+main.pg-about .detail p{margin-top:10px;color:#3a3b44}
+main.pg-about .detail .why{font-size:14.5px;color:var(--soft);border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
+main.pg-about .peek{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px 18px;font-size:14px;display:flex;flex-direction:column;gap:10px;box-shadow:0 20px 40px -28px #3a1f5a55}
+main.pg-about .peek .row{display:flex;gap:10px;align-items:flex-start}
+main.pg-about .peek .row .agent{flex:none;width:24px;height:24px;border-radius:8px;font-size:11px}
+main.pg-about .peek .row .you{flex:none;width:24px;height:24px;border-radius:8px;background:var(--ink);color:#fff;display:grid;place-items:center;font:600 11px var(--sans)}
+main.pg-about .peek code{background:var(--chipbg);padding:1px 6px;border-radius:5px}
+main.pg-about .peek .ph{display:flex;justify-content:space-between;font:500 12px var(--sans);color:var(--faint);border-bottom:1px solid var(--line);padding-bottom:10px}
+main.pg-about .peek .ft{display:flex;justify-content:space-between;color:var(--faint);font:12px var(--mono);border-top:1px solid var(--line);padding-top:10px;margin-top:auto}
+main.pg-about .ctrl{display:flex;gap:8px;align-items:center;margin-top:22px}
+main.pg-about .ctrl button{height:36px;padding:0 14px;border-radius:999px;border:1px solid #0b0b1018;background:#ffffffb3;font-size:14px;display:inline-flex;align-items:center;gap:8px}
+main.pg-about .ctrl button:hover{background:#fff}
+main.pg-about .ctrl small{margin-left:auto;color:var(--soft);font-size:13px}
+
+/* beliefs */
+main.pg-about .beliefs{margin-top:140px}
+main.pg-about .beliefs ol{list-style:none;margin:56px 0 0;padding:0;border-top:1px solid var(--line)}
+main.pg-about .beliefs li{display:grid;grid-template-columns:120px minmax(0,1fr) minmax(0,1.15fr);gap:32px;padding:34px 0;border-bottom:1px solid var(--line);align-items:start}
+main.pg-about .beliefs .n{font:500 14px var(--mono);color:var(--faint);padding-top:6px}
+main.pg-about .beliefs h3{font-size:clamp(22px,2.3vw,30px)}
+main.pg-about .beliefs p{color:#3a3b44;font-size:16.5px}
+main.pg-about .beliefs p+p{margin-top:10px;color:var(--soft);font-size:15px}
+main.pg-about .beliefs li:hover .n{color:#ff5c8a}
+
+/* will not */
+main.pg-about .wont{margin-top:130px}
+main.pg-about .wont .paint{padding:56px}
+main.pg-about .wont ul{list-style:none;margin:28px 0 0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:12px 28px}
+main.pg-about .wont li{display:flex;gap:14px;align-items:flex-start;background:#ffffffc4;border:1px solid #fff;border-radius:14px;padding:16px 18px;backdrop-filter:blur(10px)}
+main.pg-about .wont li svg{flex:none;margin-top:3px;color:#c63d3d}
+main.pg-about .wont li b{font-weight:500;display:block}
+main.pg-about .wont li span{color:var(--soft);font-size:14.5px}
+
+/* how we work */
+main.pg-about .work{margin-top:130px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:64px;align-items:center}
+main.pg-about .work .facts{display:grid;gap:0;border-top:1px solid var(--line)}
+main.pg-about .work .facts div{display:flex;justify-content:space-between;gap:16px;padding:16px 0;border-bottom:1px solid var(--line);font-size:15.5px}
+main.pg-about .work .facts span:last-child{color:var(--soft);text-align:right}
+main.pg-about .work p{margin-top:16px;color:#3a3b44;font-size:17px}
+main.pg-about .work .links{display:flex;gap:24px;margin-top:26px;flex-wrap:wrap}
+
+/* letter */
+main.pg-about .letter{margin-top:130px}
+main.pg-about .letter .paint{padding:72px 24px}
+main.pg-about .note{max-width:640px;margin:0 auto;background:#fffdfb;border-radius:6px 22px 22px 22px;padding:48px 52px;box-shadow:0 40px 80px -40px #3a1f5a66,0 2px 0 #0000000a;font-size:17.5px;line-height:1.75;color:#2a2a33;position:relative}
+main.pg-about .note::before{content:"";position:absolute;inset:0;border-radius:inherit;background:repeating-linear-gradient(transparent 0 30px,#0b0b1008 30px 31px);pointer-events:none}
+main.pg-about .note .to{font:500 13px var(--mono);color:var(--faint);margin-bottom:20px}
+main.pg-about .note p+p{margin-top:16px}
+main.pg-about .note .sign{margin-top:30px;display:flex;align-items:center;gap:12px;font-weight:500;color:var(--ink)}
+main.pg-about .note .sign i{width:28px;height:28px;border-radius:9px;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c);box-shadow:inset 0 0 0 6px #fff6}
+main.pg-about .close{text-align:center;margin-top:96px}
+main.pg-about .close .btns{display:flex;justify-content:center;gap:12px;margin-top:28px;flex-wrap:wrap}
+
+@media(max-width:900px){
+  main.pg-about .story .cols,main.pg-about .detail,main.pg-about .work{grid-template-columns:minmax(0,1fr)}
+  main.pg-about .beliefs li{grid-template-columns:minmax(0,1fr);gap:10px}
+  main.pg-about .wont ul{grid-template-columns:minmax(0,1fr)}
+  main.pg-about .wont .paint{padding:28px 20px}
+  main.pg-about .work{gap:32px}
+}
+@media(max-width:680px){
+  main.pg-about .hero{padding:124px 0 64px}
+  main.pg-about .stage{padding:26px 16px 22px}
+  main.pg-about .lanes{height:170px}
+  main.pg-about .lanes .lab{display:none}
+  main.pg-about .track{left:20px;right:20px}
+  main.pg-about .node{width:34px;height:34px;border-radius:11px;font-size:12px}
+  main.pg-about .node .cap{display:none}
+  main.pg-about .baton{width:48px;height:48px;border-radius:15px}
+  main.pg-about .note{padding:32px 24px;font-size:16.5px}
+  main.pg-about .letter .paint{padding:32px 14px}
+  main.pg-about .ctrl small{display:none}
+}
+</style>
+</head>
+<body>
+<header data-site-header></header>
+<main class="pg-about">
+  <section class="atmos hero"><div class="wrap">
+    <span class="pill"><b></b><span>About <span data-name></span></span></span>
+    <h1>Software was always a team sport. <em>The team just got bigger.</em></h1>
+    <p class="lead">We build the place where engineers hand real work to a team of agents, and stay the ones who decide what reaches their code.</p>
+    <div class="meta">
+      <div><b>Remote first</b>Spread across many time zones</div>
+      <div><b>Built with our own product</b>Every change we ship goes through it</div>
+      <div><b>One rule</b>Nothing reaches your repository until you say so</div>
+    </div>
+  </div><div class="fade"></div></section>
+
+  <section class="story narrow" aria-labelledby="why">
+    <p class="eyebrow" id="why">Why we exist</p>
+    <p class="first" style="margin-top:16px">Most good engineers we know didn't get into this to babysit a flaky test.</p>
+    <div class="cols">
+      <div>
+        <p>Yet that is where the days go. The upgrade that touches two hundred files. The bug that only shows up one run in ten. The test suite nobody trusts, the migration everyone keeps pushing to next sprint. Important work, and almost none of it needs a person's judgement for more than a few minutes.</p>
+        <p>When capable agents arrived, the tools around them asked for a strange trade. Either you watched every keystroke in your own editor, or you gave something broad access to your repository and hoped.</p>
+      </div>
+      <div>
+        <p>We wanted a third option. Give the legwork to a team, not a single bot, so one agent plans, others write, one breaks the work on purpose and one reads every line. Run that team somewhere sealed, where it can't reach anything it shouldn't. Then hand the result back the way a good colleague would: a clear summary, passing tests, and a pull request you choose to open.</p>
+        <p class="pull">The pull request is the handshake. Agents do the work up to it. People decide what happens after.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="relay wrap" aria-labelledby="relay-h">
+    <div class="head">
+      <div>
+        <p class="eyebrow">Who holds the pen</p>
+        <h2 class="h2" id="relay-h" style="margin-top:12px;max-width:18ch">Follow one task from your words to your main branch</h2>
+        <p>Every task is a relay. Watch the baton move between you and the team, and notice where it always comes back.</p>
+      </div>
+    </div>
+
+    <div class="paint p3 stage">
+      <div class="lanes">
+        <div class="dash a"></div><div class="dash b"></div>
+        <span class="lab you"><i></i>You</span>
+        <span class="lab team"><i></i>The team</span>
+        <div class="track" id="track">
+          <svg viewBox="0 0 600 100" preserveAspectRatio="none" aria-hidden="true">
+            <defs><linearGradient id="rl" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="600" y2="0"><stop offset="0" stop-color="#ff7a4d"/><stop offset=".5" stop-color="#ff5c8a"/><stop offset="1" stop-color="#6f7fff"/></linearGradient></defs>
+            <polyline class="base" vector-effect="non-scaling-stroke" points="0,0 100,100 200,100 300,100 400,100 500,0 600,0"/>
+            <g id="done"><line class="seg" vector-effect="non-scaling-stroke" x1="0" y1="0" x2="100" y2="100"/><line class="seg" vector-effect="non-scaling-stroke" x1="100" y1="100" x2="200" y2="100"/><line class="seg" vector-effect="non-scaling-stroke" x1="200" y1="100" x2="300" y2="100"/><line class="seg" vector-effect="non-scaling-stroke" x1="300" y1="100" x2="400" y2="100"/><line class="seg" vector-effect="non-scaling-stroke" x1="400" y1="100" x2="500" y2="0"/><line class="seg" vector-effect="non-scaling-stroke" x1="500" y1="0" x2="600" y2="0"/></g>
+          </svg>
+          <div role="tablist" aria-label="Steps of a task" id="nodes"></div>
+          <span class="baton" id="baton" aria-hidden="true"></span>
+        </div>
+      </div>
+
+      <div class="detail">
+        <div class="glass" id="panel" role="tabpanel" aria-live="polite">
+          <span class="step" id="d-step">Step 1 of 7 · You</span>
+          <h3 class="h3" id="d-title">Describe what done looks like</h3>
+          <p id="d-body">You write the task the way you'd brief a colleague: the outcome, the constraints, anything you already know.</p>
+          <p class="why" id="d-why">Only you know what the work is for. So the first move is always yours.</p>
+        </div>
+        <div class="peek" id="peek"></div>
+      </div>
+      <div class="ctrl">
+        <button id="prev" aria-label="Previous step"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>Back</button>
+        <button id="next">Next step<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3.5L10.5 8 6 12.5"/></svg></button>
+        <button id="play" aria-pressed="false">Play</button>
+        <small>Tip: use the arrow keys on the steps</small>
+      </div>
+    </div>
+  </section>
+
+  <section class="beliefs wrap" aria-labelledby="bel-h">
+    <p class="eyebrow">What we believe</p>
+    <h2 class="h2" id="bel-h" style="margin-top:12px;max-width:16ch">Six beliefs we design every screen around</h2>
+    <ol>
+      <li class="reveal"><span class="n">01</span><h3 class="h3">People own the decisions. Agents own the legwork.</h3><div><p>Agents are very good at reading, writing and checking code. They are not accountable for what ships. You are, so every decision that changes your product stays with you.</p><p>That is why the pull request is never opened for you, and nothing merges by itself.</p></div></li>
+      <li class="reveal"><span class="n">02</span><h3 class="h3">Show the work, all of it.</h3><div><p>Every file read, command run, test result and line of reasoning is in the task thread. You should be able to follow an agent's work the way you'd follow a colleague's commits.</p><p>If something can't be explained in plain words, it isn't ready for your review.</p></div></li>
+      <li class="reveal"><span class="n">03</span><h3 class="h3">Safe by construction, not by promise.</h3><div><p>Each task runs in its own sealed workspace with no network and no tokens inside. We'd rather make a mistake impossible than ask you to trust that it won't happen.</p><p>Read how it works on the <a class="link" href="/security.html">security page</a></p></div></li>
+      <li class="reveal"><span class="n">04</span><h3 class="h3">Your code, your keys, your repository.</h3><div><p>You bring your own model keys from the providers you choose. We don't train on your code, and we don't keep your workspace once the task is closed.</p><p>Leaving should be as easy as arriving: export everything, delete everything.</p></div></li>
+      <li class="reveal"><span class="n">05</span><h3 class="h3">A team beats a genius.</h3><div><p>One agent that writes and grades its own homework will always pass. Splitting the roles, so a tester tries to break the work and a reviewer reads every line, catches what a single pass misses.</p><p>It is how good human teams work too. We just made it the default.</p></div></li>
+      <li class="reveal"><span class="n">06</span><h3 class="h3">Calm is a feature.</h3><div><p>Work keeps going when your laptop is closed, and you only hear from it when it needs you or is ready. No streaks, no noise, no pressure to watch.</p><p>The best outcome is that you forget the task was running until it's done.</p></div></li>
+    </ol>
+  </section>
+
+  <section class="wont wrap" aria-labelledby="wont-h">
+    <div class="paint p1">
+      <p class="eyebrow">Lines we won't cross</p>
+      <h2 class="h2" id="wont-h" style="margin-top:12px;max-width:20ch">Some features we'll never build</h2>
+      <ul>
+        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="6"/><path d="M4 12l8-8"/></svg><div><b>Push to your branch without you</b><span>Agents work on their own branch inside the workspace. You open the pull request.</span></div></li>
+        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="6"/><path d="M4 12l8-8"/></svg><div><b>Train on your code</b><span>Your repositories are yours. They are never used to train anything.</span></div></li>
+        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="6"/><path d="M4 12l8-8"/></svg><div><b>Hide what an agent did</b><span>No silent edits. Every change has a reason you can read.</span></div></li>
+        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="6"/><path d="M4 12l8-8"/></svg><div><b>Call it done before the tests run</b><span>"Done" means your own test suite passed in the workspace.</span></div></li>
+        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="6"/><path d="M4 12l8-8"/></svg><div><b>Sell or share your data</b><span>Not for advertising, not for anyone. Our business is the product you pay for.</span></div></li>
+        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="6"/><path d="M4 12l8-8"/></svg><div><b>Lock you to one model</b><span>Use keys from many providers, and switch whenever something better comes along.</span></div></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="work wrap" aria-labelledby="work-h">
+    <div>
+      <p class="eyebrow">How we work</p>
+      <h2 class="h2" id="work-h" style="margin-top:12px">We use it every day, on itself</h2>
+      <p>Our own repository runs through the same planner, coders, tester and reviewer you'll use. When the product annoys us, we feel it first, and we fix it first.</p>
+      <p>We write things down, ship small changes, and keep meetings for the conversations that need faces. If that sounds like your kind of team, we'd like to meet you.</p>
+      <div class="links"><a class="link" href="/careers.html">See open roles</a><a class="link" href="/changelog.html">Read the changelog</a></div>
+    </div>
+    <div class="facts" aria-label="About the team">
+      <div><span>Where we are</span><span>Remote, across many time zones</span></div>
+      <div><span>How we decide</span><span>In writing, in the open</span></div>
+      <div><span>How we ship</span><span>Small pull requests, every day</span></div>
+      <div><span>Who reviews our code</span><span>A person, always. Agents first.</span></div>
+      <div><span>Where to reach us</span><span><a class="link" href="/contact.html">Contact</a></span></div>
+    </div>
+  </section>
+
+  <section class="letter wrap" aria-labelledby="letter-h">
+    <div class="paint p2">
+      <article class="note">
+        <p class="to" id="letter-h">To the people who will use this</p>
+        <p>We know what it's like to hand over work and get back something you have to redo. We built this so you never have to accept that.</p>
+        <p>If an agent does something you didn't expect, tell us. If a screen makes you work harder than it should, tell us. The product gets better the same way your code does: someone notices, someone writes it down, someone fixes it.</p>
+        <p>Thank you for trusting us with your repositories. We'll keep earning it.</p>
+        <p class="sign"><i aria-hidden="true"></i><span>The <span data-name></span> team</span></p>
+      </article>
+    </div>
+  </section>
+
+  <section class="close wrap">
+    <h2 class="h2">Give the team its first task</h2>
+    <p class="lead" style="margin-top:14px">Connect a repository and see how it feels to hand off the legwork.</p>
+    <div class="btns"><a class="btn" href="/signup">Start building</a><a class="btn ghost" href="/contact.html">Talk to us</a></div>
+  </section>
+</main>
+<footer data-site-footer></footer>
+<script src="/site.js"></script>
+<script>
+{
+const steps = [
+  { lane: 'h', who: 'You', label: 'Ask', title: 'Describe what done looks like',
+    body: 'You write the task the way you would brief a colleague: the outcome, the constraints, anything you already know.',
+    why: 'Only you know what the work is for. So the first move is always yours.',
+    peek: [['you', 'Y', 'Upgrade the app to React 19. Keep the bundle under 300 KB and don\'t touch the payments flow.']], ft: ['kirana-app', '⑂ lc/react-19'] },
+  { lane: 'a', who: 'Planner', cls: 'a-plan', label: 'Plan', title: 'The planner splits the work',
+    body: 'It reads the code, finds what the task really touches, and divides it into parts that can run side by side.',
+    why: 'A good plan is written down, so you can read it and change it before anyone writes a line.',
+    peek: [['a-plan', 'P', 'Read 61 files. Three parts: hooks migration, test renderer, build config. Payments stays untouched.']], ft: ['plan', '3 parts'] },
+  { lane: 'a', who: 'Coders', cls: 'a-code', label: 'Write', title: 'Coders take a part each',
+    body: 'Several coders work in parallel inside the sealed workspace, each on its own slice, running your build as they go.',
+    why: 'They can\'t reach the internet or your other repositories. They can only work on this task.',
+    peek: [['a-code', 'C', 'Moved 14 components off <code>defaultProps</code>. Build passes.'], ['a-code', 'C', 'Updated the test renderer and 3 config files.']], ft: ['workspace', 'no network'] },
+  { lane: 'a', who: 'Tester', cls: 'a-test', label: 'Break', title: 'The tester breaks it on purpose',
+    body: 'It runs your full test suite, then writes new cases aimed at the edges the coders might have missed.',
+    why: 'Work that is only checked by the one who wrote it always looks fine. So a different agent does the checking.',
+    peek: [['a-test', 'T', 'Found one: a ref callback fired twice in strict mode. Sent it back to the coder.'], ['a-test', 'T', '<code>412 passed, 0 failed</code>']], ft: ['tests', '412 passed'] },
+  { lane: 'a', who: 'Reviewer', cls: 'a-review', label: 'Review', title: 'The reviewer reads every line',
+    body: 'It reads the full diff the way a careful colleague would, leaves comments, and asks for changes before you ever see it.',
+    why: 'By the time the work reaches you, it has already had one honest review.',
+    peek: [['a-review', 'R', 'Read all 23 files. One rename suggested. Bundle is 288 KB. Ready for you.']], ft: ['review', '23 files'] },
+  { lane: 'h', who: 'You', label: 'Open PR', title: 'You open the pull request',
+    body: 'You read the summary and the diff, steer if something is off, and open the pull request when you are happy.',
+    why: 'This is the only door into your repository, and only you can open it. Until then, nothing has touched your code.',
+    peek: [['you', 'Y', 'Looks good. Opening the pull request.'], ['a-review', 'R', 'Pull request #418 opened by you on <code>lc/react-19</code>.']], ft: ['pull request', '+1,204 −966'] },
+  { lane: 'h', who: 'You', label: 'Merge', title: 'Your team merges, as always',
+    body: 'Your CI runs, your teammates review, your branch rules apply. The pull request follows the same path as anyone else\'s.',
+    why: 'We fit into how your team already ships. We never go around it.',
+    peek: [['you', 'Y', 'CI green. Approved by a teammate. Merged into <code>main</code>.']], ft: ['main', 'merged'] },
+]
+const nodes = document.getElementById('nodes'), baton = document.getElementById('baton'), done = document.getElementById('done')
+const pos = i => ({ x: i / (steps.length - 1) * 100, y: steps[i].lane === 'h' ? 0 : 100 })
+steps.forEach((s, i) => {
+  const b = document.createElement('button'), p = pos(i)
+  b.className = 'node ' + (s.lane === 'h' ? 'h' : s.cls)
+  b.setAttribute('role', 'tab'); b.setAttribute('aria-label', `Step ${i + 1}: ${s.title}`)
+  b.style.left = p.x + '%'; b.style.top = `calc(22px + (100% - 44px) * ${p.y / 100})`
+  b.innerHTML = (s.lane === 'h' ? 'You'.slice(0, 1) : s.who[0]) + `<span class="cap">${s.label}</span>`
+  b.onclick = () => { stop(); go(i) }
+  nodes.appendChild(b)
+})
+const all = [...nodes.children]
+let cur = 0, timer = null
+function go(i) {
+  cur = (i + steps.length) % steps.length
+  const s = steps[cur], p = pos(cur)
+  all.forEach((n, k) => { n.setAttribute('aria-selected', k === cur); n.tabIndex = k === cur ? 0 : -1 })
+  baton.style.left = p.x + '%'; baton.style.top = `calc(22px + (100% - 44px) * ${p.y / 100})`
+  ;[...done.children].forEach((l, k) => l.classList.toggle('on', k < cur))
+  document.getElementById('d-step').textContent = `Step ${cur + 1} of ${steps.length} · ${s.who}`
+  document.getElementById('d-title').textContent = s.title
+  document.getElementById('d-body').textContent = s.body
+  document.getElementById('d-why').textContent = s.why
+  document.getElementById('peek').innerHTML = `<div class="ph"><span>Task thread</span><span>${s.label}</span></div>` + s.peek.map(([c, l, t]) => `<div class="row">${c === 'you' ? '<span class="you">Y</span>' : `<span class="agent ${c}">${l}</span>`}<div>${t}</div></div>`).join('') + `<div class="ft"><span>${s.ft[0]}</span><span>${s.ft[1]}</span></div>`
+}
+const play = document.getElementById('play')
+function stop() { clearInterval(timer); timer = null; play.textContent = 'Play'; play.setAttribute('aria-pressed', 'false') }
+function start() { timer = setInterval(() => go(cur + 1), 4200); play.textContent = 'Pause'; play.setAttribute('aria-pressed', 'true') }
+play.onclick = () => timer ? stop() : start()
+document.getElementById('next').onclick = () => { stop(); go(cur + 1) }
+document.getElementById('prev').onclick = () => { stop(); go(cur - 1) }
+nodes.addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); stop(); go(cur + (e.key === 'ArrowRight' ? 1 : -1)); all[cur].focus() }
+})
+go(0)
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  // start playing once the relay is on screen
+  const io = new IntersectionObserver(es => { if (es[0].isIntersecting) { start(); io.disconnect() } })
+  io.observe(document.getElementById('track'))
+} else stop()
+}
+</script>
+</body>
+</html>

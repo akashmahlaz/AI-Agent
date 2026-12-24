@@ -1,445 +1,100 @@
-import { Link, useNavigate } from '@tanstack/react-router'
-import { useState } from 'react'
-import { GitHubMark, Logo } from '@/components/logo'
-import { githubSignInUrl } from '@/lib/api'
+import { useNavigate } from '@tanstack/react-router'
+import { useEffect, useRef } from 'react'
+import { NAME } from '@/lib/brand'
 import './home.css'
 
-type Step = { chip?: React.ReactNode; text: string; skill?: string; now?: boolean }
-type Example = { label: string; ask: string; branch: string; steps: Step[]; result: string; add: number; del: number }
+// The approved home page, kept as its exact markup so it stays pixel for pixel
+// the design. Links to app routes navigate inside the app; the other pages are
+// static files in public/.
+const MARKUP = "<header>\n<div class=\"wrap\">\n<nav aria-label=\"Main\">\n<a class=\"logo\" href=\"/\"><i aria-hidden=\"true\"></i><span data-name>{NAME}</span></a>\n<div class=\"menu\"><a href=\"/product.html\">Product</a><a href=\"/enterprise.html\">Enterprise</a><a href=\"/pricing.html\">Pricing</a><a href=\"/customers.html\">Customers</a><a href=\"/docs.html\">Docs</a><a href=\"/blog.html\">Blog</a></div>\n<div class=\"right\"><a class=\"ghost\" href=\"/login\">Log in</a><a class=\"btn\" href=\"/signup\">Start building</a></div>\n</nav>\n</div>\n</header>\n<main>\n<section class=\"hero\">\n<div class=\"wrap\">\n<a class=\"pill\" href=\"#features\"><b aria-hidden=\"true\"></b>Agents now work as a team on one task<span class=\"go\" aria-hidden=\"true\">\u2192</span></a>\n<h1>Your engineering team, in the cloud</h1>\n<p class=\"sub\">Send agents to work on your repositories. They plan, write, test and review in parallel, so you can stay on the work that needs you.</p>\n<div class=\"ctas\">\n<a class=\"btn\" href=\"/signup\">Start building</a>\n<a class=\"link\" href=\"#features\">See it work <svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" aria-hidden=\"true\"><path d=\"M3 8h10M9 4l4 4-4 4\"/></svg></a>\n</div>\n</div>\n<div class=\"stage\">\n<div class=\"win\" role=\"img\" aria-label=\"The app: four tasks running, an agent conversation with a summary of 9 edited files, and a team of agents planning, coding, testing and reviewing together\">\n<div class=\"bar\">\n<div class=\"dots\" aria-hidden=\"true\"><i></i><i></i><i></i></div>\n<span class=\"crumb\">kirana-app / <b>Add UPI payments at checkout</b></span>\n<div class=\"r\"><span class=\"chip\">\u2442 main</span><span class=\"chip live\"><i></i>4 agents working</span></div>\n</div>\n<div class=\"prog\" aria-hidden=\"true\"><i id=\"prog\"></i></div>\n<div class=\"body\">\n<aside class=\"side\">\n<div class=\"newt\">\uff0b New task</div>\n<div class=\"grp\">Running</div>\n<div class=\"task on\"><span class=\"spin\"></span>Add UPI payments<small id=\"t1\">12m</small></div>\n<div class=\"task\"><span class=\"spin\" style=\"border-top-color:#7a8cff\"></span>Fix flaky login test<small>4m</small></div>\n<div class=\"task\"><span class=\"spin\" style=\"border-top-color:#ff5c8a\"></span>Upgrade to React 19<small>21m</small></div>\n<div class=\"grp\">Ready for review</div>\n<div class=\"task\"><svg class=\"ok\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M2.5 6.2 5 8.5l4.5-5\"/></svg>Hindi language menu</div>\n<div class=\"task\"><svg class=\"ok\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M2.5 6.2 5 8.5l4.5-5\"/></svg>Invoice GST rounding</div>\n<div class=\"task\"><svg class=\"ok\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M2.5 6.2 5 8.5l4.5-5\"/></svg>Faster search index</div>\n</aside>\n<div class=\"main\">\n<div class=\"thread\">\n<div class=\"me\">Add UPI as a payment option at checkout. Show it first for customers in India, keep cards first everywhere else.</div>\n<ul class=\"plan\">\n<li><svg class=\"ok\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M2.5 6.2 5 8.5l4.5-5\"/></svg>Read 23 files in <code style=\"font:12.5px var(--mono)\">src/checkout</code></li>\n<li><svg class=\"ok\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M2.5 6.2 5 8.5l4.5-5\"/></svg>Split the work across 4 agents</li>\n<li><span class=\"spin\"></span>Running the full test suite</li>\n</ul>\n<div class=\"worked\">Worked for 12m 40s \u203a</div>\n<p class=\"msg\">UPI is added as a payment method with VPA validation. Checkout now orders methods by the shipping country, so India sees <code>UPI</code> first. I added 14 tests and updated the order summary.</p>\n<div class=\"diff\">\n<div class=\"dh\"><span class=\"ic\">\u00b1</span><div><b>Edited 9 files</b><div class=\"n\"><span class=\"add\">+412</span> <span class=\"del\">\u221288</span></div></div><span class=\"rv\">Review</span></div>\n<div class=\"fr\"><span>src/checkout/<b style=\"color:#fff;font-weight:500\">PaymentMethods.tsx</b></span><span><span class=\"add\">+118</span> <span class=\"del\">\u221222</span></span></div>\n<div class=\"fr\"><span>src/checkout/<b style=\"color:#fff;font-weight:500\">upi.ts</b></span><span><span class=\"add\">+96</span></span></div>\n<div class=\"fr dim\"><span>+7 more</span><span></span></div>\n</div>\n</div>\n<div class=\"composer\">\n<p>Ask for a change, @mention an agent\u2026</p>\n<div class=\"row\"><span class=\"chip\">kirana-app</span><span class=\"chip\">\u2442 main</span><span class=\"chip\">Team \u00b7 4 agents</span><span class=\"send\" aria-hidden=\"true\">\u2191</span></div>\n</div>\n</div>\n<aside class=\"team\">\n<div class=\"th\"><b>Team</b><span class=\"chip live\"><i></i>Live</span></div>\n<div class=\"feed\" id=\"feed\"></div>\n</aside>\n</div>\n</div>\n</div>\n<div class=\"fade\" aria-hidden=\"true\"></div>\n</section>\n<section class=\"stack wrap\">\n<p>Works with the stack you already ship</p>\n<div class=\"marks\"><span>TypeScript</span><span>Python</span><span>Rust</span><span>Go</span><span>Swift</span><span>Kotlin</span><span>Java</span><span>Ruby</span></div>\n</section>\n<section class=\"feat\" id=\"features\">\n<div class=\"wrap\">\n<h2>The best way to build with agents</h2>\n<div class=\"rows\">\n<div class=\"row\">\n<div class=\"copy\"><h3>Built for real engineering work</h3><p>Hand over the stubborn bug, the refactor nobody wants, or the whole feature. Agents read your code, make a plan, and run your tests before they hand anything back.</p></div>\n<div class=\"paint p1\">\n<div class=\"card\">\n<div class=\"t\">Fix the flaky login test <span style=\"color:var(--faint)\">\u00b7\u00b7\u00b7</span></div>\n<div class=\"me2\">The login test fails about one run in ten on CI. Find out why and fix it properly.</div>\n<div class=\"wk\">Worked for 8m \u203a</div>\n<p class=\"tx\">The test raced the session refresh. I made the refresh awaitable and added a test that reproduces the race. 200 runs in a row now pass.</p>\n<div class=\"float\">\n<div class=\"h\"><b>Edited 4 files</b><span class=\"n\"><span style=\"color:#16a34a\">+96</span> <span style=\"color:#dc2626\">\u221231</span></span><span class=\"rv\">Review</span></div>\n<div class=\"f\"><span>auth/session.ts</span><span><span class=\"a\">+42</span> <span class=\"d\">\u221218</span></span></div>\n<div class=\"f\"><span>tests/login.test.ts</span><span><span class=\"a\">+38</span> <span class=\"d\">\u22129</span></span></div>\n</div>\n</div>\n</div>\n</div>\n<div class=\"row flip\">\n<div class=\"copy\"><h3>A team of agents, not a single bot</h3><p>A planner splits the work, coders take a part each, a tester breaks it on purpose, and a reviewer reads every line. You follow along and step in whenever you like.</p></div>\n<div class=\"paint p2\">\n<div class=\"agents\">\n<div class=\"ag\"><span class=\"av\" style=\"background:#ffd0b5\">P</span><div><b>Planner</b><p>Split UPI work into 3 parts</p></div><span class=\"st\"><i></i>done</span></div>\n<div class=\"ag\"><span class=\"av\" style=\"background:#c9d6ff\">C</span><div><b>Coder</b><p>Writing the VPA field and validation</p></div><span class=\"st\"><i class=\"w\"></i>working</span></div>\n<div class=\"ag\"><span class=\"av\" style=\"background:#ffc7da\">T</span><div><b>Tester</b><p>14 new tests, 2 edge cases found</p></div><span class=\"st\"><i class=\"w\"></i>working</span></div>\n<div class=\"ag\"><span class=\"av\" style=\"background:#d2f0e4\">R</span><div><b>Reviewer</b><p>Waiting for the first draft</p></div><span class=\"st\"><i style=\"background:#b1b2ba\"></i>queued</span></div>\n</div>\n</div>\n</div>\n<div class=\"row\">\n<div class=\"copy\"><h3>Keeps going when you close the laptop</h3><p>Every task runs in its own cloud workspace. Start something on your desk, check on it from your phone, and come back to finished work.</p></div>\n<div class=\"paint p3\">\n<div class=\"phone\" aria-hidden=\"true\">\n<div class=\"screen\">\n<div class=\"note\"><i></i><div><b>Add UPI payments</b><br>Ready for your review</div></div>\n<h4>Tasks</h4>\n<div class=\"mt\"><span class=\"spin\"></span>Upgrade to React 19<small>21m</small></div>\n<div class=\"mt\"><span class=\"spin\" style=\"border-top-color:#7a8cff\"></span>Fix flaky login test<small>4m</small></div>\n<div class=\"mt\"><svg class=\"ok\" width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M2.5 6.2 5 8.5l4.5-5\"/></svg>Add UPI payments<small>done</small></div>\n<div class=\"mt\"><svg class=\"ok\" width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M2.5 6.2 5 8.5l4.5-5\"/></svg>Hindi language menu<small>done</small></div>\n<div class=\"mt\"><svg class=\"ok\" width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M2.5 6.2 5 8.5l4.5-5\"/></svg>Invoice GST rounding<small>done</small></div>\n</div>\n</div>\n</div>\n</div>\n<div class=\"row flip\">\n<div class=\"copy\"><h3>Review with confidence</h3><p>Every change arrives with a plain summary, the test results and comments from the reviewer agent. You read it like a teammate's work and merge when you're happy.</p></div>\n<div class=\"paint p4\">\n<div class=\"code\">\n<div class=\"ch\"><b>PaymentMethods.tsx</b><span style=\"color:var(--faint)\">+118 \u221222</span></div>\n<div class=\"ln\"><span>41</span><span>export function PaymentMethods({ country }) {</span></div>\n<div class=\"ln d\"><span>42</span><span>-  const methods = [card, netbanking]</span></div>\n<div class=\"ln a\"><span>42</span><span>+  const methods = country === 'IN'</span></div>\n<div class=\"ln a\"><span>43</span><span>+    ? [upi, card, netbanking]</span></div>\n<div class=\"ln a\"><span>44</span><span>+    : [card, netbanking, upi]</span></div>\n<div class=\"cm\"><span class=\"av\" style=\"background:#d2f0e4\">R</span><div><b style=\"font-weight:500\">Reviewer</b> \u00b7 Looks right. I checked that saved cards still show first for returning users outside India.</div></div>\n<div class=\"ln\"><span>45</span><span>   return &lt;MethodList methods={methods} /&gt;</span></div>\n<div class=\"ln\"><span>46</span><span> }</span></div>\n</div>\n</div>\n</div>\n</div>\n</div>\n</section>\n<section class=\"close\" id=\"close\">\n<div class=\"wrap\">\n<h2>Start building with <span data-name>{NAME}</span></h2>\n<p>Connect a repository and give your first task to the team.</p>\n<a class=\"btn\" href=\"/\">Start building</a>\n</div>\n</section>\n</main>\n<footer class=\"site-footer\"><div class=\"wrap\"><div class=\"cols\">\n<div><a class=\"logo\" href=\"/\"><i aria-hidden=\"true\"></i><span data-name>{NAME}</span></a><p style=\"margin-top:14px;max-width:26ch\">Your engineering team, in the cloud.</p></div>\n<div><h4>Product</h4><ul><li><a href=\"/product.html\">Overview</a></li><li><a href=\"/pricing.html\">Pricing</a></li><li><a href=\"/enterprise.html\">Enterprise</a></li><li><a href=\"/changelog.html\">Changelog</a></li><li><a href=\"/download.html\">Download</a></li></ul></div><div><h4>Resources</h4><ul><li><a href=\"/docs.html\">Docs</a></li><li><a href=\"/blog.html\">Blog</a></li><li><a href=\"/customers.html\">Customers</a></li><li><a href=\"/status.html\">Status</a></li></ul></div><div><h4>Company</h4><ul><li><a href=\"/about.html\">About</a></li><li><a href=\"/careers.html\">Careers</a></li><li><a href=\"/contact.html\">Contact</a></li><li><a href=\"/security.html\">Security</a></li></ul></div><div><h4>Legal</h4><ul><li><a href=\"/terms.html\">Terms</a></li><li><a href=\"/privacy.html\">Privacy</a></li><li><a href=\"/cookies.html\">Cookies</a></li><li><a href=\"/dpa.html\">Data processing</a></li><li><a href=\"/acceptable-use.html\">Acceptable use</a></li></ul></div>\n</div><div class=\"base\"><span>\u00a9 2026 <span data-name>{NAME}</span></span><a class=\"ok\" href=\"/status.html\"><i></i>All systems working</a></div></div></footer>".replaceAll('{NAME}', NAME)
 
-const Code = ({ children }: { children: string }) => (
-  <span className="chip">
-    <code>{children}</code>
-  </span>
-)
-
-const EXAMPLES: Example[] = [
-  {
-    label: 'Build a feature',
-    ask: 'Add UPI as a payment option at checkout and show it first for customers in India.',
-    branch: 'main',
-    steps: [
-      { chip: <Code>src/checkout</Code>, text: 'Reading 23 files to learn how payments work' },
-      { chip: <Code>upi.ts</Code>, text: 'Adding a UPI method and a VPA field' },
-      { text: 'Running 48 tests in its sandbox', skill: 'All passed', now: true },
-    ],
-    result: 'Add UPI at checkout',
-    add: 142,
-    del: 18,
-  },
-  {
-    label: 'Fix a bug',
-    ask: 'People get logged out when they refresh the dashboard. Find out why and fix it.',
-    branch: 'main',
-    steps: [
-      { chip: <Code>auth/session.ts</Code>, text: 'Tracing how the session is restored' },
-      { text: 'Found it: the token is read before storage is ready' },
-      { text: 'Writing a test that fails first, then the fix', now: true },
-    ],
-    result: 'Keep users signed in on refresh',
-    add: 31,
-    del: 9,
-  },
-  {
-    label: 'Write tests',
-    ask: 'Add tests for the invoice totals, including GST and discounts.',
-    branch: 'billing',
-    steps: [
-      { chip: <Code>lib/invoice.ts</Code>, text: 'Reading how totals are worked out' },
-      { text: 'Writing 14 cases, including rounding at 18% GST' },
-      { text: 'Running the new tests in its sandbox', now: true },
-    ],
-    result: 'Tests for invoice totals',
-    add: 208,
-    del: 0,
-  },
-  {
-    label: 'Upgrade',
-    ask: 'Upgrade the app to React 19 and fix anything that breaks.',
-    branch: 'main',
-    steps: [
-      { chip: <Code>package.json</Code>, text: 'Updating React and its friends' },
-      { text: 'Replacing three APIs that React 19 removed' },
-      { text: 'Building and running every test', now: true },
-    ],
-    result: 'Upgrade to React 19',
-    add: 96,
-    del: 74,
-  },
-]
-
-const STACK = ['TypeScript', 'Rust', 'Python', 'Go', 'React', 'Next.js', 'Django', 'Kotlin', 'Swift', 'Node.js', 'Rails', 'Flutter']
-
-const Check = () => (
-  <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-    <path d="M2.5 6.2 5 8.5l4.5-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-)
-const Branch = () => (
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-    <circle cx="6" cy="5" r="2.2" />
-    <circle cx="6" cy="19" r="2.2" />
-    <circle cx="18" cy="7" r="2.2" />
-    <path d="M6 7.2v9.6M18 9.2c0 5-6 3.5-11 7.6" />
-  </svg>
-)
-const PrIcon = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-    <circle cx="6" cy="5" r="2.2" />
-    <circle cx="6" cy="19" r="2.2" />
-    <circle cx="18" cy="19" r="2.2" />
-    <path d="M6 7.2v9.6M18 16.8V10a3 3 0 0 0-3-3h-4M13 4.5 10.5 7l2.5 2.5" />
-  </svg>
-)
-
-const TABS = ['Cloud agent', 'Code', 'Pull requests', 'Activity'] as const
-
-const CARDS = [
-  {
-    title: 'Plans and writes the code',
-    text: 'Reads your repo the way a new teammate would, makes a plan, and edits only what the change needs.',
-    viz: (
-      <>
-        <p className="vt">Edited 6 files</p>
-        {[
-          ['src/checkout/PaymentMethods.tsx', '+58 −9'],
-          ['src/checkout/upi.ts', '+41'],
-          ['src/checkout/order.ts', '+12 −6'],
-          ['tests/checkout.test.ts', '+25 −3'],
-        ].map(([f, n]) => (
-          <div className="vfile" key={f}>
-            <span>{f}</span>
-            <span>{n}</span>
-          </div>
-        ))}
-      </>
-    ),
-  },
-  {
-    title: 'Tests it in a sandbox',
-    text: 'Runs your build and tests in a sealed space in the cloud, and fixes what fails before you see it.',
-    viz: (
-      <div className="term">
-        <div>$ npm test</div>
-        <div>checkout › shows UPI first in India</div>
-        <div>checkout › keeps cards first elsewhere</div>
-        <div className="g">✓ 48 passed, 0 failed (6.2s)</div>
-      </div>
-    ),
-  },
-  {
-    title: 'Opens a pull request',
-    text: 'Works on its own branch and opens a pull request with a short summary. Nothing reaches main until you merge.',
-    viz: (
-      <>
-        <p className="vt">operon/add-upi → main</p>
-        <div className="vfile" style={{ fontFamily: 'inherit', fontSize: 15 }}>
-          <span>Add UPI at checkout #128</span>
-          <span style={{ color: 'var(--ok)' }}>Ready for review</span>
-        </div>
-        <div className="vfile" style={{ fontFamily: 'inherit' }}>
-          <span>Tests passed · No conflicts</span>
-          <span>+142 −18</span>
-        </div>
-      </>
-    ),
-  },
-  {
-    title: 'Takes your feedback',
-    text: 'Ask for changes in plain words on the same chat. It updates the same pull request.',
-    viz: (
-      <div className="term">
-        <div>You: Put UPI under cards on desktop.</div>
-        <div>Operon: Done. Desktop keeps cards first; phones show UPI first.</div>
-        <div className="g">✓ Pushed 1 commit to operon/add-upi</div>
-      </div>
-    ),
-  },
+type Who = 'planner' | 'coder' | 'tester' | 'reviewer'
+const PEOPLE: Record<Who, string> = { planner: '#ffd0b5', coder: '#c9d6ff', tester: '#ffc7da', reviewer: '#d2f0e4' }
+const SCRIPT: [Who, string][] = [
+  ['planner', 'Split this into 3 parts: <code>upi.ts</code>, checkout order, tests.'],
+  ['coder', 'Taking <code>upi.ts</code>. VPA looks like name@bank, validating that.'],
+  ['tester', 'Writing cases for India, the US and returning users.'],
+  ['coder', 'Checkout now sorts methods by shipping country.'],
+  ['tester', 'Found one: an empty country hid UPI. Sent it back.'],
+  ['coder', 'Fixed. Empty country falls back to cards first.'],
+  ['tester', '48 passed, 0 failed.'],
+  ['reviewer', 'Read all 9 files. One rename suggested, otherwise ready.'],
+  ['planner', 'Done. Ready for your review.'],
 ]
 
 export function Home() {
+  const root = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
-  const [tab, setTab] = useState(0)
-  const [ex, setEx] = useState(0)
-  const [card, setCard] = useState(0)
-  const e = EXAMPLES[ex] as Example
 
-  return (
-    <div className="sv">
-      <div className="bar">
-        <span className="spark" aria-hidden="true">✦ ✦</span>
-        <span>
-          Operon now works on any branch you pick.{' '}
-          <Link to="/signup">Try it now</Link>
-        </span>
-        <span className="spark" aria-hidden="true">✦ ✦</span>
-      </div>
+  useEffect(() => {
+    const el = root.current
+    if (!el) return
+    document.title = `${NAME}: your engineering team in the cloud`
+    // The live team feed in the hero window.
+    const feed = el.querySelector<HTMLElement>('#feed')
+    const prog = el.querySelector<HTMLElement>('#prog')
+    const t1 = el.querySelector<HTMLElement>('#t1')
+    const timers: number[] = []
+    const later = (f: () => void, ms: number) => timers.push(window.setTimeout(f, ms))
+    const avatar = (who: Who) => `<span class="av" style="background:${PEOPLE[who]}">${who.charAt(0).toUpperCase()}</span>`
+    const post = (who: Who, html: string) => {
+      if (!feed) return
+      feed.querySelector('.typing')?.parentElement?.parentElement?.remove()
+      const p = document.createElement('div')
+      p.className = 'post'
+      p.innerHTML = `${avatar(who)}<div><div class="who"><b>@${who}</b><small>${new Date().toTimeString().slice(0, 5)}</small></div><p>${html}</p></div>`
+      feed.append(p)
+      while (feed.children.length > 7) feed.firstChild?.remove()
+    }
+    const typing = (who: Who) => {
+      if (!feed) return
+      const p = document.createElement('div')
+      p.className = 'post'
+      p.innerHTML = `${avatar(who)}<div><div class="who"><b>@${who}</b></div><div class="typing"><i></i><i></i><i></i></div></div>`
+      feed.append(p)
+    }
+    let i = 0
+    const tick = () => {
+      const [who, html] = SCRIPT[i % SCRIPT.length] as [Who, string]
+      post(who, html)
+      if (prog) prog.style.width = (((i % SCRIPT.length) + 1) / SCRIPT.length) * 100 + '%'
+      i++
+      if (i % SCRIPT.length === 0) {
+        later(() => {
+          if (feed) feed.innerHTML = ''
+          if (prog) prog.style.width = '0'
+          tick()
+        }, 3200)
+        return
+      }
+      later(() => typing((SCRIPT[i % SCRIPT.length] as [Who, string])[0]), 700)
+      later(tick, 2100)
+    }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) SCRIPT.slice(0, 6).forEach(([w, h]) => post(w, h))
+    else later(tick, 900)
+    let mins = 12
+    const clock = window.setInterval(() => {
+      mins++
+      if (t1) t1.textContent = mins + 'm'
+    }, 9000)
 
-      <header className="top">
-        <div className="wrap">
-          <nav className="main" aria-label="Main">
-            <Link to="/" className="logo" aria-label="Operon home">
-              <Logo size={26} />
-              operon
-            </Link>
-            <div className="links">
-              <a href="#product">Product</a>
-              <a href="#how">How it works</a>
-              <a href="#trust">Security</a>
-            </div>
-            <div className="acts">
-              <Link to="/login" className="pill navy">
-                Log In
-              </Link>
-              <Link to="/signup" className="pill white">
-                Sign up
-              </Link>
-            </div>
-          </nav>
-        </div>
-      </header>
+    // Links to the app's own routes stay inside the app.
+    const onClick = (e: MouseEvent) => {
+      const a = (e.target as HTMLElement).closest('a')
+      const href = a?.getAttribute('href')
+      if (!a || !href || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
+      if (href === '/login' || href === '/signup' || href === '/') {
+        e.preventDefault()
+        void navigate({ to: href })
+      }
+    }
+    el.addEventListener('click', onClick)
+    return () => {
+      timers.forEach(clearTimeout)
+      clearInterval(clock)
+      el.removeEventListener('click', onClick)
+    }
+  }, [navigate])
 
-      <div className="heroWrap">
-        <div className="wrap hero">
-          <svg className="mark" width="132" height="34" viewBox="0 0 132 34" fill="none" aria-hidden="true">
-            <path d="M8 26h46M78 26h46" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-            <path d="M52 8 40 17l12 9M80 8l12 9-12 9" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-            <path d="M70 5 62 29" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-          </svg>
-          <span className="eyebrow">Your cloud coding agent</span>
-          <h1>From a sentence to a pull request</h1>
-          <p className="lead">
-            <span>Operon works on your repo in a private cloud sandbox.</span>{' '}
-            <span>You review the pull request it opens.</span>
-          </p>
-          <div className="ctas">
-            <a href={githubSignInUrl()} className="pill navy lg">
-              <GitHubMark />
-              Start with GitHub
-            </a>
-            <a href="#product" className="pill white lg">
-              See it work
-            </a>
-          </div>
-        </div>
-
-        <div className="stack">
-          <p className="kicker">Works with your stack</p>
-          <div className="marquee" aria-label={STACK.join(', ')}>
-            <div className="track" aria-hidden="true">
-              {[...STACK, ...STACK].map((s, i) => (
-                <span key={i}>{s}</span>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <section id="product" className="glowSides">
-        <div className="wrap">
-          <h2 className="center">
-            The coding agent
-            <br />
-            that works while you don't
-          </h2>
-          <div className="device">
-            <div className="tabs" role="tablist" aria-label="Operon">
-              {TABS.map((t, i) => (
-                <button key={t} role="tab" className="tab" aria-selected={tab === i} onClick={() => setTab(i)}>
-                  {t}
-                </button>
-              ))}
-            </div>
-            <div className="screen" role="tabpanel">
-              {tab === 0 && (
-                <>
-                  <div className="tasks" role="group" aria-label="Try a task">
-                    {EXAMPLES.map((x, i) => (
-                      <button key={x.label} type="button" className="task" aria-pressed={ex === i} onClick={() => setEx(i)}>
-                        {x.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="run">
-                    <div className="ask">
-                      <p>{e.ask}</p>
-                      <div className="using">
-                        Using
-                        <span className="chip">
-                          <GitHubMark size={13} />
-                          meera/kirana-app
-                        </span>
-                        <span className="chip">
-                          <Branch />
-                          {e.branch}
-                        </span>
-                      </div>
-                    </div>
-                    <ol className="steps">
-                      {e.steps.map((s) => (
-                        <li key={s.text} className={s.now ? 'now' : undefined}>
-                          {s.now ? <span className="spin" aria-hidden="true" /> : <span className="ck"><Check /></span>}
-                          {s.chip}
-                          <span>{s.text}</span>
-                          {s.skill && <span className="skill">✦ {s.skill}</span>}
-                        </li>
-                      ))}
-                    </ol>
-                    <div className="result">
-                      <span className="doc"><PrIcon /></span>
-                      <span>
-                        <b>{e.result}</b>
-                        <small>Ready for your review</small>
-                      </span>
-                      <span className="diff">
-                        <span className="a">+{e.add}</span> <span className="d">−{e.del}</span>
-                      </span>
-                    </div>
-                  </div>
-                </>
-              )}
-              {tab === 1 && (
-                <div className="run term" style={{ padding: 22 }}>
-                  <div style={{ color: 'var(--faint)' }}>src/checkout/PaymentMethods.tsx</div>
-                  <div>&nbsp;export function PaymentMethods({'{'} country {'}'}: Props) {'{'}</div>
-                  <div style={{ background: '#FDECEC' }}>-  const methods = [card, netbanking]</div>
-                  <div style={{ background: '#E8F6EE' }}>+  const methods = country === 'IN'</div>
-                  <div style={{ background: '#E8F6EE' }}>+    ? [upi, card, netbanking]</div>
-                  <div style={{ background: '#E8F6EE' }}>+    : [card, netbanking, upi]</div>
-                  <div>&nbsp;  return &lt;MethodList methods={'{'}methods{'}'} /&gt;</div>
-                  <div>&nbsp;{'}'}</div>
-                </div>
-              )}
-              {tab === 2 && (
-                <div className="run">
-                  {[
-                    ['Add UPI at checkout #128', 'Ready for review', '+142 −18'],
-                    ['Keep users signed in on refresh #127', 'Merged', '+31 −9'],
-                    ['Tests for invoice totals #126', 'Merged', '+208'],
-                  ].map(([t, s, d]) => (
-                    <div className="result" key={t}>
-                      <span className="doc"><PrIcon /></span>
-                      <span>
-                        <b>{t}</b>
-                        <small style={s === 'Merged' ? { color: '#6B48C8' } : undefined}>{s}</small>
-                      </span>
-                      <span className="diff">{d}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {tab === 3 && (
-                <div className="run">
-                  <ol className="steps">
-                    {[
-                      ['Add UPI at checkout', 'Worked for 6 minutes'],
-                      ['Keep users signed in on refresh', 'Worked for 4 minutes'],
-                      ['Tests for invoice totals', 'Worked for 9 minutes'],
-                      ['Upgrade to React 19', 'Working now'],
-                    ].map(([t, d]) => (
-                      <li key={t} className={d === 'Working now' ? 'now' : undefined}>
-                        {d === 'Working now' ? <span className="spin" aria-hidden="true" /> : <span className="ck"><Check /></span>}
-                        <span>{t}</span>
-                        <span className="skill" style={{ color: 'var(--faint)', marginLeft: 'auto' }}>{d}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              )}
-            </div>
-          </div>
-          <div className="explore">
-            <Link to="/signup" className="pill white">
-              Give Operon a task →
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      <section id="how" style={{ paddingTop: 40 }}>
-        <div className="wrap">
-          <div className="head2">
-            <div>
-              <p className="kicker">How it works</p>
-              <h2 style={{ marginTop: 18 }}>Built around how you ship.</h2>
-              <p className="sub">Pick a repo and a branch, describe the change, and come back to a pull request.</p>
-            </div>
-            <button type="button" className="pill white" onClick={() => void navigate({ to: '/signup' })}>
-              Create your account
-            </button>
-          </div>
-          <div className="cards">
-            {CARDS.map((c, i) => (
-              <div
-                key={c.title}
-                className="card"
-                role="button"
-                tabIndex={0}
-                aria-expanded={card === i}
-                aria-label={c.title}
-                onClick={() => setCard(i)}
-                onKeyDown={(k) => (k.key === 'Enter' || k.key === ' ') && (k.preventDefault(), setCard(i))}
-              >
-                <span className="num">{String(i + 1).padStart(2, '0')}</span>
-                <div className="body">
-                  <p className="n2">{String(i + 1).padStart(2, '0')}</p>
-                  <h3>{c.title}</h3>
-                  <p className="t">{c.text}</p>
-                </div>
-                <div className="viz" style={card === i ? undefined : { opacity: 0 }}>{c.viz}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section id="trust" style={{ paddingTop: 40 }}>
-        <div className="wrap">
-          <h2 className="center">Careful with your code by default</h2>
-          <div className="trust">
-            {[
-              ['A sealed sandbox', 'Each task runs in its own sandbox in the cloud, with no access to the internet or your other work.', 'M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5zM8 10l2.5 2L8 14M13 15h3'],
-              ['Only the repos you choose', "Operon can't see anything you didn't select when you installed the GitHub App.", 'M4 7h16M4 12h10M4 17h7M15.5 17l2 2 3.5-4'],
-              ['You merge, not Operon', 'It works on its own branch and opens a pull request. You decide what reaches main.', 'M12 3.5 5 6.5v5c0 4.4 3 7.9 7 9 4-1.1 7-4.6 7-9v-5zM9 12l2.2 2.2L15.5 10'],
-            ].map(([t, p, d]) => (
-              <div className="tcard" key={t}>
-                <span className="ico">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d={d} />
-                  </svg>
-                </span>
-                <h3>{t}</h3>
-                <p>{p}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section className="close">
-        <div className="wrap">
-          <h2>Your next change can be a sentence.</h2>
-          <div className="ctas">
-            <a href={githubSignInUrl()} className="pill navy lg">
-              <GitHubMark />
-              Start with GitHub
-            </a>
-            <Link to="/signup" className="pill white lg">
-              Sign up with email
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      <div className="wrap">
-        <footer>
-          <span>© 2026 Operon</span>
-          <nav aria-label="Footer">
-            <Link to="/login">Log in</Link>
-            <Link to="/signup">Create an account</Link>
-          </nav>
-        </footer>
-      </div>
-    </div>
-  )
+  return <div ref={root} className="lch" dangerouslySetInnerHTML={{ __html: MARKUP }} />
 }

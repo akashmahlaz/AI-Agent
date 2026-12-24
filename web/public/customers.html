@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Customers: example team stories · {NAME}</title>
+<meta name="description" content="Example stories of how different teams hand work to a team of agents: a small product team, a platform team, a freelancer and an open source maintainer. Illustrative examples, not testimonials.">
+<link rel="stylesheet" href="/site.css">
+<style>
+main.pg-cust{--add:#178a4c}
+.pg-cust .sec{padding-top:130px}
+.pg-cust .sec-head{max-width:720px}
+.pg-cust .sec-head .h2{margin-top:14px}
+.pg-cust .sec-head .lead{margin-top:18px}
+.pg-cust .honest{margin:26px auto 0;max-width:640px;display:flex;gap:12px;align-items:flex-start;text-align:left;font-size:14px;color:#3a3b44;background:#ffffffb3;border:1px solid #fff;border-radius:16px;padding:14px 16px;backdrop-filter:blur(8px)}
+.pg-cust .honest svg{flex:none;margin-top:2px}
+
+/* one tuesday */
+.pg-cust .day{margin-top:48px;padding:32px}
+.pg-cust .tabs{display:flex;gap:8px;flex-wrap:wrap}
+.pg-cust .tabs button{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px;border-radius:999px;background:#ffffffa6;border:1px solid #fff;font-size:14px;color:#3a3b44;transition:background .2s,color .2s}
+.pg-cust .tabs button[aria-selected=true]{background:#0b0b10;color:#fff;border-color:#0b0b10}
+.pg-cust .tl{margin-top:26px;background:#ffffffd9;backdrop-filter:blur(14px);border:1px solid #fff;border-radius:18px;padding:22px 22px 18px;box-shadow:0 30px 60px -30px #3a1f5a55}
+.pg-cust .tl-h{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap}
+.pg-cust .tl-h b{font-weight:500;font-size:17px;letter-spacing:-.01em}
+.pg-cust .tl-h span{font-size:13.5px;color:var(--soft)}
+.pg-cust .grid{position:relative;margin-top:40px;display:grid;grid-template-columns:86px minmax(0,1fr);row-gap:10px}
+.pg-cust .lane-l{font-size:13px;color:var(--soft);display:flex;align-items:center}
+.pg-cust .lane{position:relative;height:44px;border-radius:10px;background:repeating-linear-gradient(90deg,#0b0b100a 0 1px,transparent 1px calc(100%/9))}
+.pg-cust .lane.agents{height:auto;min-height:44px;display:block}
+.pg-cust .hours{grid-column:2;display:flex;justify-content:space-between;font:11.5px var(--mono);color:var(--faint);padding-top:2px}
+.pg-cust .ev{position:absolute;top:6px;bottom:6px;border-radius:8px;background:#f0eeeb;font-size:12px;color:#3a3b44;display:flex;align-items:center;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;animation:grow .5s cubic-bezier(.2,.7,.2,1) both;transform-origin:left}
+.pg-cust .ev.focus{background:#fff;border:1px dashed #0b0b1033}
+.pg-cust .ev.rev{background:#e2f3e8;color:#2d8a52}
+@keyframes grow{from{transform:scaleX(0);opacity:0}}
+.pg-cust .task{position:absolute;z-index:3;height:20px;display:flex;align-items:center;gap:8px;animation:grow .6s cubic-bezier(.2,.7,.2,1) both;transform-origin:left;white-space:nowrap;border-radius:7px}
+.pg-cust .task.rev{flex-direction:row-reverse;transform-origin:right}
+.pg-cust .task .bar{display:flex;height:20px;border-radius:6px;overflow:hidden;flex:none;box-shadow:0 0 0 1.5px #fff}
+.pg-cust .task .bar i{display:block;height:100%}
+.pg-cust .task .s0{background:#ffbfa3}.pg-cust .task .s1{background:#aebfff}.pg-cust .task .s2{background:#ffb0cb}.pg-cust .task .s3{background:#a9dcbb}
+.pg-cust .task .tlabel{font-size:12.5px;color:#3a3b44;padding:1px 6px;background:#ffffffd9;border-radius:6px;transition:background .2s,color .2s}
+.pg-cust .task:hover .tlabel{background:#0b0b100a}
+.pg-cust .task.on .tlabel{background:#0b0b10;color:#fff}
+.pg-cust .task.on .bar{box-shadow:0 0 0 2px #0b0b10}
+.pg-cust .tl-scroll{overflow-x:auto;margin:0 -4px;padding:0 4px}
+.pg-cust .tl-inner{min-width:900px}
+.pg-cust .scroll-hint{display:none;font-size:12.5px;color:var(--soft);margin-top:10px}
+.pg-cust .head{position:absolute;top:-6px;bottom:-24px;width:2px;background:#0b0b10;border-radius:2px;pointer-events:none;z-index:2;transition:left .1s linear}
+.pg-cust .head::before{content:attr(data-t);position:absolute;top:-22px;left:50%;transform:translateX(-50%);font:500 11px var(--mono);background:#0b0b10;color:#fff;padding:2px 6px;border-radius:6px;white-space:nowrap}
+.pg-cust .legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:18px;font-size:12.5px;color:var(--soft)}
+.pg-cust .legend span{display:inline-flex;align-items:center;gap:6px}
+.pg-cust .legend i{width:10px;height:10px;border-radius:3px}
+.pg-cust .detail{margin-top:16px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:14px 16px;border-radius:14px;background:#fcfbfa;border:1px solid var(--line);min-height:66px}
+.pg-cust .detail .t{font:500 12.5px var(--mono);color:var(--soft)}
+.pg-cust .detail b{font-weight:500;display:block}
+.pg-cust .detail small{color:var(--soft);font-size:13px}
+.pg-cust .detail .out{font-size:13px;color:var(--add);white-space:nowrap;display:flex;align-items:center;gap:6px}
+.pg-cust .summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin-top:22px;border-top:1px solid #0b0b1014}
+.pg-cust .summary div{padding:16px 16px 0 0}
+.pg-cust .summary b{display:block;font-size:30px;font-weight:500;letter-spacing:-.04em;line-height:1}
+.pg-cust .summary span{display:block;font-size:13.5px;color:#3a3b44;margin-top:6px}
+.pg-cust .ex{font-size:12.5px;color:var(--soft);margin-top:14px}
+
+/* stories */
+.pg-cust .story{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:64px;align-items:start;padding:80px 0;border-top:1px solid var(--line)}
+.pg-cust .story:first-of-type{border-top:0;padding-top:56px}
+.pg-cust .story.flip .copy{order:2}
+.pg-cust .label{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px;border-radius:999px;background:var(--chipbg);font:500 12.5px var(--sans);color:var(--soft)}
+.pg-cust .label i{width:7px;height:7px;border-radius:50%}
+.pg-cust .copy h3{margin-top:16px}
+.pg-cust .copy .kick{margin-top:12px;font-size:18px;color:#3a3b44}
+.pg-cust .copy h4{font:500 13px var(--sans);color:var(--soft);text-transform:uppercase;letter-spacing:.06em;margin-top:30px}
+.pg-cust .copy p{margin-top:8px;color:#2a2a33}
+.pg-cust .copy ul{margin:10px 0 0;padding:0;list-style:none;display:grid;gap:8px}
+.pg-cust .copy li{display:flex;gap:10px}
+.pg-cust .copy li::before{content:"";width:6px;height:6px;border-radius:50%;background:#c9c9d1;margin-top:9px;flex:none}
+.pg-cust .side{position:sticky;top:40px;display:grid;gap:16px}
+.pg-cust .setup{padding:22px}
+.pg-cust .setup dl{margin:0;display:grid;gap:12px}
+.pg-cust .setup dl div{display:grid;grid-template-columns:110px 1fr;gap:12px;font-size:14px}
+.pg-cust .setup dt{color:var(--soft)}
+.pg-cust .setup dd{margin:0}
+.pg-cust .mini{padding:22px}
+.pg-cust .mini .glass{padding:14px;font-size:13.5px}
+.pg-cust .mini .row{display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid #0b0b100d}
+.pg-cust .mini .row:last-child{border-bottom:0}
+.pg-cust .mini .row small{margin-left:auto;color:var(--faint);font:11.5px var(--mono);white-space:nowrap}
+.pg-cust .mini .row .spin{border-top-color:#f97316}
+.pg-cust .mini .dotg{width:8px;height:8px;border-radius:50%;background:var(--add);flex:none;margin:0 2px}
+.pg-cust .mini .tx{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pg-cust .changed{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:12px}
+.pg-cust .changed div{background:var(--warm);border:1px solid var(--line);border-radius:14px;padding:14px}
+.pg-cust .changed b{display:block;font-size:24px;font-weight:500;letter-spacing:-.03em}
+.pg-cust .changed span{font-size:13px;color:var(--soft)}
+
+/* patterns */
+.pg-cust .patterns{list-style:none;margin:48px 0 0;padding:0;counter-reset:p;border-top:1px solid var(--line)}
+.pg-cust .patterns li{display:grid;grid-template-columns:120px minmax(0,1fr) minmax(0,1fr);gap:32px;padding:32px 0;border-bottom:1px solid var(--line);counter-increment:p;align-items:baseline}
+.pg-cust .patterns li::before{content:"0" counter(p);font:500 44px var(--sans);letter-spacing:-.04em;color:#d6d5dc;line-height:1}
+.pg-cust .patterns b{font-size:22px;font-weight:500;letter-spacing:-.03em;line-height:1.25}
+.pg-cust .patterns p{color:var(--soft)}
+.pg-cust .yours{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:32px;align-items:center;padding:44px}
+.pg-cust .yours p{color:#3a3b44;margin-top:10px;max-width:56ch}
+.pg-cust .close{margin-top:130px;padding:110px 0;text-align:center}
+.pg-cust .close .ctas{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:28px}
+
+@media(max-width:900px){
+  .pg-cust .day{padding:16px}
+  .pg-cust .tl{padding:16px}
+  .pg-cust .story{grid-template-columns:minmax(0,1fr);gap:28px;padding:56px 0}
+  .pg-cust .story.flip .copy{order:0}
+  .pg-cust .side{position:static}
+  .pg-cust .patterns li{grid-template-columns:minmax(0,1fr);gap:10px}
+  .pg-cust .yours{grid-template-columns:minmax(0,1fr);padding:24px}
+  .pg-cust .sec{padding-top:96px}
+}
+@media(max-width:680px){
+  .pg-cust .tabs button{height:36px;padding:0 12px;font-size:13px}
+  .pg-cust .detail{grid-template-columns:minmax(0,1fr)}
+  .pg-cust .summary{grid-template-columns:1fr}
+  .pg-cust .summary div{padding:14px 0 0}
+  .pg-cust .changed{grid-template-columns:1fr;gap:8px}
+  .pg-cust .changed div{display:flex;align-items:center;gap:14px;padding:10px 14px}
+  .pg-cust .changed b{font-size:20px;min-width:78px}
+  .pg-cust .scroll-hint{display:block}
+  .pg-cust .setup dl div{grid-template-columns:96px 1fr}
+}
+</style>
+</head>
+<body>
+<header data-site-header></header>
+<main class="pg-cust">
+
+  <section class="atmos pagehead">
+    <div class="wrap">
+      <span class="pill"><b></b>Example stories</span>
+      <h1 class="h1" style="margin:24px auto 0;max-width:14ch">What teams hand off, and what they get back</h1>
+      <p class="lead">Four kinds of teams, four ways of working with agents. Follow each one through an ordinary Tuesday, then read how they set things up.</p>
+      <div class="honest"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.2v4M8 4.9v.2"/></svg><span>These are illustrative examples, not customer testimonials. The teams, names and numbers are made up to show realistic patterns. We'll publish real stories only with each team's written permission.</span></div>
+    </div>
+    <div class="fade"></div>
+  </section>
+
+  <!-- One Tuesday -->
+  <section class="wrap" id="tuesday">
+    <div class="sec-head reveal">
+      <span class="eyebrow">One Tuesday</span>
+      <h2 class="h2">A day, seen from two lanes</h2>
+      <p class="lead">The top lane is what the people did. The bottom lane is what they handed to the agents. Pick a team and watch the day play out, then select any task to see what came back.</p>
+    </div>
+    <div class="paint p2 day reveal">
+      <div class="tabs" role="tablist" aria-label="Example teams">
+        <button role="tab" aria-selected="true" data-t="0">Product team</button>
+        <button role="tab" aria-selected="false" data-t="1">Platform team</button>
+        <button role="tab" aria-selected="false" data-t="2">Freelancer</button>
+        <button role="tab" aria-selected="false" data-t="3">Open source</button>
+      </div>
+      <div class="tl" role="tabpanel" id="tl">
+        <div class="tl-h"><b id="tlTitle"></b><span id="tlSub"></span></div>
+        <div class="tl-scroll"><div class="tl-inner"><div class="grid">
+          <span class="lane-l">People</span><div class="lane" id="lanePeople"></div>
+          <span class="lane-l">Agents</span><div class="lane agents" id="laneAgents"></div>
+          <div class="hours" id="hours"></div>
+          <div class="head" id="head" data-t="09:00" aria-hidden="true"></div>
+        </div></div></div>
+        <p class="scroll-hint">The day scrolls sideways as it plays. Swipe to look around.</p>
+        <div class="legend" aria-hidden="true"><span><i style="background:#ffbfa3"></i>Plan</span><span><i style="background:#aebfff"></i>Code</span><span><i style="background:#ffb0cb"></i>Test</span><span><i style="background:#a9dcbb"></i>Review</span><span><i style="background:#f0eeeb"></i>Meetings</span><span><i style="background:#fff;border:1px dashed #0b0b1033"></i>Focus time</span></div>
+        <div class="detail" id="detail" aria-live="polite"></div>
+        <div class="summary" id="summary"></div>
+        <p class="ex">Example figures for an illustrative team.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Stories -->
+  <section class="sec wrap" id="stories">
+    <div class="sec-head reveal">
+      <span class="eyebrow">The stories</span>
+      <h2 class="h2">How each team set it up</h2>
+    </div>
+
+    <article class="story reveal" id="product-team">
+      <div class="copy">
+        <span class="label"><i style="background:#ffbfa3"></i>Example team · Product</span>
+        <h3 class="h2" style="font-size:clamp(28px,3vw,40px)">Six people, one grocery app, a backlog that finally moves</h3>
+        <p class="kick">A small startup building a grocery ordering app for neighbourhood shops. Two mobile engineers, two web, one backend, one founder who still writes code on weekends.</p>
+        <h4>Before</h4>
+        <p>The roadmap was always full, so small things waited: a test that failed one run in ten, rounding on tax invoices, a language menu that customers kept asking for. Each was an hour of work, and nobody had the hour.</p>
+        <h4>How they work now</h4>
+        <ul>
+          <li>Each morning's stand-up ends with every engineer handing one small task to the agents before they start their own work.</li>
+          <li>Tasks always start on a fresh branch, so nothing collides with the feature work in progress.</li>
+          <li>The Tester's edge cases became their habit too: the team now asks for "India, the US and a returning customer" by default.</li>
+        </ul>
+        <h4>What changed</h4>
+        <div class="changed"><div><b>~4</b><span>small fixes merged per person each week</span></div><div><b>16 min</b><span>median time from task to review</span></div><div><b>0</b><span>flaky tests left in the main suite</span></div></div>
+      </div>
+      <aside class="side">
+        <div class="panel setup"><dl>
+          <div><dt>Plan</dt><dd>Team, 6 members</dd></div>
+          <div><dt>Repositories</dt><dd>kirana-app, dukaan-web, billing-api</dd></div>
+          <div><dt>Typical tasks</dt><dd>Flaky tests, small features, translations, invoice fixes</dd></div>
+          <div><dt>Mode</dt><dd>Auto for most tasks, Deep for payments</dd></div>
+        </dl></div>
+        <div class="paint p1 mini"><div class="glass">
+          <div class="row"><span class="spin"></span><span class="tx">Add UPI payments at checkout</span><small>12m</small></div>
+          <div class="row"><span class="dotg"></span><span class="tx">Hindi language menu</span><small>+186 −12</small></div>
+          <div class="row"><span class="dotg"></span><span class="tx">Invoice GST rounding</span><small>+41 −9</small></div>
+          <div class="row"><span class="dotg"></span><span class="tx">Fix the flaky login test</span><small>+96 −31</small></div>
+        </div></div>
+      </aside>
+    </article>
+
+    <article class="story flip reveal" id="platform-team">
+      <div class="copy">
+        <span class="label"><i style="background:#aebfff"></i>Example team · Platform</span>
+        <h3 class="h2" style="font-size:clamp(28px,3vw,40px)">Forty services, kept current without a migration week</h3>
+        <p class="kick">A platform team of five at a payments company. They own the shared libraries, the build tooling and the upgrade path for forty services written by other teams.</p>
+        <h4>Before</h4>
+        <p>Dependency upgrades came in waves. A security advisory would land, and the team would spend a week opening the same pull request forty times, chasing service owners for review.</p>
+        <h4>How they work now</h4>
+        <ul>
+          <li>One engineer writes the upgrade once, then starts the same task across every affected repository in parallel.</li>
+          <li>The Planner reads each service first, so the two that pin an old API get a different change instead of a broken build.</li>
+          <li>Admins keep approved model providers on and parallel limits high; the audit log shows every command each agent ran.</li>
+        </ul>
+        <h4>What changed</h4>
+        <div class="changed"><div><b>1 day</b><span>to roll an advisory fix to all services</span></div><div><b>40</b><span>workspaces running at once at peak</span></div><div><b>2</b><span>services needing a hand-written change</span></div></div>
+      </div>
+      <aside class="side">
+        <div class="panel setup"><dl>
+          <div><dt>Plan</dt><dd>Enterprise, single sign-on</dd></div>
+          <div><dt>Repositories</dt><dd>40 services, 6 shared libraries</dd></div>
+          <div><dt>Typical tasks</dt><dd>Upgrades, security patches, deprecation clean-up</dd></div>
+          <div><dt>Policy</dt><dd>Second approval before a pull request</dd></div>
+        </dl></div>
+        <div class="paint p3 mini"><div class="glass">
+          <div class="row"><span class="dotg"></span><span class="tx">Patch http client in ledger-svc</span><small>passed</small></div>
+          <div class="row"><span class="dotg"></span><span class="tx">Patch http client in payouts-svc</span><small>passed</small></div>
+          <div class="row"><span class="spin"></span><span class="tx">Patch http client in fx-rates</span><small>9m</small></div>
+          <div class="row"><span class="spin" style="border-top-color:#7a8cff"></span><span class="tx">Patch http client in kyc-gateway</span><small>4m</small></div>
+        </div></div>
+      </aside>
+    </article>
+
+    <article class="story reveal" id="freelancer">
+      <div class="copy">
+        <span class="label"><i style="background:#ffb0cb"></i>Example team · Freelancer</span>
+        <h3 class="h2" style="font-size:clamp(28px,3vw,40px)">One developer, three clients, three time zones</h3>
+        <p class="kick">An independent developer who builds and maintains web apps for small businesses, with clients several hours ahead and behind.</p>
+        <h4>Before</h4>
+        <p>Client requests arrived overnight. Mornings went to triage, afternoons to fixes, and evenings to the client in the next time zone. Bigger work kept slipping to weekends.</p>
+        <h4>How they work now</h4>
+        <ul>
+          <li>Before signing off, they start a task for each client's overnight requests. The laptop closes; the workspaces keep going.</li>
+          <li>Each client's code lives in its own workspace, so one project never sees another.</li>
+          <li>Over breakfast, they read the summaries on their phone, answer the one question the Tester asked, and open the pull requests from a desk.</li>
+        </ul>
+        <h4>What changed</h4>
+        <div class="changed"><div><b>Morning</b><span>is review time, not triage time</span></div><div><b>3</b><span>tasks running overnight, one per client</span></div><div><b>Free</b><span>weekends, most of the time</span></div></div>
+      </div>
+      <aside class="side">
+        <div class="panel setup"><dl>
+          <div><dt>Plan</dt><dd>Pro, billed yearly</dd></div>
+          <div><dt>Repositories</dt><dd>One per client</dd></div>
+          <div><dt>Typical tasks</dt><dd>Client bug reports, content changes, small features</dd></div>
+          <div><dt>Apps</dt><dd>Web on the desk, phone everywhere else</dd></div>
+        </dl></div>
+        <div class="paint p4 mini"><div class="glass">
+          <div class="row"><span class="dotg"></span><span class="tx">Booking form: add time zone</span><small>ready</small></div>
+          <div class="row"><span class="dotg"></span><span class="tx">Fix menu prices rounding</span><small>ready</small></div>
+          <div class="row"><span class="spin" style="border-top-color:#ff5c8a"></span><span class="tx">Tester is asking a question</span><small>needs you</small></div>
+        </div></div>
+      </aside>
+    </article>
+
+    <article class="story flip reveal" id="open-source">
+      <div class="copy">
+        <span class="label"><i style="background:#a9dcbb"></i>Example team · Open source</span>
+        <h3 class="h2" style="font-size:clamp(28px,3vw,40px)">A maintainer who turns bug reports into failing tests</h3>
+        <p class="kick">Two volunteer maintainers of a popular date and time library, with an issue tracker that grows faster than their evenings allow.</p>
+        <h4>Before</h4>
+        <p>Most bug reports were real but hard to reproduce. Reading each one, writing a test case and finding the cause took longer than the fix itself.</p>
+        <h4>How they work now</h4>
+        <ul>
+          <li>For each new report, they start a task that asks for a failing test first. If the Tester can't reproduce it, that answer goes back on the issue.</li>
+          <li>When it can, the Coder fixes it and the Reviewer checks the change against the project's contribution guide.</li>
+          <li>The maintainers still decide what's merged. They just start from a reproduced bug and a proposed fix.</li>
+        </ul>
+        <h4>What changed</h4>
+        <div class="changed"><div><b>~60%</b><span>of reports reproduced automatically</span></div><div><b>Weeks</b><span>to days for a typical bug fix</span></div><div><b>Free</b><span>Pro, through the open source programme</span></div></div>
+      </div>
+      <aside class="side">
+        <div class="panel setup"><dl>
+          <div><dt>Plan</dt><dd>Pro, open source programme</dd></div>
+          <div><dt>Repositories</dt><dd>The library and its docs site</dd></div>
+          <div><dt>Typical tasks</dt><dd>Reproduce a report, fix, add a regression test</dd></div>
+          <div><dt>Instructions</dt><dd>"Always write the failing test first"</dd></div>
+        </dl></div>
+        <div class="paint p2 mini"><div class="glass">
+          <div class="row"><span class="dotg"></span><span class="tx">#2214 DST gap in Pacific/Auckland</span><small>reproduced</small></div>
+          <div class="row"><span class="dotg"></span><span class="tx">#2219 ISO week at year end</span><small>fixed</small></div>
+          <div class="row"><span class="dotg" style="background:#c9c9d1"></span><span class="tx">#2221 Parse "24:00"</span><small>can't reproduce</small></div>
+        </div></div>
+      </aside>
+    </article>
+  </section>
+
+  <!-- Patterns -->
+  <section class="sec wrap" id="patterns">
+    <div class="sec-head reveal">
+      <span class="eyebrow">Patterns</span>
+      <h2 class="h2">What the teams that get the most out of it do</h2>
+    </div>
+    <ol class="patterns reveal">
+      <li><b>They hand off small, clear tasks first</b><p>A flaky test or a one-screen feature builds trust quickly. Bigger tasks come once the team knows how the agents think.</p></li>
+      <li><b>They write instructions once</b><p>Code style, test commands and "never touch this folder" go into the repository's instructions, so every task starts knowing them.</p></li>
+      <li><b>They review like it's a colleague's work</b><p>Reading the summary, the tests and the Reviewer's notes, then asking for changes in plain words. Never merging unread.</p></li>
+      <li><b>They run tasks in parallel</b><p>Three small tasks at once usually finish sooner than one large one, and are easier to review.</p></li>
+    </ol>
+  </section>
+
+  <section class="sec wrap">
+    <div class="paint p4 yours reveal">
+      <div>
+        <h2 class="h3">Using it on your team?</h2>
+        <p>We'd like to hear what you hand off and what comes back, good and bad. If you're happy for us to share it, we'll write your story with you and publish it only with your written approval.</p>
+      </div>
+      <a class="btn" href="/contact.html">Tell us your story</a>
+    </div>
+  </section>
+
+  <section class="atmos close">
+    <div class="wrap">
+      <h2 class="h2">Write your own Tuesday</h2>
+      <p class="lead" style="margin-top:16px">Hand the team one small task today and see how your day changes.</p>
+      <div class="ctas"><a class="btn" href="/signup">Start building</a><a class="btn ghost" href="/product.html">See how it works</a></div>
+    </div>
+    <div class="fade"></div>
+  </section>
+</main>
+<footer data-site-footer></footer>
+<script src="/site.js"></script>
+<script>
+(() => {
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)]
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+const S = 9, E = 18, pos = h => (h - S) / (E - S) * 100
+const hhmm = h => { const m = Math.round((h % 1) * 60); return String(Math.floor(h)).padStart(2, '0') + ':' + String(m).padStart(2, '0') }
+// [start, [plan, code, test, review] in minutes, title, outcome, lane]
+const teams = [
+  { title: 'Example product team · 6 people', sub: 'kirana-app, dukaan-web, billing-api',
+    people: [[9.1, 9.72, 'Stand-up'], [9.75, 12.5, 'Feature work', 'focus'], [13.25, 14, 'Design review'], [14, 16.5, 'Feature work', 'focus'], [16.5, 17.25, 'Reviews', 'rev']],
+    tasks: [[9.8, [1, 7, 4, 2], 'Fix the flaky login test', '200 runs pass · PR opened 10:20', 0], [9.85, [2, 9, 3, 2], 'Hindi language menu', '+186 −12 · PR opened 16:40', 1], [10.4, [1, 5, 3, 1], 'Invoice GST rounding', '+41 −9 · merged', 2], [11.2, [2, 6, 4, 2], 'Add UPI payments at checkout', '212 tests passed · PR opened 16:45', 0], [14.2, [1, 4, 2, 1], 'Empty-cart illustration', 'Asked one question · PR opened 16:50', 1], [15, [2, 8, 5, 2], 'Faster search index', '+302 −140 · review requested', 2]],
+    sum: [['6', 'tasks handed off'], ['5', 'pull requests opened by 17:00'], ['~1 h', 'of people time on review']] },
+  { title: 'Example platform team · 5 people', sub: '40 services, 6 shared libraries',
+    people: [[9, 9.5, 'Triage'], [9.5, 10, 'Upgrade'], [10, 12, 'Roadmap work', 'focus'], [13, 15.5, 'Review upgrades', 'rev'], [15.5, 17.5, 'Roadmap work', 'focus']],
+    tasks: [[10, [2, 6, 7, 2], 'Patch http client · 12 services', '12 PRs opened', 0], [10.05, [2, 7, 8, 2], 'Patch http client · 14 services', '13 PRs opened, 1 needs a person', 1], [10.1, [3, 8, 9, 3], 'Patch http client · 14 services', '13 PRs opened, 1 needs a person', 2], [13.4, [2, 9, 6, 2], 'Hand-written fix · ledger-svc', 'Planner flagged old API · PR opened', 0], [14, [1, 5, 4, 1], 'Remove deprecated flag · build tooling', 'merged', 1]],
+    sum: [['40', 'services patched in one day'], ['38', 'pull requests opened by the agents\u2019 work'], ['2', 'changes that needed a person']] },
+  { title: 'Example freelancer · 1 person', sub: 'three client repositories',
+    people: [[9, 9.75, 'Summaries', 'rev'], [10, 12.5, 'Client A project', 'focus'], [13.5, 14.5, 'Client call'], [14.5, 17, 'Client B project', 'focus'], [17.1, 17.9, 'Overnight']],
+    tasks: [[9.1, [1, 3, 2, 1], 'Answer Tester: show price with tax', 'Unblocked · PR opened 9:40', 0], [11, [1, 6, 3, 2], 'Client A: booking form time zone', 'PR opened 11:30', 1], [14.6, [1, 4, 3, 1], 'Client C: fix menu rounding', 'PR opened 15:05', 0], [17.3, [2, 6, 3, 2], 'Client A: overnight requests', 'Runs while the laptop is closed', 1], [17.4, [2, 5, 4, 2], 'Client B: overnight requests', 'Runs while the laptop is closed', 2]],
+    sum: [['5', 'tasks, two of them overnight'], ['3', 'clients moved forward today'], ['0', 'evenings spent on triage']] },
+  { title: 'Example open source maintainers · 2 people', sub: 'a date and time library',
+    people: [[9, 9.5, 'Issues'], [12.5, 13, 'Reviews', 'rev'], [17, 17.75, 'Merge', 'rev']],
+    tasks: [[9.4, [1, 2, 6, 1], '#2214 reproduce DST gap', 'Failing test written', 0], [9.45, [1, 2, 7, 1], '#2221 reproduce "24:00"', 'Couldn\u2019t reproduce · reply drafted', 1], [9.5, [1, 5, 4, 2], '#2219 ISO week at year end', 'Fixed · PR opened 10:05', 2], [10.2, [1, 8, 5, 3], '#2214 fix DST gap', 'Fixed with regression test', 0], [13, [1, 4, 3, 2], 'Docs: clarify parse options', 'PR opened 13:20', 1]],
+    sum: [['3', 'bug reports investigated before lunch'], ['2', 'fixes ready to merge'], ['1', 'report closed with a clear reason']] },
+]
+const lanePeople = $('#lanePeople'), laneAgents = $('#laneAgents'), head = $('#head')
+$('#hours').innerHTML = Array.from({ length: 10 }, (_, i) => `<span>${String(9 + i).padStart(2, '0')}:00</span>`).join('')
+let cur = 0, timer, raf
+function detail(t) {
+  const [st, mins, title, out] = t, total = mins.reduce((a, b) => a + b, 0)
+  $('#detail').innerHTML = `<span class="t">${hhmm(st)}</span><div><b>${esc(title)}</b><small>Plan ${mins[0]}m · Code ${mins[1]}m · Test ${mins[2]}m · Review ${mins[3]}m · ${total} min in all</small></div><span class="out"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>${esc(out)}</span>`
+}
+function draw(i) {
+  cur = i; const T = teams[i]
+  $$('.tabs button').forEach(b => { const on = +b.dataset.t === i; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1 })
+  $('#tlTitle').textContent = T.title; $('#tlSub').textContent = T.sub
+  lanePeople.innerHTML = T.people.map(([a, b, l, k], n) => `<div class="ev ${k || ''}" style="left:${pos(a)}%;width:${pos(b) - pos(a)}%;animation-delay:${reduce ? 0 : n * 60}ms" title="${esc(l)}">${esc(l)}</div>`).join('')
+  laneAgents.style.height = (T.tasks.length * 28 + 14) + 'px'
+  const laneW = laneAgents.clientWidth || 1000
+  laneAgents.innerHTML = T.tasks.map((t, n) => {
+    const [st, mins, title] = t, total = mins.reduce((a, b) => a + b, 0), wpx = Math.max(16, (pos(st + total / 60) - pos(st)) / 100 * laneW)
+    const late = pos(st) > 62, place = late ? `right:${100 - pos(st) - wpx / laneW * 100}%` : `left:${pos(st)}%`
+    return `<button class="task${late ? ' rev' : ''}" data-n="${n}" style="${place};top:${8 + n * 28}px;animation-delay:${reduce ? 0 : 200 + n * 90}ms" aria-label="${esc(title)}, at ${hhmm(st)}"><span class="bar" style="width:${wpx}px">${mins.map((m, k) => `<i class="s${k}" style="width:${m / total * 100}%"></i>`).join('')}</span><span class="tlabel">${esc(title)}</span></button>`
+  }).join('')
+  $('#summary').innerHTML = T.sum.map(([b, s]) => `<div><b>${b}</b><span>${s}</span></div>`).join('')
+  $$('.task').forEach(b => b.onclick = () => { $$('.task').forEach(x => x.classList.toggle('on', x === b)); detail(T.tasks[+b.dataset.n]) })
+  const first = laneAgents.querySelector('.task'); first.classList.add('on'); detail(T.tasks[0])
+  play()
+}
+function play() {
+  cancelAnimationFrame(raf)
+  const lane = lanePeople, setHead = h => { const r = lane.getBoundingClientRect(), g = lane.parentElement.getBoundingClientRect(); head.style.left = (r.left - g.left + r.width * pos(h) / 100) + 'px'; head.dataset.t = hhmm(h) }
+  if (reduce) { setHead(17.5); return }
+  const t0 = performance.now(), dur = 6000
+  const sc = document.querySelector('.tl-scroll'), follow = sc.scrollWidth > sc.clientWidth + 4
+  const step = t => { const k = Math.min(1, (t - t0) / dur); setHead(S + (E - S - .25) * k); if (follow) sc.scrollLeft = parseFloat(head.style.left) - sc.clientWidth / 2; if (k < 1) raf = requestAnimationFrame(step) }
+  raf = requestAnimationFrame(step)
+}
+$$('.tabs button').forEach((b, i, all) => {
+  b.onclick = () => draw(+b.dataset.t)
+  b.onkeydown = e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d) { e.preventDefault(); const n = all[(i + d + 4) % 4]; n.focus(); draw(+n.dataset.t) } }
+})
+draw(0)
+// replay when the timeline scrolls into view
+const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { play(); io.disconnect() } }), { threshold: .4 })
+io.observe($('#tl'))
+let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => draw(cur), 200) })
+})()
+</script>
+</body>
+</html>

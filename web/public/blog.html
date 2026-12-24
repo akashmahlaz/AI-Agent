@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blog · {NAME}</title>
+<meta name="description" content="Notes from the team: how the agents work, why we made the choices we made, and what we learned along the way.">
+<link rel="stylesheet" href="/site.css">
+<style>
+.pg-blog .pagehead{text-align:left;padding-bottom:56px}
+.pg-blog .pagehead .h1{max-width:12ch}
+.pg-blog .pagehead .lead{margin:20px 0 0}
+.pg-blog .headrow{display:flex;justify-content:space-between;align-items:end;gap:40px;flex-wrap:wrap}
+.pg-blog .stats{display:flex;gap:28px;font-size:14px;color:var(--soft)}
+.pg-blog .stats b{display:block;font:500 28px var(--sans);letter-spacing:-.03em;color:var(--ink)}
+
+/* covers drawn in CSS: each one a small painting with one product detail */
+.pg-blog .cover{position:relative;overflow:hidden;border-radius:18px;display:grid;place-items:center;isolation:isolate}
+.pg-blog .cover::after{content:"";position:absolute;inset:0;z-index:-1;background-image:radial-gradient(#0b0b10 .6px,transparent .7px);background-size:5px 5px;opacity:.07}
+.pg-blog .cv-review{background:radial-gradient(60% 70% at 80% 20%,#c9f0d8,transparent 70%),radial-gradient(60% 70% at 10% 90%,#ffd9c7,transparent 70%),#f3fbf6}
+.pg-blog .cv-team{background:radial-gradient(60% 70% at 15% 20%,#ffcfb8,transparent 70%),radial-gradient(60% 80% at 90% 90%,#c9d6ff,transparent 70%),#ffe9df}
+.pg-blog .cv-net{background:radial-gradient(60% 70% at 20% 85%,#cfe3ff,transparent 70%),radial-gradient(60% 70% at 85% 20%,#ffe0c2,transparent 70%),#eef4ff}
+.pg-blog .cv-task{background:radial-gradient(60% 70% at 85% 15%,#ffc4d8,transparent 70%),radial-gradient(70% 80% at 10% 90%,#d9ccff,transparent 70%),#f6eaff}
+.pg-blog .cv-restore{background:radial-gradient(60% 70% at 70% 80%,#d6e2ff,transparent 70%),radial-gradient(50% 60% at 20% 20%,#e6dcff,transparent 70%),#f4f2ff}
+.pg-blog .cv-phone{background:radial-gradient(60% 70% at 80% 80%,#ffd2c4,transparent 70%),radial-gradient(60% 70% at 15% 15%,#ffd1e2,transparent 70%),#fff3ee}
+.pg-blog .cv-choice{background:radial-gradient(60% 70% at 25% 25%,#ffe0c2,transparent 70%),radial-gradient(60% 70% at 85% 80%,#d4f0de,transparent 70%),#fffaf2}
+.pg-blog .cv-flaky{background:radial-gradient(60% 70% at 80% 20%,#ffd1e2,transparent 70%),radial-gradient(60% 70% at 20% 80%,#ffe9df,transparent 70%),#fff5f8}
+.pg-blog .cv-button{background:radial-gradient(60% 70% at 50% 110%,#ffc7da,transparent 70%),radial-gradient(60% 70% at 20% 10%,#d6e2ff,transparent 70%),#fbf7ff}
+.pg-blog .cv-week{background:radial-gradient(60% 70% at 15% 85%,#d2f0e4,transparent 70%),radial-gradient(60% 70% at 85% 15%,#cfdcff,transparent 70%),#f1f8ff}
+.pg-blog .cv-api{background:radial-gradient(60% 70% at 85% 85%,#e6dcff,transparent 70%),radial-gradient(60% 70% at 15% 15%,#ffd6c2,transparent 70%),#fbf6f3}
+.pg-blog .motif{background:#ffffffd9;backdrop-filter:blur(8px);border:1px solid #fff;border-radius:12px;box-shadow:0 18px 40px -22px #3a1f5a66;padding:10px 12px;font:12px/1.6 var(--mono);color:#2a2b33;white-space:nowrap}
+.pg-blog .motif .a{color:#178a4c}.pg-blog .motif .d{color:#c63d3d}
+.pg-blog .motif.agents{display:flex;gap:6px;padding:10px}
+.pg-blog .motif.agents .agent{width:30px;height:30px}
+
+/* featured */
+.pg-blog .feat{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:48px;align-items:center;margin-top:12px}
+.pg-blog .feat .cover{aspect-ratio:16/10.5;border-radius:24px}
+.pg-blog .feat .cover .stack{display:grid;gap:12px;width:min(78%,460px)}
+.pg-blog .feat .cover .glass{padding:14px 16px;font-size:13.5px}
+.pg-blog .feat .cover .ln{display:grid;grid-template-columns:26px 1fr;font:12px/1.8 var(--mono);white-space:pre;overflow:hidden;border-radius:4px}
+.pg-blog .feat .cover .ln span:first-child{color:#b1b2ba;text-align:right;padding-right:8px}
+.pg-blog .feat .cover .ln.a{background:#ecfdf3}.pg-blog .feat .cover .ln.d{background:#fef1f1}
+.pg-blog .feat .cover .rvw{display:grid;grid-template-columns:26px 1fr;gap:10px;align-items:start;transform:translateX(12%);transition:transform .8s cubic-bezier(.2,.7,.2,1)}
+.pg-blog .feat a:hover .rvw{transform:translateX(6%)}
+.pg-blog .feat .cover .rvw .agent{width:26px;height:26px;font-size:11px}
+.pg-blog .meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13.5px;color:var(--soft)}
+.pg-blog .meta .dot{width:3px;height:3px;border-radius:50%;background:currentColor;opacity:.5}
+.pg-blog .by{display:inline-flex;align-items:center;gap:8px;color:var(--ink)}
+.pg-blog .by i{width:22px;height:22px;border-radius:7px;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c);box-shadow:inset 0 0 0 5px #fff6}
+.pg-blog .feat h2{margin-top:16px;font-size:clamp(32px,3.6vw,48px);font-weight:500;letter-spacing:-.04em;line-height:1.05}
+.pg-blog .feat p.ex{margin-top:16px;color:#3a3b44;font-size:17px}
+.pg-blog .feat .link{margin-top:24px}
+
+/* filters */
+.pg-blog .bar{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-top:96px;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.pg-blog .bar h2{font-size:22px;font-weight:500;letter-spacing:-.02em}
+.pg-blog .cats{display:flex;gap:6px;flex-wrap:wrap}
+.pg-blog .cats button{height:34px;padding:0 14px;border-radius:999px;font-size:14px;color:#3a3b44;border:1px solid transparent;display:inline-flex;align-items:center;gap:8px;transition:background .2s}
+.pg-blog .cats button:hover{background:#0b0b1008}
+.pg-blog .cats button[aria-pressed=true]{background:var(--ink);color:#fff}
+.pg-blog .cats small{font:11.5px var(--mono);opacity:.6}
+
+/* post list */
+.pg-blog .list{list-style:none;margin:0;padding:0}
+.pg-blog .post{border-bottom:1px solid var(--line);animation:in .45s cubic-bezier(.2,.7,.2,1) both}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.pg-blog .post[hidden]{display:none}
+.pg-blog .post a{display:grid;grid-template-columns:120px 130px minmax(0,1fr) 90px;gap:24px;align-items:baseline;padding:28px 8px;transition:background .25s,padding .25s;border-radius:14px}
+.pg-blog .post a:hover,.pg-blog .post a:focus-visible{background:#fcf8f5}
+.pg-blog .post time{font:13px var(--mono);color:var(--faint)}
+.pg-blog .post .cat{font-size:13.5px;color:var(--soft);display:inline-flex;align-items:center;gap:8px}
+.pg-blog .post .cat i{width:7px;height:7px;border-radius:50%;background:var(--c)}
+.pg-blog .post h3{font-size:clamp(20px,2vw,25px);font-weight:500;letter-spacing:-.025em;line-height:1.2}
+.pg-blog .post p{margin-top:8px;color:var(--soft);font-size:15px;max-width:52em}
+.pg-blog .post .rt{text-align:right;font-size:13.5px;color:var(--faint)}
+.pg-blog .post .thumb{display:none}
+.pg-blog .post .ex-label{display:inline-block;margin-left:8px;vertical-align:middle}
+.pg-blog .none{display:none;padding:48px 0;color:var(--soft)}
+.pg-blog .none.show{display:block}
+
+/* the lamp: a cover that follows the pointer over the list */
+.pg-blog .lamp{position:fixed;left:0;top:0;width:240px;border-radius:18px;aspect-ratio:4/3;pointer-events:none;z-index:30;opacity:0;transform:translate(-50%,-50%) scale(.86) rotate(-3deg);transition:opacity .25s,transform .35s cubic-bezier(.2,.7,.2,1);box-shadow:0 40px 80px -30px #3a1f5a66}
+.pg-blog .lamp.on{opacity:1;transform:translate(-50%,-50%) scale(1) rotate(-2deg)}
+.pg-blog .lamp .cover{position:absolute;inset:0;border-radius:18px}
+
+/* newsletter */
+.pg-blog .news{margin-top:110px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:48px;align-items:center;padding:56px;border-radius:24px}
+.pg-blog .news form{display:flex;gap:10px}
+.pg-blog .news .err{color:var(--del);font-size:13.5px;margin-top:8px;min-height:20px}
+.pg-blog .news .ok{display:none}
+.pg-blog .news.done form,.pg-blog .news.done .err{display:none}.pg-blog .news.done .ok{display:block}
+.pg-blog .news label.chk{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--soft);margin-top:10px}
+
+@media(max-width:1000px){.pg-blog .post a{grid-template-columns:110px minmax(0,1fr);gap:6px 20px}.pg-blog .post .cat{grid-column:1;grid-row:2}.pg-blog .post .main{grid-column:2;grid-row:1/span 3}.pg-blog .post .rt{grid-column:1;grid-row:3;text-align:left}}
+@media(max-width:900px){
+  .pg-blog .feat{grid-template-columns:minmax(0,1fr);gap:28px}
+  .pg-blog .news{grid-template-columns:minmax(0,1fr);padding:30px;gap:20px}
+  .pg-blog .lamp{display:none}
+}
+@media(max-width:680px){
+  .pg-blog .pagehead{padding-bottom:36px}
+  .pg-blog .stats{gap:22px}
+  .pg-blog .feat .cover{aspect-ratio:4/3.4}
+  .pg-blog .feat .cover .stack{width:88%}
+  .pg-blog .feat .cover .rvw{transform:none}
+  .pg-blog .bar{margin-top:72px}
+  .pg-blog .cats{overflow-x:auto;flex-wrap:nowrap;width:100%;padding-bottom:4px;scrollbar-width:none}
+  .pg-blog .cats button{flex:none}
+  .pg-blog .post a{grid-template-columns:76px minmax(0,1fr);gap:4px 14px;padding:22px 0}
+  .pg-blog .post .thumb{display:grid;grid-column:1;grid-row:1/span 3;width:76px;height:76px;border-radius:14px}
+  .pg-blog .post .thumb .mini{display:grid;gap:4px;width:44px;padding:7px;border-radius:8px;background:#ffffffd9;box-shadow:0 8px 18px -10px #3a1f5a66}
+  .pg-blog .post .thumb .mini i{height:4px;border-radius:2px;background:#0b0b1022}
+  .pg-blog .post .thumb .mini i:first-child{width:60%;background:#0b0b1055}
+  .pg-blog .post .thumb .mini i:last-child{width:80%}
+  .pg-blog .feat .cover .ln{font-size:10.5px}
+  .pg-blog .post time{grid-column:2;grid-row:1;font-size:12px}
+  .pg-blog .post .cat{display:none}
+  .pg-blog .post .main{grid-column:2;grid-row:2}
+  .pg-blog .post .rt{display:none}
+  .pg-blog .post p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px}
+  .pg-blog .news form{flex-direction:column}
+  .pg-blog .news{padding:24px}
+}
+</style>
+</head>
+<body>
+<header data-site-header></header>
+<main class="pg-blog">
+  <section class="atmos pagehead"><div class="wrap">
+    <span class="pill"><b></b><span>The <span data-name></span> blog</span></span>
+    <div class="headrow">
+      <div>
+        <h1 class="h1" style="margin-top:24px">Notes from the workbench</h1>
+        <p class="lead">How the agents work, why we built them this way, and what we got wrong on the way. Written by the people building it, for the people who ship code.</p>
+      </div>
+      <div class="stats" aria-label="Blog at a glance"><span><b>11</b>posts this year</span><span><b>4</b>topics</span><span><b>2 wks</b>between posts</span></div>
+    </div>
+  </div><div class="fade"></div></section>
+
+  <div class="wrap">
+    <article class="feat reveal">
+      <a href="/blog-post.html" aria-label="Featured: Why we gave our agents a reviewer">
+        <div class="cover cv-review" aria-hidden="true">
+          <div class="stack">
+            <div class="glass">
+              <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:8px"><b style="font-weight:500">billing/rounding.ts</b><span class="tag" style="background:#fdeeee;color:#c63d3d">Blocked</span></div>
+              <div class="ln d"><span>19</span><span>-  return Math.round(qty * price)</span></div>
+              <div class="ln a"><span>19</span><span>+  return Math.round(qty * price * 100) / 100</span></div>
+            </div>
+            <div class="glass rvw"><span class="agent a-review">R</span><span>This still rounds each line. Round once, at the end.</span></div>
+          </div>
+        </div>
+      </a>
+      <div>
+        <div class="meta"><span class="tag" style="background:#e9f8ef;color:#178a4c">Featured</span><span>Engineering</span><span class="dot"></span><time datetime="2026-12-19">19 Dec 2026</time><span class="dot"></span><span>11 min read</span></div>
+        <h2><a href="/blog-post.html">Why we gave our agents a reviewer</a></h2>
+        <p class="ex">A single agent checking its own work kept approving its own mistakes. Adding a second pair of eyes sounded like overhead. It turned out to be the change that made the rest of the system trustworthy.</p>
+        <div class="meta" style="margin-top:20px"><span class="by"><i aria-hidden="true"></i><span>The <span data-name></span> team</span></span></div>
+        <a class="link" href="/blog-post.html">Read the story</a>
+      </div>
+    </article>
+
+    <div class="bar">
+      <h2>All posts</h2>
+      <div class="cats" role="group" aria-label="Filter posts by topic">
+        <button type="button" aria-pressed="true" data-c="all">All <small>11</small></button>
+        <button type="button" aria-pressed="false" data-c="engineering">Engineering <small>5</small></button>
+        <button type="button" aria-pressed="false" data-c="product">Product <small>3</small></button>
+        <button type="button" aria-pressed="false" data-c="field">Field notes <small>2</small></button>
+        <button type="button" aria-pressed="false" data-c="company">Company <small>1</small></button>
+      </div>
+    </div>
+
+    <ul class="list" id="list">
+      <li class="post" data-c="engineering" data-cover="cv-review" data-motif='<span class="a">+ round once</span><br><span class="d">- round each line</span>'>
+        <a href="/blog-post.html"><time datetime="2026-12-19">19 Dec 2026</time><span class="cat" style="--c:#8fd6a8"><i></i>Engineering</span>
+          <span class="main"><h3>Why we gave our agents a reviewer</h3><p>A single agent checking its own work kept approving its own mistakes. Here is what changed when a second agent read every line.</p></span><span class="rt">11 min</span></a></li>
+      <li class="post" data-c="field" data-cover="cv-task" data-motif='“Fix it properly,<br>and prove it.”'>
+        <a href="/blog-post.html"><time datetime="2026-12-10">10 Dec 2026</time><span class="cat" style="--c:#ff9fc0"><i></i>Field notes</span>
+          <span class="main"><h3>Writing tasks your agents can actually finish</h3><p>The problem, the finish line and the edges. Three things that turn a vague request into a pull request you can merge.</p></span><span class="rt">7 min</span></a></li>
+      <li class="post" data-c="product" data-cover="cv-phone" data-motif='9:41 · Planner needs you<br>↳ Yes, keep cards first'>
+        <a href="/blog-post.html"><time datetime="2026-12-05">5 Dec 2026</time><span class="cat" style="--c:#c3b2ff"><i></i>Product</span>
+          <span class="main"><h3>Steering from your phone without breaking your flow</h3><p>Why a reply from the lock screen beats an app you have to open, and the three decisions agents should never make without you.</p></span><span class="rt">6 min</span></a></li>
+      <li class="post" data-c="engineering" data-cover="cv-net" data-motif='network: none<br>reach: this repo only'>
+        <a href="/blog-post.html"><time datetime="2026-11-25">25 Nov 2026</time><span class="cat" style="--c:#8fd6a8"><i></i>Engineering</span>
+          <span class="main"><h3>A workspace with no network, and why we kept it that way</h3><p>Every few weeks someone asks us to open the network “just for package installs.” This is the longer answer to why we keep saying no.</p></span><span class="rt">9 min</span></a></li>
+      <li class="post" data-c="engineering" data-cover="cv-restore" data-motif='11:34 host restart<br>restored in 9 s ✓'>
+        <a href="/blog-post.html"><time datetime="2026-11-21">21 Nov 2026</time><span class="cat" style="--c:#8fd6a8"><i></i>Engineering</span>
+          <span class="main"><h3>How a workspace comes back in nine seconds</h3><p>Continuous snapshots, cached dependency layers, and the small trick that lets an agent finish the sentence it was writing.</p></span><span class="rt">10 min</span></a></li>
+      <li class="post" data-c="product" data-cover="cv-choice" data-motif='[ Auto ]  Fast   Deep'>
+        <a href="/blog-post.html"><time datetime="2026-11-07">7 Nov 2026</time><span class="cat" style="--c:#c3b2ff"><i></i>Product</span>
+          <span class="main"><h3>Auto, Fast, Deep: naming how work should feel</h3><p>Model names change every few months. What you want from a task does not. Why our picker asks the second question instead of the first.</p></span><span class="rt">5 min</span></a></li>
+      <li class="post" data-c="product" data-cover="cv-team" data-motif='agents'>
+        <a href="/blog-post.html"><time datetime="2026-10-28">28 Oct 2026</time><span class="cat" style="--c:#c3b2ff"><i></i>Product</span>
+          <span class="main"><h3>A team, not a bot</h3><p>The reasoning behind 2.0: four roles, one workspace, and a thread where you can watch them disagree before they agree.</p></span><span class="rt">8 min</span></a></li>
+      <li class="post" data-c="field" data-cover="cv-week" data-motif='week 1 · 6 PRs merged<br>2 sent back, 1 closed'>
+        <a href="/blog-post.html"><time datetime="2026-10-16">16 Oct 2026</time><span class="cat" style="--c:#ff9fc0"><i></i>Field notes</span>
+          <span class="main"><h3>An example team's first week, from backlog to merged work <span class="tag ex-label">Example</span></h3><p>A composite of what we see when a small product team starts: which tasks they hand over first, which they take back, and what they change by Friday.</p></span><span class="rt">8 min</span></a></li>
+      <li class="post" data-c="engineering" data-cover="cv-api" data-motif='POST /v1/tasks<br>→ 201 task_8f2k1q'>
+        <a href="/blog-post.html"><time datetime="2026-09-30">30 Sep 2026</time><span class="cat" style="--c:#8fd6a8"><i></i>Engineering</span>
+          <span class="main"><h3>What three weeks of the Tasks API preview taught us</h3><p>The calls people made that we expected, the ones we didn't, and why the events stream is now the most important endpoint.</p></span><span class="rt">7 min</span></a></li>
+      <li class="post" data-c="company" data-cover="cv-button" data-motif='[ Open pull request ]'>
+        <a href="/blog-post.html"><time datetime="2026-09-15">15 Sep 2026</time><span class="cat" style="--c:#ffb894"><i></i>Company</span>
+          <span class="main"><h3>Nothing ships until you press the button</h3><p>The one rule we will not bend: agents prepare the work, a person decides whether it reaches the repository. Why, and what it costs us.</p></span><span class="rt">4 min</span></a></li>
+      <li class="post" data-c="engineering" data-cover="cv-flaky" data-motif='× 200 runs<br><span class="d">3 failed</span> → <span class="a">0 failed</span>'>
+        <a href="/blog-post.html"><time datetime="2026-08-24">24 Aug 2026</time><span class="cat" style="--c:#8fd6a8"><i></i>Engineering</span>
+          <span class="main"><h3>One failure in fifty: hunting flaky tests on purpose</h3><p>How the Tester decides how many times to run a test, and why “it passed” is the least interesting thing a test can tell you.</p></span><span class="rt">9 min</span></a></li>
+    </ul>
+    <p class="none" id="none" role="status">No posts in this topic yet.</p>
+
+    <section class="news paint p4 reveal" id="news">
+      <div><h2 class="h3">New posts in your inbox</h2><p class="muted" style="margin-top:10px">About twice a month. Engineering detail, no announcements dressed up as essays.</p></div>
+      <div>
+        <form id="newsForm" novalidate>
+          <label for="nEmail" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Email</label>
+          <input class="input" id="nEmail" type="email" placeholder="you@company.com" autocomplete="email">
+          <button class="btn" type="submit">Subscribe</button>
+        </form>
+        <label class="chk"><input type="checkbox" id="nEng"> Only engineering posts</label>
+        <p class="err" id="nErr" role="alert"></p>
+        <p class="ok" id="nOk" role="status"></p>
+      </div>
+    </section>
+  </div>
+  <div class="lamp" id="lamp" aria-hidden="true"><div class="cover" id="lampCover"><div class="motif" id="lampMotif"></div></div></div>
+</main>
+<footer data-site-footer></footer>
+<script src="/site.js"></script>
+<script>
+{
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+const posts = [...document.querySelectorAll('.post')]
+const agentsMotif = '<span class="agent a-plan">P</span><span class="agent a-code">C</span><span class="agent a-test">T</span><span class="agent a-review">R</span>'
+const motifHTML = p => p.dataset.motif === 'agents' ? agentsMotif : p.dataset.motif
+
+// small covers for phones
+posts.forEach(p => {
+  const t = document.createElement('span'); t.className = 'thumb cover ' + p.dataset.cover; t.setAttribute('aria-hidden', 'true')
+  t.innerHTML = '<span class="mini"><i></i><i></i><i></i></span>'
+  p.querySelector('a').prepend(t)
+})
+
+// topic filter
+const btns = [...document.querySelectorAll('.cats button')], none = document.getElementById('none')
+function show(c) {
+  btns.forEach(b => b.setAttribute('aria-pressed', b.dataset.c === c))
+  let n = 0
+  posts.forEach((p, i) => { const on = c === 'all' || p.dataset.c === c; p.hidden = !on; if (on) { p.style.animationDelay = (n * 40) + 'ms'; p.style.animationName = 'none'; p.offsetWidth; p.style.animationName = ''; n++ } })
+  none.classList.toggle('show', !n)
+  history.replaceState(null, '', c === 'all' ? location.pathname : '#' + c)
+}
+btns.forEach(b => b.onclick = () => show(b.dataset.c))
+const start = location.hash.slice(1); if (btns.some(b => b.dataset.c === start)) show(start)
+
+// the lamp: the post's cover follows the pointer
+const lamp = document.getElementById('lamp'), lc = document.getElementById('lampCover'), lm = document.getElementById('lampMotif')
+const fine = true // the lamp is hidden by CSS on narrow screens; mouse events only fire with a pointer
+if (fine) {
+  let x = 0, y = 0, tx = 0, ty = 0, raf
+  const side = cx => cx > innerWidth - 420 ? cx - 200 : cx + 210
+  const loop = () => { x += (tx - x) * (reduce ? 1 : .18); y += (ty - y) * (reduce ? 1 : .18); lamp.style.left = x + 'px'; lamp.style.top = y + 'px'; raf = requestAnimationFrame(loop) }
+  posts.forEach(p => {
+    const a = p.querySelector('a')
+    a.addEventListener('mouseenter', e => {
+      lc.className = 'cover ' + p.dataset.cover; lm.className = 'motif' + (p.dataset.motif === 'agents' ? ' agents' : ''); lm.innerHTML = motifHTML(p)
+      if (!lamp.classList.contains('on')) { x = tx = side(e.clientX); y = ty = e.clientY }
+      lamp.classList.add('on'); if (!raf) loop()
+    })
+    a.addEventListener('mousemove', e => { tx = side(e.clientX); ty = e.clientY })
+    a.addEventListener('mouseleave', () => lamp.classList.remove('on'))
+  })
+  document.getElementById('list').addEventListener('mouseleave', () => { lamp.classList.remove('on'); cancelAnimationFrame(raf); raf = 0 })
+}
+
+// newsletter, validated in the page only
+const f = document.getElementById('newsForm'), em = document.getElementById('nEmail'), er = document.getElementById('nErr'), ok = document.getElementById('nOk')
+f.onsubmit = e => {
+  e.preventDefault()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em.value.trim())) { er.textContent = 'Please enter a valid email address.'; em.focus(); return }
+  ok.textContent = '✓ Subscribed. ' + (document.getElementById('nEng').checked ? 'You will only get engineering posts.' : 'The next post arrives in about two weeks.')
+  f.closest('.news').classList.add('done'); document.querySelector('.news .chk').hidden = true
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cookie Policy · {NAME}</title>
+<meta name="description" content="The cookies we use, why, and how to change your choices.">
+<link rel="stylesheet" href="/site.css">
+<style>
+main.pg-legal .lhead{padding:136px 0 48px}
+main.pg-legal .crumb{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--soft)}
+main.pg-legal .crumb a:hover{color:var(--ink)}
+main.pg-legal .lhead h1{margin-top:18px;font-size:clamp(38px,5vw,64px);max-width:16ch}
+main.pg-legal .lhead .lead{margin-top:16px;max-width:36em}
+main.pg-legal .meta{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:24px;font-size:14px;color:var(--soft)}
+main.pg-legal .meta b{font-weight:500;color:var(--ink)}
+main.pg-legal .draft{display:inline-flex;align-items:center;gap:10px;margin-top:24px;padding:10px 14px;border-radius:12px;background:#fff8e6;border:1px solid #f6e2a8;color:#6b4e00;font-size:14px}
+main.pg-legal .draft svg{flex:none}
+main.pg-legal .docs{display:flex;gap:6px;flex-wrap:wrap;margin-top:30px}
+main.pg-legal .docs a{height:34px;padding:0 14px;border-radius:999px;display:inline-flex;align-items:center;font-size:14px;color:var(--soft);background:#ffffff99;border:1px solid #ffffffd9;backdrop-filter:blur(8px)}
+main.pg-legal .docs a:hover{color:var(--ink);background:#fff}
+main.pg-legal .docs a[aria-current]{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+main.pg-legal .layout{display:grid;grid-template-columns:250px minmax(0,1fr);gap:72px;margin-top:24px}
+main.pg-legal .toc{position:sticky;top:92px;align-self:start;max-height:calc(100vh - 110px);overflow:auto;padding-right:6px}
+main.pg-legal .toc .p{height:2px;background:var(--line);border-radius:2px;overflow:hidden;margin-bottom:16px}
+main.pg-legal .toc .p i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ff8a5c,#ff5c8a,#7a8cff)}
+main.pg-legal .toc h2{font:500 12.5px var(--sans);color:var(--faint);margin-bottom:8px}
+main.pg-legal .toc ol{list-style:none;margin:0;padding:0;display:grid;gap:1px;counter-reset:t}
+main.pg-legal .toc a{display:grid;grid-template-columns:26px 1fr;padding:6px 8px;border-radius:8px;font-size:14px;color:var(--soft);line-height:1.4}
+main.pg-legal .toc a span{font:12px/1.65 var(--mono);color:var(--faint)}
+main.pg-legal .toc a:hover{color:var(--ink);background:var(--warm)}
+main.pg-legal .toc a.on{color:var(--ink);background:var(--warm);font-weight:500}
+main.pg-legal .toc .tools{display:flex;gap:8px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+main.pg-legal .toc .tools button,main.pg-legal .toc .tools a{height:32px;padding:0 12px;border-radius:9px;border:1px solid var(--line);font-size:13px;display:inline-flex;align-items:center;gap:6px;color:var(--soft)}
+main.pg-legal .toc .tools button:hover,main.pg-legal .toc .tools a:hover{color:var(--ink);background:var(--warm)}
+main.pg-legal .mtoc{display:none}
+
+main.pg-legal article{max-width:720px;font-size:16.5px;line-height:1.75;color:#2a2a33}
+main.pg-legal .short{border-radius:20px;padding:26px 28px;margin-bottom:48px}
+main.pg-legal .short h2{font:500 13px var(--sans);color:var(--soft);letter-spacing:.01em}
+main.pg-legal .short ul{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:10px}
+main.pg-legal .short li{display:grid;grid-template-columns:22px 1fr;gap:8px;font-size:16px;line-height:1.55;color:var(--ink)}
+main.pg-legal .short li::before{content:"";width:16px;height:16px;margin-top:4px;border-radius:50%;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 16 16' fill='none' stroke='%23178a4c' stroke-width='2.4'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E") no-repeat center;box-shadow:0 2px 6px -2px #0002}
+main.pg-legal section.s{scroll-margin-top:90px;padding-top:8px}
+main.pg-legal section.s+section.s{margin-top:40px;padding-top:40px;border-top:1px solid var(--line)}
+main.pg-legal article h2.t{font:500 24px/1.25 var(--sans);letter-spacing:-.025em;color:var(--ink);display:flex;gap:14px;align-items:baseline}
+main.pg-legal article h2.t .n{font:500 14px var(--mono);color:var(--faint);flex:none;width:28px}
+main.pg-legal article h2.t a.anchor{opacity:0;color:var(--faint);font-size:16px;margin-left:auto;transition:opacity .15s}
+main.pg-legal article h2.t:hover a.anchor,main.pg-legal article h2.t a.anchor:focus-visible{opacity:1}
+main.pg-legal article h3{font:500 17px var(--sans);color:var(--ink);margin:24px 0 6px}
+main.pg-legal article p{margin-top:14px}
+main.pg-legal article ul,main.pg-legal article ol.l{margin:12px 0 0;padding-left:22px;display:grid;gap:8px}
+main.pg-legal article li::marker{color:var(--faint)}
+main.pg-legal article a:not(.anchor):not(.btn){text-decoration:underline;text-decoration-color:#0b0b1040;text-underline-offset:3px}
+main.pg-legal article a:not(.anchor):not(.btn):hover{text-decoration-color:var(--ink)}
+main.pg-legal article strong{font-weight:500;color:var(--ink)}
+main.pg-legal .tbl{overflow-x:auto;margin-top:18px;border:1px solid var(--line);border-radius:14px}
+main.pg-legal table{width:100%;border-collapse:collapse;font-size:14.5px;line-height:1.5}
+main.pg-legal th,main.pg-legal td{text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+main.pg-legal tr:last-child td{border-bottom:0}
+main.pg-legal th{font:500 12.5px var(--sans);color:var(--soft);background:var(--warm)}
+main.pg-legal td code{background:var(--chipbg);padding:1px 6px;border-radius:5px;white-space:nowrap}
+main.pg-legal .box{margin-top:18px;padding:16px 18px;border-radius:14px;background:var(--warm);border:1px solid var(--line);font-size:15.5px}
+main.pg-legal .end{margin-top:56px;padding:28px;border-radius:20px;display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap}
+main.pg-legal .end p{margin:0;font-size:15.5px;color:#3a3b44;max-width:30em}
+main.pg-legal .end b{display:block;font-weight:500;color:var(--ink);font-size:17px}
+main.pg-legal .next{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:20px}
+main.pg-legal .next a{padding:18px 20px;border:1px solid var(--line);border-radius:16px;text-decoration:none!important;display:block;transition:background .15s}
+main.pg-legal .next a:hover{background:var(--warm)}
+main.pg-legal .next small{display:block;color:var(--faint);font-size:13px}
+main.pg-legal .next b{font-weight:500;color:var(--ink)}
+main.pg-legal .next a:last-child{text-align:right}
+/* cookie preferences (cookies page) */
+main.pg-legal .prefs{margin-top:18px;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+main.pg-legal .pref{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:center;padding:16px 18px;border-bottom:1px solid var(--line)}
+main.pg-legal .pref b{font-weight:500;color:var(--ink);display:block;font-size:15.5px}
+main.pg-legal .pref span{font-size:14.5px;color:var(--soft);line-height:1.5;display:block}
+main.pg-legal .sw{position:relative;width:46px;height:28px;border-radius:999px;background:#dcdad6;transition:background .2s;flex:none}
+main.pg-legal .sw::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 2px 4px #0003;transition:transform .2s}
+main.pg-legal .sw[aria-checked=true]{background:var(--ink)}
+main.pg-legal .sw[aria-checked=true]::after{transform:translateX(18px)}
+main.pg-legal .sw:disabled{opacity:.5;cursor:not-allowed}
+main.pg-legal .prefbar{display:flex;align-items:center;gap:12px;padding:14px 18px;background:var(--warm);flex-wrap:wrap}
+main.pg-legal .prefbar .saved{font-size:14px;color:#178a4c;display:none}
+main.pg-legal .prefbar .saved.show{display:inline}
+@media(max-width:980px){
+  main.pg-legal .layout{grid-template-columns:minmax(0,1fr);gap:0}
+  main.pg-legal .toc{display:none}
+  main.pg-legal .mtoc{display:block;margin-bottom:32px;border:1px solid var(--line);border-radius:14px;background:#fff}
+  main.pg-legal .mtoc summary{padding:14px 16px;font-weight:500;cursor:pointer;list-style:none;display:flex;justify-content:space-between}
+  main.pg-legal .mtoc summary::-webkit-details-marker{display:none}
+  main.pg-legal .mtoc summary::after{content:"+";color:var(--faint)}
+  main.pg-legal .mtoc[open] summary::after{content:"−"}
+  main.pg-legal .mtoc ol{margin:0;padding:0 16px 14px 36px;display:grid;gap:6px;font-size:15px;color:var(--soft)}
+}
+@media(max-width:680px){
+  main.pg-legal .lhead{padding:112px 0 36px}
+  main.pg-legal .short{padding:20px}
+  main.pg-legal article{font-size:16px}
+  main.pg-legal article h2.t{font-size:21px;gap:10px}
+  main.pg-legal article h2.t .n{width:22px}
+  main.pg-legal .next{grid-template-columns:minmax(0,1fr)}
+  main.pg-legal .next a:last-child{text-align:left}
+  main.pg-legal .end{padding:20px}
+  main.pg-legal .draft{display:flex}
+}
+@media print{
+  header,footer,.toc,.mtoc,.docs,.end,.next{display:none!important}
+  .atmos::before,.atmos::after{display:none}
+  main.pg-legal .layout{display:block}
+  main.pg-legal article{max-width:none}
+}</style>
+</head>
+<body>
+<header data-site-header></header>
+<main class="pg-legal">
+  <section class="atmos lhead"><div class="wrap">
+    <nav class="crumb" aria-label="Breadcrumb"><a href="/"><span data-name></span></a><span aria-hidden="true">/</span><span>Legal</span></nav>
+    <h1 class="h1">Cookie Policy</h1>
+    <p class="lead">The few cookies we use, what each one does, and how to change your choices right here on this page.</p>
+    <div class="meta"><span>Last updated <b>18 December 2026</b></span><span>Effective <b>1 January 2027</b></span><span>About 3 min read</span></div>
+    <p class="draft" role="note"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2l6.5 11.5h-13z"/><path d="M8 6.5v3M8 11.5v.5"/></svg><span><b style="font-weight:500">Draft.</b> To be reviewed by counsel before launch.</span></p>
+    <nav class="docs" aria-label="Legal documents"><a href="/terms.html">Terms</a><a href="/privacy.html">Privacy</a><a href="/cookies.html" aria-current="page">Cookies</a><a href="/dpa.html">Data processing</a><a href="/acceptable-use.html">Acceptable use</a></nav>
+  </div><div class="fade"></div></section>
+
+  <div class="wrap layout">
+    <aside class="toc" aria-label="On this page">
+      <div class="p" aria-hidden="true"><i></i></div>
+      <h2>On this page</h2>
+      <ol><li><a href="#what"><span>01</span>What cookies are</a></li><li><a href="#how"><span>02</span>How we use them</a></li><li><a href="#list"><span>03</span>The cookies we use</a></li><li><a href="#storage"><span>04</span>Local storage in the app</a></li><li><a href="#choices"><span>05</span>Your choices</a></li><li><a href="#changes"><span>06</span>Changes to this policy</a></li><li><a href="#contact"><span>07</span>Contact</a></li></ol>
+      <div class="tools"><button type="button" id="print"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4.5 6V2.5h7V6M4.5 11.5h-2v-5h11v5h-2"/><path d="M4.5 9.5h7v4h-7z"/></svg>Print</button><a href="/contact.html#support">Ask a question</a></div>
+    </aside>
+    <article>
+      <details class="mtoc"><summary>On this page</summary><ol><li><a href="#what">What cookies are</a></li><li><a href="#how">How we use them</a></li><li><a href="#list">The cookies we use</a></li><li><a href="#storage">Local storage in the app</a></li><li><a href="#choices">Your choices</a></li><li><a href="#changes">Changes to this policy</a></li><li><a href="#contact">Contact</a></li></ol></details>
+      <div class="paint p4 short"><h2>In short</h2><ul><li><span>We use essential cookies to keep you signed in and protect your account.</span></li><li><span>Preference and analytics cookies are optional. Analytics is off until you turn it on.</span></li><li><span>We don't use advertising cookies, and we don't let ad networks track you on our sites.</span></li><li><span>You can change your choices at any time, below or in your settings.</span></li></ul></div>
+      <section class="s" id="what" aria-labelledby="what-h"><h2 class="t" id="what-h"><span class="n">01</span><span>What cookies are</span><a class="anchor" href="#what" aria-label="Link to What cookies are">#</a></h2><p>Cookies are small text files a website stores in your browser. They let the site remember things between pages and visits, such as whether you are signed in. Similar technologies, such as local storage, work in much the same way. In this policy, "cookies" covers all of them.</p></section>
+<section class="s" id="how" aria-labelledby="how-h"><h2 class="t" id="how-h"><span class="n">02</span><span>How we use them</span><a class="anchor" href="#how" aria-label="Link to How we use them">#</a></h2><p>We group our cookies by what they do:</p><ul><li><strong>Essential</strong>: needed for the site and app to work, such as signing in and protecting forms. These can't be turned off.</li><li><strong>Preferences</strong>: remember choices like light or dark theme and your last-used repository. Optional.</li><li><strong>Analytics</strong>: help us understand, in aggregate, which pages and features are used, so we can improve them. Optional, and off until you agree.</li></ul></section>
+<section class="s" id="list" aria-labelledby="list-h"><h2 class="t" id="list-h"><span class="n">03</span><span>The cookies we use</span><a class="anchor" href="#list" aria-label="Link to The cookies we use">#</a></h2><div class="tbl"><table><thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">What it does</th><th scope="col">Lasts</th></tr></thead><tbody><tr><td><code>session</code></td><td>Essential</td><td>Keeps you signed in securely</td><td>Until you sign out, or 30 days</td></tr><tr><td><code>csrf_token</code></td><td>Essential</td><td>Protects forms from cross-site request forgery</td><td>Session</td></tr><tr><td><code>cookie_consent</code></td><td>Essential</td><td>Remembers your cookie choices</td><td>6 months</td></tr><tr><td><code>prefs</code></td><td>Preferences</td><td>Remembers theme, layout and last-used repository</td><td>1 year</td></tr><tr><td><code>analytics_id</code></td><td>Analytics</td><td>A random ID to count visits and feature use, first-party only</td><td>13 months</td></tr></tbody></table></div><p>We set all of these cookies ourselves. We do not use third-party advertising or social media cookies.</p></section>
+<section class="s" id="storage" aria-labelledby="storage-h"><h2 class="t" id="storage-h"><span class="n">04</span><span>Local storage in the app</span><a class="anchor" href="#storage" aria-label="Link to Local storage in the app">#</a></h2><p>The app also keeps a few things in your browser's local storage so it feels fast: unsent drafts of task messages, panel sizes, and which tasks you have already seen. This data stays on your device. Signing out clears it.</p></section>
+<section class="s" id="choices" aria-labelledby="choices-h"><h2 class="t" id="choices-h"><span class="n">05</span><span>Your choices</span><a class="anchor" href="#choices" aria-label="Link to Your choices">#</a></h2><p>Change your choices here at any time. They apply to this browser.</p>
+      <div class="prefs" id="prefs">
+        <div class="pref"><div><b>Essential</b><span>Sign-in, security and remembering these choices. Always on.</span></div><button type="button" class="sw" role="switch" aria-checked="true" disabled aria-label="Essential cookies, always on"></button></div>
+        <div class="pref"><div><b>Preferences</b><span>Theme, layout and your last-used repository.</span></div><button type="button" class="sw" role="switch" aria-checked="true" data-k="prefs" aria-label="Preference cookies"></button></div>
+        <div class="pref"><div><b>Analytics</b><span>Anonymous, first-party counts of page and feature use.</span></div><button type="button" class="sw" role="switch" aria-checked="false" data-k="analytics" aria-label="Analytics cookies"></button></div>
+        <div class="prefbar"><button type="button" class="btn sm" id="savePrefs">Save choices</button><button type="button" class="btn ghost sm" id="rejectPrefs">Essential only</button><span class="saved" id="saved" role="status" aria-live="polite"></span></div>
+      </div><p>You can also block or delete cookies in your browser settings. If you block essential cookies, you won't be able to sign in.</p><p>Where your browser sends a Global Privacy Control signal, we treat it as a choice to turn analytics off.</p></section>
+<section class="s" id="changes" aria-labelledby="changes-h"><h2 class="t" id="changes-h"><span class="n">06</span><span>Changes to this policy</span><a class="anchor" href="#changes" aria-label="Link to Changes to this policy">#</a></h2><p>If we add a new cookie or change what one does, we will update this page and, where needed, ask for your consent again.</p></section>
+<section class="s" id="contact" aria-labelledby="contact-h"><h2 class="t" id="contact-h"><span class="n">07</span><span>Contact</span><a class="anchor" href="#contact" aria-label="Link to Contact">#</a></h2><p>Questions about cookies? Reach us through our <a href="/contact.html#support">contact page</a>, or read our <a href="/privacy.html">Privacy Policy</a>.</p></section>
+      <div class="paint p3 end"><p><b>Questions about this policy?</b>We answer in plain words. Write to us and a person will reply.</p><a class="btn" href="/contact.html#support">Contact us</a></div>
+      <nav class="next" aria-label="Other legal documents"><a href="/privacy.html"><small>Previous</small><b>Privacy Policy</b></a><a href="/dpa.html"><small>Next</small><b>Data Processing Agreement</b></a></nav>
+    </article>
+  </div>
+</main>
+<footer data-site-footer></footer>
+<script src="/site.js"></script>
+<script>{
+const links = [...document.querySelectorAll('.toc a[href^="#"]')]
+const secs = [...document.querySelectorAll('article section.s')]
+const spy = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + e.target.id)) }), { rootMargin: '-20% 0px -70% 0px' })
+secs.forEach(s => spy.observe(s))
+const bar = document.querySelector('.toc .p i'), art = document.querySelector('article')
+const prog = () => { const r = art.getBoundingClientRect(), t = Math.min(1, Math.max(0, -r.top / (r.height - innerHeight * .6))); if (bar) bar.style.width = (t * 100) + '%' }
+addEventListener('scroll', prog, { passive: true }); prog()
+document.getElementById('print').onclick = () => print()
+document.querySelectorAll('.mtoc a').forEach(a => a.addEventListener('click', () => a.closest('details').open = false))
+}
+{
+const sws = [...document.querySelectorAll('#prefs .sw[data-k]')], saved = document.getElementById('saved')
+sws.forEach(s => s.addEventListener('click', () => { s.setAttribute('aria-checked', s.getAttribute('aria-checked') !== 'true'); saved.classList.remove('show') }))
+const say = t => { saved.textContent = t; saved.classList.add('show') }
+document.getElementById('savePrefs').onclick = () => { const on = sws.filter(s => s.getAttribute('aria-checked') === 'true').map(s => s.closest('.pref').querySelector('b').textContent); say('Saved. Essential' + (on.length ? ', ' + on.join(' and ').toLowerCase() : ' only') + ' cookies are on in this browser.') }
+document.getElementById('rejectPrefs').onclick = () => { sws.forEach(s => s.setAttribute('aria-checked', 'false')); say('Saved. Only essential cookies are on in this browser.') }
+}</script>
+</body>
+</html>
