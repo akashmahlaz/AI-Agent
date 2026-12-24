@@ -7,7 +7,8 @@ import type { MessagePart } from './queries'
 
 export type Block =
   | { kind: 'text'; text: string }
-  | { kind: 'reasoning'; text: string; done: boolean }
+  /** start/ms time the thinking while it streams; stored replies have no real times. */
+  | { kind: 'reasoning'; text: string; done: boolean; start: number; ms?: number }
   | {
       kind: 'tool'
       id: string
@@ -64,12 +65,12 @@ export function applyParts(prev: StreamState, parts: MessagePart[]): StreamState
         s.openText = -1
         break
       case 'reasoning-start':
-        s.openReasoning = s.blocks.push({ kind: 'reasoning', text: '', done: false }) - 1
+        s.openReasoning = s.blocks.push({ kind: 'reasoning', text: '', done: false, start: Date.now() }) - 1
         break
       case 'reasoning-delta': {
         const text = str(d.text)
         if (s.openReasoning < 0) {
-          s.openReasoning = s.blocks.push({ kind: 'reasoning', text: '', done: false }) - 1
+          s.openReasoning = s.blocks.push({ kind: 'reasoning', text: '', done: false, start: Date.now() }) - 1
         }
         const b = s.blocks[s.openReasoning] as Extract<Block, { kind: 'reasoning' }>
         s.blocks[s.openReasoning] = { ...b, text: b.text + text }
@@ -78,7 +79,7 @@ export function applyParts(prev: StreamState, parts: MessagePart[]): StreamState
       case 'reasoning-end':
         if (s.openReasoning >= 0) {
           const b = s.blocks[s.openReasoning] as Extract<Block, { kind: 'reasoning' }>
-          s.blocks[s.openReasoning] = { ...b, done: true }
+          s.blocks[s.openReasoning] = { ...b, done: true, ms: Date.now() - b.start }
         }
         s.openReasoning = -1
         break
@@ -169,6 +170,10 @@ export function createRun(body: {
   reasoning_level?: string
   /** owner/name: check the repo out for a new coding chat. */
   repo?: string
+  /** Branch the new chat starts from (the repo's default if absent). */
+  branch?: string
+  /** New branch for the chat's work, made from `branch` when it publishes. */
+  work_branch?: string
   attachments?: { url: string; mimeType?: string; name?: string }[]
 }) {
   return post<RunCreated>('/agent/runs', { channel: 'coding', ...body })

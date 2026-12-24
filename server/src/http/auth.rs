@@ -240,6 +240,11 @@ pub async fn google_oauth_callback(
     )
     .await?;
     let auth = issue_bearer_token(&state, user)?;
+    Ok(Redirect::temporary(&web_callback(&state, &auth)))
+}
+
+/// The web app's sign-in landing link, carrying the new session.
+fn web_callback(state: &AppState, auth: &AuthResponse) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("token", &auth.access_token)
         .append_pair("expires_at", &auth.expires_at.to_string())
@@ -248,12 +253,69 @@ pub async fn google_oauth_callback(
         .append_pair("name", auth.user.display_name.as_deref().unwrap_or(""))
         .append_pair("image", auth.user.image.as_deref().unwrap_or(""))
         .finish();
-    let callback = format!(
-        "{}/auth/callback?{}",
-        state.config.web_origin.trim_end_matches('/'),
-        query,
-    );
-    Ok(Redirect::temporary(&callback))
+    format!("{}/auth/callback?{}", state.config.web_origin.trim_end_matches('/'), query)
+}
+
+/// Signs in, or creates, the account tied to one GitHub user. It never
+/// joins an existing account by email, because sign-up here doesn't check
+/// emails and someone else could have registered the address first. Gives
+/// back `None` when the email already belongs to another account.
+pub(crate) async fn github_sign_in(
+    state: &AppState,
+    github_id: i64,
+    login: &str,
+    name: Option<&str>,
+    avatar: Option<&str>,
+    email: Option<&str>,
+) -> AppResult<Option<(Uuid, String)>> {
+    let account = github_id.to_string();
+    let linked = sqlx::query(
+        "select u.id, u.email, u.display_name, u.avatar_url, u.password_hash
+             from oauth_accounts o join users u on u.id = o.user_id
+             where o.provider = 'github_user' and o.provider_account_id = $1
+             order by o.created_at limit 1",
+    )
+    .bind(&account)
+    .fetch_optional(&state.db)
+    .await?;
+    let user = match linked {
+        Some(row) => user_from_row(row)?,
+        None => {
+            let email = email
+                .filter(|e| validate_email(e).is_ok())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("{github_id}+{login}@users.noreply.github.com"));
+            let mut tx = state.db.begin().await?;
+            let row = sqlx::query(
+                "insert into users (id, email, display_name, avatar_url) values ($1, lower($2), $3, $4)
+                     on conflict (email) do nothing
+                     returning id, email, display_name, avatar_url, password_hash",
+            )
+            .bind(Uuid::now_v7())
+            .bind(&email)
+            .bind(name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(login))
+            .bind(avatar)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some(row) = row else { return Ok(None) };
+            let user = user_from_row(row)?;
+            sqlx::query(
+                "insert into oauth_accounts (id, user_id, provider, provider_account_id, scopes)
+                     values ($1, $2, 'github_user', $3, $4)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(user.id)
+            .bind(&account)
+            .bind(vec![login.to_owned()])
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            user
+        }
+    };
+    let id = user.id;
+    let auth = issue_bearer_token(state, user)?;
+    Ok(Some((id, web_callback(state, &auth))))
 }
 
 // ---------------------------------------------------------------------------
