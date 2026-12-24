@@ -1,6 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { ForgotPage } from '@/account/forgot'
+import { NAME } from '@/lib/brand'
 
-// Placeholder: replaced by the full page.
 export const Route = createFileRoute('/forgot')({
-  component: () => <main>forgot</main>,
+  head: () => ({ meta: [{ title: `Reset your password · ${NAME}` }] }),
+  component: ForgotPage,
 })
