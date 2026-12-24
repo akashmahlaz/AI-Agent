@@ -20,7 +20,7 @@ export default defineConfig({
     // react's vite plugin must come after start's vite plugin
     viteReact(),
     redact({
-      features: { activity: false, fragmentRefs: false, portal: false },
+      features: { activity: false, fragmentRefs: false, portal: true },
     }),
     tailwindcss(),
   ],

@@ -1,7 +1,6 @@
 use axum::{Json, extract::State, http::HeaderMap};
 use serde::Deserialize;
 use serde_json::json;
-use sqlx::Row;
 
 use crate::{
     http::error::{AppError, AppResult},
@@ -62,59 +61,7 @@ pub async fn github_status(
 ) -> AppResult<Json<serde_json::Value>> {
     let token = super::token_from_request(&headers).ok_or(AppError::Unauthorized)?;
     let user_id = super::decode_claims_public(&state, token)?;
-    let row = sqlx::query(
-        "select provider_account_id, scopes, updated_at from oauth_accounts
-             where user_id = $1 and provider = 'github'
-             order by updated_at desc limit 1",
-    )
-    .bind(user_id)
-    .fetch_optional(&state.db)
-    .await?;
-    // Whether this server can link GitHub with OAuth (a GitHub App or OAuth
-    // app is configured), or only takes a pasted token.
-    let oauth = state.config.github_client_id.is_some() && state.config.github_client_secret.is_some();
-    match row {
-        None => Ok(Json(json!({ "connected": false, "oauth": oauth }))),
-        Some(row) => {
-            let account_id: String = row.try_get("provider_account_id")?;
-            // Best-effort fetch of login from GitHub. Cheap call, cached on
-            // their CDN. We swallow errors and just return the id.
-            let login = fetch_github_login(&state, user_id).await.ok().flatten();
-            Ok(Json(json!({
-                "connected": true,
-                "accountId": account_id,
-                "login": login,
-                "oauth": oauth,
-            })))
-        }
-    }
-}
-
-/// One pooled client for GitHub calls made by these endpoints, so each
-/// request reuses the connection instead of a fresh TLS handshake.
-fn github_http() -> &'static reqwest::Client {
-    static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
-        reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(20))
-            .user_agent("operonx")
-            .build()
-            .expect("building GitHub HTTP client")
-    });
-    &CLIENT
-}
-
-async fn github_token(state: &AppState, user_id: uuid::Uuid) -> AppResult<Option<String>> {
-    let row = sqlx::query(
-        "select access_token_ciphertext from oauth_accounts
-             where user_id = $1 and provider = 'github'
-             order by updated_at desc limit 1",
-    )
-    .bind(user_id)
-    .fetch_optional(&state.db)
-    .await?;
-    Ok(row
-        .and_then(|r| r.try_get::<Option<String>, _>("access_token_ciphertext").ok().flatten())
-        .filter(|t| !t.is_empty()))
+    Ok(Json(super::github_app::status(&state, user_id).await?))
 }
 
 /// The user's repositories, most recently updated first, for the repo picker.
@@ -124,37 +71,7 @@ pub async fn github_repos(
 ) -> AppResult<Json<serde_json::Value>> {
     let token = super::token_from_request(&headers).ok_or(AppError::Unauthorized)?;
     let user_id = super::decode_claims_public(&state, token)?;
-    let Some(gh) = github_token(&state, user_id).await? else {
-        return Ok(Json(json!({ "repos": [] })));
-    };
-    let repos = crate::agent::github::list_repos(github_http(), &gh, None, 100)
-        .await
-        .map_err(|err| AppError::ServiceUnavailable(format!("github repos: {err}")))?;
-    Ok(Json(repos))
-}
-
-async fn fetch_github_login(state: &AppState, user_id: uuid::Uuid) -> AppResult<Option<String>> {
-    let Some(token) = github_token(state, user_id).await? else {
-        return Ok(None);
-    };
-    let resp = github_http()
-        .get("https://api.github.com/user")
-        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-        .bearer_auth(token)
-        .send()
-        .await
-        .map_err(|err| AppError::ServiceUnavailable(format!("github user: {err}")))?;
-    if !resp.status().is_success() {
-        return Ok(None);
-    }
-    let body: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|err| AppError::ServiceUnavailable(format!("github user: {err}")))?;
-    Ok(body
-        .get("login")
-        .and_then(|v| v.as_str())
-        .map(str::to_owned))
+    Ok(Json(super::github_app::repos(&state, user_id).await?))
 }
 
 #[derive(Deserialize)]
@@ -263,7 +180,7 @@ pub async fn github_disconnect(
     let token = super::token_from_request(&headers).ok_or(AppError::Unauthorized)?;
     let user_id = super::decode_claims_public(&state, token)?;
 
-    sqlx::query("delete from oauth_accounts where user_id = $1 and provider = 'github'")
+    sqlx::query("delete from oauth_accounts where user_id = $1 and provider in ('github', 'github_app')")
         .bind(user_id)
         .execute(&state.db)
         .await?;

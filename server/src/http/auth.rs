@@ -97,7 +97,9 @@ pub struct UserResponse {
 #[derive(Deserialize)]
 pub struct OAuthCallbackQuery {
     code: String,
+    // Google's state isn't checked yet; kept so the query still parses.
     #[serde(default)]
+    #[allow(dead_code)]
     state: Option<String>,
 }
 
@@ -181,7 +183,7 @@ pub async fn methods(State(state): State<AppState>) -> Json<serde_json::Value> {
     let c = &state.config;
     Json(serde_json::json!({
         "google": c.google_client_id.is_some() && c.google_client_secret.is_some(),
-        "github": c.github_client_id.is_some() && c.github_client_secret.is_some(),
+        "github": super::github_app::app_config().is_some(),
     }))
 }
 
@@ -267,148 +269,9 @@ pub struct GithubOAuthStartQuery {
     pub token: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct GithubLinkState {
-    user_id: Uuid,
-    exp: i64,
-    /// Matches the link cookie set in the browser that started the flow, so
-    /// a link someone else started can't attach your GitHub to their account.
-    #[serde(default)]
-    nonce: String,
-}
-
-const GITHUB_LINK_COOKIE: &str = "operon_gh_link";
-
-fn github_link_cookie(nonce: &str, secure: bool) -> AppResult<header::HeaderValue> {
-    let secure = if secure { "; Secure" } else { "" };
-    format!("{GITHUB_LINK_COOKIE}={nonce}; HttpOnly; SameSite=Lax; Path=/auth/oauth/github; Max-Age=600{secure}")
-        .parse()
-        .map_err(|_| AppError::Internal("internal error".into()))
-}
-
-fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(k, _)| *k == name)
-        .map(|(_, v)| v)
-}
-
-/// The GitHub authorize URL for linking the signed-in user's account, plus
-/// the cookie that ties the callback to this browser.
-fn github_link_start(state: &AppState, user_id: Uuid) -> AppResult<(HeaderMap, String)> {
-    let nonce = Uuid::new_v4().simple().to_string();
-    let signed_state = encode_link_state(&state.config.jwt_secret, user_id, &nonce)?;
-    let client = github_oauth_client(state)?;
-    let (auth_url, _csrf) = client
-        .authorize_url(|| CsrfToken::new(signed_state.clone()))
-        .add_scope(Scope::new("read:user".to_owned()))
-        .add_scope(Scope::new("user:email".to_owned()))
-        .add_scope(Scope::new("repo".to_owned()))
-        .url();
-    let mut headers = HeaderMap::new();
-    headers.insert(header::SET_COOKIE, github_link_cookie(&nonce, state.config.cookie_secure)?);
-    Ok((headers, auth_url.to_string()))
-}
-
-/// GET /integrations/github/connect: where to send the browser to link
-/// GitHub. Taking the session from the Authorization header keeps it out of
-/// URLs and logs.
-pub async fn github_connect_url(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> AppResult<(HeaderMap, Json<serde_json::Value>)> {
-    let token = token_from_headers(&headers).ok_or(AppError::Unauthorized)?;
-    let user_id = decode_claims_public(&state, token)?;
-    let (cookie, url) = github_link_start(&state, user_id)?;
-    Ok((cookie, Json(serde_json::json!({ "url": url }))))
-}
-
-#[derive(Deserialize)]
-struct GithubUserInfo {
-    id: i64,
-    login: String,
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    email: Option<String>,
-}
-
-type GithubClient = oauth2::Client<
-    oauth2::basic::BasicErrorResponse,
-    oauth2::basic::BasicTokenResponse,
-    oauth2::basic::BasicTokenIntrospectionResponse,
-    oauth2::StandardRevocableToken,
-    oauth2::basic::BasicRevocationErrorResponse,
-    EndpointSet,
-    EndpointNotSet,
-    EndpointNotSet,
-    EndpointNotSet,
-    EndpointSet,
->;
-
-fn github_oauth_client(state: &AppState) -> AppResult<GithubClient> {
-    let client_id = state
-        .config
-        .github_client_id
-        .clone()
-        .ok_or_else(|| AppError::ServiceUnavailable("GITHUB_CLIENT_ID not configured".into()))?;
-    let client_secret = state
-        .config
-        .github_client_secret
-        .clone()
-        .ok_or_else(|| AppError::ServiceUnavailable("GITHUB_CLIENT_SECRET not configured".into()))?;
-    let redirect = format!(
-        "{}/auth/oauth/github/callback",
-        state.config.oauth_redirect_base.trim_end_matches('/')
-    );
-    let redirect_url = RedirectUrl::new(redirect).map_err(|_| AppError::Internal("internal error".into()))?;
-    Ok(BasicClient::new(ClientId::new(client_id))
-        .set_client_secret(ClientSecret::new(client_secret))
-        .set_auth_uri(
-            AuthUrl::new("https://github.com/login/oauth/authorize".to_owned())
-                .map_err(|_| AppError::Internal("internal error".into()))?,
-        )
-        .set_token_uri(
-            TokenUrl::new("https://github.com/login/oauth/access_token".to_owned())
-                .map_err(|_| AppError::Internal("internal error".into()))?,
-        )
-        .set_redirect_uri(redirect_url))
-}
-
-fn encode_link_state(secret: &str, user_id: Uuid, nonce: &str) -> AppResult<String> {
-    let payload = GithubLinkState {
-        user_id,
-        exp: (Utc::now() + Duration::minutes(10)).timestamp(),
-        nonce: nonce.to_owned(),
-    };
-    let json = serde_json::to_vec(&payload).map_err(|_| AppError::Internal("internal error".into()))?;
-    let payload_b64 = Base64UrlUnpadded::encode_string(&json);
-    let signature = sign(secret, payload_b64.as_bytes())?;
-    Ok(format!("{payload_b64}.{signature}"))
-}
-
-fn decode_link_state(secret: &str, raw: &str) -> AppResult<(Uuid, String)> {
-    let (payload_b64, sig) = raw
-        .split_once('.')
-        .ok_or_else(|| AppError::BadRequest("invalid state".into()))?;
-    let expected = sign(secret, payload_b64.as_bytes())?;
-    if expected != sig {
-        return Err(AppError::BadRequest("state signature mismatch".into()));
-    }
-    let json =
-        Base64UrlUnpadded::decode_vec(payload_b64).map_err(|_| AppError::BadRequest("bad state".into()))?;
-    let payload: GithubLinkState =
-        serde_json::from_slice(&json).map_err(|_| AppError::BadRequest("bad state".into()))?;
-    if payload.exp < Utc::now().timestamp() {
-        return Err(AppError::BadRequest("state expired".into()));
-    }
-    Ok((payload.user_id, payload.nonce))
-}
-
+/// GET /auth/oauth/github: the older start link, kept so bookmarked links
+/// still work. New clients call /integrations/github/connect instead, which
+/// keeps the session out of the URL.
 pub async fn github_oauth_start(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -420,84 +283,8 @@ pub async fn github_oauth_start(
         .or_else(|| token_from_headers(&headers))
         .ok_or(AppError::Unauthorized)?;
     let user_id = decode_claims_public(&state, token)?;
-    let (cookie, url) = github_link_start(&state, user_id)?;
+    let (cookie, url) = super::github_app::start(&state, user_id)?;
     Ok((cookie, Redirect::temporary(&url)))
-}
-
-pub async fn github_oauth_callback(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<OAuthCallbackQuery>,
-) -> AppResult<Redirect> {
-    let coding_url = format!("{}/chat", state.config.web_origin.trim_end_matches('/'));
-
-    let raw_state = query
-        .state
-        .as_deref()
-        .ok_or_else(|| AppError::BadRequest("missing state".into()))?;
-    let user_id = match decode_link_state(&state.config.jwt_secret, raw_state) {
-        Ok((uid, nonce)) if !nonce.is_empty() && cookie_value(&headers, GITHUB_LINK_COOKIE) == Some(nonce.as_str()) => uid,
-        _ => return Ok(Redirect::temporary(&format!("{coding_url}?github=error"))),
-    };
-
-    let client = github_oauth_client(&state)?;
-    let token = client
-        .exchange_code(AuthorizationCode::new(query.code))
-        .request_async(&oauth_http)
-        .await
-        .map_err(|err| AppError::ServiceUnavailable(format!("github oauth: {err}")))?;
-    let access_token = token.access_token().secret().clone();
-
-    let profile = reqwest::Client::new()
-        .get("https://api.github.com/user")
-        .header(header::USER_AGENT, "operonx")
-        .header(header::ACCEPT, "application/vnd.github+json")
-        .bearer_auth(&access_token)
-        .send()
-        .await
-        .map_err(|err| AppError::ServiceUnavailable(format!("github user: {err}")))?
-        .json::<GithubUserInfo>()
-        .await
-        .map_err(|err| AppError::ServiceUnavailable(format!("github profile: {err}")))?;
-
-    let scopes: Vec<String> = vec![
-        "read:user".into(),
-        "user:email".into(),
-        "repo".into(),
-    ];
-
-    sqlx::query(
-        "insert into oauth_accounts (id, user_id, provider, provider_account_id, access_token_ciphertext, scopes)
-             values ($1, $2, 'github', $3, $4, $5)
-             on conflict (provider, provider_account_id) do update
-                 set user_id = excluded.user_id,
-                     access_token_ciphertext = excluded.access_token_ciphertext,
-                     scopes = excluded.scopes,
-                     updated_at = now()",
-    )
-    .bind(Uuid::now_v7())
-    .bind(user_id)
-    .bind(profile.id.to_string())
-    .bind(&access_token)
-    .bind(&scopes)
-    .execute(&state.db)
-    .await?;
-
-    // Best-effort: stash the user's GitHub display name on the user row if
-    // they don't have one yet. (No avatar — that comes from Google.)
-    if let Some(ref name) = profile.name {
-        let _ = sqlx::query(
-            "update users set display_name = coalesce(display_name, $1), updated_at = now() where id = $2",
-        )
-        .bind(name)
-        .bind(user_id)
-        .execute(&state.db)
-        .await;
-    }
-    let _ = profile.email; // not stored
-
-    let _ = profile.login;
-    Ok(Redirect::temporary(&format!("{coding_url}?github=connected")))
 }
 
 #[derive(Deserialize)]

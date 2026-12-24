@@ -9,7 +9,8 @@ import { Markdown, preloadMarkdown } from '@/components/markdown'
 import { queryClient } from '@/lib/query'
 import { conversationsQuery, githubQuery, githubReposQuery, providersQuery, type Message, type MessagePart } from '@/lib/queries'
 import { applyParts, cancelRun, createRun, emptyStream, followRun, uploadFile, type Block, type StreamState } from '@/lib/stream'
-import { api, post } from '@/lib/api'
+import { post } from '@/lib/api'
+import { connectGitHub } from '@/lib/github'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -56,6 +57,18 @@ export function Chat({ conversationId, messages = [], runId, repo }: Props) {
     },
     { wait: 32, leading: true, trailing: true },
   )
+
+  // Back from GitHub after Connect GitHub: refresh the status, report a
+  // failure, and drop the marker from the address.
+  useEffect(() => {
+    const url = new URL(location.href)
+    const outcome = url.searchParams.get('github')
+    if (!outcome) return
+    url.searchParams.delete('github')
+    history.replaceState(history.state, '', url.pathname + url.search)
+    void queryClient.invalidateQueries({ queryKey: githubQuery.queryKey })
+    if (outcome !== 'connected') setError("GitHub wasn't connected. Try Connect GitHub again.")
+  }, [])
 
   // Follow the active run's event stream.
   useEffect(() => {
@@ -600,7 +613,7 @@ function EnvironmentBar({ repo, newRepo, onNewRepo }: { repo?: string; newRepo?:
       ) : newRepo === undefined || isLoading ? null : gh?.connected ? (
         <RepoMenu value={newRepo} onChange={onNewRepo} />
       ) : (
-        <ConnectGitHub oauth={!!gh?.oauth} />
+        <ConnectGitHub app={!!gh?.app} />
       )}
     </div>
   )
@@ -622,77 +635,29 @@ function useDismiss(open: boolean, close: () => void) {
   return ref
 }
 
-function ConnectGitHub({ oauth }: { oauth: boolean }) {
-  const [open, setOpen] = useState(false)
-  const [token, setToken] = useState('')
+function ConnectGitHub({ app }: { app: boolean }) {
   const [state, setState] = useState<{ busy?: boolean; error?: string }>({})
-  const ref = useDismiss(open, () => setOpen(false))
   async function connect() {
+    if (!app) return setState({ error: "The GitHub App isn't set up on this server yet" })
     setState({ busy: true })
     try {
-      if (oauth) {
-        // The server sets a cookie that ties GitHub's answer to this browser.
-        const { url } = await api<{ url: string }>('/integrations/github/connect')
-        location.assign(url)
-        return
-      }
-      if (!token.trim()) throw new Error('Paste a GitHub token')
-      await post('/integrations/github/token', { token: token.trim() })
-      await queryClient.invalidateQueries({ queryKey: githubQuery.queryKey })
+      await connectGitHub()
     } catch (e) {
       setState({ error: e instanceof Error ? e.message : 'Could not connect GitHub' })
     }
   }
   return (
-    <div ref={ref} className="relative">
+    <div className="flex min-w-0 items-center">
       <button
         type="button"
-        onClick={() => (oauth ? void connect() : setOpen((o) => !o))}
+        onClick={() => void connect()}
         disabled={state.busy}
         className="flex h-7 items-center gap-1.5 rounded-md px-1.5 font-medium text-foreground hover:bg-background"
       >
         {state.busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <GitHubMark />}
         Connect GitHub
       </button>
-      {state.error && !open && <span className="ml-1 text-destructive">{state.error}</span>}
-      {open && (
-        <form
-          className="absolute bottom-full left-0 z-20 mb-2 grid w-80 gap-2 rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void connect()
-          }}
-        >
-          <p className="text-sm font-medium">Connect GitHub</p>
-          <p className="text-xs text-muted-foreground">
-            Paste a fine-grained token with Contents and Pull requests access to the repos you want to work on.
-          </p>
-          <input
-            type="password"
-            autoComplete="off"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder="github_pat_…"
-            aria-label="GitHub token"
-            autoFocus
-            className="h-8 rounded-md border bg-transparent px-2 text-sm outline-none focus:ring-2 focus:ring-ring/40"
-          />
-          {state.error && <p className="text-xs text-destructive">{state.error}</p>}
-          <div className="flex items-center justify-between">
-            <a
-              href="https://github.com/settings/personal-access-tokens/new"
-              target="_blank"
-              rel="noreferrer"
-              className="text-xs text-primary hover:underline"
-            >
-              Create a token
-            </a>
-            <Button type="submit" size="xs" disabled={state.busy}>
-              Connect
-            </Button>
-          </div>
-        </form>
-      )}
+      {state.error && <span className="ml-1 truncate text-destructive">{state.error}</span>}
     </div>
   )
 }

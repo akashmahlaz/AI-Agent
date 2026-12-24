@@ -31,9 +31,12 @@ Rust server to `dist/client`: one binary serves the API and the app.
 - TanStack DB was measured and replaced with plain Query: it was 48 KB of
   the chat page for one list. Deleting a chat is an optimistic Query
   mutation that rolls back if the server refuses.
-- TanStack Redact replaces React DOM (vite.config.ts). Portals, Activity
-  and fragment refs are turned off; turn them back on before using a
-  component that needs them (a Radix dialog or popover needs `portal`).
+- TanStack Redact replaces React DOM (vite.config.ts). Activity and
+  fragment refs are turned off; portals are on for the Radix dialog and
+  select on the providers page.
+- Settings > Providers is the old Next.js page ported as is (shadcn Card,
+  Dialog, Select, Badge, Alert, Sonner, Lobe Icons SVGs). It is the
+  heaviest route, about 50 KB, and loads only when Settings opens.
 - Markdown is TanStack Markdown with TanStack Highlight, loaded in the
   background on the chat page in its own chunk. Raw HTML in model output
   stays escaped. Only the languages registered in
