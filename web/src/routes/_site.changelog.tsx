@@ -1,6 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { NAME } from '@/lib/brand'
+import { ChangelogPage } from '@/site/pages/changelog/changelog-page'
 
-// Placeholder: replaced by the full page.
 export const Route = createFileRoute('/_site/changelog')({
-  component: () => <main className="atmos pagehead"><div className="wrap"><h1 className="h1">changelog</h1></div></main>,
+  head: () => ({
+    meta: [
+      { title: `Changelog · ${NAME}` },
+      { name: 'description', content: 'Every release in the order we shipped it: what changed, why, and what it looks like.' },
+    ],
+  }),
+  component: ChangelogPage,
 })
