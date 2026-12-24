@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+/* One light serif for headlines (11 KB, Basic Latin). Text stays on the
+   system sans. */
+@font-face {
+  font-family: "Source Serif Light";
+  src: url("/fonts/source-serif-300.woff2") format("woff2");
+  font-weight: 300;
+  font-display: swap;
+}
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
@@ -7,6 +16,7 @@
   --color-foreground: var(--foreground);
   --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --color-indigo: var(--indigo);
+  --font-serif: "Source Serif Light", "Iowan Old Style", Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "Roboto Mono", Menlo, monospace;
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
@@ -147,19 +157,17 @@
 .tok-tagName { color: var(--th-tag); }
 .tok-attributeName { color: var(--th-attr); }
 
-/* ---- Horizon backdrop for sign-up and log-in: the dawn glow and the lit
-   curve along the bottom of the page. ---- */
-.horizon { position: relative; isolation: isolate; overflow-x: clip; }
-.horizon::before {
-  content: ""; position: fixed; z-index: -2; left: 50%; bottom: -120px; width: 1500px; height: 520px;
-  transform: translateX(-50%); pointer-events: none; filter: blur(24px);
-  background: radial-gradient(30% 58% at 27% 70%, var(--peri), transparent 74%), radial-gradient(28% 54% at 73% 72%, var(--saffron), transparent 74%);
+/* ---- Sign-up and log-in backdrop, in the home page's manner: a saffron
+   wash from the top and periwinkle from the sides, fading to the page. ---- */
+.wash { position: relative; isolation: isolate; overflow-x: clip; background: #FAFAFA; }
+.wash::before {
+  content: ""; position: absolute; z-index: -1; inset: 0 0 auto; height: 720px; pointer-events: none;
+  background:
+    radial-gradient(60% 46% at 50% 0%, #FF7A1A 0%, rgba(255,122,26,.7) 30%, rgba(255,150,80,0) 72%),
+    radial-gradient(46% 70% at 0% 40%, #A9B5FF 0%, rgba(169,181,255,0) 70%),
+    radial-gradient(46% 70% at 100% 40%, #A9B5FF 0%, rgba(169,181,255,0) 70%);
+  -webkit-mask: linear-gradient(#000 40%, transparent); mask: linear-gradient(#000 40%, transparent);
 }
-.horizon::after {
-  content: ""; position: fixed; z-index: -1; left: 50%; bottom: -820px; width: 2600px; height: 1000px;
-  transform: translateX(-50%); border-radius: 50%; pointer-events: none; border-top: 1.5px solid transparent;
-  background: linear-gradient(var(--background), var(--background)) padding-box,
-    linear-gradient(90deg, var(--border) 8%, color-mix(in srgb, var(--indigo) 70%, var(--background)) 34%, color-mix(in srgb, #F29A4A 80%, var(--background)) 66%, var(--border) 92%) border-box;
-}
-.auth-shadow { box-shadow: 0 1px 2px rgba(22,22,42,.05), 0 8px 24px -8px rgba(22,22,42,.10), 0 32px 64px -24px rgba(62,59,217,.16); }
-@media (prefers-color-scheme: dark) { .auth-shadow { box-shadow: 0 1px 2px rgba(0,0,0,.4), 0 24px 64px -24px rgba(0,0,0,.7); } }
+@media (prefers-color-scheme: dark) { .wash { background: var(--background); } .wash::before { opacity: .45; } }
+.auth-shadow { box-shadow: 0 1px 2px rgba(23,23,31,.05), 0 24px 60px -28px rgba(52,52,120,.35); }
+.pill-navy { background: linear-gradient(180deg, #34385A, #1D1F33 60%); color: #fff; box-shadow: 0 1px 0 rgba(255,255,255,.14) inset, 0 6px 16px -6px rgba(29,31,51,.45); }
