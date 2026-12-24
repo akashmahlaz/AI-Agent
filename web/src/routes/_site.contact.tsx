@@ -1,6 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { NAME } from '@/lib/brand'
+import { ContactPage } from '@/site/pages/contact/contact-page'
 
-// Placeholder: replaced by the full page.
+/** The chosen path (sales, support or press) is the address's hash, as in /contact#support. */
 export const Route = createFileRoute('/_site/contact')({
-  component: () => <main className="atmos pagehead"><div className="wrap"><h1 className="h1">contact</h1></div></main>,
+  head: () => ({
+    meta: [{ title: `Contact · ${NAME}` }, { name: 'description', content: 'Reach sales, support or press. Every message is read by a person.' }],
+  }),
+  component: ContactPage,
 })
