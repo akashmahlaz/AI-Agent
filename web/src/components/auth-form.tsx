@@ -57,11 +57,11 @@ export function AuthForm({ mode, next, github }: { mode: Mode; next?: string; gi
 
   const social = methods?.github || methods?.google
   return (
-    <div className="horizon flex min-h-dvh flex-col bg-background">
+    <div className="wash flex min-h-dvh flex-col">
       <header className="flex h-[68px] items-center justify-between px-[18px] text-[14.5px] sm:px-8">
-        <Link to="/" className="flex items-center gap-[9px] rounded-lg text-[17px] font-[650] tracking-[-0.01em]" aria-label="Operon home">
-          <Logo />
-          Operon
+        <Link to="/" className="flex items-center gap-[9px] rounded-lg text-[21px] font-[640] tracking-[-0.02em]" aria-label="Operon home">
+          <Logo size={26} />
+          operon
         </Link>
         <p className="text-muted-foreground">
           <span className="max-sm:hidden">{isSignup ? 'Already have an account? ' : 'New to Operon? '}</span>
@@ -72,7 +72,7 @@ export function AuthForm({ mode, next, github }: { mode: Mode; next?: string; gi
       </header>
       <main className="grid flex-1 place-items-center px-5 pb-24 pt-6 sm:pb-36">
         <div className="auth-shadow w-full max-w-[400px] rounded-[20px] border bg-card px-[22px] pb-6 pt-7 sm:rounded-3xl sm:px-8 sm:pb-8 sm:pt-9">
-          <h1 className="text-[28px] font-[640] leading-[1.15] tracking-[-0.03em]">
+          <h1 className="font-serif text-[34px] font-light leading-[1.1] tracking-[-0.025em]">
             {isSignup ? 'Create your account' : 'Log in to Operon'}
           </h1>
           <p className="mt-2 text-[15.5px] text-muted-foreground">
@@ -85,7 +85,7 @@ export function AuthForm({ mode, next, github }: { mode: Mode; next?: string; gi
                 {methods.github && (
                   <a
                     href={githubSignInUrl()}
-                    className="flex h-[46px] items-center justify-center gap-2.5 rounded-xl bg-primary text-[15px] font-medium text-primary-foreground transition-opacity hover:opacity-[.88]"
+                    className="pill-navy flex h-[46px] items-center justify-center gap-2.5 rounded-full text-[15px] font-medium transition-transform active:translate-y-px"
                   >
                     <GitHubMark />
                     Continue with GitHub
@@ -148,7 +148,7 @@ export function AuthForm({ mode, next, github }: { mode: Mode; next?: string; gi
               type="submit"
               disabled={busy}
               variant={social ? 'outline' : 'default'}
-              className="mt-2 h-[46px] rounded-xl text-[15px] shadow-none"
+              className={social ? "mt-2 h-[46px] rounded-full text-[15px] shadow-none" : "pill-navy mt-2 h-[46px] rounded-full text-[15px] border-0"}
             >
               {busy ? 'One moment…' : isSignup ? 'Create account' : 'Log in'}
             </Button>
