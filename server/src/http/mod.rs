@@ -44,6 +44,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/methods", get(auth::methods))
         .route("/auth/oauth/github", get(auth::github_oauth_start))
         .route("/auth/oauth/github/callback", get(github_app::callback))
+        .route("/auth/oauth/github/login", get(github_app::login))
         .route("/auth/internal/exchange", post(auth::internal_exchange))
         .route("/agent/runs", post(agent::create_run))
         .route("/agent/runs/{id}/sse", get(agent::sse_run))

@@ -111,3 +111,4 @@ export async function signup(displayName: string, email: string, password: strin
 }
 
 export const googleOAuthUrl = () => `${API_URL}/auth/oauth/google`
+export const githubSignInUrl = () => `${API_URL}/auth/oauth/github/login`

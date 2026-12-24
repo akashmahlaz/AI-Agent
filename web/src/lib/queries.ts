@@ -8,6 +8,9 @@ export interface Conversation {
   channel: string
   /** GitHub repository (owner/name) a coding chat works on. */
   repo?: string | null
+  /** Branch the chat started from, and the branch its work is pushed to. */
+  branch?: string | null
+  workBranch?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -70,6 +73,13 @@ export const githubReposQuery = {
   queryFn: () => api<{ repos: GithubRepo[] }>('/integrations/github/repos'),
   staleTime: 5 * 60_000,
 }
+
+export const githubBranchesQuery = (repo: string) => ({
+  queryKey: ['github-branches', repo] as const,
+  queryFn: () =>
+    api<{ default: string; branches: string[] }>(`/integrations/github/branches?repo=${encodeURIComponent(repo)}`),
+  staleTime: 60_000,
+})
 
 export const githubQuery = {
   queryKey: ['github-status'] as const,
