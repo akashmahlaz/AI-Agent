@@ -1,10 +1,15 @@
-/** Operon's mark: a ring with an indigo centre. */
-export function Logo({ size = 24, className = '' }: { size?: number; className?: string }) {
+/** The product mark: a rounded square in the sunrise colours. */
+export function Logo({ size = 22, className = '' }: { size?: number; className?: string }) {
   return (
-    <svg className={className} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="9.25" fill="none" stroke="currentColor" strokeWidth="2.5" />
-      <circle cx="12" cy="12" r="3.25" fill="var(--indigo, #3E3BD9)" />
-    </svg>
+    <span
+      className={className}
+      aria-hidden="true"
+      style={{
+        display: 'inline-block', width: size, height: size, borderRadius: size * 0.3, flex: 'none',
+        background: 'conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c)',
+        boxShadow: `inset 0 0 0 ${size * 0.22}px #fff6`,
+      }}
+    />
   )
 }
 

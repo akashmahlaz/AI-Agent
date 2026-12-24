@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terms of Service · {NAME}</title>
+<meta name="description" content="The agreement between you and us for using the service.">
+<link rel="stylesheet" href="/site.css">
+<style>
+main.pg-legal .lhead{padding:136px 0 48px}
+main.pg-legal .crumb{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--soft)}
+main.pg-legal .crumb a:hover{color:var(--ink)}
+main.pg-legal .lhead h1{margin-top:18px;font-size:clamp(38px,5vw,64px);max-width:16ch}
+main.pg-legal .lhead .lead{margin-top:16px;max-width:36em}
+main.pg-legal .meta{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:24px;font-size:14px;color:var(--soft)}
+main.pg-legal .meta b{font-weight:500;color:var(--ink)}
+main.pg-legal .draft{display:inline-flex;align-items:center;gap:10px;margin-top:24px;padding:10px 14px;border-radius:12px;background:#fff8e6;border:1px solid #f6e2a8;color:#6b4e00;font-size:14px}
+main.pg-legal .draft svg{flex:none}
+main.pg-legal .docs{display:flex;gap:6px;flex-wrap:wrap;margin-top:30px}
+main.pg-legal .docs a{height:34px;padding:0 14px;border-radius:999px;display:inline-flex;align-items:center;font-size:14px;color:var(--soft);background:#ffffff99;border:1px solid #ffffffd9;backdrop-filter:blur(8px)}
+main.pg-legal .docs a:hover{color:var(--ink);background:#fff}
+main.pg-legal .docs a[aria-current]{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+main.pg-legal .layout{display:grid;grid-template-columns:250px minmax(0,1fr);gap:72px;margin-top:24px}
+main.pg-legal .toc{position:sticky;top:92px;align-self:start;max-height:calc(100vh - 110px);overflow:auto;padding-right:6px}
+main.pg-legal .toc .p{height:2px;background:var(--line);border-radius:2px;overflow:hidden;margin-bottom:16px}
+main.pg-legal .toc .p i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ff8a5c,#ff5c8a,#7a8cff)}
+main.pg-legal .toc h2{font:500 12.5px var(--sans);color:var(--faint);margin-bottom:8px}
+main.pg-legal .toc ol{list-style:none;margin:0;padding:0;display:grid;gap:1px;counter-reset:t}
+main.pg-legal .toc a{display:grid;grid-template-columns:26px 1fr;padding:6px 8px;border-radius:8px;font-size:14px;color:var(--soft);line-height:1.4}
+main.pg-legal .toc a span{font:12px/1.65 var(--mono);color:var(--faint)}
+main.pg-legal .toc a:hover{color:var(--ink);background:var(--warm)}
+main.pg-legal .toc a.on{color:var(--ink);background:var(--warm);font-weight:500}
+main.pg-legal .toc .tools{display:flex;gap:8px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+main.pg-legal .toc .tools button,main.pg-legal .toc .tools a{height:32px;padding:0 12px;border-radius:9px;border:1px solid var(--line);font-size:13px;display:inline-flex;align-items:center;gap:6px;color:var(--soft)}
+main.pg-legal .toc .tools button:hover,main.pg-legal .toc .tools a:hover{color:var(--ink);background:var(--warm)}
+main.pg-legal .mtoc{display:none}
+
+main.pg-legal article{max-width:720px;font-size:16.5px;line-height:1.75;color:#2a2a33}
+main.pg-legal .short{border-radius:20px;padding:26px 28px;margin-bottom:48px}
+main.pg-legal .short h2{font:500 13px var(--sans);color:var(--soft);letter-spacing:.01em}
+main.pg-legal .short ul{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:10px}
+main.pg-legal .short li{display:grid;grid-template-columns:22px 1fr;gap:8px;font-size:16px;line-height:1.55;color:var(--ink)}
+main.pg-legal .short li::before{content:"";width:16px;height:16px;margin-top:4px;border-radius:50%;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 16 16' fill='none' stroke='%23178a4c' stroke-width='2.4'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E") no-repeat center;box-shadow:0 2px 6px -2px #0002}
+main.pg-legal section.s{scroll-margin-top:90px;padding-top:8px}
+main.pg-legal section.s+section.s{margin-top:40px;padding-top:40px;border-top:1px solid var(--line)}
+main.pg-legal article h2.t{font:500 24px/1.25 var(--sans);letter-spacing:-.025em;color:var(--ink);display:flex;gap:14px;align-items:baseline}
+main.pg-legal article h2.t .n{font:500 14px var(--mono);color:var(--faint);flex:none;width:28px}
+main.pg-legal article h2.t a.anchor{opacity:0;color:var(--faint);font-size:16px;margin-left:auto;transition:opacity .15s}
+main.pg-legal article h2.t:hover a.anchor,main.pg-legal article h2.t a.anchor:focus-visible{opacity:1}
+main.pg-legal article h3{font:500 17px var(--sans);color:var(--ink);margin:24px 0 6px}
+main.pg-legal article p{margin-top:14px}
+main.pg-legal article ul,main.pg-legal article ol.l{margin:12px 0 0;padding-left:22px;display:grid;gap:8px}
+main.pg-legal article li::marker{color:var(--faint)}
+main.pg-legal article a:not(.anchor):not(.btn){text-decoration:underline;text-decoration-color:#0b0b1040;text-underline-offset:3px}
+main.pg-legal article a:not(.anchor):not(.btn):hover{text-decoration-color:var(--ink)}
+main.pg-legal article strong{font-weight:500;color:var(--ink)}
+main.pg-legal .tbl{overflow-x:auto;margin-top:18px;border:1px solid var(--line);border-radius:14px}
+main.pg-legal table{width:100%;border-collapse:collapse;font-size:14.5px;line-height:1.5}
+main.pg-legal th,main.pg-legal td{text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+main.pg-legal tr:last-child td{border-bottom:0}
+main.pg-legal th{font:500 12.5px var(--sans);color:var(--soft);background:var(--warm)}
+main.pg-legal td code{background:var(--chipbg);padding:1px 6px;border-radius:5px;white-space:nowrap}
+main.pg-legal .box{margin-top:18px;padding:16px 18px;border-radius:14px;background:var(--warm);border:1px solid var(--line);font-size:15.5px}
+main.pg-legal .end{margin-top:56px;padding:28px;border-radius:20px;display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap}
+main.pg-legal .end p{margin:0;font-size:15.5px;color:#3a3b44;max-width:30em}
+main.pg-legal .end b{display:block;font-weight:500;color:var(--ink);font-size:17px}
+main.pg-legal .next{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:20px}
+main.pg-legal .next a{padding:18px 20px;border:1px solid var(--line);border-radius:16px;text-decoration:none!important;display:block;transition:background .15s}
+main.pg-legal .next a:hover{background:var(--warm)}
+main.pg-legal .next small{display:block;color:var(--faint);font-size:13px}
+main.pg-legal .next b{font-weight:500;color:var(--ink)}
+main.pg-legal .next a:last-child{text-align:right}
+/* cookie preferences (cookies page) */
+main.pg-legal .prefs{margin-top:18px;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+main.pg-legal .pref{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:center;padding:16px 18px;border-bottom:1px solid var(--line)}
+main.pg-legal .pref b{font-weight:500;color:var(--ink);display:block;font-size:15.5px}
+main.pg-legal .pref span{font-size:14.5px;color:var(--soft);line-height:1.5;display:block}
+main.pg-legal .sw{position:relative;width:46px;height:28px;border-radius:999px;background:#dcdad6;transition:background .2s;flex:none}
+main.pg-legal .sw::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 2px 4px #0003;transition:transform .2s}
+main.pg-legal .sw[aria-checked=true]{background:var(--ink)}
+main.pg-legal .sw[aria-checked=true]::after{transform:translateX(18px)}
+main.pg-legal .sw:disabled{opacity:.5;cursor:not-allowed}
+main.pg-legal .prefbar{display:flex;align-items:center;gap:12px;padding:14px 18px;background:var(--warm);flex-wrap:wrap}
+main.pg-legal .prefbar .saved{font-size:14px;color:#178a4c;display:none}
+main.pg-legal .prefbar .saved.show{display:inline}
+@media(max-width:980px){
+  main.pg-legal .layout{grid-template-columns:minmax(0,1fr);gap:0}
+  main.pg-legal .toc{display:none}
+  main.pg-legal .mtoc{display:block;margin-bottom:32px;border:1px solid var(--line);border-radius:14px;background:#fff}
+  main.pg-legal .mtoc summary{padding:14px 16px;font-weight:500;cursor:pointer;list-style:none;display:flex;justify-content:space-between}
+  main.pg-legal .mtoc summary::-webkit-details-marker{display:none}
+  main.pg-legal .mtoc summary::after{content:"+";color:var(--faint)}
+  main.pg-legal .mtoc[open] summary::after{content:"−"}
+  main.pg-legal .mtoc ol{margin:0;padding:0 16px 14px 36px;display:grid;gap:6px;font-size:15px;color:var(--soft)}
+}
+@media(max-width:680px){
+  main.pg-legal .lhead{padding:112px 0 36px}
+  main.pg-legal .short{padding:20px}
+  main.pg-legal article{font-size:16px}
+  main.pg-legal article h2.t{font-size:21px;gap:10px}
+  main.pg-legal article h2.t .n{width:22px}
+  main.pg-legal .next{grid-template-columns:minmax(0,1fr)}
+  main.pg-legal .next a:last-child{text-align:left}
+  main.pg-legal .end{padding:20px}
+  main.pg-legal .draft{display:flex}
+}
+@media print{
+  header,footer,.toc,.mtoc,.docs,.end,.next{display:none!important}
+  .atmos::before,.atmos::after{display:none}
+  main.pg-legal .layout{display:block}
+  main.pg-legal article{max-width:none}
+}</style>
+</head>
+<body>
+<header data-site-header></header>
+<main class="pg-legal">
+  <section class="atmos lhead"><div class="wrap">
+    <nav class="crumb" aria-label="Breadcrumb"><a href="/"><span data-name></span></a><span aria-hidden="true">/</span><span>Legal</span></nav>
+    <h1 class="h1">Terms of Service</h1>
+    <p class="lead">The agreement between you and us when you use <span data-name></span> to hand work on your repositories to agents.</p>
+    <div class="meta"><span>Last updated <b>18 December 2026</b></span><span>Effective <b>1 January 2027</b></span><span>About 9 min read</span></div>
+    <p class="draft" role="note"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2l6.5 11.5h-13z"/><path d="M8 6.5v3M8 11.5v.5"/></svg><span><b style="font-weight:500">Draft.</b> To be reviewed by counsel before launch.</span></p>
+    <nav class="docs" aria-label="Legal documents"><a href="/terms.html" aria-current="page">Terms</a><a href="/privacy.html">Privacy</a><a href="/cookies.html">Cookies</a><a href="/dpa.html">Data processing</a><a href="/acceptable-use.html">Acceptable use</a></nav>
+  </div><div class="fade"></div></section>
+
+  <div class="wrap layout">
+    <aside class="toc" aria-label="On this page">
+      <div class="p" aria-hidden="true"><i></i></div>
+      <h2>On this page</h2>
+      <ol><li><a href="#agreement"><span>01</span>About these terms</a></li><li><a href="#account"><span>02</span>Your account</a></li><li><a href="#service"><span>03</span>What the service does</a></li><li><a href="#your-code"><span>04</span>Your code and content</a></li><li><a href="#output"><span>05</span>Agent output and your review</a></li><li><a href="#models"><span>06</span>Model providers and your keys</a></li><li><a href="#third-party"><span>07</span>GitHub and other services</a></li><li><a href="#use"><span>08</span>Acceptable use</a></li><li><a href="#payment"><span>09</span>Plans, payment and taxes</a></li><li><a href="#trials"><span>10</span>Free plans and trials</a></li><li><a href="#confidentiality"><span>11</span>Confidentiality</a></li><li><a href="#security"><span>12</span>Security and data protection</a></li><li><a href="#termination"><span>13</span>Suspension and termination</a></li><li><a href="#changes"><span>14</span>Changes to these terms</a></li><li><a href="#disclaimers"><span>15</span>Disclaimers</a></li><li><a href="#liability"><span>16</span>Limitation of liability</a></li><li><a href="#indemnity"><span>17</span>Indemnity</a></li><li><a href="#law"><span>18</span>Governing law and disputes</a></li><li><a href="#general"><span>19</span>General</a></li><li><a href="#contact"><span>20</span>Contact</a></li></ol>
+      <div class="tools"><button type="button" id="print"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4.5 6V2.5h7V6M4.5 11.5h-2v-5h11v5h-2"/><path d="M4.5 9.5h7v4h-7z"/></svg>Print</button><a href="/contact.html#support">Ask a question</a></div>
+    </aside>
+    <article>
+      <details class="mtoc"><summary>On this page</summary><ol><li><a href="#agreement">About these terms</a></li><li><a href="#account">Your account</a></li><li><a href="#service">What the service does</a></li><li><a href="#your-code">Your code and content</a></li><li><a href="#output">Agent output and your review</a></li><li><a href="#models">Model providers and your keys</a></li><li><a href="#third-party">GitHub and other services</a></li><li><a href="#use">Acceptable use</a></li><li><a href="#payment">Plans, payment and taxes</a></li><li><a href="#trials">Free plans and trials</a></li><li><a href="#confidentiality">Confidentiality</a></li><li><a href="#security">Security and data protection</a></li><li><a href="#termination">Suspension and termination</a></li><li><a href="#changes">Changes to these terms</a></li><li><a href="#disclaimers">Disclaimers</a></li><li><a href="#liability">Limitation of liability</a></li><li><a href="#indemnity">Indemnity</a></li><li><a href="#law">Governing law and disputes</a></li><li><a href="#general">General</a></li><li><a href="#contact">Contact</a></li></ol></details>
+      <div class="paint p4 short"><h2>In short</h2><ul><li><span>You own your code, and you own what the agents write for you.</span></li><li><span>Agents can make mistakes. Nothing reaches your repository until you open the pull request, and what you merge is your decision.</span></li><li><span>You bring your own model keys. Your use of each model provider is also covered by that provider's terms.</span></li><li><span>Paid plans renew until you cancel. You can cancel at any time, effective at the end of the billing period.</span></li><li><span>Use the service lawfully and within our <a href="/acceptable-use.html">Acceptable Use Policy</a>.</span></li></ul></div>
+      <section class="s" id="agreement" aria-labelledby="agreement-h"><h2 class="t" id="agreement-h"><span class="n">01</span><span>About these terms</span><a class="anchor" href="#agreement" aria-label="Link to About these terms">#</a></h2><p>These Terms of Service ("terms") are an agreement between you and <span data-name></span> ("we", "us", "our") for your use of our websites, apps, agents, cloud workspaces and related services (together, the "service").</p><p>If you use the service on behalf of a company or other organization, you confirm that you have authority to accept these terms for it, and "you" means that organization. If your organization has signed a separate agreement with us, such as an order form or enterprise agreement, that agreement takes precedence where it conflicts with these terms.</p><p>These terms include our <a href="/acceptable-use.html">Acceptable Use Policy</a>. Our <a href="/privacy.html">Privacy Policy</a> and <a href="/cookies.html">Cookie Policy</a> explain how we handle personal data. Business customers can also rely on our <a href="/dpa.html">Data Processing Agreement</a>.</p></section>
+<section class="s" id="account" aria-labelledby="account-h"><h2 class="t" id="account-h"><span class="n">02</span><span>Your account</span><a class="anchor" href="#account" aria-label="Link to Your account">#</a></h2><p>You need an account to use most of the service. You must give accurate information, keep your sign-in details secure, and tell us promptly if you believe someone has accessed your account without permission.</p><p>You must be at least 16 years old, and old enough to enter a binding contract where you live. You are responsible for everything that happens under your account, including actions taken by members of your organization and by agents you start.</p><p>Organization administrators can manage members, repositories, model keys and settings for their organization. If you join an organization's workspace, its administrators can see the tasks you create there.</p></section>
+<section class="s" id="service" aria-labelledby="service-h"><h2 class="t" id="service-h"><span class="n">03</span><span>What the service does</span><a class="anchor" href="#service" aria-label="Link to What the service does">#</a></h2><p>The service lets you describe a task and hand it to a team of software agents. For each task, we create a private, isolated cloud workspace containing a copy of the repository branch you choose. Agents plan, write, test and review changes inside that workspace. When the work is ready, you can review a summary and a diff, and choose whether to open a pull request.</p><p>The workspace has no network access and does not contain your GitHub tokens or model keys. Calls to model providers and to GitHub are made by our control plane on your behalf, as described on our <a href="/security.html">security page</a>.</p><p>We may change, add or remove features over time. If we remove a feature you rely on as part of a paid plan, we will give you reasonable notice where we can.</p></section>
+<section class="s" id="your-code" aria-labelledby="your-code-h"><h2 class="t" id="your-code-h"><span class="n">04</span><span>Your code and content</span><a class="anchor" href="#your-code" aria-label="Link to Your code and content">#</a></h2><p>You keep all rights in the code, repositories, prompts, files and other material you provide to the service ("your content"). We do not claim ownership of your content.</p><p>You give us a limited, worldwide licence to host, copy, process and transmit your content only as needed to provide, secure and support the service for you, including sending it to the model providers you choose. This licence ends when your content is deleted from our systems, as described in our <a href="/privacy.html#retention">Privacy Policy</a>.</p><p><strong>We do not use your content to train any machine learning model</strong>, and we do not allow our subprocessors to do so.</p><p>You confirm that you have the rights and permissions needed to give us access to the repositories and content you connect, including under any licences, employment terms or agreements with third parties that apply to that code.</p></section>
+<section class="s" id="output" aria-labelledby="output-h"><h2 class="t" id="output-h"><span class="n">05</span><span>Agent output and your review</span><a class="anchor" href="#output" aria-label="Link to Agent output and your review">#</a></h2><p>As between you and us, you own the code, text and other output the agents produce for you ("output"), to the extent the law allows. We assign to you any rights we may have in output.</p><p>Agents can be wrong. Output may contain bugs, security issues, or code that is similar to code written by others. You are responsible for reviewing output before you use it, and for deciding whether to open a pull request and whether to merge it. The service is designed so that nothing is written to your repository until you open a pull request yourself.</p><p>Because model output is generated, other users may receive similar output for similar requests. Output that is similar or identical for other users is not your output.</p></section>
+<section class="s" id="models" aria-labelledby="models-h"><h2 class="t" id="models-h"><span class="n">06</span><span>Model providers and your keys</span><a class="anchor" href="#models" aria-label="Link to Model providers and your keys">#</a></h2><p>The service works with model providers you choose. You add your own API keys for those providers. Your use of each provider is also governed by your agreement with that provider, including its pricing, usage policies and data terms.</p><p>Charges for model usage are billed to you by the provider under your key. We are not responsible for a provider's availability, output, pricing or practices. You can remove a key at any time in your settings, which stops all further use of it by the service.</p><p>We store your keys encrypted and use them only to make requests that you or your agents initiate.</p></section>
+<section class="s" id="third-party" aria-labelledby="third-party-h"><h2 class="t" id="third-party-h"><span class="n">07</span><span>GitHub and other services</span><a class="anchor" href="#third-party" aria-label="Link to GitHub and other services">#</a></h2><p>You connect repositories by installing our GitHub App on the accounts and repositories you choose. Your use of GitHub remains subject to GitHub's own terms. You can change which repositories the app can access, or uninstall it, at any time from your GitHub settings.</p><p>The service may link to or work with other third-party services. We are not responsible for those services, and your use of them is at your own discretion.</p></section>
+<section class="s" id="use" aria-labelledby="use-h"><h2 class="t" id="use-h"><span class="n">08</span><span>Acceptable use</span><a class="anchor" href="#use" aria-label="Link to Acceptable use">#</a></h2><p>You must use the service lawfully and in line with our <a href="/acceptable-use.html">Acceptable Use Policy</a>. In particular, you must not try to break out of a workspace, interfere with the service or other users, or use the service to build or spread malicious software.</p><p>If you believe you have found a security vulnerability, please follow our <a href="/security.html#disclosure">responsible disclosure policy</a>. Research done in good faith under that policy is not a breach of these terms.</p></section>
+<section class="s" id="payment" aria-labelledby="payment-h"><h2 class="t" id="payment-h"><span class="n">09</span><span>Plans, payment and taxes</span><a class="anchor" href="#payment" aria-label="Link to Plans, payment and taxes">#</a></h2><p>Some parts of the service are free and some require a paid plan. Prices and plan limits are shown on our <a href="/pricing.html">pricing page</a> or in your order form.</p><p>Paid plans are billed in advance, monthly or yearly, and renew automatically for the same period until cancelled. You can cancel at any time in your settings. Cancellation takes effect at the end of the current billing period, and you keep access until then.</p><p>We may change our prices. We will tell you at least 30 days before a price change affects you, and the new price applies from your next renewal. If you do not agree, you can cancel before the renewal.</p><p>Fees do not include taxes. You are responsible for applicable taxes, other than taxes on our income. Except where these terms or the law say otherwise, fees are not refundable. Where your local law gives you a right to a refund or to withdraw from a purchase, nothing in these terms limits that right.</p><p>If a payment fails, we may limit paid features until it is resolved. We will tell you before we do.</p></section>
+<section class="s" id="trials" aria-labelledby="trials-h"><h2 class="t" id="trials-h"><span class="n">10</span><span>Free plans and trials</span><a class="anchor" href="#trials" aria-label="Link to Free plans and trials">#</a></h2><p>Free plans and trials are provided as they are, may have usage limits, and may be changed or ended at any time. If a trial converts to a paid plan, we will tell you before you are charged and how to cancel.</p></section>
+<section class="s" id="confidentiality" aria-labelledby="confidentiality-h"><h2 class="t" id="confidentiality-h"><span class="n">11</span><span>Confidentiality</span><a class="anchor" href="#confidentiality" aria-label="Link to Confidentiality">#</a></h2><p>Each of us may receive non-public information from the other. Each of us will use the other's confidential information only for the purposes of these terms, protect it with at least reasonable care, and share it only with people who need it and are bound by similar duties. This does not apply to information that is public, already known, independently developed, or lawfully received from someone else. Either of us may disclose confidential information when the law requires, after giving notice where allowed.</p><p>Your content is your confidential information.</p></section>
+<section class="s" id="security" aria-labelledby="security-h"><h2 class="t" id="security-h"><span class="n">12</span><span>Security and data protection</span><a class="anchor" href="#security" aria-label="Link to Security and data protection">#</a></h2><p>We use technical and organizational measures designed to protect your content, including isolated workspaces with no network access, encryption in transit and at rest, and strict internal access controls. Details are on our <a href="/security.html">security page</a>.</p><p>Where we process personal data on your behalf, our <a href="/dpa.html">Data Processing Agreement</a> applies and forms part of these terms.</p></section>
+<section class="s" id="termination" aria-labelledby="termination-h"><h2 class="t" id="termination-h"><span class="n">13</span><span>Suspension and termination</span><a class="anchor" href="#termination" aria-label="Link to Suspension and termination">#</a></h2><p>You can stop using the service and close your account at any time.</p><p>We may suspend or end your access if you materially breach these terms, if your use creates a security risk or could harm the service or others, if we are required to by law, or if a paid account remains unpaid after notice. Where reasonable, we will tell you first and give you a chance to fix the problem.</p><p>When your account closes, your right to use the service ends. You can export your task history before closing. We delete your content as described in our <a href="/privacy.html#retention">Privacy Policy</a>. Sections that by their nature should continue, such as ownership, confidentiality, disclaimers and limits on liability, continue after termination.</p></section>
+<section class="s" id="changes" aria-labelledby="changes-h"><h2 class="t" id="changes-h"><span class="n">14</span><span>Changes to these terms</span><a class="anchor" href="#changes" aria-label="Link to Changes to these terms">#</a></h2><p>We may update these terms from time to time. If a change is material, we will tell you by email or in the app at least 30 days before it takes effect. If you keep using the service after that date, the updated terms apply. If you do not agree, you can close your account before then. The date at the top of this page shows when these terms last changed.</p></section>
+<section class="s" id="disclaimers" aria-labelledby="disclaimers-h"><h2 class="t" id="disclaimers-h"><span class="n">15</span><span>Disclaimers</span><a class="anchor" href="#disclaimers" aria-label="Link to Disclaimers">#</a></h2><p>We work hard to make the service reliable and useful. However, to the extent the law allows, the service and all output are provided "as is" and "as available", without warranties of any kind, whether express or implied, including warranties of merchantability, fitness for a particular purpose, non-infringement and accuracy. We do not promise that the service will be uninterrupted or error-free, or that output will be correct or secure.</p><p>Some jurisdictions do not allow certain warranties to be excluded. In those places, these exclusions apply only as far as the law allows.</p></section>
+<section class="s" id="liability" aria-labelledby="liability-h"><h2 class="t" id="liability-h"><span class="n">16</span><span>Limitation of liability</span><a class="anchor" href="#liability" aria-label="Link to Limitation of liability">#</a></h2><p>To the extent the law allows, neither of us is liable to the other for indirect, incidental, special, consequential or punitive damages, or for lost profits, revenue, data or goodwill, arising out of these terms or the service, even if advised of the possibility.</p><p>To the extent the law allows, each party's total liability arising out of these terms or the service is limited to the greater of (a) the amounts you paid us for the service in the 12 months before the event giving rise to the claim, or (b) USD 100.</p><p>These limits do not apply to your payment obligations, to either party's breach of confidentiality, to a party's indemnity obligations, or to liability that cannot be limited by law, such as for fraud or for death or personal injury caused by negligence.</p></section>
+<section class="s" id="indemnity" aria-labelledby="indemnity-h"><h2 class="t" id="indemnity-h"><span class="n">17</span><span>Indemnity</span><a class="anchor" href="#indemnity" aria-label="Link to Indemnity">#</a></h2><p>If a third party brings a claim against us arising from your content, from your use of the service in breach of these terms or the law, or from code you choose to merge or deploy, you will defend us against that claim and pay resulting damages and reasonable costs, provided we promptly tell you about the claim, let you control the defence, and cooperate reasonably.</p></section>
+<section class="s" id="law" aria-labelledby="law-h"><h2 class="t" id="law-h"><span class="n">18</span><span>Governing law and disputes</span><a class="anchor" href="#law" aria-label="Link to Governing law and disputes">#</a></h2><p>These terms are governed by the laws of the jurisdiction in which our contracting entity is registered, as stated in your order form or invoice, without regard to conflict of law rules. The courts of that jurisdiction have exclusive jurisdiction over disputes, except that either party may seek urgent relief in any competent court.</p><p>If you are a consumer, you keep the protection of the mandatory laws of the country where you live, and you may bring proceedings in your local courts.</p><p>Before starting formal proceedings, please contact us so we can try to resolve the issue informally. Most concerns can be settled quickly that way.</p></section>
+<section class="s" id="general" aria-labelledby="general-h"><h2 class="t" id="general-h"><span class="n">19</span><span>General</span><a class="anchor" href="#general" aria-label="Link to General">#</a></h2><p>These terms, together with the documents they refer to, are the whole agreement between us about the service. If any part is found unenforceable, the rest stays in effect. If we do not enforce a right straight away, we have not given it up.</p><p>You may not transfer these terms without our written consent. We may transfer them as part of a merger, acquisition or sale of assets, with notice to you. Neither party is responsible for delays caused by events beyond its reasonable control.</p><p>We may send you notices by email or in the app. You can send notices to us through our <a href="/contact.html">contact page</a>.</p></section>
+<section class="s" id="contact" aria-labelledby="contact-h"><h2 class="t" id="contact-h"><span class="n">20</span><span>Contact</span><a class="anchor" href="#contact" aria-label="Link to Contact">#</a></h2><p>If you have questions about these terms, please reach us through our <a href="/contact.html#support">contact page</a>. A person will reply.</p></section>
+      <div class="paint p3 end"><p><b>Questions about this agreement?</b>We answer in plain words. Write to us and a person will reply.</p><a class="btn" href="/contact.html#support">Contact us</a></div>
+      <nav class="next" aria-label="Other legal documents"><a href="/acceptable-use.html"><small>Previous</small><b>Acceptable Use Policy</b></a><a href="/privacy.html"><small>Next</small><b>Privacy Policy</b></a></nav>
+    </article>
+  </div>
+</main>
+<footer data-site-footer></footer>
+<script src="/site.js"></script>
+<script>{
+const links = [...document.querySelectorAll('.toc a[href^="#"]')]
+const secs = [...document.querySelectorAll('article section.s')]
+const spy = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + e.target.id)) }), { rootMargin: '-20% 0px -70% 0px' })
+secs.forEach(s => spy.observe(s))
+const bar = document.querySelector('.toc .p i'), art = document.querySelector('article')
+const prog = () => { const r = art.getBoundingClientRect(), t = Math.min(1, Math.max(0, -r.top / (r.height - innerHeight * .6))); if (bar) bar.style.width = (t * 100) + '%' }
+addEventListener('scroll', prog, { passive: true }); prog()
+document.getElementById('print').onclick = () => print()
+document.querySelectorAll('.mtoc a').forEach(a => a.addEventListener('click', () => a.closest('details').open = false))
+}</script>
+</body>
+</html>

@@ -108,7 +108,7 @@ function GitHub() {
     connectGitHub().catch((e: unknown) => setError(errorText(e)))
   }
   return (
-    <Section title="GitHub" hint="Install the Operon GitHub App on the repositories the agent may work on. It reads them and opens pull requests; nothing else.">
+    <Section title="GitHub" hint="Install the GitHub App on the repositories the agent may work on. It reads them and opens pull requests; nothing else.">
       {data?.connected ? (
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
           <span>

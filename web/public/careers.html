@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Careers · {NAME}</title>
+<meta name="description" content="Join a small remote team building the place where engineers and agents ship software together.">
+<link rel="stylesheet" href="/site.css">
+<style>
+main.pg-careers .hero{padding:156px 0 40px}
+main.pg-careers .hero .top{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr);gap:48px;align-items:end}
+main.pg-careers .hero h1{margin-top:24px;max-width:12ch}
+main.pg-careers .hero .lead{margin-top:22px;max-width:30em}
+main.pg-careers .hero .cta{display:flex;gap:12px;margin-top:30px;flex-wrap:wrap}
+main.pg-careers .hero aside{font-size:15px;color:#3a3b44;border-left:1px solid #0b0b1018;padding-left:24px}
+main.pg-careers .hero aside b{display:block;font:500 40px/1 var(--sans);letter-spacing:-.04em;color:var(--ink);margin-bottom:6px}
+main.pg-careers .hero aside div+div{margin-top:22px}
+
+/* week */
+main.pg-careers .week{margin-top:56px;padding:28px 28px 22px;border-radius:24px}
+main.pg-careers .wk-head{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+main.pg-careers .wk-head h2{font:500 18px var(--sans);letter-spacing:-.01em}
+main.pg-careers .wk-head .now{font:500 13px var(--mono);color:var(--soft);display:flex;align-items:center;gap:8px}
+main.pg-careers .wk-head .now i{width:8px;height:8px;border-radius:50%;background:#ff5c8a;box-shadow:0 0 0 4px #ff5c8a22;animation:blink 1.6s infinite}
+@keyframes blink{50%{opacity:.35}}
+main.pg-careers .grid{position:relative;display:grid;grid-template-columns:52px minmax(0,1fr);row-gap:8px}
+main.pg-careers .day{font:500 13px var(--sans);color:var(--soft);align-self:center}
+main.pg-careers .day.today{color:var(--ink)}
+main.pg-careers .row{position:relative;height:46px;border-radius:12px;background:#fff;border:1px solid #efedf3;overflow:hidden}
+main.pg-careers .row.night::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#6f7fff12 0 29.2%,transparent 29.2% 79%,#6f7fff12 79%)}
+main.pg-careers .blk{position:absolute;top:6px;height:22px;border-radius:7px;font:500 11.5px/22px var(--sans);padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#3b2a24}
+main.pg-careers .blk.deep{background:#ffd9c7}
+main.pg-careers .blk.team{background:#e3dcff;color:#2e2a4a}
+main.pg-careers .blk.off{background:transparent;color:var(--faint);font-weight:400}
+main.pg-careers .bar{position:absolute;height:4px;border-radius:4px;bottom:9px}
+main.pg-careers .bar.b2{bottom:4px}
+main.pg-careers .bar.c{background:#8fa8ff}.bar.t{background:#ff9cc0}.bar.r{background:#7fd1a0}.bar.p{background:#ffb08f}
+main.pg-careers .axis{grid-column:2;display:flex;justify-content:space-between;font:12px var(--mono);color:var(--faint);padding-top:4px}
+main.pg-careers .nowline{position:absolute;top:-6px;bottom:22px;width:2px;background:#ff5c8a;border-radius:2px;pointer-events:none;box-shadow:0 0 10px #ff5c8a88}
+main.pg-careers .nowline::before{content:"";position:absolute;top:-4px;left:-4px;width:10px;height:10px;border-radius:50%;background:#ff5c8a}
+main.pg-careers .legend{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;font-size:13px;color:var(--soft)}
+main.pg-careers .legend span{display:inline-flex;align-items:center;gap:8px}
+main.pg-careers .legend i{width:14px;height:10px;border-radius:3px;display:inline-block}
+main.pg-careers .caption{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:28px}
+main.pg-careers .caption div{font-size:15px;color:#3a3b44}
+main.pg-careers .caption b{display:block;font-weight:500;color:var(--ink);margin-bottom:4px}
+
+/* how we work */
+main.pg-careers .how{margin-top:130px}
+main.pg-careers .how .intro{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap}
+main.pg-careers .how .intro p{max-width:30em;color:var(--soft);font-size:17px}
+main.pg-careers .ways{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:48px}
+main.pg-careers .way{padding:30px;border-radius:20px;border:1px solid var(--line);background:var(--warm);display:flex;flex-direction:column;gap:12px}
+main.pg-careers .way:nth-child(2),main.pg-careers .way:nth-child(3){background:#fff}
+main.pg-careers .way h3{font-size:22px;font-weight:500;letter-spacing:-.02em}
+main.pg-careers .way p{color:var(--soft)}
+main.pg-careers .art{margin-top:auto;padding-top:14px}
+main.pg-careers .doc{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-size:13.5px}
+main.pg-careers .doc .t{font-weight:500}
+main.pg-careers .doc .l{height:7px;border-radius:4px;background:#efedea;margin-top:9px}
+main.pg-careers .doc .c{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:12.5px;color:var(--soft)}
+main.pg-careers .doc .c i{width:18px;height:18px;border-radius:50%;background:linear-gradient(135deg,#ffb38a,#ff7aa2);flex:none}
+main.pg-careers .prs{display:grid;gap:6px;font:12.5px var(--mono)}
+main.pg-careers .prs div{display:flex;justify-content:space-between;gap:10px;background:var(--warm);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+main.pg-careers .prs .a{color:var(--add)}.prs .d{color:var(--del)}
+main.pg-careers .crew{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;color:var(--soft)}
+main.pg-careers .crew .you{width:28px;height:28px;border-radius:9px;background:var(--ink);color:#fff;display:inline-grid;place-items:center;font:600 12px var(--sans)}
+main.pg-careers .pager{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-size:13.5px}
+main.pg-careers .pager .dot{width:8px;height:8px;border-radius:50%;background:var(--add)}
+main.pg-careers .pager small{margin-left:auto;color:var(--faint);font:12px var(--mono)}
+
+/* benefits */
+main.pg-careers .perks{margin-top:130px;display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:64px}
+main.pg-careers .perks .sticky{position:sticky;top:96px;align-self:start}
+main.pg-careers .perks .sticky p{margin-top:16px;color:var(--soft);font-size:17px}
+main.pg-careers .pgroup{border-top:1px solid var(--line);padding:26px 0;display:grid;grid-template-columns:150px minmax(0,1fr);gap:24px;align-items:start}
+main.pg-careers .pgroup:last-child{border-bottom:1px solid var(--line)}
+main.pg-careers .pgroup h3{font:500 15px var(--sans);display:flex;gap:10px;align-items:center}
+main.pg-careers .pgroup h3 i{width:10px;height:10px;border-radius:3px}
+main.pg-careers .pgroup ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 28px}
+main.pg-careers .pgroup li b{display:block;font-weight:500}
+main.pg-careers .pgroup li span{color:var(--soft);font-size:14.5px}
+
+/* roles */
+main.pg-careers .roles{margin-top:130px}
+main.pg-careers .filters{display:flex;gap:8px;flex-wrap:wrap;margin-top:28px}
+main.pg-careers .filters button{height:36px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:#fff;font-size:14px;color:var(--soft);display:inline-flex;gap:8px;align-items:center}
+main.pg-careers .filters button small{font:12px var(--mono);color:var(--faint)}
+main.pg-careers .filters button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+main.pg-careers .filters button[aria-pressed=true] small{color:#ffffffa0}
+main.pg-careers .list{margin-top:24px;border-top:1px solid var(--line)}
+main.pg-careers details{border-bottom:1px solid var(--line)}
+main.pg-careers summary{list-style:none;display:grid;grid-template-columns:minmax(0,1fr) 150px 260px 28px;gap:20px;align-items:center;padding:22px 4px;cursor:pointer}
+main.pg-careers summary::-webkit-details-marker{display:none}
+main.pg-careers summary:hover .rt{color:#000}
+main.pg-careers summary .rt{font:500 19px var(--sans);letter-spacing:-.02em}
+main.pg-careers summary .rt small{display:block;font:400 14px var(--sans);color:var(--soft);letter-spacing:0;margin-top:2px}
+main.pg-careers summary .loc{color:var(--soft);font-size:14px}
+main.pg-careers summary .pl{width:28px;height:28px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;transition:transform .25s}
+main.pg-careers details[open] summary .pl{transform:rotate(45deg);background:var(--ink);color:#fff;border-color:var(--ink)}
+main.pg-careers .rbody{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,.7fr);gap:48px;padding:6px 4px 34px}
+main.pg-careers .rbody h4{font:500 15px var(--sans);margin:22px 0 8px}
+main.pg-careers .rbody h4:first-child{margin-top:0}
+main.pg-careers .rbody p,.rbody li{color:#3a3b44;font-size:15.5px}
+main.pg-careers .rbody ul{margin:0;padding-left:18px;display:grid;gap:6px}
+main.pg-careers .rside{background:var(--warm);border:1px solid var(--line);border-radius:16px;padding:22px;align-self:start;font-size:14.5px}
+main.pg-careers .rside dl{margin:0;display:grid;gap:12px}
+main.pg-careers .rside dt{color:var(--faint);font-size:12.5px}
+main.pg-careers .rside dd{margin:2px 0 0}
+main.pg-careers .rside .btn{width:100%;margin-top:20px}
+main.pg-careers .empty{padding:28px 4px;color:var(--soft)}
+
+/* apply */
+main.pg-careers .apply{margin-top:130px}
+main.pg-careers .apply .paint{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:48px;padding:56px}
+main.pg-careers .steps{list-style:none;margin:30px 0 0;padding:0;display:grid;gap:0;counter-reset:s}
+main.pg-careers .steps li{display:grid;grid-template-columns:36px minmax(0,1fr);gap:14px;padding-bottom:22px;position:relative}
+main.pg-careers .steps li::before{counter-increment:s;content:counter(s);width:30px;height:30px;border-radius:50%;background:#fff;display:grid;place-items:center;font:500 13px var(--mono);box-shadow:0 4px 12px -6px #0003}
+main.pg-careers .steps li::after{content:"";position:absolute;left:14.5px;top:34px;bottom:4px;width:1px;background:#0b0b1018}
+main.pg-careers .steps li:last-child::after{display:none}
+main.pg-careers .steps b{font-weight:500;display:block}
+main.pg-careers .steps span{color:#3a3b44;font-size:14.5px}
+main.pg-careers form.glass{padding:28px;display:grid;gap:16px;align-self:start}
+main.pg-careers .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+main.pg-careers .err{color:var(--del);font-size:13px;min-height:0}
+main.pg-careers .input[aria-invalid=true]{border-color:#dc262688;box-shadow:0 0 0 4px #dc26261a}
+main.pg-careers select.input{appearance:none;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%2355565f' stroke-width='1.8'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 14px center;padding-right:36px}
+main.pg-careers .hintline{display:flex;justify-content:space-between;font-size:12.5px;color:var(--faint)}
+main.pg-careers .fine{font-size:13px;color:var(--soft)}
+main.pg-careers .fine a{text-decoration:underline;text-underline-offset:2px}
+main.pg-careers .ok{display:none;text-align:center;padding:34px 10px}
+main.pg-careers .ok .tick{width:56px;height:56px;border-radius:18px;margin:0 auto;display:grid;place-items:center;background:#d4f0de;color:#178a4c;animation:pop .5s cubic-bezier(.2,.7,.2,1)}
+@keyframes pop{from{transform:scale(.6);opacity:0}}
+main.pg-careers .ok h3{margin-top:18px}
+main.pg-careers .ok p{color:#3a3b44;margin:10px auto 0;max-width:30em}
+main.pg-careers .fields{display:grid;gap:16px}
+main.pg-careers form.done .fields{display:none}
+main.pg-careers form.done .ok{display:block}
+
+@media(max-width:1000px){
+  main.pg-careers summary{grid-template-columns:minmax(0,1fr) 28px}
+  main.pg-careers summary .team,main.pg-careers summary .loc{display:none}
+}
+@media(max-width:900px){
+  main.pg-careers .hero .top,main.pg-careers .perks,main.pg-careers .apply .paint,main.pg-careers .rbody{grid-template-columns:minmax(0,1fr)}
+  main.pg-careers .hero aside{display:flex;gap:28px;border:0;padding:0;flex-wrap:wrap}
+  main.pg-careers .hero aside div+div{margin-top:0}
+  main.pg-careers .ways{grid-template-columns:minmax(0,1fr)}
+  main.pg-careers .perks .sticky{position:static}
+  main.pg-careers .apply .paint{padding:28px 18px;gap:28px}
+  main.pg-careers .caption{grid-template-columns:minmax(0,1fr);gap:14px}
+}
+@media(max-width:680px){
+  main.pg-careers .hero{padding-top:120px}
+  main.pg-careers .hero aside b{font-size:28px}
+  main.pg-careers .hero aside div{flex:1 1 140px}
+  main.pg-careers .week{padding:18px 12px 16px}
+  main.pg-careers .grid{grid-template-columns:34px minmax(0,1fr)}
+  main.pg-careers .blk{font-size:0;padding:0}
+  main.pg-careers .row{height:38px}
+  main.pg-careers .pgroup{grid-template-columns:minmax(0,1fr);gap:14px}
+  main.pg-careers .pgroup ul{grid-template-columns:minmax(0,1fr)}
+  main.pg-careers .two{grid-template-columns:minmax(0,1fr)}
+  main.pg-careers form.glass{padding:20px}
+  main.pg-careers .way{padding:22px}
+}
+</style>
+</head>
+<body>
+<header data-site-header></header>
+<main class="pg-careers">
+  <section class="atmos hero"><div class="wrap">
+    <div class="top">
+      <div>
+        <span class="pill"><b></b><span>Careers · <span id="count">6</span> open roles</span></span>
+        <h1 class="h1">Do the work only people can do.</h1>
+        <p class="lead">We're a small remote team building the place where engineers and agents ship software together. We hand our own legwork to agents too, so our days go to judgement, taste and care.</p>
+        <div class="cta"><a class="btn" href="#roles">See open roles</a><a class="btn ghost" href="#apply">How hiring works</a></div>
+      </div>
+      <aside aria-label="At a glance">
+        <div><b>Remote</b>Work from where you do your best work, with a few hours of overlap.</div>
+        <div><b>4 steps</b>From first call to decision, usually within two weeks.</div>
+        <div><b>Paid</b>Every work sample we ask for is paid.</div>
+      </aside>
+    </div>
+
+    <div class="glass week reveal" aria-labelledby="wk-h">
+      <div class="wk-head">
+        <h2 id="wk-h">A typical week, in your own time zone</h2>
+        <span class="now" id="nowtxt"><i></i>Now</span>
+      </div>
+      <div class="grid" id="grid" role="img" aria-label="A week calendar. People work roughly 10:00 to 18:00 on weekdays with Wednesday free of meetings and weekends off. Agent tasks run overnight while people rest."></div>
+      <div class="legend" aria-hidden="true">
+        <span><i style="background:#ffd9c7"></i>Focus time</span>
+        <span><i style="background:#e3dcff"></i>Together: pairing, review, demos</span>
+        <span><i style="background:linear-gradient(90deg,#8fa8ff,#ff9cc0,#7fd1a0)"></i>Agent tasks running in the cloud</span>
+        <span><i style="background:#6f7fff1f"></i>Night</span>
+      </div>
+      <div class="caption">
+        <div><b>The tasks run overnight. People don't.</b>We start work before we log off and review it in the morning. Nobody is paid to watch a progress bar.</div>
+        <div><b>Wednesdays have no meetings</b>One full day each week belongs to deep work, across every team.</div>
+        <div><b>Weekends are off</b>On-call rotates weekly, is paid, and comes with a day off afterwards.</div>
+      </div>
+    </div>
+  </div><div class="fade"></div></section>
+
+  <section class="how wrap" aria-labelledby="how-h">
+    <div class="intro">
+      <div><p class="eyebrow">How we work</p><h2 class="h2" id="how-h" style="margin-top:12px;max-width:14ch">Small team, clear writing, real ownership</h2></div>
+      <p>No ceremony for its own sake. These four habits do most of the work of keeping us fast and kind to each other.</p>
+    </div>
+    <div class="ways">
+      <article class="way reveal">
+        <h3>We write it down</h3>
+        <p>Decisions start as a short document anyone can comment on. Writing makes thinking visible, and lets people in every time zone take part.</p>
+        <div class="art"><div class="doc"><div class="t">Proposal: resumable workspaces</div><div class="l" style="width:92%"></div><div class="l" style="width:78%"></div><div class="l" style="width:60%"></div><div class="c"><i></i>4 comments · decided Thursday</div></div></div>
+      </article>
+      <article class="way reveal">
+        <h3>We ship small, every day</h3>
+        <p>Pull requests you can review over a coffee. Feature flags instead of long branches. Shipping is a habit, not an event.</p>
+        <div class="art"><div class="prs"><div><span>Retry model calls on 429</span><span><span class="a">+38</span> <span class="d">−6</span></span></div><div><span>Faster task list on phone</span><span><span class="a">+72</span> <span class="d">−41</span></span></div><div><span>Fix branch picker focus</span><span><span class="a">+9</span> <span class="d">−3</span></span></div></div></div>
+      </article>
+      <article class="way reveal">
+        <h3>Everyone works with agents</h3>
+        <p>Engineers, designers and the people who talk to customers all hand work to agents. Our own product is how we build our own product.</p>
+        <div class="art"><div class="crew"><span class="you">Y</span>+<span class="agent a-plan">P</span><span class="agent a-code">C</span><span class="agent a-test">T</span><span class="agent a-review">R</span><span style="margin-left:6px">on every pull request we merge</span></div></div>
+      </article>
+      <article class="way reveal">
+        <h3>You own it, end to end</h3>
+        <p>You'll take ideas from first sketch to production and keep caring after launch. We trust people with real problems, and we give them the time to solve them well.</p>
+        <div class="art"><div class="pager"><span class="dot"></span>Shipped to everyone. Error rate unchanged.<small>you · today</small></div></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="perks wrap" aria-labelledby="perks-h">
+    <div class="sticky">
+      <p class="eyebrow">Benefits</p>
+      <h2 class="h2" id="perks-h" style="margin-top:12px">Looked after, wherever you live</h2>
+      <p>Benefits adapt to your country so they're equally good everywhere. These are the same for every level and every team.</p>
+    </div>
+    <div>
+      <div class="pgroup reveal"><h3><i style="background:#ffd9c7"></i>Health and rest</h3><ul>
+        <li><b>Health cover</b><span>For you and your dependants, paid in full.</span></li>
+        <li><b>30 days off</b><span>Plus your local public holidays. We check that people take them.</span></li>
+        <li><b>16 weeks parental leave</b><span>Fully paid, for every parent, however your family grows.</span></li>
+        <li><b>Mental health support</b><span>Confidential sessions with a professional, no questions asked.</span></li>
+      </ul></div>
+      <div class="pgroup reveal"><h3><i style="background:#cfdcff"></i>Pay</h3><ul>
+        <li><b>Clear salary bands</b><span>Shared with you before your first interview.</span></li>
+        <li><b>Equity for everyone</b><span>Every employee owns part of what we build.</span></li>
+        <li><b>Home office budget</b><span>A desk and chair you actually like, refreshed every few years.</span></li>
+        <li><b>Paid on-call</b><span>Weekly rotation, extra pay, and a day off after your week.</span></li>
+      </ul></div>
+      <div class="pgroup reveal"><h3><i style="background:#ffd1e2"></i>Growth</h3><ul>
+        <li><b>Learning budget</b><span>Books, courses and conferences, every year.</span></li>
+        <li><b>Open source time</b><span>Time each month for the projects you depend on.</span></li>
+        <li><b>Written career paths</b><span>For people who manage and people who don't, with equal pay.</span></li>
+        <li><b>Real feedback</b><span>Twice a year, in writing, with time to talk it through.</span></li>
+      </ul></div>
+      <div class="pgroup reveal"><h3><i style="background:#d4f0de"></i>Together</h3><ul>
+        <li><b>Your choice of laptop</b><span>Plus the monitor and keyboard you work best with.</span></li>
+        <li><b>Co-working allowance</b><span>For days when home is too quiet.</span></li>
+        <li><b>Team week</b><span>Once a year, the whole company in one place.</span></li>
+        <li><b>Model usage covered</b><span>Generous agent usage on our own product, for work and side projects.</span></li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="roles wrap" id="roles" aria-labelledby="roles-h">
+    <p class="eyebrow">Open roles</p>
+    <h2 class="h2" id="roles-h" style="margin-top:12px">Find your part of the team</h2>
+    <div class="filters" id="filters" role="group" aria-label="Filter roles by team"></div>
+    <div class="list" id="list"></div>
+    <p class="muted" style="margin-top:22px;font-size:15px">Don't see your role? Send a general application below. We read every one.</p>
+  </section>
+
+  <section class="apply wrap" id="apply" aria-labelledby="apply-h">
+    <div class="paint p4">
+      <div>
+        <p class="eyebrow">How to apply</p>
+        <h2 class="h2" id="apply-h" style="margin-top:12px">Four steps, no puzzles</h2>
+        <ol class="steps">
+          <li><div><b>Send a short note</b><span>Tell us what you'd like to work on and link to something you've made. No cover letter needed.</span></div></li>
+          <li><div><b>Intro call, 30 minutes</b><span>A conversation with the hiring manager about the role, the team and what you're looking for.</span></div></li>
+          <li><div><b>Paid work sample</b><span>A realistic task, about the size of a day's real work, done on your own time. We pay for it, whatever the outcome.</span></div></li>
+          <li><div><b>Meet the team, then decide</b><span>Two conversations with future teammates. You'll hear back within two weeks of your first call.</span></div></li>
+        </ol>
+      </div>
+
+      <form class="glass" id="form" novalidate>
+        <div class="fields">
+          <div class="two">
+            <div class="field"><label for="f-name">Full name</label><input class="input" id="f-name" name="name" autocomplete="name" required><span class="err" id="e-name"></span></div>
+            <div class="field"><label for="f-email">Email</label><input class="input" id="f-email" name="email" type="email" autocomplete="email" required><span class="err" id="e-email"></span></div>
+          </div>
+          <div class="field"><label for="f-role">Role</label><select class="input" id="f-role" name="role" required><option value="">Choose a role</option></select><span class="err" id="e-role"></span></div>
+          <div class="field"><label for="f-link">Link to your work <span class="muted" style="font-weight:400">(optional)</span></label><input class="input" id="f-link" name="link" type="url" placeholder="https://" inputmode="url"><span class="err" id="e-link"></span></div>
+          <div class="field"><label for="f-note">What would you like to work on here?</label><textarea class="input" id="f-note" name="note" maxlength="1200" required></textarea>
+            <div class="hintline"><span class="err" id="e-note"></span><span id="n-count">0 / 1200</span></div></div>
+          <p class="fine">We use what you send only to consider you for roles, and delete it after 12 months unless you ask us to keep it. See our <a href="/privacy.html">privacy policy</a>.</p>
+          <button class="btn" type="submit">Send application</button>
+        </div>
+        <div class="ok" role="status" aria-live="polite" tabindex="-1" id="ok">
+          <div class="tick"><svg width="26" height="26" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3.5 8.5l3 3 6-7"/></svg></div>
+          <h3 class="h3">Thanks, <span id="ok-name"></span>. It's with us.</h3>
+          <p>Your application for <b id="ok-role" style="font-weight:500"></b> has reached the hiring team. A person will read it and reply within five working days.</p>
+          <button class="btn ghost sm" type="button" id="again" style="margin-top:22px">Send another</button>
+        </div>
+      </form>
+    </div>
+  </section>
+</main>
+<footer data-site-footer></footer>
+<script src="/site.js"></script>
+<script>
+{
+/* ---------- the week ---------- */
+const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const week = [
+  { b: [['deep', 10, 12.5, 'Focus'], ['team', 13.5, 14.5, 'Planning'], ['deep', 14.5, 18, 'Focus']], a: [['c', 17.5, 24], ['t', 19, 24]] },
+  { b: [['team', 10, 10.5, ''], ['deep', 10.5, 13, 'Review overnight work'], ['team', 14, 15, 'Pairing'], ['deep', 15, 18, 'Focus']], a: [['c', 0, 3.5], ['t', 0, 5], ['r', 18, 24], ['c', 17.5, 24, 1]] },
+  { b: [['deep', 10, 18, 'No meetings. Deep work all day']], a: [['r', 0, 4], ['c', 0, 2.5, 1], ['p', 18, 24], ['t', 20, 24, 1]] },
+  { b: [['deep', 10, 13, 'Focus'], ['team', 14, 15, 'Design review'], ['deep', 15, 17.5, 'Focus']], a: [['p', 0, 1], ['t', 0, 6, 1], ['c', 17, 24], ['r', 21, 24, 1]] },
+  { b: [['deep', 10, 14, 'Focus'], ['team', 15, 16, 'Demos and write-ups'], ['off', 16.5, 20, 'Early finish']], a: [['c', 0, 4], ['r', 0, 3, 1], ['t', 16, 22]] },
+  { b: [['off', 9, 20, 'Off. Really.']], a: [] },
+  { b: [['off', 9, 20, 'Off']], a: [] },
+]
+const grid = document.getElementById('grid')
+const pct = h => (h / 24 * 100) + '%'
+const now = new Date(), today = (now.getDay() + 6) % 7, hour = now.getHours() + now.getMinutes() / 60
+week.forEach((d, i) => {
+  const lab = document.createElement('span'); lab.className = 'day' + (i === today ? ' today' : ''); lab.textContent = days[i]
+  const row = document.createElement('div'); row.className = 'row night'
+  d.b.forEach(([k, s, e, t]) => { const x = document.createElement('span'); x.className = 'blk ' + k; x.style.left = pct(s); x.style.width = `calc(${pct(e - s)} - 2px)`; x.textContent = (e - s >= 1.6 || k === 'off') ? t : ''; x.title = t ? `${t}, ${fmt(s)}–${fmt(e)}` : ''; row.appendChild(x) })
+  d.a.forEach(([k, s, e, low]) => { const x = document.createElement('span'); x.className = 'bar ' + k + (low ? ' b2' : ''); x.style.left = pct(s); x.style.width = pct(e - s); row.appendChild(x) })
+  grid.append(lab, row)
+})
+const axis = document.createElement('div'); axis.className = 'axis'; axis.innerHTML = '<span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span>'
+grid.append(axis)
+function fmt(h) { const m = Math.round((h % 1) * 60); return String(Math.floor(h)).padStart(2, '0') + ':' + String(m).padStart(2, '0') }
+// a live line at your current time
+const line = document.createElement('span'); line.className = 'nowline'
+const rows = grid.querySelectorAll('.row'), target = rows[today]
+function place() {
+  const g = grid.getBoundingClientRect(), r = target.getBoundingClientRect()
+  line.style.left = (r.left - g.left + r.width * hour / 24 - 1) + 'px'
+  line.style.top = (r.top - g.top - 6) + 'px'; line.style.height = (r.height + 12) + 'px'; line.style.bottom = 'auto'
+}
+grid.appendChild(line); place(); addEventListener('resize', place)
+const running = week[today].a.filter(([, s, e]) => hour >= s && hour < e).length
+const working = week[today].b.some(([k, s, e]) => k !== 'off' && hour >= s && hour < e)
+document.getElementById('nowtxt').innerHTML = `<i></i>${days[today]} ${fmt(hour)} · ${working ? 'people at work' : 'people off'}${running ? ` · ${running} task${running > 1 ? 's' : ''} running` : ''}`
+
+/* ---------- roles ---------- */
+const roles = [
+  { id: 'runtime', title: 'Senior Software Engineer, Sandbox Runtime', team: 'Engineering', loc: 'Remote · UTC−3 to UTC+5:30', type: 'Full time',
+    about: 'Every task runs in its own sealed workspace. You will make those workspaces start faster, survive restarts and stay locked down, at the scale of thousands of tasks at once.',
+    do: ['Own the lifecycle of workspaces: create, snapshot, resume, destroy', 'Tighten isolation: filesystem, process and network boundaries', 'Cut cold-start time and make long tasks cheaper to run', 'Write the runbooks and be part of the on-call rotation'],
+    bring: ['Years of systems programming, ideally in Rust or Go', 'Hands-on experience with Linux isolation: namespaces, cgroups, seccomp or micro-VMs', 'Care for observability and failure modes', 'Clear writing about hard trade-offs'],
+    nice: ['You have run a multi-tenant compute platform in production'] },
+  { id: 'web', title: 'Product Engineer, Web App', team: 'Engineering', loc: 'Remote · UTC to UTC+10', type: 'Full time',
+    about: 'The app is where people steer agents, review changes and open pull requests. You will build the parts they touch every day, on desktop and phone.',
+    do: ['Build features end to end, from idea to production', 'Make live task threads fast, even with thousands of events', 'Shape the review experience with design', 'Keep the app accessible and keyboard friendly'],
+    bring: ['Deep experience with TypeScript and a modern UI framework', 'Comfort with real-time data: WebSockets, streaming, optimistic updates', 'An eye for detail and motion', 'A habit of shipping small and often'],
+    nice: ['You have built developer tools or code review interfaces'] },
+  { id: 'design', title: 'Senior Product Designer', team: 'Design', loc: 'Remote · UTC−5 to UTC+5:30', type: 'Full time',
+    about: 'Working with agents is new. You will decide what it should feel like: how people brief a team, follow its work, and trust what comes back.',
+    do: ['Design core flows across web and mobile', 'Prototype in code or high-fidelity tools, and test with developers', 'Grow our design system with engineering', 'Write down the principles behind your decisions'],
+    bring: ['A portfolio of shipped product work for technical users', 'Strong interaction and visual craft', 'Comfort reading code and a diff', 'Calm, clear critique'],
+    nice: ['Experience designing for real-time or collaborative software'] },
+  { id: 'security', title: 'Security Engineer', team: 'Security', loc: 'Remote · 4 hours overlap with UTC', type: 'Full time',
+    about: 'Customers trust us with their code. You will make sure that trust is earned in the design, not just in the policy documents.',
+    do: ['Threat-model new features with the teams building them', 'Run our responsible disclosure program and triage reports', 'Harden the GitHub App, token handling and key storage', 'Lead incident response drills'],
+    bring: ['Experience securing cloud infrastructure and web applications', 'Working knowledge of sandboxing and secrets management', 'The judgement to tell real risk from noise', 'The ability to explain risk in plain words'],
+    nice: ['You have taken a company through an independent security audit'] },
+  { id: 'advocate', title: 'Developer Advocate', team: 'Go-to-market', loc: 'Remote · any time zone', type: 'Full time',
+    about: 'Developers learn from people they trust. You will show how real teams work with agents, honestly, including where it falls short.',
+    do: ['Write guides, examples and talks grounded in real work', 'Bring what you hear from developers back to the product team', 'Improve the docs and getting-started experience', 'Host workshops with engineering teams'],
+    bring: ['A background as a working software engineer', 'A track record of writing or teaching that developers value', 'Comfort on camera and on stage', 'Honesty over hype'],
+    nice: ['You maintain or contribute to open source projects'] },
+  { id: 'solutions', title: 'Solutions Engineer, Enterprise', team: 'Go-to-market', loc: 'Remote · UTC−8 to UTC−3', type: 'Full time',
+    about: 'Larger teams bring security reviews, single sign-on and custom setups. You will help them get from first call to their first merged pull request.',
+    do: ['Run technical evaluations with engineering leaders', 'Answer security questionnaires with the security team', 'Help customers set up SSO, repository access and model keys', 'Turn repeated questions into better docs and features'],
+    bring: ['Experience in a customer-facing technical role', 'Hands-on knowledge of Git workflows and CI', 'Patience and structure in complex conversations', 'Willingness to travel a few times a year'],
+    nice: ['You have worked as a software engineer before'] },
+]
+const list = document.getElementById('list'), filters = document.getElementById('filters'), roleSel = document.getElementById('f-role')
+const teams = ['All', ...new Set(roles.map(r => r.team))]
+const icon = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3v10M3 8h10"/></svg>'
+list.innerHTML = roles.map(r => `<details data-team="${r.team}" id="role-${r.id}">
+  <summary><span class="rt">${r.title}<small>${r.team} · ${r.type}</small></span><span class="team tag">${r.team}</span><span class="loc">${r.loc}</span><span class="pl" aria-hidden="true">${icon}</span></summary>
+  <div class="rbody"><div>
+    <h4>About the role</h4><p>${r.about}</p>
+    <h4>What you'll do</h4><ul>${r.do.map(x => `<li>${x}</li>`).join('')}</ul>
+    <h4>What you'll bring</h4><ul>${r.bring.map(x => `<li>${x}</li>`).join('')}</ul>
+    <h4>Nice to have</h4><ul>${r.nice.map(x => `<li>${x}</li>`).join('')}</ul>
+  </div><aside class="rside"><dl>
+    <div><dt>Team</dt><dd>${r.team}</dd></div><div><dt>Location</dt><dd>${r.loc}</dd></div><div><dt>Type</dt><dd>${r.type}</dd></div>
+    <div><dt>Salary</dt><dd>Band shared before your first interview, plus equity</dd></div><div><dt>Process</dt><dd>Intro call, paid work sample, two team conversations</dd></div>
+  </dl><button class="btn" type="button" data-apply="${r.id}">Apply for this role</button></aside></div></details>`).join('') + '<p class="empty" hidden id="none">No open roles on this team right now.</p>'
+roleSel.innerHTML += roles.map(r => `<option value="${r.id}">${r.title}</option>`).join('') + '<option value="general">General application</option>'
+filters.innerHTML = teams.map(t => `<button type="button" aria-pressed="${t === 'All'}" data-t="${t}">${t}<small>${t === 'All' ? roles.length : roles.filter(r => r.team === t).length}</small></button>`).join('')
+filters.onclick = e => {
+  const b = e.target.closest('button'); if (!b) return
+  filters.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b))
+  let n = 0
+  list.querySelectorAll('details').forEach(d => { const show = b.dataset.t === 'All' || d.dataset.team === b.dataset.t; d.hidden = !show; n += show })
+  document.getElementById('none').hidden = n > 0
+}
+document.getElementById('count').textContent = roles.length
+list.addEventListener('click', e => {
+  const b = e.target.closest('[data-apply]'); if (!b) return
+  roleSel.value = b.dataset.apply; clear('role')
+  document.getElementById('apply').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  setTimeout(() => document.getElementById('f-name').focus({ preventScroll: true }), 500)
+})
+if (location.hash.startsWith('#role-')) { const d = document.querySelector(location.hash); if (d) d.open = true }
+
+/* ---------- apply form ---------- */
+const form = document.getElementById('form'), note = document.getElementById('f-note')
+note.addEventListener('input', () => document.getElementById('n-count').textContent = `${note.value.length} / 1200`)
+function setErr(k, msg) { const i = form.elements[k]; i.setAttribute('aria-invalid', !!msg); i.setAttribute('aria-describedby', 'e-' + k); document.getElementById('e-' + k).textContent = msg || '' }
+function clear(k) { setErr(k, '') }
+;['name', 'email', 'role', 'link', 'note'].forEach(k => form.elements[k].addEventListener('input', () => clear(k)))
+form.addEventListener('submit', e => {
+  e.preventDefault()
+  const v = k => form.elements[k].value.trim(), errs = {}
+  if (v('name').length < 2) errs.name = 'Please tell us your name.'
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v('email'))) errs.email = 'Enter an email address like name@example.com.'
+  if (!v('role')) errs.role = 'Choose a role, or a general application.'
+  if (v('link') && !/^https?:\/\/[^\s.]+\.[^\s]{2,}$/.test(v('link'))) errs.link = 'Links should start with https:// and point to a page.'
+  if (v('note').length < 40) errs.note = `A couple of sentences, please (${40 - v('note').length} more characters).`
+  ;['name', 'email', 'role', 'link', 'note'].forEach(k => setErr(k, errs[k]))
+  const first = Object.keys(errs)[0]
+  if (first) { form.elements[first].focus(); return }
+  document.getElementById('ok-name').textContent = v('name').split(' ')[0]
+  document.getElementById('ok-role').textContent = roleSel.options[roleSel.selectedIndex].text
+  form.classList.add('done'); document.getElementById('ok').focus()
+})
+document.getElementById('again').onclick = () => { form.reset(); form.classList.remove('done'); document.getElementById('n-count').textContent = '0 / 1200'; form.elements.name.focus() }
+}
+</script>
+</body>
+</html>

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Markdown } from '@/components/markdown'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { splitDiff, type FileDiff as DiffOfFile } from '@/lib/diff'
 
 const CodeEditor = lazy(() => import('./code-editor').then((m) => ({ default: m.CodeEditor })))
 
@@ -24,12 +25,20 @@ interface Changes {
 const base = (id: string) => `/agent/conversations/${id}`
 export const filesKey = (id: string) => ['files', id] as const
 
-export default function WorkspacePanel({ conversationId, onClose }: { conversationId: string; onClose: () => void }) {
-  const [tab, setTab] = useState<'files' | 'changes'>('files')
+export default function WorkspacePanel({
+  conversationId,
+  onClose,
+  initialTab = 'files',
+}: {
+  conversationId: string
+  onClose: () => void
+  initialTab?: 'files' | 'changes'
+}) {
+  const [tab, setTab] = useState<'files' | 'changes'>(initialTab)
   const [open, setOpen] = useState<string | null>(null)
   return (
-    <aside aria-label="Chat files" className="flex w-full min-w-0 flex-col border-l bg-background md:w-[46%] md:max-w-3xl">
-      <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
+    <aside aria-label="Chat files" className="panel">
+      <div className="flex h-14 shrink-0 items-center gap-1 border-b px-2">
         {open ? (
           <Button variant="ghost" size="icon-sm" aria-label="Back to files" onClick={() => setOpen(null)}>
             <ArrowLeft />
@@ -217,7 +226,7 @@ function ChangesView({ conversationId, onOpen }: { conversationId: string; onOpe
 }
 
 // <details> keeps closed content in the DOM, so highlight a diff only once opened.
-function DiffFile({ file, onOpen }: { file: FileDiff; onOpen: (p: string) => void }) {
+function DiffFile({ file, onOpen }: { file: DiffOfFile; onOpen: (p: string) => void }) {
   const [shown, setShown] = useState(false)
   return (
     <details className="border-t" onToggle={(e) => setShown(e.currentTarget.open)}>
@@ -243,30 +252,6 @@ function fenced(body: string) {
   const fence = '`'.repeat(longest + 1)
   const cut = body.length > 60_000 ? body.slice(0, 60_000) + '\n… (cut for display)' : body
   return `${fence}diff\n${cut}\n${fence}`
-}
-
-interface FileDiff {
-  path: string
-  text: string
-  added: number
-  removed: number
-}
-
-function splitDiff(diff: string): FileDiff[] {
-  const out: FileDiff[] = []
-  for (const part of diff.split(/^(?=diff --git )/m)) {
-    if (!part.startsWith('diff --git ')) continue
-    const header = part.slice(0, part.indexOf('\n'))
-    const path = /^diff --git a\/.* b\/(.*)$/.exec(header)?.[1] ?? header
-    let added = 0
-    let removed = 0
-    for (const line of part.split('\n')) {
-      if (line.startsWith('+') && !line.startsWith('+++')) added++
-      else if (line.startsWith('-') && !line.startsWith('---')) removed++
-    }
-    out.push({ path, text: part.trimEnd(), added, removed })
-  }
-  return out
 }
 
 function Loading() {

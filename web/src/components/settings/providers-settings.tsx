@@ -260,7 +260,7 @@ function DefaultModelSelector({ providers, profiles, currentModel, recentProvide
     <Card>
       <CardHeader>
         <CardTitle>Default model route</CardTitle>
-        <CardDescription>Choose the connected provider and model Operon should use for chat and agents.</CardDescription>
+        <CardDescription>Choose the connected provider and model the agents should use for chat and agents.</CardDescription>
         {selectedProvider && connectedProviders.length > 0 && (
           <CardAction><Badge variant="secondary" className="rounded-full">{profiles.some((profile) => profile.provider === providerId) ? "Recently connected" : "Connected"}</Badge></CardAction>
         )}

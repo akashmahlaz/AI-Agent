@@ -1,23 +1,19 @@
 @import "tailwindcss";
 
-/* One light serif for headlines (11 KB, Basic Latin). Text stays on the
-   system sans. */
-@font-face {
-  font-family: "Source Serif Light";
-  src: url("/fonts/source-serif-300.woff2") format("woff2");
-  font-weight: 300;
-  font-display: swap;
-}
+/* Geist and Geist Mono (SIL Open Font License), latin subset, variable weight. */
+@font-face { font-family: "Geist"; src: url("/fonts/geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Geist Mono"; src: url("/fonts/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --color-indigo: var(--indigo);
-  --font-serif: "Source Serif Light", "Iowan Old Style", Georgia, serif;
-  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "Roboto Mono", Menlo, monospace;
+  --font-mono: "Geist Mono", ui-monospace, Menlo, monospace;
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
@@ -40,6 +36,7 @@
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
   --color-success: var(--success);
+  --color-faint: var(--faint);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -47,75 +44,83 @@
   --radius-2xl: calc(var(--radius) * 1.8);
 }
 
-/* "Horizon": quiet cool white, near-black ink, one indigo accent, and a
-   periwinkle-to-saffron dawn glow used only as a backdrop. */
+/* The approved design (main window and home page): warm white, near-black
+   ink, the sunrise palette (peach, rose, periwinkle) used only as light.
+   Dark mode is the .dark class on <html>, set from localStorage "lc-theme". */
 :root {
-    --background: #FBFBFD;
-    --foreground: #16162A;
-    --card: #FFFFFF;
-    --card-foreground: #16162A;
-    --popover: #FFFFFF;
-    --popover-foreground: #16162A;
-    --primary: #16162A;
-    --primary-foreground: #FBFBFD;
-    --secondary: #F3F3F8;
-    --secondary-foreground: #16162A;
-    --muted: #F3F3F8;
-    --muted-foreground: #55576B;
-    --accent: #EFEFF5;
-    --accent-foreground: #16162A;
-    --destructive: #B8322D;
-    --destructive-foreground: #FFFFFF;
-    --border: #E5E5EE;
-    --input: #D6D6E2;
-    --ring: #3E3BD9;
+    --background: #fcfbfa;
+    --foreground: #0b0b10;
+    --card: #ffffff;
+    --card-foreground: #0b0b10;
+    --popover: #ffffff;
+    --popover-foreground: #0b0b10;
+    --primary: #0b0b10;
+    --primary-foreground: #fcfbfa;
+    --secondary: #f3f1ee;
+    --secondary-foreground: #0b0b10;
+    --muted: #f3f1ee;
+    --muted-foreground: #55565f;
+    --faint: #8c8d96;
+    --accent: #0b0b100f;
+    --accent-foreground: #0b0b10;
+    --destructive: #c63d3d;
+    --destructive-foreground: #ffffff;
+    --border: #ebe9e6;
+    --input: #e2dfdb;
+    --ring: #3b6cff;
     --radius: 0.75rem;
-    --sidebar: #F6F6FA;
-    --sidebar-foreground: #16162A;
-    --sidebar-accent: #EDEDF4;
-    --sidebar-accent-foreground: #16162A;
-    --sidebar-border: #E5E5EE;
-    --success: #14773A;
-    --indigo: #3E3BD9;
-    --peri: #9AA6FF;
-    --saffron: #FFBE80;
+    --sidebar: #f6f4f2;
+    --sidebar-foreground: #0b0b10;
+    --sidebar-accent: #0b0b100f;
+    --sidebar-accent-foreground: #0b0b10;
+    --sidebar-border: #ebe9e6;
+    --success: #178a4c;
+    --indigo: #3b6cff;
+    --hover: #0b0b100a;
+    --user-bubble: #f1efec;
+    --code-bg: #f5f3f0;
+    --add: #178a4c; --add-bg: #e9f8ef; --del: #c63d3d; --del-bg: #fdeeee;
+    --glow: radial-gradient(40% 70% at 20% 30%,#ffd9c7,transparent 70%),radial-gradient(40% 70% at 80% 20%,#ffd1e2,transparent 70%),radial-gradient(50% 80% at 55% 90%,#d9e4ff,transparent 70%);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0D0D18;
-    --foreground: #EDEDF5;
-    --card: #16162A;
-    --card-foreground: #EDEDF5;
-    --popover: #16162A;
-    --popover-foreground: #EDEDF5;
-    --primary: #EDEDF5;
-    --primary-foreground: #0D0D18;
-    --secondary: #1C1C30;
-    --secondary-foreground: #EDEDF5;
-    --muted: #1C1C30;
-    --muted-foreground: #B3B4C6;
-    --accent: #202036;
-    --accent-foreground: #EDEDF5;
-    --destructive: #FF8A80;
-    --border: #2A2A42;
-    --input: #3A3A56;
-    --ring: #9C9AFF;
-    --sidebar: #111120;
-    --sidebar-foreground: #EDEDF5;
-    --sidebar-accent: #1E1E33;
-    --sidebar-accent-foreground: #EDEDF5;
-    --sidebar-border: #2A2A42;
-    --success: #5BD08A;
-    --indigo: #9C9AFF;
-    --peri: #3B3F9E;
-    --saffron: #7A4B22;
-  }
+.dark {
+    color-scheme: dark;
+    --background: #111114;
+    --foreground: #ececf1;
+    --card: #18181c;
+    --card-foreground: #ececf1;
+    --popover: #18181c;
+    --popover-foreground: #ececf1;
+    --primary: #ececf1;
+    --primary-foreground: #111114;
+    --secondary: #1e1e23;
+    --secondary-foreground: #ececf1;
+    --muted: #1e1e23;
+    --muted-foreground: #a3a3ae;
+    --faint: #73737e;
+    --accent: #ffffff10;
+    --accent-foreground: #ececf1;
+    --destructive: #ff7b7b;
+    --border: #232329;
+    --input: #2c2c33;
+    --ring: #7a95ff;
+    --sidebar: #0c0c0e;
+    --sidebar-foreground: #ececf1;
+    --sidebar-accent: #ffffff10;
+    --sidebar-accent-foreground: #ececf1;
+    --sidebar-border: #232329;
+    --success: #4ad189;
+    --indigo: #7a95ff;
+    --hover: #ffffff0a;
+    --user-bubble: #1e1e24;
+    --code-bg: #1b1b20;
+    --add: #4ad189; --add-bg: #173323; --del: #ff7b7b; --del-bg: #3a1c1e;
+    --glow: radial-gradient(40% 70% at 20% 30%,#ff8a5c33,transparent 70%),radial-gradient(40% 70% at 80% 20%,#ff5c8a2e,transparent 70%),radial-gradient(50% 80% at 55% 90%,#5c7cff33,transparent 70%);
 }
 
 @layer base {
   * { @apply border-border outline-ring/50; }
-  html { @apply font-sans antialiased; color-scheme: light dark; }
+  html { @apply font-sans antialiased; color-scheme: light; }
   body { @apply bg-background text-foreground; }
   ::selection { background: color-mix(in srgb, var(--indigo) 20%, transparent); }
   h1, h2 { text-wrap: balance; }
@@ -157,17 +162,14 @@
 .tok-tagName { color: var(--th-tag); }
 .tok-attributeName { color: var(--th-attr); }
 
-/* ---- Sign-up and log-in backdrop, in the home page's manner: a saffron
-   wash from the top and periwinkle from the sides, fading to the page. ---- */
-.wash { position: relative; isolation: isolate; overflow-x: clip; background: #FAFAFA; }
+/* ---- Sign-up and log-in backdrop: the home page's painted sunrise with a
+   fine grain, fading into the page. ---- */
+.wash { position: relative; isolation: isolate; overflow-x: clip; background: #fff7f3; color: #0b0b10; }
 .wash::before {
-  content: ""; position: absolute; z-index: -1; inset: 0 0 auto; height: 720px; pointer-events: none;
-  background:
-    radial-gradient(60% 46% at 50% 0%, #FF7A1A 0%, rgba(255,122,26,.7) 30%, rgba(255,150,80,0) 72%),
-    radial-gradient(46% 70% at 0% 40%, #A9B5FF 0%, rgba(169,181,255,0) 70%),
-    radial-gradient(46% 70% at 100% 40%, #A9B5FF 0%, rgba(169,181,255,0) 70%);
-  -webkit-mask: linear-gradient(#000 40%, transparent); mask: linear-gradient(#000 40%, transparent);
+  content: ""; position: absolute; z-index: -1; inset: 0; pointer-events: none;
+  background: radial-gradient(60% 55% at 18% 18%,#ffd6c2 0%,transparent 60%),radial-gradient(55% 60% at 85% 10%,#ffc7da 0%,transparent 62%),radial-gradient(70% 60% at 55% 55%,#d6e2ff 0%,transparent 70%),radial-gradient(50% 50% at 10% 70%,#e6dcff 0%,transparent 70%);
 }
-@media (prefers-color-scheme: dark) { .wash { background: var(--background); } .wash::before { opacity: .45; } }
-.auth-shadow { box-shadow: 0 1px 2px rgba(23,23,31,.05), 0 24px 60px -28px rgba(52,52,120,.35); }
-.pill-navy { background: linear-gradient(180deg, #34385A, #1D1F33 60%); color: #fff; box-shadow: 0 1px 0 rgba(255,255,255,.14) inset, 0 6px 16px -6px rgba(29,31,51,.45); }
+.wash::after { content: ""; position: absolute; z-index: -1; inset: 0; pointer-events: none; background-image: radial-gradient(#0b0b10 .6px, transparent .7px); background-size: 5px 5px; opacity: .06; }
+.auth-shadow { box-shadow: 0 1px 2px #0000000d, 0 30px 60px -30px #3a1f5a55; }
+.pill-navy { background: #0b0b10; color: #fff; }
+.pill-navy:hover { opacity: .88; }

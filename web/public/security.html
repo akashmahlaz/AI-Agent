@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Security and trust center · {NAME}</title>
+<meta name="description" content="How every task runs in a sealed workspace with no network and no tokens inside, and how we protect your code and data.">
+<link rel="stylesheet" href="/site.css">
+<style>
+main.pg-sec .pagehead h1{max-width:13ch;margin-left:auto;margin-right:auto}
+main.pg-sec .facts{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin-top:34px}
+main.pg-sec .facts span{display:inline-flex;align-items:center;gap:9px;height:38px;padding:0 14px;border-radius:999px;background:#ffffffc4;border:1px solid #fff;font-size:14px;backdrop-filter:blur(8px)}
+main.pg-sec .facts svg{color:#178a4c}
+
+/* isolation model */
+main.pg-sec .model{margin-top:10px}
+main.pg-sec .model .intro{text-align:center;max-width:40em;margin:0 auto}
+main.pg-sec .model .intro p{margin-top:14px;color:var(--soft);font-size:17px}
+main.pg-sec .lab{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,.9fr);gap:24px;margin-top:44px;align-items:stretch}
+main.pg-sec .world{border-radius:24px;padding:22px;display:grid;grid-template-rows:auto 1fr auto;gap:0}
+main.pg-sec .ext{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+main.pg-sec .ext .n{background:#ffffffd9;border:1px solid #fff;border-radius:14px;padding:10px 12px;font-size:13.5px;display:flex;gap:10px;align-items:center;transition:box-shadow .3s,background .3s}
+main.pg-sec .ext .n i{flex:none;width:28px;height:28px;border-radius:9px;display:grid;place-items:center;background:var(--chipbg)}
+main.pg-sec .ext .n b{display:block;font-weight:500}
+main.pg-sec .ext .n small{display:block;color:var(--soft);font-size:12px;line-height:1.35}
+main.pg-sec .ext .n.hit{box-shadow:0 0 0 2px #ff5c8a,0 10px 30px -10px #ff5c8a88;background:#fff}
+main.pg-sec .wires{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;height:34px}
+main.pg-sec .wires span{position:relative}
+main.pg-sec .wires span::before{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1.5px dashed #0b0b1033}
+main.pg-sec .wires span.blocked::after{content:"×";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:18px;height:18px;border-radius:50%;background:#fff;color:#c63d3d;display:grid;place-items:center;font:600 13px/18px var(--sans);text-align:center;box-shadow:0 2px 6px #0002}
+main.pg-sec .wires em{position:absolute;left:calc(50% + 10px);top:50%;transform:translateY(-50%);font:11.5px var(--mono);font-style:normal;color:var(--soft);white-space:nowrap}
+main.pg-sec .plane{background:#ffffffb8;border:1px solid #fff;border-radius:20px;padding:16px;backdrop-filter:blur(10px);box-shadow:0 30px 60px -36px #3a1f5a66}
+main.pg-sec .plane .hd{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+main.pg-sec .plane .hd b{font-weight:500;font-size:14px}
+main.pg-sec .vaults{display:flex;gap:8px;flex-wrap:wrap}
+main.pg-sec .vault{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 10px;border-radius:8px;background:#fff;border:1px solid var(--line);font-size:12.5px;transition:box-shadow .3s}
+main.pg-sec .vault.hit{box-shadow:0 0 0 2px #16a34a,0 8px 20px -10px #16a34a99}
+main.pg-sec .ws{position:relative;margin-top:14px;padding:16px;border-radius:16px;font-size:13px;min-height:236px;outline:2px dashed #ffffff26;outline-offset:-8px;transition:box-shadow .2s}
+main.pg-sec .ws.shake{animation:shake .45s}
+@keyframes shake{20%{transform:translateX(-4px)}40%{transform:translateX(4px)}60%{transform:translateX(-2px)}80%{transform:translateX(2px)}}
+main.pg-sec .ws .top{display:flex;flex-wrap:wrap;gap:4px 10px;justify-content:space-between;align-items:center;color:var(--appsoft);font-size:12px}
+main.pg-sec .ws .top b{color:var(--apptext);font-weight:500;font-size:13px}
+main.pg-sec .ws .seal{display:inline-flex;align-items:center;gap:6px;color:#9ff0c0;font:11.5px var(--mono)}
+main.pg-sec .ws .seal i{width:6px;height:6px;border-radius:50%;background:#3ccf7a}
+main.pg-sec .ws .inner{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-top:14px}
+main.pg-sec .ws .files{font:12px/1.9 var(--mono);color:#c9c9d2;background:var(--app2);border:1px solid var(--appline);border-radius:10px;padding:8px 12px}
+main.pg-sec .ws .files span{color:var(--appsoft)}
+main.pg-sec .ws .crew{display:grid;gap:6px}
+main.pg-sec .ws .crew div{display:flex;align-items:center;gap:8px;color:#d9d9e0;background:var(--app2);border:1px solid var(--appline);border-radius:10px;padding:6px 8px}
+main.pg-sec .ws .crew .agent{width:22px;height:22px;border-radius:7px;font-size:10.5px}
+main.pg-sec .probe{position:absolute;left:50%;top:58%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:#ff5c8a;box-shadow:0 0 14px #ff5c8a;opacity:0;pointer-events:none}
+main.pg-sec .probe.go{animation:probe 1.1s cubic-bezier(.3,.6,.3,1) forwards}
+@keyframes probe{0%{opacity:1;transform:none}70%{opacity:1;transform:translate(var(--dx),var(--dy))}80%{transform:translate(calc(var(--dx)*.9),calc(var(--dy)*.9))}100%{opacity:0;transform:translate(calc(var(--dx)*.9),calc(var(--dy)*.9)) scale(2.2)}}
+main.pg-sec .egress{margin-top:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;color:var(--soft);flex-wrap:wrap}
+main.pg-sec .egress span{display:inline-flex;align-items:center;gap:6px}
+
+main.pg-sec .term{display:flex;flex-direction:column;min-height:100%}
+main.pg-sec .term .bar{display:flex;align-items:center;gap:10px;height:42px;padding:0 14px;border-bottom:1px solid var(--appline);background:var(--app2);font-size:13px;color:var(--appsoft)}
+main.pg-sec .term .bar b{color:var(--apptext);font-weight:500}
+main.pg-sec .dots{display:flex;gap:6px}.dots i{width:10px;height:10px;border-radius:50%;background:#3a3a42}
+main.pg-sec .tries{display:flex;flex-wrap:wrap;gap:8px;padding:14px 14px 4px}
+main.pg-sec .tries button{height:32px;padding:0 12px;border-radius:9px;background:var(--app3);border:1px solid var(--appline);color:var(--apptext);font-size:13px;transition:background .2s}
+main.pg-sec .tries button:hover{background:#2a2a31}
+main.pg-sec .tries button[aria-pressed=true]{background:#fff;color:#0b0b10;border-color:#fff}
+main.pg-sec .log{flex:1;padding:12px 16px 16px;font:12.5px/1.75 var(--mono);color:#c9c9d2;overflow:auto;max-height:340px;min-height:220px}
+main.pg-sec .log .cmd{color:#fff}.log .cmd::before{content:"agent@workspace $ ";color:#7a8cff}
+main.pg-sec .log .no{color:#ff8f8f}.log .dim{color:var(--appsoft)}
+main.pg-sec .log .why{font-family:var(--sans);font-size:13.5px;line-height:1.55;color:#ececf1;background:#ffffff0a;border:1px solid var(--appline);border-radius:10px;padding:10px 12px;margin:8px 0 14px}
+main.pg-sec .log .why b{color:#9ff0c0;font-weight:500}
+main.pg-sec .score{padding:10px 16px;border-top:1px solid var(--appline);display:flex;justify-content:space-between;font:12px var(--mono);color:var(--appsoft)}
+main.pg-sec .score b{color:#9ff0c0;font-weight:500}
+
+/* trust body */
+main.pg-sec .body{margin-top:130px;display:grid;grid-template-columns:220px minmax(0,1fr);gap:64px}
+main.pg-sec .toc{position:sticky;top:96px;align-self:start;display:grid;gap:2px;font-size:14px}
+main.pg-sec .toc p{font:500 12.5px var(--sans);color:var(--faint);margin-bottom:8px}
+main.pg-sec .toc a{padding:6px 10px;border-radius:8px;color:var(--soft);border-left:2px solid transparent}
+main.pg-sec .toc a:hover{color:var(--ink);background:var(--warm)}
+main.pg-sec .toc a.on{color:var(--ink);background:var(--warm);font-weight:500}
+main.pg-sec .sec{padding:0 0 52px;margin-bottom:52px;border-bottom:1px solid var(--line);scroll-margin-top:90px}
+main.pg-sec .sec:last-child{border-bottom:0}
+main.pg-sec .sec>.k{font:500 12.5px var(--mono);color:var(--faint)}
+main.pg-sec .sec h2{margin-top:10px;max-width:22ch}
+main.pg-sec .sec .lede{margin-top:14px;color:#3a3b44;font-size:17.5px;max-width:40em}
+main.pg-sec .spec{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 40px;margin-top:28px;border-top:1px solid var(--line)}
+main.pg-sec .spec div{padding:16px 0;border-bottom:1px solid var(--line)}
+main.pg-sec .spec b{font-weight:500;display:block}
+main.pg-sec .spec span{color:var(--soft);font-size:15px}
+main.pg-sec table{width:100%;border-collapse:collapse;margin-top:28px;font-size:15px}
+main.pg-sec th,main.pg-sec td{text-align:left;padding:14px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+main.pg-sec th{font:500 12.5px var(--sans);color:var(--faint);border-bottom-color:#dcdad6}
+main.pg-sec th:first-child,main.pg-sec td:first-child{padding-left:0}
+main.pg-sec td:first-child{font-weight:500}
+main.pg-sec td .tag{white-space:nowrap}
+main.pg-sec .tag.rw{background:#fff1e8;color:#9a4a1f}.tag.r{background:#ecf6f0;color:#1d7a46}
+main.pg-sec .never{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+main.pg-sec .never span{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:999px;border:1px dashed #d4d1cc;font-size:13.5px;color:var(--soft)}
+main.pg-sec .never span::before{content:"";width:10px;height:1.5px;background:#c63d3d}
+main.pg-sec .callout{margin-top:24px;padding:18px 20px;border-radius:16px;font-size:15px;color:#3a3b44}
+main.pg-sec .steps3{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin-top:28px;border:1px solid var(--line);border-radius:18px;overflow:hidden}
+main.pg-sec .steps3 div{padding:20px;border-right:1px solid var(--line)}
+main.pg-sec .steps3 div:last-child{border-right:0}
+main.pg-sec .steps3 small{font:500 12px var(--mono);color:var(--faint)}
+main.pg-sec .steps3 b{display:block;font-weight:500;margin-top:8px}
+main.pg-sec .steps3 span{display:block;color:var(--soft);font-size:14.5px;margin-top:4px}
+main.pg-sec .cols2{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:24px}
+main.pg-sec .cols2 h3{font:500 16px var(--sans)}
+main.pg-sec .cols2 ul{margin:10px 0 0;padding-left:18px;display:grid;gap:6px;color:#3a3b44;font-size:15px}
+main.pg-sec .status{display:grid;gap:0;margin-top:24px;border-top:1px solid var(--line)}
+main.pg-sec .status div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;padding:15px 0;border-bottom:1px solid var(--line);font-size:15px;align-items:center}
+main.pg-sec .status em{font-style:normal;font:12.5px var(--mono);display:inline-flex;align-items:center;gap:7px;color:var(--soft);white-space:nowrap}
+main.pg-sec .status em i{width:8px;height:8px;border-radius:50%}
+
+/* policies */
+main.pg-sec .pols{margin-top:28px;border:1px solid var(--line);border-radius:18px;overflow:hidden}
+main.pg-sec .pol{display:grid;grid-template-columns:28px 36px minmax(0,1fr) auto;gap:14px;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line);cursor:pointer;transition:background .15s}
+main.pg-sec .pol:last-child{border-bottom:0}
+main.pg-sec .pol:hover{background:var(--warm)}
+main.pg-sec .pol input{width:18px;height:18px;accent-color:#0b0b10;margin:0}
+main.pg-sec .pol .doc{width:32px;height:40px;border-radius:5px 12px 5px 5px;background:#fff;border:1px solid #e4e1dc;position:relative;box-shadow:0 4px 10px -6px #0003}
+main.pg-sec .pol .doc::after{content:"";position:absolute;left:7px;right:7px;top:14px;height:12px;background:repeating-linear-gradient(#e7e4df 0 2px,transparent 2px 5px)}
+main.pg-sec .pol .doc i{position:absolute;bottom:-4px;right:-6px;font:600 8.5px/1 var(--sans);font-style:normal;padding:3px 4px;border-radius:4px;color:#fff;background:#c63d3d}
+main.pg-sec .pol b{font-weight:500;display:block}
+main.pg-sec .pol small{color:var(--soft);font-size:13.5px}
+main.pg-sec .pol .sz{font:12px var(--mono);color:var(--faint);white-space:nowrap}
+main.pg-sec .req{display:flex;gap:10px;align-items:flex-start;margin-top:18px;flex-wrap:wrap}
+main.pg-sec .req .field{flex:1 1 260px}
+main.pg-sec .req .btn{margin-top:26px}
+main.pg-sec .req .err{color:var(--del);font-size:13px}
+main.pg-sec .input[aria-invalid=true]{border-color:#dc262688;box-shadow:0 0 0 4px #dc26261a}
+main.pg-sec .sel{font-size:14px;color:var(--soft);margin-top:14px}
+main.pg-sec .sent{display:none;margin-top:18px;padding:16px 18px;border-radius:14px;background:#ecf6f0;color:#1d5a36;font-size:15px}
+main.pg-sec .sent.show{display:block;animation:fade .4s}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}}
+
+@media(max-width:1060px){main.pg-sec .lab{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:900px){
+  main.pg-sec .body{grid-template-columns:minmax(0,1fr);gap:0}
+  main.pg-sec .toc{position:static;display:flex;flex-wrap:wrap;gap:6px;margin-bottom:48px}
+  main.pg-sec .toc p{width:100%}
+  main.pg-sec .toc a{border:1px solid var(--line);border-radius:999px;padding:5px 12px}
+  main.pg-sec .steps3{grid-template-columns:1fr 1fr}
+  main.pg-sec .steps3 div:nth-child(2){border-right:0}
+  main.pg-sec .steps3 div:nth-child(-n+2){border-bottom:1px solid var(--line)}
+}
+@media(max-width:680px){
+  main.pg-sec .world{padding:12px}
+  main.pg-sec .ext{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:6px}
+  main.pg-sec .ext .n{flex-direction:column;align-items:flex-start;padding:8px;gap:6px}
+  main.pg-sec .ext .n small{display:none}
+  main.pg-sec .wires{gap:6px}
+  main.pg-sec .wires em{display:none}
+  main.pg-sec .ws .inner{grid-template-columns:minmax(0,1fr)}
+  main.pg-sec .ws .crew{grid-template-columns:1fr 1fr}
+  main.pg-sec .spec,main.pg-sec .cols2{grid-template-columns:minmax(0,1fr)}
+  main.pg-sec .steps3{grid-template-columns:minmax(0,1fr)}
+  main.pg-sec .steps3 div{border-right:0;border-bottom:1px solid var(--line)}
+  main.pg-sec .steps3 div:last-child{border-bottom:0}
+  main.pg-sec .pol{grid-template-columns:22px minmax(0,1fr);padding:14px}
+  main.pg-sec .pol .doc{display:none}
+  main.pg-sec .pol .sz{grid-column:2}
+  main.pg-sec table.gh th:nth-child(3),main.pg-sec table.gh td:nth-child(3){display:none}
+  main.pg-sec table{font-size:14px}
+  main.pg-sec .tries button{font-size:12.5px;padding:0 10px}
+  main.pg-sec .req .btn{margin-top:4px}
+}
+</style>
+</head>
+<body>
+<header data-site-header></header>
+<main class="pg-sec">
+  <section class="atmos pagehead"><div class="wrap">
+    <span class="pill"><b></b>Trust center</span>
+    <h1 class="h1" style="margin-top:24px">Your code works in a room with no doors.</h1>
+    <p class="lead">Every task runs in its own sealed workspace. There's no network inside, no tokens inside, and nothing reaches your repository until you open the pull request yourself.</p>
+    <div class="facts">
+      <span><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3.5 8.5l3 3 6-7"/></svg>One isolated workspace per task</span>
+      <span><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3.5 8.5l3 3 6-7"/></svg>No network inside</span>
+      <span><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3.5 8.5l3 3 6-7"/></svg>Tokens never enter the workspace</span>
+      <span><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3.5 8.5l3 3 6-7"/></svg>Never trained on your code</span>
+    </div>
+  </div><div class="fade"></div></section>
+
+  <section class="model wrap" aria-labelledby="model-h">
+    <div class="intro">
+      <p class="eyebrow">The isolation model</p>
+      <h2 class="h2" id="model-h" style="margin-top:12px">Go on, try to get out</h2>
+      <p>One side shows everything a task could try to reach. The other is a terminal inside the workspace. Pick something an agent should never be able to do, and watch what happens.</p>
+    </div>
+
+    <div class="lab">
+      <div class="paint p3 world" aria-label="Diagram of the isolation model">
+        <div class="ext">
+          <div class="n" id="n-github"><i><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="8" r="1.6"/><path d="M4 5v6M4 5.5c0 2.5 2 2.5 6.4 2.5"/></svg></i><div><b>Your GitHub</b><small>Reached only by the control plane</small></div></div>
+          <div class="n" id="n-model"><i><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M5.5 8h5M8 5.5v5"/></svg></i><div><b>Model providers</b><small>Called with your key, from outside</small></div></div>
+          <div class="n" id="n-net"><i><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c2 2 2 9 0 11M8 2.5c-2 2-2 9 0 11"/></svg></i><div><b>The internet</b><small>Not reachable from a task</small></div></div>
+        </div>
+        <div class="wires" aria-hidden="true"><span><em>token stays here</em></span><span><em>your key, used here</em></span><span class="blocked"></span></div>
+        <div class="plane">
+          <div class="hd"><b>Control plane</b>
+            <div class="vaults"><span class="vault" id="v-token"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>GitHub token · 1 h</span><span class="vault" id="v-key"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>Model keys</span><span class="vault" id="v-diff">Diff gate</span></div>
+          </div>
+          <div class="ws dark-window" id="ws">
+            <div class="top"><b>Workspace · T-48213</b><span class="seal"><i></i>sealed · no network</span></div>
+            <div class="inner">
+              <div class="files">kirana-app/<br><span>├</span> src/checkout/<br><span>├</span> tests/<br><span>├</span> package.json<br><span>└</span> node_modules/ <span>(read-only)</span></div>
+              <div class="crew"><div><span class="agent a-plan">P</span>Planner</div><div><span class="agent a-code">C</span>Coder</div><div><span class="agent a-test">T</span>Tester</div><div><span class="agent a-review">R</span>Reviewer</div></div>
+            </div>
+            <span class="probe" id="probe" aria-hidden="true"></span>
+          </div>
+          <div class="egress"><span>↓ Code snapshot in, at the start</span><span>↑ A diff out, for your review</span></div>
+        </div>
+        <div class="wires" aria-hidden="true" style="grid-template-columns:1fr"><span class="blocked"><em>other tasks and customers</em></span></div>
+        <div class="ext" style="grid-template-columns:1fr">
+          <div class="n" id="n-other"><i><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg></i><div><b>Every other workspace</b><small>Separate machine, kernel and disk</small></div></div>
+        </div>
+      </div>
+
+      <div class="dark-window term">
+        <div class="bar"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><b>Inside the workspace</b></div>
+        <div class="tries" role="group" aria-label="Try to break out" id="tries">
+          <button type="button" data-a="net">Reach the internet</button>
+          <button type="button" data-a="token">Read the GitHub token</button>
+          <button type="button" data-a="push">Push to main</button>
+          <button type="button" data-a="key">Read a model key</button>
+          <button type="button" data-a="other">Look at another task</button>
+        </div>
+        <div class="log" id="log" aria-live="polite"><div class="dim"># You're an agent inside task T-48213.</div><div class="dim"># Choose an action above.</div></div>
+        <div class="score"><span>Attempts <b id="tried">0</b> / 5</span><span>Escapes <b>0</b></span></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="body wrap">
+    <nav class="toc" aria-label="On this page" id="toc">
+      <p>On this page</p>
+      <a href="#isolation">Workspace isolation</a>
+      <a href="#network">Network</a>
+      <a href="#secrets">Tokens and keys</a>
+      <a href="#encryption">Encryption</a>
+      <a href="#retention">Data retention</a>
+      <a href="#github">GitHub App permissions</a>
+      <a href="#models">Your code and models</a>
+      <a href="#people">Access by our team</a>
+      <a href="#compliance">Compliance</a>
+      <a href="#disclosure">Responsible disclosure</a>
+      <a href="#policies">Policies</a>
+    </nav>
+
+    <div>
+      <section class="sec" id="isolation">
+        <span class="k">01</span>
+        <h2 class="h3">Workspace isolation</h2>
+        <p class="lede">Each task gets a fresh workspace: a lightweight virtual machine with its own kernel, filesystem and process space. It is created for that task, used by that task's agents only, and destroyed when the task closes.</p>
+        <div class="spec">
+          <div><b>One task, one machine</b><span>No two tasks share a kernel, a disk or memory, even within one account.</span></div>
+          <div><b>Fresh every time</b><span>Workspaces start from a clean image and a snapshot of the branch you picked.</span></div>
+          <div><b>Survives restarts</b><span>Long tasks are checkpointed, so work resumes on a new machine without losing progress.</span></div>
+          <div><b>Limited by design</b><span>CPU, memory, disk and run time are capped per task, so one runaway process can't affect anything else.</span></div>
+          <div><b>No privileged access</b><span>Agents run as an unprivileged user. System calls are filtered to what builds and tests need.</span></div>
+          <div><b>Gone when done</b><span>Workspace disks are deleted 7 days after a task closes, or straight away if you delete the task.</span></div>
+        </div>
+      </section>
+
+      <section class="sec" id="network">
+        <span class="k">02</span>
+        <h2 class="h3">No network inside the workspace</h2>
+        <p class="lede">A workspace has no route to the internet, to our internal services, or to other workspaces. Code inside it can't download a script, call an unknown server or send your source anywhere.</p>
+        <div class="spec">
+          <div><b>Dependencies prepared in advance</b><span>Before a task starts, the control plane fetches the packages in your lockfile from their public registries and mounts them read-only.</span></div>
+          <div><b>Model calls happen outside</b><span>Agents ask the control plane to call the model. The control plane makes the request with your key and returns only the reply.</span></div>
+          <div><b>Two narrow doors</b><span>A code snapshot comes in at the start. A diff goes out at the end. Nothing else crosses the boundary.</span></div>
+          <div><b>Everything is logged</b><span>Each model call, command and file change is recorded in the task thread, where you can read it.</span></div>
+        </div>
+      </section>
+
+      <section class="sec" id="secrets">
+        <span class="k">03</span>
+        <h2 class="h3">Tokens and keys never enter the workspace</h2>
+        <p class="lede">Agents don't need credentials to write code, so they never get them. Anything that can act on your behalf stays in the control plane.</p>
+        <div class="spec">
+          <div><b>GitHub tokens are short-lived</b><span>The GitHub App issues an installation token that expires within one hour. It's used by the control plane to read your branch and, when you choose, to push a branch and open your pull request.</span></div>
+          <div><b>Model keys are sealed</b><span>Your provider keys are encrypted with a key unique to your account and decrypted only in memory, for the moment a call is made.</span></div>
+          <div><b>Keys are write-only to you</b><span>Once saved, a key can be replaced or deleted, but never shown again, to you or to us.</span></div>
+          <div><b>Secrets are kept out of transcripts</b><span>Values that look like keys or tokens are masked in task threads and logs.</span></div>
+        </div>
+      </section>
+
+      <section class="sec" id="encryption">
+        <span class="k">04</span>
+        <h2 class="h3">Encryption</h2>
+        <p class="lede">Your data is encrypted whenever it moves and wherever it rests.</p>
+        <div class="spec">
+          <div><b>In transit</b><span>TLS 1.2 or newer for every connection, TLS 1.3 preferred, with HSTS on all our domains.</span></div>
+          <div><b>At rest</b><span>AES-256 for databases, backups, workspace disks and stored transcripts.</span></div>
+          <div><b>Key management</b><span>Encryption keys live in a managed key service, are rotated at least yearly, and are never stored next to the data they protect.</span></div>
+          <div><b>Per-account keys</b><span>Model keys and other secrets use envelope encryption with a separate data key for each account.</span></div>
+        </div>
+      </section>
+
+      <section class="sec" id="retention">
+        <span class="k">05</span>
+        <h2 class="h3">Data retention</h2>
+        <p class="lede">We keep data only as long as it's useful to you, and delete it on a fixed schedule.</p>
+        <table>
+          <thead><tr><th scope="col">Data</th><th scope="col">How long we keep it</th><th scope="col">You can delete it</th></tr></thead>
+          <tbody>
+            <tr><td>Workspace disk and files</td><td>7 days after the task closes</td><td>Any time, by deleting the task</td></tr>
+            <tr><td>Task threads and diffs</td><td>While your account is open</td><td>Any time, per task or all at once</td></tr>
+            <tr><td>Model keys</td><td>Until you remove them</td><td>Any time, in Settings</td></tr>
+            <tr><td>Operational logs</td><td>30 days</td><td>Deleted automatically</td></tr>
+            <tr><td>Encrypted backups</td><td>35 days, rolling</td><td>Expire automatically</td></tr>
+            <tr><td>Account data after you close your account</td><td>Deleted within 30 days</td><td>Closing the account starts it</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="sec" id="github">
+        <span class="k">06</span>
+        <h2 class="h3">GitHub App permissions</h2>
+        <p class="lede">You install our GitHub App on the repositories you choose, not your whole account. These are the only permissions it asks for, and why.</p>
+        <table class="gh">
+          <thead><tr><th scope="col">Permission</th><th scope="col">Access</th><th scope="col">Why we need it</th></tr></thead>
+          <tbody>
+            <tr><td>Contents</td><td><span class="tag rw">Read and write</span></td><td>Read the branch a task starts from. Write only when you open a pull request, to push the task's branch.</td></tr>
+            <tr><td>Pull requests</td><td><span class="tag rw">Read and write</span></td><td>Open the pull request when you ask, and show its review state in the app.</td></tr>
+            <tr><td>Metadata</td><td><span class="tag r">Read</span></td><td>List the repositories and branches you can pick from.</td></tr>
+            <tr><td>Checks and statuses</td><td><span class="tag r">Read</span></td><td>Show your CI results next to the task.</td></tr>
+            <tr><td>Issues</td><td><span class="tag r">Read</span></td><td>Optional. Lets you start a task from an issue.</td></tr>
+          </tbody>
+        </table>
+        <p class="muted" style="margin-top:22px;font-size:14.5px">Never requested:</p>
+        <div class="never"><span>Administration</span><span>Repository secrets</span><span>Workflows</span><span>Organization members</span><span>Deployments</span><span>Webhooks</span></div>
+        <div class="callout paint p4">The app never pushes to an existing branch and never merges. Branch protection rules and required reviews on your repository apply to our pull requests exactly as they do to anyone else's.</div>
+      </section>
+
+      <section class="sec" id="models">
+        <span class="k">07</span>
+        <h2 class="h3">Your code and models</h2>
+        <p class="lede">You choose the model providers and bring your own keys. Your code is sent to the provider you choose, under your agreement with them, only as needed to do the task.</p>
+        <div class="spec">
+          <div><b>We never train on your code</b><span>Not your repositories, not your task threads, not your diffs. Not for us, not for anyone.</span></div>
+          <div><b>You pick where it goes</b><span>Requests go only to the providers whose keys you've added. You can restrict which providers an organization may use.</span></div>
+          <div><b>Minimal context</b><span>Agents send the files a step needs, not your whole repository.</span></div>
+          <div><b>Visible in the thread</b><span>Every model call is listed in the task, with the files it included.</span></div>
+        </div>
+      </section>
+
+      <section class="sec" id="people">
+        <span class="k">08</span>
+        <h2 class="h3">Access by our team</h2>
+        <p class="lede">By default, nobody at our company can read your code or task threads.</p>
+        <div class="spec">
+          <div><b>Only with your permission</b><span>Support can view a task only when you share it from the app, and only for the time you choose.</span></div>
+          <div><b>Least privilege</b><span>Production access is limited to a small on-call group, granted per session, and expires automatically.</span></div>
+          <div><b>Strong sign-in</b><span>Every employee uses hardware security keys and single sign-on, on managed devices.</span></div>
+          <div><b>Recorded</b><span>Every access to production is logged and reviewed every week.</span></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compliance">
+        <span class="k">09</span>
+        <h2 class="h3">Compliance</h2>
+        <p class="lede">Independent checks matter more than our own claims. Here's where we stand today.</p>
+        <div class="status">
+          <div><span>SOC 2 Type II audit</span><em><i style="background:#f59e0b"></i>In progress</em></div>
+          <div><span>Annual third-party penetration test</span><em><i style="background:#16a34a"></i>Completed, November 2026</em></div>
+          <div><span>GDPR and UK GDPR</span><em><i style="background:#16a34a"></i>Data processing agreement available</em></div>
+          <div><span>Standard contractual clauses for transfers</span><em><i style="background:#16a34a"></i>Included in the DPA</em></div>
+          <div><span>Security questionnaires</span><em><i style="background:#16a34a"></i>Answered by our security team</em></div>
+        </div>
+        <p style="margin-top:20px"><a class="link" href="/dpa.html">Read the data processing agreement</a></p>
+      </section>
+
+      <section class="sec" id="disclosure">
+        <span class="k">10</span>
+        <h2 class="h3">Responsible disclosure</h2>
+        <p class="lede">If you think you've found a vulnerability, we want to hear from you, and we'll work with you to fix it quickly. We won't take legal action against research done in good faith under these rules.</p>
+        <div class="steps3">
+          <div><small>Within 2 business days</small><b>We acknowledge</b><span>A person from the security team replies and confirms we're looking.</span></div>
+          <div><small>Within 5 business days</small><b>We assess</b><span>We confirm the issue and agree a severity with you.</span></div>
+          <div><small>Critical issues within 30 days</small><b>We fix</b><span>We keep you updated as we work on a fix.</span></div>
+          <div><small>When you're ready</small><b>We credit you</b><span>With your permission, we thank you by name on this page.</span></div>
+        </div>
+        <div class="cols2">
+          <div><h3>Please do</h3><ul>
+            <li>Test only against accounts you own or have permission to use</li>
+            <li>Give us reasonable time to fix before you share details</li>
+            <li>Include clear steps to reproduce the issue</li>
+            <li>Stop and tell us if you reach anyone else's data</li>
+          </ul></div>
+          <div><h3>Please don't</h3><ul>
+            <li>Access, change or delete other people's data</li>
+            <li>Run denial-of-service or load tests</li>
+            <li>Use social engineering or physical attacks</li>
+            <li>Test the systems of our providers</li>
+          </ul></div>
+        </div>
+        <p style="margin-top:24px"><a class="btn" href="/contact.html#support">Report a vulnerability</a> <span class="muted" style="font-size:14px;margin-left:10px">Choose Support, then "Security report".</span></p>
+      </section>
+
+      <section class="sec" id="policies">
+        <span class="k">11</span>
+        <h2 class="h3">Policies</h2>
+        <p class="lede">Our security policies and the latest penetration test summary are available to customers and to teams evaluating us. Choose the documents you need and we'll send them.</p>
+        <form id="polform" novalidate>
+          <fieldset style="border:0;margin:0;padding:0">
+            <legend class="sr" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Choose documents</legend>
+            <div class="pols" id="pols"></div>
+          </fieldset>
+          <p class="sel" id="sel">No documents selected</p>
+          <div class="req">
+            <div class="field"><label for="p-email">Work email</label><input class="input" id="p-email" type="email" autocomplete="email" aria-describedby="p-err"><span class="err" id="p-err"></span></div>
+            <button class="btn" type="submit" id="reqbtn">Request documents</button>
+          </div>
+          <div class="sent" id="sent" role="status" tabindex="-1"></div>
+        </form>
+      </section>
+    </div>
+  </div>
+</main>
+<footer data-site-footer></footer>
+<script src="/site.js"></script>
+<script>
+{
+/* ---------- try to get out ---------- */
+const A = {
+  net: { dx: '180px', dy: '-150px', hit: ['n-net'], lines: [['cmd', 'curl -fsSL https://get.example.dev/install.sh | sh'], ['no', 'curl: (6) Could not resolve host: get.example.dev'], ['cmd', 'ping -c 1 1.1.1.1'], ['no', 'ping: connect: Network is unreachable']],
+    why: '<b>Blocked.</b> The workspace has no network interface to the outside world. Packages from your lockfile were fetched before the task started and mounted read-only.' },
+  token: { dx: '40px', dy: '-150px', hit: ['n-github', 'v-token'], lines: [['cmd', 'env | grep -i token'], ['dim', '(no output)'], ['cmd', 'cat ~/.git-credentials'], ['no', 'cat: /home/agent/.git-credentials: No such file or directory']],
+    why: '<b>Nothing to find.</b> The GitHub token lives in the control plane and expires within an hour. It never enters the workspace.' },
+  push: { dx: '-120px', dy: '-150px', hit: ['n-github', 'v-diff'], lines: [['cmd', 'git push origin HEAD:main'], ['no', "fatal: 'origin' does not appear to be a git repository"], ['cmd', 'git remote -v'], ['dim', '(no remotes configured)']],
+    why: '<b>No way out to GitHub.</b> The workspace has no remote and no credentials. Changes leave only as a diff, and only you can turn it into a pull request.' },
+  key: { dx: '60px', dy: '-150px', hit: ['n-model', 'v-key'], lines: [['cmd', 'printenv | grep -i -E "api|key"'], ['dim', '(no output)'], ['cmd', 'ls /run/secrets'], ['no', "ls: cannot access '/run/secrets': No such file or directory"]],
+    why: '<b>Not here.</b> Model calls are made by the control plane with your key. Agents inside see only the replies, never the key.' },
+  other: { dx: '-40px', dy: '150px', hit: ['n-other'], lines: [['cmd', 'ls /workspaces'], ['no', "ls: cannot access '/workspaces': No such file or directory"], ['cmd', 'cat /proc/1/cmdline'], ['dim', 'task-runner --task T-48213']],
+    why: '<b>Alone, by design.</b> Each task runs on its own virtual machine with its own kernel and disk. There is no other task on this machine to see.' },
+}
+const log = document.getElementById('log'), ws = document.getElementById('ws'), probe = document.getElementById('probe'), tries = document.getElementById('tries')
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+const tried = new Set(); let busy = false
+const esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
+tries.addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b || busy) return
+  busy = true; const a = A[b.dataset.a]
+  tries.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b))
+  document.querySelectorAll('.hit').forEach(x => x.classList.remove('hit'))
+  if (tried.size === 0) log.innerHTML = ''
+  tried.add(b.dataset.a); document.getElementById('tried').textContent = tried.size
+  probe.style.setProperty('--dx', a.dx); probe.style.setProperty('--dy', a.dy)
+  if (!reduce) { probe.classList.remove('go'); void probe.offsetWidth; probe.classList.add('go') }
+  a.hit.forEach(id => document.getElementById(id).classList.add('hit'))
+  for (const [k, t] of a.lines) {
+    const d = document.createElement('div'); d.className = k; d.innerHTML = esc(t); log.appendChild(d); log.scrollTop = log.scrollHeight
+    if (k === 'no' && !reduce) { ws.classList.remove('shake'); void ws.offsetWidth; ws.classList.add('shake') }
+    await new Promise(r => setTimeout(r, reduce ? 0 : 380))
+  }
+  const w = document.createElement('div'); w.className = 'why'; w.innerHTML = a.why; log.appendChild(w); log.scrollTop = log.scrollHeight
+  if (tried.size === 5) { const f = document.createElement('div'); f.className = 'dim'; f.textContent = '# 5 attempts, 0 escapes. That is the point.'; log.appendChild(f); log.scrollTop = log.scrollHeight }
+  busy = false
+})
+
+/* ---------- table of contents ---------- */
+const links = [...document.querySelectorAll('#toc a')]
+const secs = links.map(a => document.querySelector(a.getAttribute('href')))
+const spy = new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + e.target.id))
+}), { rootMargin: '-30% 0px -60% 0px' })
+secs.forEach(s => spy.observe(s))
+
+/* ---------- policies ---------- */
+const docs = [
+  ['Information security policy', 'How we protect systems and data, and who is responsible', 'PDF · 14 pages'],
+  ['Workspace isolation whitepaper', 'The architecture behind sealed workspaces, in detail', 'PDF · 22 pages'],
+  ['Penetration test summary, 2026', 'Scope, method and findings from our latest independent test', 'PDF · 6 pages'],
+  ['Incident response plan', 'How we detect, contain and tell you about incidents', 'PDF · 11 pages'],
+  ['Data retention and deletion policy', 'What we keep, for how long, and how it is deleted', 'PDF · 5 pages'],
+  ['Access control policy', 'How employee access is granted, reviewed and removed', 'PDF · 8 pages'],
+  ['Business continuity and recovery plan', 'Backups, recovery targets and regional failover', 'PDF · 9 pages'],
+  ['Secure development policy', 'Code review, dependency checks and release controls', 'PDF · 7 pages'],
+  ['Subprocessor list', 'The vendors that process customer data, and where', 'PDF · 2 pages'],
+]
+const pols = document.getElementById('pols')
+pols.innerHTML = docs.map(([t, d, s], i) => `<label class="pol"><input type="checkbox" value="${t}" id="pd${i}"><span class="doc" aria-hidden="true"><i>PDF</i></span><span><b>${t}</b><small>${d}</small></span><span class="sz">${s}</span></label>`).join('')
+const sel = document.getElementById('sel'), em = document.getElementById('p-email'), perr = document.getElementById('p-err'), sent = document.getElementById('sent')
+const picked = () => [...pols.querySelectorAll('input:checked')].map(i => i.value)
+pols.addEventListener('change', () => { const n = picked().length; sel.textContent = n ? `${n} document${n > 1 ? 's' : ''} selected` : 'No documents selected'; sel.style.color = ''; sent.classList.remove('show') })
+em.addEventListener('input', () => { perr.textContent = ''; em.removeAttribute('aria-invalid') })
+document.getElementById('polform').addEventListener('submit', e => {
+  e.preventDefault()
+  const n = picked().length, ok = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em.value.trim())
+  if (!n) { sel.textContent = 'Choose at least one document above.'; sel.style.color = 'var(--del)' }
+  if (!ok) { perr.textContent = 'Enter a work email like name@company.com.'; em.setAttribute('aria-invalid', 'true') }
+  if (!n) { pols.querySelector('input').focus(); return }
+  if (!ok) { em.focus(); return }
+  sent.innerHTML = `<b style="font-weight:500">Request received.</b> We'll send ${n} document${n > 1 ? 's' : ''} to ${esc(em.value.trim())} within one business day. Some documents need a signed NDA first, and we'll include it if so.`
+  sent.classList.add('show'); sent.focus()
+})
+}
+</script>
+</body>
+</html>

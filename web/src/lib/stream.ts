@@ -18,6 +18,9 @@ export type Block =
       args?: unknown
       result?: unknown
       error?: string
+      /** Times while it streams only, like reasoning. */
+      start: number
+      ms?: number
     }
   | { kind: 'error'; text: string }
   | { kind: 'warning'; text: string }
@@ -104,6 +107,7 @@ export function applyParts(prev: StreamState, parts: MessagePart[]): StreamState
               name: str(d.toolName),
               label: str(d.invocationMessage) || str(d.toolName),
               state: 'running',
+              start: Date.now(),
             }) - 1
         }
         const b = { ...(s.blocks[i] as Extract<Block, { kind: 'tool' }>) }
@@ -117,10 +121,12 @@ export function applyParts(prev: StreamState, parts: MessagePart[]): StreamState
           b.label = str(d.pastTenseMessage) || b.label
           b.state = d.errorText ? 'error' : 'done'
           if (d.errorText) b.error = str(d.errorText)
+          b.ms ??= Date.now() - b.start
         }
         if (part.type === 'tool-call-output-error') {
           b.state = 'error'
           b.error = str(d.errorText)
+          b.ms ??= Date.now() - b.start
         }
         s.blocks[i] = b
         break
