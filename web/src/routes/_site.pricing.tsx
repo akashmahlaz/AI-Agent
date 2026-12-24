@@ -1,6 +1,17 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { NAME } from '@/lib/brand'
+import { PricingPage } from '@/site/pages/pricing/pricing-page'
 
-// Placeholder: replaced by the full page.
 export const Route = createFileRoute('/_site/pricing')({
-  component: () => <main className="atmos pagehead"><div className="wrap"><h1 className="h1">pricing</h1></div></main>,
+  head: () => ({
+    meta: [
+      { title: `Pricing · ${NAME}` },
+      {
+        name: 'description',
+        content:
+          'Simple plans for individuals, teams and enterprises. Bring your own model keys, pay your provider directly with no markup, and pay us for the agent team and its private workspaces.',
+      },
+    ],
+  }),
+  component: PricingPage,
 })
