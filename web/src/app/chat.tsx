@@ -1,0 +1,323 @@
+// The main column of the main window: the top bar, then the New task page
+// or the task thread with the composer docked under it. Holds the run: it
+// starts runs, follows their event stream and stops them.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useNavigate } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { useThrottler } from '@tanstack/react-pacer'
+import { preloadMarkdown } from '@/components/markdown'
+import { queryClient } from '@/lib/query'
+import { conversationsQuery, githubQuery, githubReposQuery, providersQuery, type ConversationDetail, type MessagePart } from '@/lib/queries'
+import { applyParts, cancelRun, createRun, emptyStream, followRun, uploadFile, type StreamState } from '@/lib/stream'
+import { post } from '@/lib/api'
+import { reasoningFor, type ReasoningLevel } from '@/lib/reasoning'
+import { Composer, type Attachment } from './composer'
+import { EmptyState } from './empty-state'
+import { ChatList, liveTurns, type ChatActions } from './thread'
+import { TopBar, type ChangeCounts } from './top-bar'
+import { REPO_RE } from './pickers'
+import { findPr } from './reply'
+
+export interface ChatProps {
+  /** The open task; absent on the New task page. */
+  conversation?: ConversationDetail
+  /** A run to attach to on mount (set right after a new task starts). */
+  runId?: string
+  /** More controls for the top bar (compaction). */
+  extra?: ReactNode
+  /** The task's workspace changes, for Review +N −M. */
+  counts?: ChangeCounts | null
+  /** The side panels: review and files. */
+  panel?: { open: boolean; onReview: (path?: string) => void; onFiles: () => void; onPreload?: () => void }
+}
+
+const loadLevel = (): ReasoningLevel => {
+  try {
+    const saved = localStorage.getItem('lc-effort')
+    return saved === 'none' || saved === 'high' ? saved : 'auto'
+  } catch {
+    return 'auto'
+  }
+}
+
+export function Chat({ conversation, runId, extra, counts = null, panel }: ChatProps) {
+  const conversationId = conversation?._id
+  const messages = useMemo(() => conversation?.messages ?? [], [conversation])
+  const navigate = useNavigate()
+  const [pending, setPending] = useState<{ prompt: string } | null>(null)
+  const [stream, setStream] = useState<StreamState | null>(null)
+  const [activeRun, setActiveRun] = useState<string | null>(runId ?? null)
+  // When the current run started, for "Working 12s". A run joined on load
+  // started with the last message the user sent.
+  const [runStart, setRunStart] = useState(() => {
+    const last = messages.findLast((m) => m.role === 'user')
+    return last ? Date.parse(last.createdAt) : Date.now()
+  })
+  const [error, setError] = useState<string | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const { data: providers } = useQuery(providersQuery)
+  const models = useMemo(() => (providers?.profiles ?? []).flatMap((p) => p.models.map((m) => `${p.provider}/${m}`)), [providers])
+  const [model, setModel] = useState('')
+  const [level, setLevel] = useState<ReasoningLevel>(loadLevel)
+  // The repository and branches are chosen when a task starts and stay with it.
+  const [newRepo, setNewRepo] = useState('')
+  const [base, setBase] = useState('')
+  const [workBranch, setWorkBranch] = useState('')
+  // Prefer the saved default, but only if its provider is connected.
+  const fallback = providers?.defaultModel && models.includes(providers.defaultModel) ? providers.defaultModel : models[0]
+  const chosenModel = model || fallback || ''
+
+  // Tokens arrive far faster than the screen repaints, and every update
+  // re-parses the reply's Markdown. Events collect in a buffer and are drawn
+  // at most once per ~2 frames: the first one at once, the rest on the
+  // trailing edge.
+  const buffer = useRef<MessagePart[]>([])
+  const throttler = useThrottler(
+    () => {
+      const events = buffer.current
+      if (events.length === 0) return
+      buffer.current = []
+      setStream((s) => applyParts(s ?? emptyStream(), events))
+    },
+    { wait: 32, leading: true, trailing: true },
+  )
+
+  // Back from GitHub after Connect GitHub: refresh the status, report a
+  // failure, and drop the marker from the address.
+  useEffect(() => {
+    const url = new URL(location.href)
+    const outcome = url.searchParams.get('github')
+    if (!outcome) return
+    url.searchParams.delete('github')
+    history.replaceState(history.state, '', url.pathname + url.search)
+    void queryClient.invalidateQueries({ queryKey: githubQuery.queryKey })
+    void queryClient.invalidateQueries({ queryKey: githubReposQuery.queryKey })
+    if (outcome !== 'connected') setError("GitHub wasn't connected. Try Connect GitHub again.")
+  }, [])
+
+  // Follow the active run's event stream.
+  useEffect(() => {
+    if (!activeRun) return
+    const ctrl = new AbortController()
+    setStream(emptyStream())
+    // Show the task as running in the sidebar (a new task appears there now).
+    void queryClient.invalidateQueries({ queryKey: ['runs'] })
+    void queryClient.invalidateQueries({ queryKey: conversationsQuery.queryKey })
+    followRun(
+      activeRun,
+      (events) => {
+        buffer.current.push(...events)
+        throttler.maybeExecute()
+      },
+      ctrl.signal,
+    )
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Lost the connection to the run'))
+      .finally(async () => {
+        if (ctrl.signal.aborted) {
+          throttler.cancel()
+          buffer.current = []
+          return
+        }
+        throttler.flush()
+        if (conversationId) await queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+        // The run may have changed files: refresh the panels and the counts.
+        if (conversationId)
+          void queryClient.invalidateQueries({
+            predicate: (q) => ['files', 'changes', 'new-file'].includes(q.queryKey[0] as string) && q.queryKey[1] === conversationId,
+          })
+        void queryClient.invalidateQueries({ queryKey: ['runs'] })
+        await queryClient.invalidateQueries({ queryKey: conversationsQuery.queryKey })
+        setPending(null)
+        setStream(null)
+        setActiveRun(null)
+        // Drop ?run= so a reload doesn't replay a finished run.
+        if (conversationId && runId) {
+          void navigate({ to: '/chat/$id', params: { id: conversationId }, search: { run: undefined }, replace: true })
+        }
+      })
+    return () => ctrl.abort()
+  }, [activeRun, conversationId, runId, navigate, throttler])
+
+  // Files attached to the next message, uploaded as soon as they're picked.
+  const [files, setFiles] = useState<Attachment[]>([])
+  const uploading = files.some((f) => !f.url && !f.error)
+
+  async function attach(list: FileList | File[]) {
+    for (const file of Array.from(list).slice(0, 10)) {
+      const key = `${file.name}-${file.size}-${Date.now()}`
+      setFiles((f) => [...f, { key, name: file.name, type: file.type }])
+      try {
+        const up = await uploadFile(file, conversationId)
+        setFiles((f) => f.map((x) => (x.key === key ? { ...x, url: up.url, type: up.contentType || x.type } : x)))
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Upload failed'
+        setFiles((f) => f.map((x) => (x.key === key ? { ...x, error: msg } : x)))
+      }
+    }
+  }
+
+  async function send(prompt: string) {
+    setError(null)
+    setPending({ prompt })
+    setRunStart(Date.now())
+    const attached = files.filter((f) => f.url)
+    try {
+      const chosenRepo = conversationId ? undefined : newRepo.trim() || undefined
+      if (chosenRepo && !REPO_RE.test(chosenRepo)) throw new Error('Pick a repository as owner/name')
+      const run = await createRun({
+        prompt,
+        conversation_id: conversationId,
+        model: chosenModel || undefined,
+        reasoning_level: chosenModel ? reasoningFor(chosenModel, level) : undefined,
+        repo: chosenRepo,
+        branch: chosenRepo ? base || undefined : undefined,
+        work_branch: chosenRepo ? workBranch || undefined : undefined,
+        channel: 'coding',
+        attachments: attached.length ? attached.map((f) => ({ url: f.url!, mimeType: f.type || undefined, name: f.name })) : undefined,
+      })
+      setFiles([])
+      if (!conversationId) {
+        await navigate({ to: '/chat/$id', params: { id: run.conversation_id }, search: { run: run.run_id } })
+        return
+      }
+      setActiveRun(run.run_id)
+    } catch (e) {
+      setPending(null)
+      setError(e instanceof Error ? e.message : 'Could not start the run')
+    }
+  }
+
+  useEffect(preloadMarkdown, [])
+  const busy = !!pending || !!activeRun
+  const actions = useMemo<ChatActions | undefined>(() => {
+    if (!conversationId) return undefined
+    const lastPrompt = messages.findLast((m) => m.role === 'user')?.content
+    return {
+      confirm: (id, choice) => {
+        void post(`/agent/conversations/${conversationId}/confirm`, { confirmationId: id, choice })
+          .then(() => {
+            if (choice.toLowerCase() === 'continue') void send('Continue from where you stopped.')
+          })
+          .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not send your choice'))
+      },
+      retry: () => lastPrompt && void send(lastPrompt),
+    }
+    // send is recreated each render but only reads current state when called.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId, messages])
+  // Escape stops the running reply, even while typing the next message.
+  // A menu or panel that handles Escape first marks the event as used.
+  useEffect(() => {
+    if (!activeRun) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && void cancelRun(activeRun)
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [activeRun])
+
+  const empty = messages.length === 0 && !pending && !stream
+  const pr = useMemo(() => findPr(messages), [messages])
+  const live = useMemo(() => {
+    if (stream) return liveTurns(stream, busy)
+    // Sent, and the run is starting: the Planner picks it up.
+    return busy ? liveTurns(emptyStream(), true) : null
+  }, [stream, busy])
+  const working = busy ? (live?.[live.length - 1]?.role ?? 'planner') : null
+  const [seed, setSeed] = useState<{ text: string; n: number }>()
+
+  const composer = (
+    <Composer
+      busy={busy}
+      placeholder={empty ? 'Describe a task for the team' : 'Ask for a change, or @mention an agent'}
+      seed={seed}
+      models={models}
+      model={model}
+      chosenModel={chosenModel}
+      onModel={setModel}
+      level={level}
+      onLevel={(l) => {
+        setLevel(l)
+        try {
+          localStorage.setItem('lc-effort', l)
+        } catch {
+          /* private mode: the choice lasts for this page only */
+        }
+      }}
+      conversation={conversation}
+      newRepo={newRepo}
+      onNewRepo={(r) => {
+        setNewRepo(r)
+        setBase('')
+        setWorkBranch('')
+      }}
+      base={base}
+      workBranch={workBranch}
+      onBranch={(b, created) => {
+        if (created) setWorkBranch(b)
+        else {
+          setBase(b)
+          setWorkBranch('')
+        }
+      }}
+      files={files}
+      uploading={uploading}
+      onAttach={attach}
+      onRemoveFile={(key) => setFiles((f) => f.filter((x) => x.key !== key))}
+      onSend={send}
+      onStop={() => activeRun && void cancelRun(activeRun)}
+    />
+  )
+
+  return (
+    <div className="col">
+      <TopBar
+        extra={extra}
+        task={
+          conversation && !empty
+            ? {
+                conversation,
+                busy,
+                runStart,
+                pr,
+                working,
+                counts,
+                panelOpen: !!panel?.open,
+                onReview: () => panel?.onReview(),
+                onFiles: () => panel?.onFiles(),
+                onPreload: panel?.onPreload,
+              }
+            : null
+        }
+      />
+      {empty ? (
+        <EmptyState
+          composer={composer}
+          noModels={!!providers && models.length === 0}
+          error={error}
+          onIdea={(text) => setSeed((s) => ({ text, n: (s?.n ?? 0) + 1 }))}
+        />
+      ) : (
+        <>
+          <div ref={scroller} className="scroll">
+            <ChatList
+              scroller={scroller}
+              conversationId={conversationId}
+              messages={messages}
+              pending={pending && !messages.some((m) => m.role === 'user' && m.content === pending.prompt) ? pending.prompt : null}
+              live={live}
+              busy={busy}
+              error={error}
+              actions={busy ? undefined : actions}
+              onReview={conversation?.repo ? panel?.onReview : undefined}
+            />
+          </div>
+          <div className="dock">
+            {composer}
+            <p className="hint">
+              Agents work in a private cloud workspace for each task. Nothing reaches your repository until you open the pull request.
+            </p>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
