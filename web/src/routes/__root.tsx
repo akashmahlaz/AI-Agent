@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import type { ReactNode } from 'react'
-import { createRootRouteWithContext, HeadContent, Outlet, Scripts } from '@tanstack/react-router'
+import { createRootRouteWithContext, HeadContent, lazyRouteComponent, Outlet, Scripts } from '@tanstack/react-router'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import appCss from '../styles.css?url'
 
@@ -20,9 +20,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   }),
   shellComponent: RootDocument,
   component: RootComponent,
-  notFoundComponent: () => (
-    <div className="flex h-dvh items-center justify-center text-sm text-muted-foreground">Page not found.</div>
-  ),
+  notFoundComponent: lazyRouteComponent(() => import('@/site/pages/not-found/not-found'), 'NotFound'),
 })
 
 function RootComponent() {

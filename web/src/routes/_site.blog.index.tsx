@@ -1,6 +1,21 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { NAME } from '@/lib/brand'
+import { isTopic, type Topic } from '@/site/pages/blog/blog.data'
+import { BlogPage } from '@/site/pages/blog/blog-page'
 
-// Placeholder: replaced by the full page.
+type BlogSearch = { topic?: Topic }
+
 export const Route = createFileRoute('/_site/blog/')({
-  component: () => <main className="atmos pagehead"><div className="wrap"><h1 className="h1">blog</h1></div></main>,
+  // An unknown topic is dropped (set to undefined, so the raw value is not kept).
+  validateSearch: (search: Record<string, unknown>): BlogSearch => ({ topic: isTopic(search.topic) ? search.topic : undefined }),
+  head: () => ({
+    meta: [
+      { title: `Blog · ${NAME}` },
+      { name: 'description', content: 'Notes from the team: how the agents work, why we made the choices we made, and what we learned along the way.' },
+    ],
+  }),
+  component: function BlogRoute() {
+    const { topic } = Route.useSearch()
+    return <BlogPage topic={topic} />
+  },
 })
