@@ -1,0 +1,103 @@
+import { Fragment, useEffect, useRef, type Ref } from 'react'
+import { GitHubIcon } from '../icons'
+import { TEAM } from '../team'
+import { IDEAS } from './onboarding.data'
+import { Step } from './parts'
+
+interface Props {
+  headingRef: Ref<HTMLHeadingElement>
+  repo: string
+  branch: string
+  modeLabel: string
+  task: string
+  onTask: (v: string) => void
+  error: string
+  starting: boolean
+  onBack: () => void
+  onStart: () => void
+}
+
+/** Step 4: the first task, said the way you'd tell a colleague. */
+export function StepTask(p: Props) {
+  const ta = useRef<HTMLTextAreaElement>(null)
+  // The box takes focus once the step is in, as in the design.
+  useEffect(() => {
+    const t = setTimeout(() => ta.current?.focus(), 50)
+    return () => clearTimeout(t)
+  }, [])
+  const ready = p.task.trim().length >= 8
+  return (
+    <Step n={4} title="Give the team its first task." headingRef={p.headingRef} sub="Describe it the way you'd tell a colleague. Small and real is perfect for a first run.">
+      <div className="block">
+        <div className="ta">
+          <textarea
+            ref={ta}
+            rows={4}
+            placeholder="For example: the login test fails about one run in ten. Find out why and fix it."
+            aria-label="First task"
+            aria-describedby="taskErr"
+            value={p.task}
+            onChange={(e) => p.onTask(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ready && !p.starting) p.onStart()
+            }}
+          />
+          <div className="meta">
+            <span className="chipx">
+              <GitHubIcon size={12} />
+              <b>{p.repo}</b>
+            </span>
+            <span className="chipx mono br">{p.branch}</span>
+            <span className="chipx">{p.modeLabel}</span>
+          </div>
+        </div>
+        <p className={p.error ? 'err on' : 'err'} id="taskErr" role="alert">
+          {p.error}
+        </p>
+        <div className="lab ideas-lab">Ideas to start with in {p.repo}</div>
+        <div className="ideas">
+          {IDEAS.map((idea) => (
+            <button
+              key={idea}
+              type="button"
+              onClick={() => {
+                p.onTask(idea)
+                ta.current?.focus()
+              }}
+            >
+              {idea}
+            </button>
+          ))}
+        </div>
+        <div className="flow" aria-label="What happens next">
+          {TEAM.map((a) => (
+            <Fragment key={a.name}>
+              <span className="ag">
+                <i className={a.tone}>{a.letter}</i>
+                {a.verb}
+              </span>
+              <span className="ar">→</span>
+            </Fragment>
+          ))}
+          <span>you open the PR</span>
+        </div>
+      </div>
+
+      <div className="foot">
+        <button className="btn ghost" type="button" disabled={p.starting} onClick={p.onBack}>
+          Back
+        </button>
+        <button className="btn next" type="button" disabled={!ready || p.starting} onClick={p.onStart}>
+          {p.starting ? (
+            <>
+              <span className="spin on-ink" />
+              Starting
+            </>
+          ) : (
+            'Start the task'
+          )}
+        </button>
+      </div>
+    </Step>
+  )
+}
