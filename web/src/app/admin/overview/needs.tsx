@@ -1,0 +1,175 @@
+// "Needs you": invites, policy warnings and sign-in problems for an admin.
+// Resend and Snooze clear an item (with a toast); nothing is sent anywhere.
+import { Link } from '@tanstack/react-router'
+import { useEffect, useRef, useState } from 'react'
+import { cx } from '@/app/ui-kit/cx'
+import { route } from '@/app/org/routes'
+import { NEED_INVITES } from './overview.data'
+
+export type NeedId = 'inv' | 'net' | 'rev' | 'sso'
+export const ALL_NEEDS: NeedId[] = ['inv', 'net', 'rev', 'sso']
+
+const Warn = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+    <path d="M8 2l6.5 11.5h-13z" />
+    <path d="M8 6.5v3M8 11.6v.1" />
+  </svg>
+)
+const LockIc = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+    <rect x="3" y="7" width="10" height="7" rx="2" />
+    <path d="M5.5 7V5a2.5 2.5 0 015 0v2" />
+  </svg>
+)
+
+/**
+ * The page remounts this (a new `key`) whenever a preview state redraws it,
+ * which brings every item back as it was. `items` is what is still open; `count` is the number beside the heading
+ * (the design leaves it as it was while loading). `sk` is the loading look.
+ */
+export function Needs({
+  items,
+  count,
+  sk,
+  onDismiss,
+}: {
+  items: NeedId[]
+  count: string
+  sk: boolean
+  onDismiss: (id: NeedId, msg: string) => void
+}) {
+  const [gone, setGone] = useState<NeedId[]>([])
+  const [sending, setSending] = useState(false)
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([])
+  useEffect(() => () => timers.current.forEach(clearTimeout), [])
+  const dismiss = (id: NeedId, msg: string) => {
+    setGone((g) => [...g, id])
+    timers.current.push(setTimeout(() => onDismiss(id, msg), 300))
+  }
+  const cls = (id: NeedId) => cx('need', gone.includes(id) && 'gone')
+  return (
+    <div className="blk">
+      <h2>
+        Needs you <small>{count}</small>
+        <span className="sp" />
+      </h2>
+      <div className={cx('card', sk && 'sk')}>
+        {items.length === 0 && (
+          <div className="allclear">
+            <span className="allring">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+                <path d="M3.5 8.5l3 3 6-7" />
+              </svg>
+            </span>
+            <b>Nothing needs you right now</b>
+            <small>Invites, policy warnings and sign-in problems land here when they come up.</small>
+          </div>
+        )}
+        {items.includes('inv') && (
+          <div className={cls('inv')}>
+            <span className="ni b">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+                <rect x="2" y="3.5" width="12" height="9" rx="2" />
+                <path d="M2.5 4.5L8 9l5.5-4.5" />
+              </svg>
+            </span>
+            <div>
+              <b>3 invites waiting for an answer</b>
+              <p>Seats bill only once someone accepts.</p>
+              <div className="invs">
+                {NEED_INVITES.map(([e, where, soon]) => (
+                  <div key={e} className="inv">
+                    <span className="mono">{e}</span>
+                    {soon ? <span className="tag warn">{where}</span> : <span>{where}</span>}
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="acts">
+              <button
+                type="button"
+                className="btn sm"
+                disabled={sending}
+                onClick={() => {
+                  setSending(true)
+                  timers.current.push(setTimeout(() => dismiss('inv', 'Sent 3 invites again. Each link is good for 7 more days.'), 900))
+                }}
+              >
+                {sending ? (
+                  <>
+                    <span className="spin" />
+                    Sending
+                  </>
+                ) : (
+                  'Resend all'
+                )}
+              </button>
+              <Link className="btn sm ghost" to={route('/admin/members')} hash="invites">
+                Open
+              </Link>
+            </div>
+          </div>
+        )}
+        {items.includes('net') && (
+          <div className={cls('net')}>
+            <span className="ni w">
+              <Warn />
+            </span>
+            <div>
+              <b>
+                data-pipelines can reach <span className="mono">*.amazonaws.com</span>
+              </b>
+              <p>A wildcard lets agents call every AWS endpoint during setup. Narrow it to the two buckets the pipelines read.</p>
+            </div>
+            <div className="acts">
+              <Link className="btn sm" to={route('/environments')}>
+                Narrow it
+              </Link>
+              <button type="button" className="btn sm ghost" onClick={() => dismiss('net', 'Snoozed for a week. It stays in the policies page.')}>
+                Snooze
+              </button>
+            </div>
+          </div>
+        )}
+        {items.includes('rev') && (
+          <div className={cls('rev')}>
+            <span className="ni w">
+              <Warn />
+            </span>
+            <div>
+              <b>2 repositories skip the human approval step</b>
+              <p>
+                <span className="mono">design-system</span> and <span className="mono">data-pipelines</span> let anyone open a pull request without
+                a second person signing off.
+              </p>
+            </div>
+            <div className="acts">
+              <Link className="btn sm" to={route('/admin/policies')}>
+                Review policy
+              </Link>
+              <button type="button" className="btn sm ghost" onClick={() => dismiss('rev', 'Snoozed for a week. It stays in the policies page.')}>
+                Snooze
+              </button>
+            </div>
+          </div>
+        )}
+        {items.includes('sso') && (
+          <div className={cls('sso')}>
+            <span className="ni g">
+              <LockIc />
+            </span>
+            <div>
+              <b>4 members still sign in with GitHub only</b>
+              <p>Okta sign-in is required from January 6. They get a reminder email today.</p>
+            </div>
+            <div className="acts">
+              <Link className="btn sm" to={route('/admin/sso')} hash="enforce">
+                See who
+              </Link>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

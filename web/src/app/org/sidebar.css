@@ -1,0 +1,38 @@
+/* The team sidebar's additions (designs: org.html and the admin pages):
+   the workspace switcher with its menu, and the team nav. The rest of the
+   sidebar is the main window's (components/chat.css). Exact design values. */
+.lcw .side { overflow: visible; min-height: 0; }
+.lcw .side .brand.ws { gap: 4px; padding: 0 0 8px; position: relative; font: inherit; letter-spacing: normal; }
+.lcw .wsbtn { flex: 1; display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 8px; border-radius: 10px; text-align: left; }
+.lcw .wsbtn:hover, .lcw .wsbtn[aria-expanded=true] { background: var(--hover); }
+.lcw .wsbtn .wsn { font: 600 15.5px var(--sans); letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lcw .wsbtn .wst { font: 500 10.5px var(--sans); color: var(--soft); background: var(--card); border: 1px solid var(--line2); border-radius: 6px; padding: 1px 6px; flex: none; }
+.lcw .wsbtn .chev { margin-left: auto; color: var(--faint); }
+.lcw .wsmenu { position: absolute; top: calc(100% - 2px); left: 0; width: 286px; background: var(--card); border: 1px solid var(--line2); border-radius: 14px; box-shadow: 0 20px 50px -20px #0004, 0 2px 6px #0000000d; padding: 6px; z-index: 60; animation: ws-pop .14s ease-out; font: 14px/1.55 var(--sans); letter-spacing: normal; }
+@keyframes ws-pop { from { opacity: 0; transform: translateY(-4px); } }
+.lcw .wsmenu .lab { font-size: 11.5px; color: var(--faint); padding: 8px 10px 4px; }
+.lcw .wsmenu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.lcw .wsmenu .opt { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 8px; font-size: 13.5px; text-align: left; }
+.lcw .wsmenu .opt:hover, .lcw .wsmenu .opt:focus-visible { background: var(--hover); }
+.lcw .wsmenu .opt .ck { margin-left: auto; color: var(--ink); }
+.lcw .wsmenu .opt .ol { display: flex; flex-direction: column; line-height: 1.3; }
+.lcw .wsmenu .opt .ol small { color: var(--faint); font-size: 12px; margin: 0; }
+.lcw .wsmenu .opt .ic { color: var(--soft); }
+.lcw .wsmenu .opt.home { color: var(--faint); font-size: 12.5px; }
+.lcw .wsav { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font: 600 12px var(--sans); color: #fff; flex: none; }
+.lcw .wsav.k { background: linear-gradient(135deg, #ff9a6b, #ff6f9a); } .lcw .wsav.p { background: linear-gradient(135deg, #9db4ff, #7ad3c0); }
+.lcw .side .search.tight { margin-bottom: 0; }
+.lcw .side .nav { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 4px; }
+.lcw .side .nv { display: grid; grid-template-columns: 16px 1fr auto; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 9px; color: var(--soft); }
+.lcw .side .nv svg { color: var(--faint); }
+.lcw .side .nv:hover { background: var(--hover); color: var(--ink); }
+.lcw .side .nv.on { background: var(--sel); color: var(--ink); font-weight: 500; }
+.lcw .side .nv.on svg { color: var(--ink); }
+.lcw .side .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--ink); color: var(--bg); font: 500 11px/18px var(--mono); text-align: center; }
+/* the user line wraps as the design's does ("Owner · Kirana Labs") */
+.lcw .me .who-btn > span:last-child { white-space: normal; }
+/* the design's search is a one-line link; size the input to its text so the
+   placeholder sits on the same line */
+.lcw .side .search.tight input { height: auto; line-height: 1.55; }
+/* the team designs' focus ring is lighter in dark mode */
+.dark .lcw .side { --blue: #7d9bff; }

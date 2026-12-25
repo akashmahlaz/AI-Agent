@@ -17,6 +17,12 @@ export const Route = createFileRoute('/_app')({
 
 const phone = () => matchMedia('(max-width: 820px)').matches
 
+// Pages whose design has its own top bar with the menu button.
+const OWN_MENU = [
+  '/chat', '/review', '/settings', '/admin',
+  '/inbox', '/board', '/automations', '/analytics', '/integrations', '/agents', '/environments', '/repos',
+]
+
 function AppLayout() {
   // On a wide screen the sidebar can be hidden (Cmd/Ctrl+B); under 820px it
   // is a drawer that slides over the page.
@@ -49,12 +55,13 @@ function AppLayout() {
     }),
     [],
   )
-  // Task, review and settings pages draw the menu button in their own top bar.
-  const ownMenu = ['/chat', '/review', '/settings'].some((p) => pathname === p || pathname.startsWith(p + '/'))
+  // These pages draw the menu button in their own top bar (the admin console
+  // in its admin top bar); every other page gets the floating one.
+  const ownMenu = OWN_MENU.some((p) => pathname === p || pathname.startsWith(p + '/'))
   return (
     <SidebarContext.Provider value={sidebar}>
       <div className={'lcw' + (collapsed ? ' collapsed' : '')}>
-        <aside className={'side' + (drawer ? ' open' : '')} aria-label="Tasks">
+        <aside className={'side' + (drawer ? ' open' : '')} aria-label="Workspace and tasks">
           <Sidebar onClose={() => setDrawer(false)} />
         </aside>
         <div className={'scrim' + (drawer ? ' open' : '')} onClick={() => setDrawer(false)} aria-hidden />

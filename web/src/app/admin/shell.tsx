@@ -1,0 +1,118 @@
+import '@/app/ui-kit/kit.css'
+import './admin.css'
+// The admin console's shell, shared by every /admin page: the top bar
+// ("Admin console", the breadcrumb, the page's buttons on the right) and the
+// sticky 14-tab bar, above a scrolling page area. Each page renders only its
+// own content, and fills the top bar with <AdminTop>.
+import { Link, Outlet, useLocation } from '@tanstack/react-router'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { useSidebar } from '@/lib/sidebar'
+import { WORKSPACE } from '@/app/org/data'
+import { route } from '@/app/org/routes'
+import { ADMIN_TABS, tabForPath } from './tabs'
+
+interface Head {
+  title?: string
+  sub?: string
+}
+
+const AdminContext = createContext<{ slot: HTMLElement | null; setHead: (h: Head | null) => void; scroller: HTMLElement | null }>({
+  slot: null,
+  setHead: () => {},
+  scroller: null,
+})
+
+/**
+ * Fills the admin top bar from a page. Everything is optional:
+ * - title: defaults to "Admin console".
+ * - sub: the breadcrumb, defaults to "Kirana Labs · <tab name>".
+ * - children: the buttons at the right of the top bar. They stay part of
+ *   the page's own React tree (rendered there through a portal), so they
+ *   can use the page's state and handlers.
+ *
+ *   <AdminTop><Link className="btn" to="/admin/members" search={{ invite: 1 }}>Invite people</Link></AdminTop>
+ *   <AdminTop title="Enterprise account" sub="Kirana Group · 4 workspaces">…</AdminTop>
+ *   <AdminTop sub="Kirana Labs · Runners and data region">…</AdminTop>
+ */
+export function AdminTop({ title, sub, children }: Head & { children?: ReactNode }) {
+  const { slot, setHead } = useContext(AdminContext)
+  useLayoutEffect(() => {
+    setHead({ title, sub })
+    return () => setHead(null)
+  }, [title, sub, setHead])
+  return slot && children ? createPortal(children, slot) : null
+}
+
+/** The admin page area's scrolling element (the design's #sbody), for pages that scroll to a section. */
+export const useAdminScroller = () => useContext(AdminContext).scroller
+
+/** The layout route's component: top bar, tabs, then the page. */
+export function AdminShell() {
+  const { pathname } = useLocation()
+  const sidebar = useSidebar()
+  const tab = tabForPath(pathname)
+  const [head, setHead] = useState<Head | null>(null)
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
+  const [scroller, setScroller] = useState<HTMLElement | null>(null)
+  // A new admin page opens at its top, as a new page does in the design.
+  useEffect(() => scroller?.scrollTo({ top: 0, behavior: 'instant' }), [pathname, scroller])
+  return (
+    <AdminContext.Provider value={{ slot, setHead, scroller }}>
+      <div className="kit kpage adm">
+        <div className="top">
+          <button type="button" className="iconbtn menu" aria-label="Open sidebar" onClick={sidebar.show}>
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+              <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7" />
+            </svg>
+          </button>
+          <div className="title">
+            <b>
+              <span className="shield">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
+                  <path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z" />
+                </svg>
+              </span>
+              {head?.title ?? 'Admin console'}
+            </b>
+            <small>{head?.sub ?? `${WORKSPACE.name} · ${tab.label}`}</small>
+          </div>
+          <div ref={setSlot} style={{ display: 'contents' }} />
+        </div>
+        <div className="sbody" ref={setScroller}>
+          <AdminTabs active={tab.id} />
+          <Outlet />
+        </div>
+      </div>
+    </AdminContext.Provider>
+  )
+}
+
+/** The 14 tabs. The active one comes from the route; on a phone the bar scrolls sideways. */
+function AdminTabs({ active }: { active: string }) {
+  const bar = useRef<HTMLElement>(null)
+  // Bring the active tab into view when it starts off-screen (a phone on
+  // /admin/billing); a tab already in view doesn't move the bar.
+  useEffect(() => {
+    const b = bar.current
+    const a = b?.querySelector<HTMLElement>('[aria-current=page]')
+    if (!b || !a) return
+    if (a.offsetLeft < b.scrollLeft || a.offsetLeft + a.offsetWidth > b.scrollLeft + b.clientWidth)
+      b.scrollTo({ left: a.offsetLeft - 12, behavior: 'instant' })
+  }, [active])
+  return (
+    <nav className="atabs" aria-label="Admin console" ref={bar}>
+      {ADMIN_TABS.map((t) => (
+        // The router marks a link active (aria-current) for its sub-pages too,
+        // so Overview (/admin) must match exactly.
+        <Link key={t.id} to={route(t.to)} activeOptions={{ exact: t.id === 'org' }} aria-current={t.id === active ? 'page' : undefined}>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+            {t.icon}
+          </svg>
+          {t.label}
+          {t.count !== undefined && <span className="ct">{t.count}</span>}
+        </Link>
+      ))}
+    </nav>
+  )
+}

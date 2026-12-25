@@ -1,0 +1,177 @@
+import './overview.css'
+// The admin console's overview (design: org.html): the workspace at a
+// glance, the live sandbox board, what needs an admin, recent activity and
+// links into the other admin pages. Four preview states: Filled, Loading,
+// New workspace and Error. Sample data until the server has workspaces.
+import { Link } from '@tanstack/react-router'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { useToast } from '@/app/ui-kit/toast'
+import { GROUPS, MEMBERS, WORKSPACE } from '@/app/org/data'
+import { route } from '@/app/org/routes'
+import { AdminTop } from '../shell'
+import { Events } from './events'
+import { LiveBoard } from './live-board'
+import { ALL_NEEDS, Needs, type NeedId } from './needs'
+import { EVENTS, FIRST_EVENT, LINKS } from './overview.data'
+import { Tiles, type TileCounts } from './tiles'
+import { useLiveBoard } from './use-live-board'
+
+const STATES = [
+  ['filled', 'Filled'],
+  ['loading', 'Loading'],
+  ['empty', 'New workspace'],
+  ['error', 'Error'],
+] as const
+export type View = (typeof STATES)[number][0]
+
+export function OverviewPage() {
+  const [state, setState] = usePreview(STATES)
+  // What is drawn: the design shows the loading skeleton for a moment the
+  // first time Filled opens.
+  const [view, setView] = useState<View>(state === 'filled' ? 'loading' : state)
+  const loaded = useRef(false)
+  // Bumped on every redraw, so "Needs you" starts over as the design's does.
+  const [draw, setDraw] = useState(0)
+  const [needs, setNeeds] = useState<NeedId[]>(ALL_NEEDS)
+  const [needCount, setNeedCount] = useState('4')
+  const [counts, setCounts] = useState<TileCounts>({ run: 17, ready: 9, bar: 0 })
+  const board = useLiveBoard()
+  const [toastNode, toast] = useToast()
+  const { start, stop, say } = board
+
+  useEffect(() => {
+    if (state === 'filled' && !loaded.current) {
+      loaded.current = true
+      setView('loading')
+      const t = setTimeout(() => setView('filled'), 700)
+      return () => clearTimeout(t)
+    }
+    setView(state)
+  }, [state])
+
+  // Draw a state, as the design's setState does.
+  useEffect(() => {
+    stop()
+    setDraw((d) => d + 1)
+    if (view === 'loading') return setNeeds(ALL_NEEDS)
+    if (view === 'empty') {
+      setNeeds([])
+      setCounts({ run: 0, ready: 0, bar: 0 })
+      say(['Nothing running yet.'])
+      return
+    }
+    setNeeds(ALL_NEEDS)
+    if (view === 'error') return say(['Last updated 2 minutes ago.'])
+    start()
+  }, [view, start, stop, say])
+
+  // The tiles and lane counts follow the live board while it runs.
+  useEffect(() => {
+    if (view !== 'filled' || board.tasks.length === 0) return
+    const run = board.tasks.filter((k) => k.st === 'run').length
+    const ready = board.tasks.filter((k) => k.st === 'ready').length
+    setCounts({ run, ready, bar: (run / (run + ready)) * 100 })
+  }, [board.tasks, view])
+
+  // The count beside "Needs you" (left as it was while loading, as designed).
+  useEffect(() => {
+    if (view !== 'loading') setNeedCount(needs.length ? String(needs.length) : '')
+  }, [needs, view])
+
+  const dismiss = useCallback(
+    (id: NeedId, msg: string) => {
+      setNeeds((n) => n.filter((x) => x !== id))
+      toast(msg)
+    },
+    [toast],
+  )
+
+  const empty = view === 'empty'
+  const loading = view === 'loading'
+  return (
+    <div className="wrap pg-org">
+      <AdminTop>
+        <Link className="btn" to={route('/admin/members')} search={{ invite: 1 } as never}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+            <path d="M8 3v10M3 8h10" />
+          </svg>
+          Invite people
+        </Link>
+      </AdminTop>
+      <div className="phead">
+        <div className="tx">
+          <h1>{WORKSPACE.name}</h1>
+          <p>
+            {empty
+              ? `${WORKSPACE.plan} plan · just you for now. Invite your engineers and every task they hand the agents shows up here.`
+              : `${WORKSPACE.plan} plan · ${MEMBERS.length} members in ${GROUPS.length} groups · renews ${WORKSPACE.renews}. Everything your teams hand to the agents, on one page.`}
+          </p>
+        </div>
+      </div>
+
+      <Tiles empty={empty} sk={loading} counts={counts} />
+
+      <LiveBoard view={view} board={board} run={counts.run} onRetry={() => setState('filled')} />
+
+      <div className="cols mt">
+        <Needs key={draw} items={needs} count={needCount} sk={loading} onDismiss={dismiss} />
+        <Events events={loading ? null : empty ? [FIRST_EVENT] : EVENTS} />
+      </div>
+
+      <div className="blk mt">
+        <h2>Manage</h2>
+        <div className="links">
+          {LINKS.map((l) => (
+            <Link key={l.to} className="ql" to={route(l.to)}>
+              <span className="qi">
+                <LinkIcon icon={l.icon} />
+              </span>
+              <b>{l.title}</b>
+              <small>{l.text}</small>
+              <span className="st">
+                <i className={l.warn ? 'w' : undefined} />
+                {l.status}
+              </span>
+            </Link>
+          ))}
+        </div>
+      </div>
+      <PreviewBar states={STATES} value={state} onChange={setState} />
+      {toastNode}
+    </div>
+  )
+}
+
+function LinkIcon({ icon }: { icon: (typeof LINKS)[number]['icon'] }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+      {icon === 'members' && (
+        <>
+          <circle cx="5.5" cy="6" r="2.2" />
+          <circle cx="11" cy="6.5" r="1.8" />
+          <path d="M1.8 13c.5-2.2 2-3.2 3.7-3.2S8.7 10.8 9.2 13M9.6 9.8c1.9-.4 3.9.4 4.6 3.2" />
+        </>
+      )}
+      {icon === 'sso' && (
+        <>
+          <rect x="3" y="7" width="10" height="7" rx="2" />
+          <path d="M5.5 7V5a2.5 2.5 0 015 0v2" />
+        </>
+      )}
+      {icon === 'policies' && <path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z" />}
+      {icon === 'audit' && (
+        <>
+          <path d="M4 2.5h6l2.5 2.5v8.5H4z" />
+          <path d="M6 7h4.5M6 9.5h4.5M6 12h2.5" />
+        </>
+      )}
+      {icon === 'billing' && (
+        <>
+          <rect x="1.8" y="3.5" width="12.4" height="9" rx="2" />
+          <path d="M1.8 6.5h12.4M4.5 10h2.5" />
+        </>
+      )}
+    </svg>
+  )
+}

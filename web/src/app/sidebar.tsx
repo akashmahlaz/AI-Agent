@@ -1,22 +1,29 @@
 import '@/components/chat.css'
-// The sidebar: New task, search, the tasks grouped as Running, Ready for
-// review and Earlier, and the user row with the theme switch and settings.
+// The sidebar: the workspace switcher, New task, search, the team nav
+// (Inbox, Board, Automations, Analytics), the tasks grouped as Running,
+// Ready for review and Earlier, and the user row with the theme switch and
+// settings. The workspace and team nav are the team designs' (sample data
+// until the server has workspaces); the tasks and the user are real.
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { useMutation, useQueries, useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
 import { api, clearSession, getUser } from '@/lib/api'
-import { NAME } from '@/lib/brand'
 import { splitDiff } from '@/lib/diff'
 import { conversationQuery, conversationsQuery, runsQuery, type Conversation, type ConversationDetail, type RunLog } from '@/lib/queries'
 import { ago } from '@/lib/time'
 import { findPr, type PrInfo } from './reply'
 import { changesQuery, type Changes } from './review-panel'
+import { WORKSPACE } from './org/data'
+import { TeamNav, WorkspaceSwitcher } from './org/team-sidebar'
+import { useWorkspace } from './org/workspace'
 
 const ACTIVE = new Set(['queued', 'running'])
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 // Billing is not wired to the server yet: the plan line is the design's.
 const PLAN_LINE = 'Pro · 3 agents free'
+// In the team workspace the line is the person's role there, as designed.
+const TEAM_LINE = `${WORKSPACE.myRole} · ${WORKSPACE.name}`
 
 type Kind = 'running' | 'ready' | 'earlier'
 
@@ -33,6 +40,8 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
   const params = useParams({ strict: false }) as { id?: string }
   const [query, setQuery] = useState('')
   const q = useDeferredValue(query.trim().toLowerCase())
+  const [ws, setWs] = useWorkspace()
+  const team = ws === WORKSPACE.id
 
   // The server sends the list newest first; search filters it in memory,
   // so typing never hits the server.
@@ -113,24 +122,17 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <div className="brand">
-        <Link to="/" aria-label={`${NAME} home`}>
-          <span className="mark" />
-          <span>{NAME}</span>
-        </Link>
-        <button type="button" className="iconbtn x" aria-label="Close sidebar" onClick={onClose}>
-          <Ic.Close />
-        </button>
-      </div>
+      <WorkspaceSwitcher ws={ws} onSwitch={setWs} onClose={onClose} initial={initialOf(getUser())} />
       <Link to="/chat" className="newtask">
         <Ic.Plus />
         New task
         <kbd>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
       </Link>
-      <label className="search">
+      <label className={'search' + (team ? ' tight' : '')}>
         <Ic.SearchIc s={15} />
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tasks" aria-label="Search tasks" />
       </label>
+      {team && <TeamNav />}
       <nav className="tasks" aria-label="Tasks">
         {isLoading && <p className="tnote">Loading tasks…</p>}
         {!isLoading && groups.length === 0 && <p className="tnote">{q ? 'No tasks match.' : 'No tasks yet.'}</p>}
@@ -166,7 +168,7 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </nav>
-      <Me />
+      <Me line={team ? TEAM_LINE : PLAN_LINE} />
     </>
   )
 }
@@ -196,7 +198,13 @@ function TaskMeta({ it }: { it: Item }) {
   return <span className="m">{ago(it.c.updatedAt)}</span>
 }
 
-function Me() {
+/** The first letter of the person's name (or email), for avatars. */
+function initialOf(user: ReturnType<typeof getUser>) {
+  const name = user?.display_name ?? user?.name
+  return (name || user?.email || 'U').slice(0, 1).toUpperCase()
+}
+
+function Me({ line }: { line: string }) {
   const user = getUser()
   const name = user?.display_name ?? user?.name ?? 'You'
   const [open, setOpen] = useState(false)
@@ -224,11 +232,11 @@ function Me() {
   return (
     <div className="me" ref={ref}>
       <button type="button" className="who-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <span className="av">{(name === 'You' ? (user?.email ?? 'U') : name).slice(0, 1).toUpperCase()}</span>
+        <span className="av">{initialOf(user)}</span>
         <span>
           {name}
           <br />
-          <small>{PLAN_LINE}</small>
+          <small>{line}</small>
         </span>
       </button>
       <button type="button" className="iconbtn theme" aria-label="Switch light or dark" onClick={toggleTheme}>
