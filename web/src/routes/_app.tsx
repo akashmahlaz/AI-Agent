@@ -1,10 +1,11 @@
-import { createFileRoute, Outlet, redirect, useLocation, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, Outlet, redirect, useLocation } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { getToken } from '@/lib/api'
 import { conversationsQuery } from '@/lib/queries'
 import { SidebarContext } from '@/lib/sidebar'
 import { Menu } from '@/components/icons'
 import { Sidebar } from '@/app/sidebar'
+import { PaletteHost } from '@/app/palette/host'
 
 export const Route = createFileRoute('/_app')({
   beforeLoad: ({ location }) => {
@@ -28,24 +29,22 @@ function AppLayout() {
   // is a drawer that slides over the page.
   const [collapsed, setCollapsed] = useState(false)
   const [drawer, setDrawer] = useState(false)
-  const navigate = useNavigate()
   const { pathname } = useLocation()
   useEffect(() => setDrawer(false), [pathname])
-  // Cmd/Ctrl+K starts a new task and Cmd/Ctrl+B shows or hides the sidebar,
-  // from anywhere, the message box included.
+  // Cmd/Ctrl+B shows or hides the sidebar, from anywhere, the message box
+  // included. Cmd/Ctrl+K opens the search and command palette (PaletteHost).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') return setDrawer(false)
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
       const k = e.key.toLowerCase()
-      if (k === 'k') void navigate({ to: '/chat' })
-      else if (k === 'b') phone() ? setDrawer((o) => !o) : setCollapsed((c) => !c)
+      if (k === 'b') phone() ? setDrawer((o) => !o) : setCollapsed((c) => !c)
       else return
       e.preventDefault()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [navigate])
+  }, [])
   const sidebar = useMemo(
     () => ({
       show: () => {
@@ -60,6 +59,7 @@ function AppLayout() {
   const ownMenu = OWN_MENU.some((p) => pathname === p || pathname.startsWith(p + '/'))
   return (
     <SidebarContext.Provider value={sidebar}>
+      <PaletteHost>
       <div className={'lcw' + (collapsed ? ' collapsed' : '')}>
         <aside className={'side' + (drawer ? ' open' : '')} aria-label="Workspace and tasks">
           <Sidebar onClose={() => setDrawer(false)} />
@@ -74,6 +74,7 @@ function AppLayout() {
           <Outlet />
         </main>
       </div>
+      </PaletteHost>
     </SidebarContext.Provider>
   )
 }
