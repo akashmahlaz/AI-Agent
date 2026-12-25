@@ -136,3 +136,7 @@
 }
 @media (max-width: 820px) { .menu { display: grid; margin-left: -4px; } }
 @media (prefers-reduced-motion: reduce) { .root *, .root *::before, .root *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
+
+/* The app's floating menu button would sit on top of this page's own menu
+   button. (The lasting fix is adding /emails to OWN_MENU in routes/_app.tsx.) */
+@media (max-width: 820px) { :global(.lcw .main):has(> .root) > :global(.floatmenu) { display: none; } }
