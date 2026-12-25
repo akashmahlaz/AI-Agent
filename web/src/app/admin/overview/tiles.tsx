@@ -1,0 +1,85 @@
+// The four tiles at the top: seats, pooled hours, active tasks and spend.
+import { Link } from '@tanstack/react-router'
+import { useEffect, useState } from 'react'
+import { cx } from '@/app/ui-kit/cx'
+import { BUDGET, fmt, HOURS_USED, MEMBERS, money, POOL, PRICE } from '@/app/org/data'
+import { route } from '@/app/org/routes'
+
+export interface TileCounts {
+  run: number
+  ready: number
+  /** Width of the running share bar, in percent. */
+  bar: number
+}
+
+/**
+ * `empty` is a brand-new workspace (just the owner); `sk` shows the loading
+ * skeleton over the numbers, as the design does (its units stay visible).
+ */
+export function Tiles({ empty, sk, counts }: { empty: boolean; sk: boolean; counts: TileCounts }) {
+  const n = empty ? 1 : MEMBERS.length
+  const inv = empty ? 0 : 3
+  const used = empty ? 6 : HOURS_USED
+  const pool = n * POOL
+  const pace = Math.round((used / 25) * 31)
+  const spend = n * PRICE
+  // The bars grow in from zero a moment after the page opens.
+  const [grown, setGrown] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => setGrown(true), 60)
+    return () => clearTimeout(t)
+  }, [])
+  const pct = (v: number) => (grown ? v + '%' : 0)
+  const k = (c?: string) => cx(c, sk && 'sk') || undefined
+  return (
+    <div className="tiles">
+      <Link className="tile" to={route('/admin/members')}>
+        <small>Seats</small>
+        <b className={k()}>
+          {n} <em>{n === 1 ? 'member' : 'members'}</em>
+        </b>
+        <div className="seatdots" aria-hidden>
+          {Array.from({ length: n }, (_, i) => (
+            <i key={i} />
+          ))}
+          {Array.from({ length: inv }, (_, i) => (
+            <i key={'i' + i} className="inv" />
+          ))}
+        </div>
+        <span className={k()}>{empty ? 'Just you · $40 a month' : `+${inv} invited · ${money(n * PRICE)} a month`}</span>
+      </Link>
+      <Link className="tile" to={route('/admin/billing')}>
+        <small>Workspace hours · December</small>
+        <b className={k()}>
+          {fmt(used)} <em>of {fmt(pool)}</em>
+        </b>
+        <div className="meter" role="img" aria-label="69 percent of pooled hours used, on pace for 10,310 by December 31">
+          <i style={{ width: pct((used / pool) * 100) }} />
+          <i className="proj" style={{ left: pct((used / pool) * 100), width: pct(Math.max(0, ((pace - used) / pool) * 100)) }} />
+        </div>
+        <span className={k()}>{empty ? '250 hours a month come with each member.' : `On pace for ${fmt(pace)} by Dec 31. No extra hours.`}</span>
+      </Link>
+      <Link className="tile" to={route('/board')}>
+        <small>Active tasks</small>
+        <b className={k()}>
+          <span className={k()}>{counts.run}</span> <em>running</em>
+        </b>
+        <div className="meter" aria-hidden>
+          <i style={{ width: counts.bar + '%', background: 'linear-gradient(90deg,#ff8a5c,#7a8cff)' }} />
+        </div>
+        <span className={k()}>
+          <span className={k()}>{counts.ready}</span> ready for review · 142 merged this month
+        </span>
+      </Link>
+      <Link className="tile" to={route('/admin/billing')}>
+        <small>Spend this month</small>
+        <b className={k()}>{money(spend)}</b>
+        <div className="meter" role="img" aria-label="Spend at 64 percent of the 3,000 dollar budget">
+          <i style={{ width: pct((spend / BUDGET) * 100), background: 'var(--add)' }} />
+          <span className={k('cap')} style={{ left: '100%' }} />
+        </div>
+        <span className={k()}>{empty ? 'No budget set yet' : `${Math.round((spend / BUDGET) * 100)}% of the $${fmt(BUDGET)} budget · invoice Jan 1`}</span>
+      </Link>
+    </div>
+  )
+}

@@ -1,0 +1,230 @@
+/* The shared ui-kit: the team and admin designs' common CSS (the designs'
+   shell.css), with the design's exact values, scoped under .kit.
+
+   Wrap a page in an element with the class "kit" and its markup can use the
+   design's class names as they are: .wrap .phead .blk .card .row .rl .rc
+   .cfoot .btn (.pri .red .redfill .sm .ghost) .inp .sel .fld .seg .sw .tag
+   (.ok .warn .red .blue) .tbl .who .av (.g2–.g6 .sm .lg) .stack .sk
+   .radios .radio .empty .errbox .warnbox .okbox .muted .mt .mono .spin
+   .dotg .top .title .shield .sbody, plus <dialog> with .dh .db .df.
+   The main window's rules (components/chat.css) stop at .kit, so nothing
+   from the chat page leaks in. Override a value for one page by scoping it
+   as `.kit.pg-yourpage .btn { … }`.
+
+   Tailwind's preflight is on in the app: unlike the bare design files,
+   every element starts with margin 0, padding 0 and no border. When a design
+   relies on a browser default (list padding, a checkbox's margin), write it
+   out in the page's CSS. */
+
+.kit {
+  --bg: var(--background); --side: var(--sidebar); --card: #fff; --ink: var(--foreground); --soft: var(--muted-foreground);
+  --faint: #8c8d96; --line: var(--border); --line2: var(--input); --hover: #0b0b100a; --sel: var(--accent);
+  --chip: var(--muted); --code: var(--code-bg);
+  --add: #178a4c; --addbg: #e9f8ef; --del: #c63d3d; --delbg: #fdeeee; --blue: #3b6cff; --bluebg: #eef2ff;
+  --merged: #8a63d2; --warnbg: #fff1e8; --warn: #b04a22; --series: #257de0; --grid: #ecebe8;
+  --sans: var(--font-sans); --mono: var(--font-mono);
+  color: var(--ink); font: 14px/1.55 var(--sans); -webkit-font-smoothing: antialiased;
+}
+.dark .kit {
+  --card: #18181c; --faint: #73737e; --hover: #ffffff0a;
+  --add: #4ad189; --addbg: #173323; --del: #ff7b7b; --delbg: #3a1c1e; --blue: #7d9bff; --bluebg: #1d2340;
+  --merged: #b393f0; --warnbg: #3a2219; --warn: #ff9b73; --series: #338ced; --grid: #26262c;
+}
+.kit * { min-width: 0; }
+/* the design's element resets, kept as weak as the design wrote them */
+:where(.kit) a { color: inherit; text-decoration: none; }
+:where(.kit) button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:where(.kit) :is(input, textarea, select) { font: inherit; color: inherit; }
+:where(.kit) :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 8px; }
+:where(.kit) :is(code, .mono) { font-family: var(--mono); font-size: 12.5px; }
+:where(.kit) :is(p, h1, h2, h3, h4) { margin: 0; text-wrap: wrap; }
+/* preflight makes <small> 80%; the designs use the browser's "smaller" */
+:where(.kit) small { font-size: smaller; }
+:where(.kit) svg { flex: none; display: inline; vertical-align: baseline; }
+:where(.kit) ::placeholder { color: revert; opacity: revert; }
+.kit .hidden { display: none !important; }
+
+/* page frame: the page area (in the app's main column), its top bar and
+   the scrolling body. A page root is <div className="kit kpage pg-x">. */
+.kit.kpage { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; position: relative; container-type: inline-size; background: var(--bg); }
+.kit .top { display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 18px; border-bottom: 1px solid var(--line); flex: none; }
+.kit .top .menu { display: none; }
+.kit .title { flex: 1; display: flex; flex-direction: column; line-height: 1.25; overflow: hidden; }
+.kit .title b { font-weight: 500; font-size: 14.5px; display: flex; align-items: center; gap: 8px; }
+.kit .title small { color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kit .shield { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--chip); color: var(--soft); }
+.kit .sbody { flex: 1; overflow-y: auto; overflow-x: hidden; scroll-behavior: smooth; }
+.kit .iconbtn { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--soft); flex: none; }
+.kit .iconbtn:hover { background: var(--hover); color: var(--ink); }
+.kit .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 32px 120px; }
+.kit .phead { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 26px; }
+.kit .phead .tx { flex: 1 1 380px; }
+.kit .phead h1 { font: 500 26px/1.2 var(--sans); letter-spacing: -.03em; }
+.kit .phead p { color: var(--soft); margin-top: 6px; max-width: 66ch; font-size: 14.5px; }
+.kit .phead .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.kit .blk { display: flex; flex-direction: column; gap: 10px; }
+.kit .blk > h2 { font: 500 15px var(--sans); display: flex; align-items: center; gap: 10px; }
+.kit .blk > h2 small { font-weight: 400; color: var(--faint); font-size: 13px; }
+.kit .blk > h2 .sp { flex: 1; }
+.kit .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.kit .row { display: flex; align-items: center; gap: 20px; padding: 14px 18px; }
+.kit .row + .row { border-top: 1px solid var(--line); }
+.kit .rl { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.kit .rl b { font-weight: 500; }
+.kit .rl small { color: var(--faint); font-size: 13px; line-height: 1.45; }
+.kit .rc { display: flex; align-items: center; gap: 8px; flex: none; }
+.kit .cfoot { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--line); background: var(--bg); }
+.kit .cfoot small { color: var(--faint); font-size: 12.5px; margin-right: auto; }
+
+/* controls */
+.kit .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 34px; padding: 0 13px; border-radius: 9px; border: 1px solid var(--line2); background: var(--card); font-weight: 500; font-size: 13.5px; white-space: nowrap; }
+.kit .btn:hover { background: var(--hover); }
+.kit .btn.pri { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.kit .btn.pri:hover { opacity: .88; }
+.kit .btn.red { color: var(--del); }
+.kit .btn.redfill { background: var(--del); border-color: var(--del); color: #fff; }
+.kit .btn:disabled { opacity: .45; cursor: not-allowed; }
+.kit .btn.sm { height: 30px; padding: 0 10px; font-size: 13px; }
+.kit .btn.ghost { border-color: transparent; background: none; }
+.kit .btn.ghost:hover { background: var(--hover); }
+.kit .inp, .kit .sel { height: 38px; border: 1px solid var(--line2); border-radius: 10px; padding: 0 12px; background: var(--bg); outline: 0; width: 100%; transition: border-color .15s, box-shadow .15s; font-size: 14px; }
+.kit .sel { appearance: none; padding-right: 30px; background-image: linear-gradient(45deg, transparent 50%, var(--faint) 50%), linear-gradient(135deg, var(--faint) 50%, transparent 50%); background-position: calc(100% - 15px) calc(50% + 1px), calc(100% - 11px) calc(50% + 1px); background-size: 4px 4px; background-repeat: no-repeat; cursor: pointer; }
+.kit .inp:focus, .kit .sel:focus { border-color: var(--faint); box-shadow: 0 0 0 4px #3b6cff1a; }
+.kit .inp.bad { border-color: var(--del); }
+.kit .inp.mono { font-family: var(--mono); font-size: 13px; }
+.kit textarea.inp { height: auto; padding: 10px 12px; resize: vertical; line-height: 1.5; }
+.kit .fld { display: grid; gap: 6px; }
+.kit .fld label, .kit .fld .lb { font: 500 13px var(--sans); }
+.kit .fld .hint { font-size: 12.5px; color: var(--faint); }
+.kit .fld .err { font-size: 12.5px; color: var(--del); }
+.kit .seg { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--chip); }
+.kit .seg button { height: 28px; padding: 0 12px; border-radius: 7px; font-size: 13px; color: var(--soft); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.kit .seg button[aria-pressed=true] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px #0000001a; font-weight: 500; }
+.kit .sw { appearance: none; width: 36px; height: 21px; border-radius: 999px; background: var(--line2); position: relative; cursor: pointer; transition: background .2s; margin: 0; flex: none; }
+.kit .sw::after { content: ""; position: absolute; top: 2.5px; left: 2.5px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0003; transition: transform .2s cubic-bezier(.2,.7,.2,1); }
+.kit .sw:checked { background: var(--ink); }
+.kit .sw:checked::after { transform: translateX(15px); }
+.dark .kit .sw:checked::after { background: #111114; }
+.kit .sw:disabled { opacity: .45; cursor: not-allowed; }
+.kit .tag { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 7px; background: var(--chip); color: var(--soft); font-size: 12px; white-space: nowrap; font-weight: 400; }
+.kit .tag.ok { background: var(--addbg); color: var(--add); }
+.kit .tag.warn { background: var(--warnbg); color: var(--warn); }
+.kit .tag.red { background: var(--delbg); color: var(--del); }
+.kit .tag.blue { background: var(--bluebg); color: var(--blue); }
+.kit .tag i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+/* a filter chip with a remove button (the audit log's) */
+.kit .fchip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 6px 0 10px; border-radius: 8px; background: var(--chip); font-size: 12.5px; color: var(--soft); }
+.kit .fchip b { color: var(--ink); font-weight: 500; }
+.kit .fchip button { width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; color: var(--faint); }
+.kit .fchip button:hover { background: var(--hover); color: var(--ink); }
+.kit .tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.kit .tbl th { font: 500 12px var(--sans); color: var(--faint); text-align: left; padding: 10px 18px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.kit .tbl td { padding: 12px 18px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.kit .tbl tr:last-child td { border-bottom: 0; }
+.kit .tbl .num { text-align: right; font-family: var(--mono); font-size: 12.5px; }
+.kit .who { display: flex; align-items: center; gap: 10px; }
+.kit .who .av { width: 30px; height: 30px; }
+.kit .who small { display: block; color: var(--faint); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kit .av { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font: 600 12px var(--sans); background: linear-gradient(135deg, #ffb38a, #ff7aa2); color: #fff; flex: none; }
+.kit .av.g2 { background: linear-gradient(135deg, #9db4ff, #7ad3c0); } .kit .av.g3 { background: linear-gradient(135deg, #ffc37a, #ff8a8a); }
+.kit .av.g4 { background: linear-gradient(135deg, #c7a6ff, #ff9fc2); } .kit .av.g5 { background: linear-gradient(135deg, #8fd3ff, #9db4ff); }
+.kit .av.g6 { background: linear-gradient(135deg, #9fe0b5, #6fc3d9); }
+.kit .av.sm { width: 22px; height: 22px; font-size: 10px; }
+.kit .av.lg { width: 56px; height: 56px; font-size: 20px; }
+.kit .stack { display: flex; }
+.kit .stack .av { border: 2px solid var(--card); margin-left: -7px; }
+.kit .stack .av:first-child { margin-left: 0; }
+.kit .ck { color: var(--add); } .kit .no { color: var(--line2); }
+.kit .muted { color: var(--faint); }
+.kit .mt { margin-top: 22px; }
+.kit .spin { display: inline-block; width: 13px; height: 13px; border-radius: 50%; border: 1.6px solid var(--line2); border-top-color: #ff7a59; border-right-color: #7a8cff; animation: kit-sp 1s linear infinite; flex: none; }
+@keyframes kit-sp { to { transform: rotate(1turn); } }
+.kit .dotg { width: 8px; height: 8px; border-radius: 50%; background: var(--add); margin: 0 auto; }
+
+/* the four agents: P Planner, C Coder, T Tester, R Reviewer. The colour
+   classes are the designs' own; the mark is .kit-ag (pages use .ag for other
+   things, like the overview's agent dots). */
+.kit .p1 { background: #ffe3d6; color: #c2552e; } .kit .p2 { background: #dfe6ff; color: #3a54c9; }
+.kit .p3 { background: #ffdeea; color: #c23b6c; } .kit .p4 { background: #e2f3e8; color: #2d8a52; }
+.dark .kit .p1 { background: #3a2219; color: #ff9b73; } .dark .kit .p2 { background: #1d2340; color: #8fa6ff; }
+.dark .kit .p3 { background: #3a1a27; color: #ff8fb8; } .dark .kit .p4 { background: #16301f; color: #6ee0a0; }
+.kit .kit-ag { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font: 600 9.5px var(--sans); flex: none; }
+.kit .kit-team { display: flex; padding-left: 7px; }
+.kit .kit-team .kit-ag { border: 2px solid var(--card); margin-left: -7px; position: relative; width: 22px; height: 22px; }
+.kit .kit-team .kit-ag.busy::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid currentColor; opacity: .5; animation: kit-pulse 1.8s ease-out infinite; }
+.kit .kit-team .kit-ag.off { opacity: .35; }
+@keyframes kit-pulse { from { transform: scale(.85); opacity: .6; } to { transform: scale(1.25); opacity: 0; } }
+/* a sealed secret: only its last characters are ever shown */
+.kit .sealed { font: 12.5px var(--mono); color: var(--faint); letter-spacing: .04em; }
+
+/* skeleton: add .sk to any element while its data loads */
+.kit .sk { position: relative; overflow: hidden; background: var(--chip); border-radius: 8px; color: transparent !important; }
+.kit .sk::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, #ffffff80, transparent); animation: kit-skm 1.2s infinite; }
+.dark .kit .sk::after { background: linear-gradient(90deg, transparent, #ffffff10, transparent); }
+@keyframes kit-skm { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+
+/* dialog */
+.kit dialog { border: 1px solid var(--line2); border-radius: 18px; background: var(--card); color: var(--ink); padding: 0; width: min(520px, calc(100vw - 32px)); box-shadow: 0 40px 80px -30px #0007; max-height: calc(100dvh - 40px); margin: auto; }
+.kit dialog[open] { display: flex; flex-direction: column; animation: kit-dlg .2s cubic-bezier(.2,.7,.2,1); }
+@keyframes kit-dlg { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+.kit dialog::backdrop { background: #0b0b1066; }
+.kit dialog.wide { width: min(640px, calc(100vw - 32px)); }
+.kit dialog > form { display: contents; }
+.kit dialog .dh { padding: 20px 22px 0; flex: none; }
+.kit dialog .dh h3 { font: 500 18px var(--sans); letter-spacing: -.02em; }
+.kit dialog .dh p { color: var(--soft); margin-top: 4px; font-size: 13.5px; }
+.kit dialog .db { padding: 18px 22px; display: grid; gap: 14px; overflow: auto; }
+.kit dialog .df { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 14px 22px; border-top: 1px solid var(--line); background: var(--bg); flex: none; }
+.kit dialog .df .lft { margin-right: auto; font-size: 12.5px; color: var(--faint); }
+.kit .radios { display: grid; gap: 8px; }
+.kit .radio { display: flex; gap: 12px; align-items: flex-start; padding: 11px 12px; border: 1px solid var(--line2); border-radius: 11px; cursor: pointer; }
+.kit .radio:has(input:checked) { border-color: var(--ink); background: var(--sel); }
+.kit .radio input { margin: 3px 0 0; accent-color: var(--ink); }
+.kit .radio b { font-weight: 500; display: block; }
+.kit .radio small { color: var(--faint); font-size: 12.5px; display: block; }
+
+/* drawer: "panel" slides over its page area, "overlay" over the whole window */
+.kit .kscrim { position: absolute; inset: 0; background: #0b0b1033; z-index: 44; opacity: 0; pointer-events: none; transition: opacity .25s; }
+.kit .kscrim.on { opacity: 1; pointer-events: auto; }
+.kit .drawer { position: absolute; top: 0; right: 0; bottom: 0; width: min(440px, 100%); background: var(--card); border-left: 1px solid var(--line2); z-index: 45; transform: translateX(104%); transition: transform .3s cubic-bezier(.2,.7,.2,1); display: flex; flex-direction: column; box-shadow: -30px 0 60px -40px #0006; }
+.kit .drawer.on { transform: none; }
+.kit .kscrim.overlay { position: fixed; background: #0b0b1040; z-index: 71; }
+.kit .drawer.overlay { position: fixed; width: min(480px, 100vw); border-left-color: var(--line); z-index: 72; transform: translateX(102%); box-shadow: -30px 0 60px -30px #0005; }
+.kit .drawer.overlay.on { transform: none; }
+
+/* toast */
+.kit .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 13.5px; transition: .25s; z-index: 90; pointer-events: none; white-space: nowrap; display: flex; gap: 10px; align-items: center; }
+.kit .toast.on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.kit .toast button { color: var(--bg); opacity: .75; text-decoration: underline; text-underline-offset: 3px; }
+
+/* preview: switch the page between its states while reviewing the design */
+.kit .pv { position: fixed; right: 16px; bottom: 16px; z-index: 80; display: flex; align-items: center; gap: 8px; padding: 5px 5px 5px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--line2); box-shadow: 0 12px 30px -14px #0005; font-size: 12px; color: var(--faint); }
+.kit .pv .seg button { height: 24px; padding: 0 9px; font-size: 12px; }
+
+.kit .empty { padding: 28px 18px; color: var(--faint); font-size: 13.5px; text-align: center; }
+.kit .errbox { display: flex; gap: 12px; align-items: center; padding: 14px 18px; background: var(--delbg); color: var(--del); font-size: 13.5px; border-radius: 12px; }
+.kit .errbox .sp { flex: 1; }
+.kit .warnbox { display: flex; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--warnbg); color: var(--warn); font-size: 13px; align-items: flex-start; }
+.kit .okbox { display: flex; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--addbg); color: var(--add); font-size: 13px; align-items: flex-start; }
+
+/* The design's narrow-window rules are container queries on the page area,
+   so a page that uses them puts container-type: inline-size on its root
+   (the admin shell already does). The toast and the preview bar live in the
+   body layer, outside any container, so (as in the design) the container
+   rules never reach them. */
+@container (max-width: 640px) {
+  .kit .wrap { padding: 20px 16px 110px; }
+  .kit .phead h1 { font-size: 23px; }
+  .kit .row { flex-wrap: wrap; gap: 10px 16px; }
+  .kit .row .rl { flex: 1 1 200px; }
+  .kit .tbl th, .kit .tbl td { padding-left: 14px; padding-right: 14px; }
+}
+.lcw.collapsed .kit .top .menu { display: grid; }
+@media (max-width: 820px) {
+  .kit .top { padding: 0 10px; }
+  .kit .top .menu { display: grid; }
+  .kit .pv { left: 12px; right: 12px; bottom: 12px; justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kit *, .kit *::before, .kit *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
+}
