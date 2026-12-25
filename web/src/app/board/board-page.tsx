@@ -1,0 +1,367 @@
+import './team-base'
+import './board.css'
+// The team board (design: board.html): every task in Kirana Labs in four
+// columns (Running, Needs you, Ready for review, Merged) that the agents
+// move themselves, with filters, a list view and a side panel for one task.
+// Preview states (the ⋯ menu): Live board, Loading, No tasks yet, Filters
+// match nothing, Live updates lost. Sample data until the server has team
+// tasks; nothing is sent anywhere.
+import { Link } from '@tanstack/react-router'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { usePreview } from '@/app/ui-kit/preview'
+import { reducedMotion } from '@/app/ui-kit/cx'
+import { route } from '@/app/org/routes'
+import { MenuButton, StateMenu, Svg, WarnIc, useRichToast } from './team-base'
+import { Columns, ListView, SkeletonColumns } from './columns'
+import { FilterBar, NO_FILTERS, filterCount, passes, type Filters } from './filters'
+import { Panel } from './panel'
+import { ACTIVITY, AG, COLS, COMMENTS, PEOPLE, SCRIPT, TASKS, ME, type Activity, type Col, type Comment, type Task } from './board.data'
+
+const STATES = [
+  ['live', 'Live board'],
+  ['loading', 'Loading'],
+  ['empty', 'No tasks yet'],
+  ['nomatch', 'Filters match nothing'],
+  ['error', 'Live updates lost'],
+] as const
+type Mode = 'live' | 'loading' | 'empty'
+
+const BoardIc = ({ s }: { s: number }) => (
+  <Svg s={s} w={s > 16 ? 1.5 : 1.6}>
+    <rect x="2" y="2.5" width="3.4" height="11" rx="1" />
+    <rect x="6.3" y="2.5" width="3.4" height="7" rx="1" />
+    <rect x="10.6" y="2.5" width="3.4" height="9" rx="1" />
+  </Svg>
+)
+
+export function BoardPage() {
+  const [state, setState] = usePreview(STATES)
+  const [pick, setPick] = useState(0)
+  const [tasks, setTasks] = useState<Task[]>(TASKS)
+  const [comments, setComments] = useState<Record<number, Comment[]>>(COMMENTS)
+  const [activity, setActivity] = useState<Record<number, Activity[]>>(ACTIVITY)
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS)
+  const [view, setView] = useState<'board' | 'list'>('board')
+  const [mode, setMode] = useState<Mode>('loading')
+  const [stale, setStale] = useState(false)
+  const [reconnecting, setReconnecting] = useState(false)
+  const [selId, setSelId] = useState<number | null>(null)
+  const [shownId, setShownId] = useState<number | null>(null)
+  const [freshFrom, setFreshFrom] = useState(0)
+  const [mcol, setMcol] = useState<Col>('run')
+  const [toastNode, toast] = useRichToast()
+  const colsRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([])
+  const later = useCallback((fn: () => void, ms: number) => void timers.current.push(setTimeout(fn, ms)), [])
+  useEffect(() => () => timers.current.forEach(clearTimeout), [])
+
+  const live = mode === 'live' && !stale
+  const liveRef = useRef(live)
+  liveRef.current = live
+  const tasksRef = useRef(tasks)
+  tasksRef.current = tasks
+  const selRef = useRef(selId)
+  selRef.current = selId
+
+  const closePanel = useCallback(() => setSelId(null), [])
+  const openPanel = useCallback(
+    (id: number) => {
+      setSelId(id)
+      setShownId(id)
+      setFreshFrom((comments[id] ?? []).length)
+    },
+    [comments],
+  )
+
+  // A state picked from the ⋯ menu (or from ?state= on the first visit).
+  useEffect(() => {
+    closePanel()
+    setStale(false)
+    setReconnecting(false)
+    if (state === 'live') {
+      setFilters(NO_FILTERS)
+      if (pick > 0) return setMode('live')
+      // First visit: a short skeleton, then the board.
+      setMode('loading')
+      const t = setTimeout(() => setMode('live'), reducedMotion() ? 0 : 450)
+      return () => clearTimeout(t)
+    }
+    if (state === 'loading' || state === 'empty') return setMode(state)
+    setMode('live')
+    if (state === 'nomatch') return setFilters({ ...NO_FILTERS, q: 'kubernetes' })
+    setFilters(NO_FILTERS)
+    setStale(true)
+  }, [state, pick, closePanel])
+
+  // FLIP: cards glide from where they were to where they land.
+  const flipRef = useRef<{ before: Map<string, DOMRect>; arrive: number } | null>(null)
+  const flip = useCallback((change: () => void, arrive: number) => {
+    const before = new Map<string, DOMRect>()
+    colsRef.current?.querySelectorAll<HTMLElement>('.kc[data-id]').forEach((c) => before.set(c.dataset.id!, c.getBoundingClientRect()))
+    flipRef.current = { before, arrive }
+    change()
+  }, [])
+  useLayoutEffect(() => {
+    const f = flipRef.current
+    if (!f) return
+    flipRef.current = null
+    const root = colsRef.current
+    if (!root || reducedMotion()) return
+    root.querySelectorAll<HTMLElement>('.kc[data-id]').forEach((c) => {
+      const b = f.before.get(c.dataset.id!)
+      if (!b) return
+      const a = c.getBoundingClientRect()
+      const dx = b.left - a.left
+      const dy = b.top - a.top
+      if (!dx && !dy) return
+      c.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: 650, easing: 'cubic-bezier(.2,.7,.2,1)' })
+    })
+    const c = root.querySelector<HTMLElement>(`.kc[data-id="${f.arrive}"]`)
+    if (c) {
+      c.classList.remove('arrive')
+      void c.offsetWidth
+      c.classList.add('arrive')
+    }
+  }, [tasks])
+
+  // The live part: steps tick, minutes pass, and the agents move cards.
+  useEffect(() => {
+    const steps = setInterval(() => {
+      if (!liveRef.current) return
+      setTasks((ts) => ts.map((t) => (t.s === 'run' && t.steps && t.steps.length > 1 && Math.random() < 0.45 ? { ...t, si: ((t.si ?? 0) + 1) % t.steps.length } : t)))
+    }, 2200)
+    const mins = setInterval(() => {
+      if (liveRef.current) setTasks((ts) => ts.map((t) => (t.s !== 'done' ? { ...t, min: t.min + 1 } : t)))
+    }, 60000)
+    const script = SCRIPT.map(({ ms, id, move, say }) =>
+      setTimeout(
+        () => {
+          if (!liveRef.current) return
+          const t = tasksRef.current.find((x) => x.id === id)
+          if (!t || t.s !== 'run') return
+          flip(() => setTasks((ts) => ts.map((x) => (x.id === id ? move(x) : x))), id)
+          toast(
+            say === 'flaky' ? (
+              <>
+                <span className="dotg" />
+                <span>
+                  Tester finished <b>Fix the flaky login test</b>. It moved to Ready for review.
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="sdot" />
+                <span>
+                  Planner on <b>Retry failed webhooks</b> has a question for Priya.
+                </span>
+              </>
+            ),
+            3600,
+          )
+        },
+        reducedMotion() ? ms / 3 : ms,
+      ),
+    )
+    return () => {
+      clearInterval(steps)
+      clearInterval(mins)
+      script.forEach(clearTimeout)
+    }
+  }, [toast, flip])
+
+  const vis = useMemo(() => tasks.filter((t) => passes(filters, t)), [tasks, filters])
+  const any = filterCount(filters)
+  const shown = tasks.find((t) => t.id === shownId) ?? null
+
+  const reassign = (who: string) => {
+    const t = shown
+    if (!t) return
+    const was = t.own
+    setTasks((ts) => ts.map((x) => (x.id === t.id ? { ...x, own: who } : x)))
+    setActivity((a) => ({ ...a, [t.id]: [...(a[t.id] ?? []), ['reassign', `You reassigned it from ${PEOPLE[was]!.name} to ${PEOPLE[who]!.name}`, 'now']] }))
+    setFreshFrom((comments[t.id] ?? []).length)
+    toast(`Reassigned to ${PEOPLE[who]!.name}. It's in their inbox now.`)
+  }
+  const answer = (a: string) => {
+    const t = shown
+    if (!t?.q) return
+    const who = t.q[0]
+    const next = [...(comments[t.id] ?? []), [ME, a, 'now'] as Comment, [who, 'Thanks. Carrying on with that.', 'now'] as Comment]
+    setComments((c) => ({ ...c, [t.id]: next }))
+    setFreshFrom(next.length)
+    flip(
+      () =>
+        setTasks((ts) =>
+          ts.map((x) => (x.id === t.id ? { ...x, s: 'run', ag: { ...x.ag, [who]: 'busy' }, steps: [AG[who].name + ' · picking the task back up', ...(x.steps ?? [])], si: 0 } : x)),
+        ),
+      t.id,
+    )
+    toast(`${AG[who].name} got your answer and is working again`)
+  }
+  const comment = (v: string) => {
+    const t = shown
+    if (!t) return
+    setComments((c) => ({ ...c, [t.id]: [...(c[t.id] ?? []), [ME, v, 'now']] }))
+    const ag = v.match(/@(Planner|Coder|Tester|Reviewer)/)
+    const ppl = v.match(/@([A-Z][a-zá]+(?: [A-Z][a-z]+)?)/g)
+    if (ag) {
+      const k = ag[1]![0] as keyof typeof AG
+      later(() => setComments((c) => ({ ...c, [t.id]: [...(c[t.id] ?? []), [k, 'On it. I\u2019ll reply here when it\u2019s done.', 'now']] })), 1100)
+    } else if (ppl) toast(`${ppl[0]!.slice(1)} will see this in their inbox`)
+  }
+
+  // Phones: the column tabs follow the sideways scroll, and a tab scrolls to its column.
+  const onColsScroll = () => {
+    const c = colsRef.current
+    if (!c) return
+    const i = Math.round(c.scrollLeft / (c.scrollWidth / 4))
+    const k = COLS[Math.min(3, i)]!.k
+    if (k !== mcol) setMcol(k)
+  }
+  const goCol = (k: Col) => {
+    setMcol(k)
+    const behavior = reducedMotion() ? 'auto' : 'smooth'
+    if (view === 'board') document.getElementById('col-' + k)?.scrollIntoView({ behavior, inline: 'center', block: 'nearest' })
+    else listRef.current?.querySelector(`tr.gh[data-col="${k}"]`)?.scrollIntoView({ block: 'start' })
+  }
+
+  // Enter on a focused card is handled on the card; Escape closes the panel.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && selRef.current != null && closePanel()
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [closePanel])
+
+  const sub =
+    mode === 'loading'
+      ? 'Loading everyone\u2019s tasks…'
+      : mode === 'empty'
+        ? 'Kirana Labs · no tasks yet'
+        : any
+          ? `Showing ${vis.length} of ${tasks.length} tasks`
+          : `Kirana Labs · ${tasks.length} tasks this week across 6 groups`
+
+  return (
+    <div className="kit kpage tbase pg-board">
+      <div className="top">
+        <MenuButton />
+        <div className="title">
+          <b>Board</b>
+          <small>{sub}</small>
+        </div>
+        <span className="live" title="The board updates itself as agents work">
+          <i />
+          <span className="lt">Live · cards move when the agents do</span>
+        </span>
+        <div className="seg" role="group" aria-label="View">
+          <button type="button" aria-pressed={view === 'board'} onClick={() => setView('board')}>
+            <BoardIc s={13} />
+            <span className="vl">Board</span>
+          </button>
+          <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}>
+            <Svg s={13}>
+              <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
+            </Svg>
+            <span className="vl">List</span>
+          </button>
+        </div>
+        <StateMenu
+          states={STATES}
+          onPick={(k) => {
+            setState(k)
+            setPick((p) => p + 1)
+          }}
+        />
+      </div>
+      <FilterBar filters={filters} setFilters={setFilters} tasks={tasks} />
+      <div className={'stage' + (stale ? ' stale' : '')}>
+        {mode === 'live' && vis.length > 0 && (
+          <div className="mtabs">
+            {COLS.map(({ k, label }) => (
+              <button key={k} type="button" className={k === mcol ? 'on' : ''} onClick={() => goCol(k)}>
+                {label} <span style={{ opacity: 0.6 }}>{vis.filter((t) => t.s === k).length}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {stale && (
+          <div className="banner" role="alert">
+            <WarnIc />
+            <span>Live updates stopped 2 minutes ago. Cards may be out of date. Agents keep working while we reconnect.</span>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => {
+                setReconnecting(true)
+                later(() => {
+                  setStale(false)
+                  setReconnecting(false)
+                  toast('Live again. 2 cards moved while you were away.')
+                }, 1200)
+              }}
+            >
+              {reconnecting ? 'Reconnecting…' : 'Reconnect'}
+            </button>
+          </div>
+        )}
+        {mode === 'loading' && <SkeletonColumns />}
+        {mode === 'live' && vis.length > 0 && view === 'board' && <Columns tasks={vis} selId={selId} onOpen={openPanel} colsRef={colsRef} onScroll={onColsScroll} />}
+        {mode === 'live' && vis.length > 0 && view === 'list' && (
+          <div ref={listRef} style={{ display: 'contents' }}>
+            <ListView tasks={vis} selId={selId} onOpen={openPanel} />
+          </div>
+        )}
+        {mode === 'live' && vis.length === 0 && (
+          <div className="statebox glow">
+            <div className="ic">
+              <Svg s={20} w={1.5}>
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="M10.5 10.5L14 14" />
+              </Svg>
+            </div>
+            <h2>No tasks match these filters</h2>
+            <p>Try fewer filters, or look at a longer time range in Analytics.</p>
+            <div className="acts">
+              <button type="button" className="btn pri" onClick={() => setFilters(NO_FILTERS)}>
+                Clear filters
+              </button>
+            </div>
+          </div>
+        )}
+        {mode === 'empty' && (
+          <div className="statebox glow">
+            <div className="ic">
+              <BoardIc s={20} />
+            </div>
+            <h2>Your team's work will show up here</h2>
+            <p>
+              When anyone in Kirana Labs starts a task, its card appears and moves on its own: from Running, to Needs you when an agent has a question, to Ready for review, to Merged.
+            </p>
+            <div className="acts">
+              <Link className="btn pri" to="/chat">
+                Start the first task
+              </Link>
+              <Link className="btn" to={route('/admin/members')}>
+                Invite your team
+              </Link>
+            </div>
+          </div>
+        )}
+      </div>
+      <Panel
+        t={shown}
+        open={selId != null}
+        comments={shown ? (comments[shown.id] ?? []) : []}
+        activity={shown ? (activity[shown.id] ?? []) : []}
+        freshFrom={freshFrom}
+        onClose={closePanel}
+        onReassign={reassign}
+        onAnswer={answer}
+        onComment={comment}
+      />
+      {toastNode}
+    </div>
+  )
+}
+
