@@ -235,13 +235,13 @@ function Chart({ period, incl }: { period: PeriodId; incl: number }) {
             {ticks.map((t) => (
               <g key={t}>
                 <line className={s.gl} x1={L} x2={W - R} y1={y(t)} y2={y(t)} />
-                <text className={s.ax} x={L - 8} y={y(t) + 4} textAnchor="end">
+                <text className={s.ax} x={L - 8} y={y(t) + 4} style={{ textAnchor: 'end' }}>
                   {t}
                 </text>
               </g>
             ))}
             {labels.map((d) => (
-              <text key={d} className={s.ax} x={L + slot * (d - 0.5)} y={H - 6} textAnchor="middle">
+              <text key={d} className={s.ax} x={L + slot * (d - 0.5)} y={H - 6} style={{ textAnchor: 'middle' }}>
                 {Pd.name.slice(0, 3)} {d}
               </text>
             ))}
@@ -254,7 +254,7 @@ function Chart({ period, incl }: { period: PeriodId; incl: number }) {
               return <path key={d} className={cx(s.bar, hov === d && s.on)} d={`M${x} ${y(0)}V${top + r}Q${x} ${top} ${x + r} ${top}H${x + bw - r}Q${x + bw} ${top} ${x + bw} ${top + r}V${y(0)}Z`} />
             })}
             <line className={s.ref} x1={L} x2={W - R} y1={y(pace)} y2={y(pace)} />
-            <text className={s.reft} x={W - R} y={y(pace) - 6} textAnchor="end">
+            <text className={s.reft} x={W - R} y={y(pace) - 6} style={{ textAnchor: 'end' }}>
               Even pace {fmt(pace)} h a day
             </text>
             {Pd.data.map((val, d) => (

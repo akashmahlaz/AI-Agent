@@ -22,6 +22,7 @@ const phone = () => matchMedia('(max-width: 820px)').matches
 const OWN_MENU = [
   '/chat', '/review', '/settings', '/admin',
   '/inbox', '/board', '/automations', '/analytics', '/integrations', '/agents', '/environments', '/repos',
+  '/states', '/emails', '/mobile',
 ]
 
 function AppLayout() {
