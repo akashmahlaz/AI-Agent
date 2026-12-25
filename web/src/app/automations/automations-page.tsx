@@ -1,0 +1,331 @@
+import '@/app/ui-kit/kit.css'
+import { SetupFrame, SetupTop } from '@/app/setup-nav/setup-nav'
+import './automations.css'
+import { useEffect, useRef, useState } from 'react'
+import { NAME } from '@/lib/brand'
+import { WORKSPACE } from '@/app/org/data'
+import { useToast } from '@/app/ui-kit/toast'
+import { Dialog } from '@/app/ui-kit/dialog'
+import { reducedMotion } from '@/app/ui-kit/cx'
+import { APPR, AUTOMATIONS, STATS, TEMPLATES, TRIG, type Automation } from './automations.data'
+import { AutoCard, Skeleton } from './list'
+import { Builder, type BuilderStart } from './builder'
+import { SRC_ICON } from './icons'
+
+// /automations: tasks that start on their own when something happens in the
+// team's tools. The list, the sentence builder with its dry run, and the
+// delete dialog. Sample data; nothing is sent anywhere.
+
+type Filter = 'all' | 'on' | 'paused' | 'attn'
+const FILTERS: [Filter, string][] = [
+  ['all', 'All'],
+  ['on', 'On'],
+  ['paused', 'Paused'],
+  ['attn', 'Needs attention'],
+]
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, reducedMotion() ? 0 : ms))
+
+export function AutomationsPage() {
+  const [autos, setAutos] = useState<Automation[]>(() => structuredClone(AUTOMATIONS))
+  const [loading, setLoading] = useState(true)
+  const [filt, setFilt] = useState<Filter>('all')
+  const [query, setQuery] = useState('')
+  const [openId, setOpenId] = useState<number | null>(1)
+  const [flash, setFlash] = useState<{ id: number; n: number } | null>(null)
+  const [reconnecting, setReconnecting] = useState<number | null>(null)
+  const [builder, setBuilder] = useState<{ n: number; editing: Automation | null; start: BuilderStart } | null>(null)
+  const [del, setDel] = useState<Automation | null>(null)
+  const [scrollTo, setScrollTo] = useState<{ id: number | 'builder'; pad: number } | null>(null)
+  const [toastNode, toast] = useToast()
+  const body = useRef<HTMLDivElement>(null)
+  const builderRef = useRef<HTMLElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const t = setTimeout(() => setLoading(false), reducedMotion() ? 0 : 650)
+    return () => clearTimeout(t)
+  }, [])
+
+  // Scroll the page body to the builder or to a saved automation.
+  useEffect(() => {
+    if (!scrollTo) return
+    const el = scrollTo.id === 'builder' ? builderRef.current : list.current?.querySelector(`[data-id="${scrollTo.id}"]`)
+    const sb = body.current
+    if (el && sb)
+      sb.scrollTo({
+        top: el.getBoundingClientRect().top - sb.getBoundingClientRect().top + sb.scrollTop - scrollTo.pad,
+        behavior: reducedMotion() ? 'auto' : 'smooth',
+      })
+    setScrollTo(null)
+  }, [scrollTo])
+
+  const patch = (id: number, p: Partial<Automation>) => setAutos((l) => l.map((a) => (a.id === id ? { ...a, ...p } : a)))
+  const doFlash = (id: number) => setFlash((f) => ({ id, n: (f?.n ?? 0) + 1 }))
+
+  const openBuilder = (a: Automation | null, tpl: keyof typeof TEMPLATES = 'new') => {
+    const T = TEMPLATES[tpl]
+    const start: BuilderStart = a
+      ? { st: { trig: a.trig, p: a.p, repo: a.repo, br: a.br, ag: a.ag, appr: a.appr }, instr: a.instr, max: a.max, hrs: a.hrs, dup: a.dup }
+      : { st: T.st, instr: T.instr, max: 10, hrs: 2, dup: true }
+    setBuilder((b) => ({ n: (b?.n ?? 0) + 1, editing: a, start }))
+    setScrollTo({ id: 'builder', pad: 20 })
+  }
+
+  const on = autos.filter((a) => a.on).length
+  const count: Record<Filter, number> = {
+    all: autos.length,
+    on,
+    paused: autos.length - on,
+    attn: autos.filter((a) => a.attn).length,
+  }
+  const q = query.trim().toLowerCase()
+  const visible = autos.filter(
+    (a) =>
+      (filt === 'all' || (filt === 'on' && a.on) || (filt === 'paused' && !a.on) || (filt === 'attn' && a.attn)) &&
+      (!q || [TRIG[a.trig].short(a.p, NAME), a.repo, a.by, APPR[a.appr].t, a.instr, a.p].join(' ').toLowerCase().includes(q)),
+  )
+
+  const act = async (a: Automation, k: 'edit' | 'dup' | 'del' | 'run' | 'reconnect') => {
+    if (k === 'edit') openBuilder(a)
+    if (k === 'dup') {
+      const c: Automation = { ...structuredClone(a), id: Date.now(), on: false, attn: false, by: 'Akashdeep', at: 'Just now', week: 0, runs: [], recent: [] }
+      setAutos((l) => {
+        const i = l.findIndex((x) => x.id === a.id)
+        return [...l.slice(0, i + 1), c, ...l.slice(i + 1)]
+      })
+      setOpenId(c.id)
+      doFlash(c.id)
+      toast('Duplicated as paused. Change what you need, then turn it on.')
+    }
+    if (k === 'del') setDel(a)
+    if (k === 'run') {
+      patch(a.id, { recent: [['Just now', 'Weekly security updates', 'Started by Akashdeep', 'run'], ...a.recent] })
+      toast('Started. Follow it on the board.')
+    }
+    if (k === 'reconnect') {
+      setReconnecting(a.id)
+      await wait(1300)
+      setReconnecting(null)
+      setAutos((l) =>
+        l.map((x) =>
+          x.id === a.id
+            ? {
+                ...x,
+                attn: false,
+                recent: [
+                  ['Just now', 'PAY-91 Duplicate payout rows', 'Waited while Jira was away', 'run'],
+                  ['Just now', 'PAY-90 Late fee on paid invoices', 'Waited while Jira was away', 'run'],
+                  ...x.recent,
+                ],
+              }
+            : x,
+        ),
+      )
+      doFlash(a.id)
+      toast('Jira is back. The two waiting events are running now.')
+    }
+  }
+
+  const clearAll = () => {
+    setQuery('')
+    setFilt('all')
+  }
+
+  let listBody
+  if (loading) listBody = <Skeleton />
+  else if (!autos.length)
+    listBody = (
+      <div className="card">
+        <div className="emptybox">
+          <span className="src cl" style={{ width: 44, height: 44, borderRadius: 14 }}>
+            {SRC_ICON.cl}
+          </span>
+          <b>No automations yet</b>
+          <p>Start with one your team already does by hand. Each starts a normal task, so you can watch it on the board and stop it at any time.</p>
+          <div className="btns">
+            <button type="button" className="btn" onClick={() => openBuilder(null, 'label')}>
+              Fix issues labelled agent:fix
+            </button>
+            <button type="button" className="btn" onClick={() => openBuilder(null, 'ci')}>
+              Fix forward when CI fails
+            </button>
+            <button type="button" className="btn" onClick={() => openBuilder(null, 'cron')}>
+              Weekly security updates
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  else if (!visible.length)
+    listBody = (
+      <div className="card">
+        <div className="emptybox">
+          <b>
+            {q
+              ? `Nothing matches “${q}”.`
+              : filt === 'attn'
+                ? 'Nothing needs attention.'
+                : filt === 'paused'
+                  ? 'No paused automations.'
+                  : 'No automations are on.'}
+          </b>
+          <p>{q ? 'Search looks at triggers, repositories, instructions and people.' : 'Every automation is listening for its events.'}</p>
+          <div className="btns">
+            <button type="button" className="btn" onClick={clearAll}>
+              Show all
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  else
+    listBody = visible.map((a) => (
+      <div key={a.id} data-id={a.id} style={{ display: 'contents' }}>
+        <AutoCard
+          key={flash?.id === a.id ? `f${flash.n}` : 'a'}
+          a={a}
+          open={openId === a.id}
+          flash={flash?.id === a.id}
+          reconnecting={reconnecting === a.id}
+          onToggleOpen={() => setOpenId((o) => (o === a.id ? null : a.id))}
+          onSwitch={(v) => {
+            patch(a.id, { on: v })
+            toast(v ? 'On. It starts with the next matching event.' : 'Paused. Events that arrive while it is paused are skipped, not queued.')
+          }}
+          onAct={(k) => void act(a, k)}
+        />
+      </div>
+    ))
+
+  return (
+    <SetupFrame
+      page="automations"
+      bodyRef={body}
+      top={
+        <SetupTop
+          title="Automations"
+          sub={`${WORKSPACE.name} · Setup · ${autos.length} automation${autos.length === 1 ? '' : 's'}`}
+        >
+          <button type="button" className="btn pri" onClick={() => openBuilder(null)}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+              <path d="M8 3v10M3 8h10" />
+            </svg>
+            <span className="lbl">New automation</span>
+          </button>
+        </SetupTop>
+      }
+    >
+      <div className="shead">
+        <div>
+          <h1>Automations</h1>
+          <p>
+            Tasks that start on their own when something happens in your tools. They work in the same offline sandbox as any task, and each one still
+            stops at a pull request that a person opens.
+          </p>
+        </div>
+      </div>
+
+      <div className="card stats" aria-label="This week">
+        <div className="stat">
+          <small>On</small>
+          <b>
+            {on} <span>of {autos.length}</span>
+          </b>
+        </div>
+        <div className="stat">
+          <small>Runs this week</small>
+          <b>
+            {STATS.runs} <span>{STATS.skipped} skipped by limits</span>
+          </b>
+        </div>
+        <div className="stat">
+          <small>Pull requests opened</small>
+          <b>
+            {STATS.prs} <span>by {STATS.people} people</span>
+          </b>
+        </div>
+        <div className="stat">
+          <small>Workspace hours used</small>
+          <b>
+            {STATS.hours} <span>of {STATS.pool}</span>
+          </b>
+        </div>
+      </div>
+
+      {builder && (
+        <Builder
+          key={builder.n}
+          ref={builderRef}
+          editing={!!builder.editing}
+          start={builder.start}
+          onClose={() => setBuilder(null)}
+          onSave={(rec) => {
+            let id: number
+            if (builder.editing) {
+              id = builder.editing.id
+              patch(id, rec)
+              toast('Saved. The next run uses these settings.')
+            } else {
+              id = Date.now()
+              setAutos((l) => [{ id, ...rec, on: true, runs: [], week: 0, by: 'Akashdeep', at: 'Just now', recent: [] }, ...l])
+              toast('On. It starts with the next matching event.')
+            }
+            setBuilder(null)
+            setOpenId(id)
+            if (filt === 'paused' || filt === 'attn') setFilt('all')
+            doFlash(id)
+            setScrollTo({ id, pad: 80 })
+          }}
+        />
+      )}
+
+      <div className="tools">
+        <div className="seg" role="group" aria-label="Show">
+          {FILTERS.map(([f, label]) => (
+            <button key={f} type="button" aria-pressed={filt === f} onClick={() => setFilt(f)}>
+              {label} <span className="n">{count[f]}</span>
+            </button>
+          ))}
+        </div>
+        <div className="find">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+            <circle cx="7" cy="7" r="4.5" />
+            <path d="M10.5 10.5L14 14" />
+          </svg>
+          <input className="inp" placeholder="Search automations" aria-label="Search automations" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </div>
+      </div>
+
+      <div className="alist" ref={list} aria-live="polite">
+        {listBody}
+      </div>
+
+      <Dialog
+        open={del != null}
+        className="setup-dlg"
+        title="Delete this automation?"
+        sub={del ? `“${TRIG[del.trig].short(del.p, NAME)}” stops listening at once.` : ''}
+        onClose={() => setDel(null)}
+        onSubmit={(v) => {
+          if (v !== 'del' || !del) return
+          setAutos((l) => l.filter((a) => a.id !== del.id))
+          if (builder?.editing?.id === del.id) setBuilder(null)
+          toast('Deleted.')
+        }}
+        actions={
+          <>
+            <button className="btn" value="cancel">
+              Cancel
+            </button>
+            <button className="btn redfill" value="del">
+              Delete
+            </button>
+          </>
+        }
+      >
+        <div className="callout info">Tasks it already started keep running and stay on the board. Their history stays in the audit log.</div>
+      </Dialog>
+      {toastNode}
+    </SetupFrame>
+  )
+}
