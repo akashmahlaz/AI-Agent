@@ -4,7 +4,7 @@ import '@/components/chat.css'
 // Ready for review and Earlier, and the user row with the theme switch and
 // settings. The workspace and team nav are the team designs' (sample data
 // until the server has workspaces); the tasks and the user are real.
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { useMutation, useQueries, useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
@@ -17,6 +17,7 @@ import { changesQuery, type Changes } from './review-panel'
 import { WORKSPACE } from './org/data'
 import { TeamNav, WorkspaceSwitcher } from './org/team-sidebar'
 import { useWorkspace } from './org/workspace'
+import { usePalette } from './palette/host'
 
 const ACTIVE = new Set(['queued', 'running'])
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -38,8 +39,9 @@ interface Item {
 export function Sidebar({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate()
   const params = useParams({ strict: false }) as { id?: string }
-  const [query, setQuery] = useState('')
-  const q = useDeferredValue(query.trim().toLowerCase())
+  // Search is the ⌘K palette (it finds tasks, repositories, people,
+  // settings and commands); the list here shows every task.
+  const palette = usePalette()
   const [ws, setWs] = useWorkspace()
   const team = ws === WORKSPACE.id
 
@@ -74,9 +76,8 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
   })
 
   const groups = useMemo(() => {
-    const shown = q ? list.filter((c) => c.title.toLowerCase().includes(q)) : list
     const g: Record<Kind, Item[]> = { running: [], ready: [], earlier: [] }
-    for (const c of shown) {
+    for (const c of list) {
       const run = latestRun.get(c._id)
       const detail = details.get(c._id)
       const pr = detail ? findPr(detail.messages) : undefined
@@ -103,7 +104,7 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
       { label: 'Ready for review', kind: 'ready' as const, items: g.ready },
       { label: 'Earlier', kind: 'earlier' as const, items: g.earlier },
     ].filter((x) => x.items.length > 0)
-  }, [list, q, latestRun, details, changes])
+  }, [list, latestRun, details, changes])
 
   // Delete shows at once and rolls back if the server refuses.
   const remove = useMutation({
@@ -126,16 +127,24 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
       <Link to="/chat" className="newtask">
         <Ic.Plus />
         New task
-        <kbd>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
       </Link>
-      <label className={'search' + (team ? ' tight' : '')}>
+      <button
+        type="button"
+        className={'search' + (team ? ' tight' : '')}
+        style={{ width: '100%', textAlign: 'left' }}
+        onClick={() => {
+          onClose()
+          palette.open()
+        }}
+      >
         <Ic.SearchIc s={15} />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tasks" aria-label="Search tasks" />
-      </label>
+        Search
+        <kbd style={{ marginLeft: 'auto', font: '11px var(--mono)' }}>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+      </button>
       {team && <TeamNav />}
       <nav className="tasks" aria-label="Tasks">
         {isLoading && <p className="tnote">Loading tasks…</p>}
-        {!isLoading && groups.length === 0 && <p className="tnote">{q ? 'No tasks match.' : 'No tasks yet.'}</p>}
+        {!isLoading && groups.length === 0 && <p className="tnote">No tasks yet.</p>}
         {groups.map((g) => (
           <div key={g.kind}>
             <div className="group">
