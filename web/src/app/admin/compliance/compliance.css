@@ -1,0 +1,134 @@
+/* Compliance (design: compliance.html), scoped under .pg-compliance. Exact
+   design values. The design puts .ice on <body> for the hold colour; here
+   it is set on the page root. The .lw/.ls labels of the top bar button are
+   in the shared admin.css. */
+.pg-compliance .strip{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.pg-compliance .st{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:3px}
+.pg-compliance .st small{color:var(--faint);font-size:12.5px}
+.pg-compliance .st b{font:500 24px/1.15 var(--sans);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.pg-compliance .st b em{font-style:normal;font-size:13.5px;color:var(--faint);font-weight:400;letter-spacing:0}
+.pg-compliance .st span{font-size:12.5px;color:var(--soft)}
+.pg-compliance{--ice:#7fb2e6}
+html.dark .pg-compliance{--ice:#6f9fd6}
+
+/* deletion requests: the clocks */
+
+
+.pg-compliance .dreq{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) 230px;gap:20px;align-items:center;padding:16px 18px;transition:background .4s}
+.pg-compliance .dreq+.dreq{border-top:1px solid var(--line)}
+.pg-compliance .dreq .dl b{font-weight:500;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pg-compliance .dreq .dl p{color:var(--soft);font-size:13px;margin-top:3px}
+.pg-compliance .dreq .dl small{display:block;color:var(--faint);font-size:12px;margin-top:4px}
+.pg-compliance .clock{display:flex;flex-direction:column;gap:6px}
+.pg-compliance .track{position:relative;height:10px;border-radius:6px;background:var(--line)}
+.pg-compliance .track .el{position:absolute;left:0;top:0;bottom:0;border-radius:6px 0 0 6px;background:var(--ink);transition:width .8s cubic-bezier(.2,.7,.2,1)}
+.pg-compliance .track .el.late{background:#f0883e}
+.pg-compliance .track .hold{position:absolute;top:-3px;bottom:-3px;right:0;border-radius:4px;background:repeating-linear-gradient(135deg,var(--ice) 0 3px,color-mix(in srgb,var(--ice) 25%,transparent) 3px 7px);opacity:0;transition:opacity .6s,left .6s;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ice) 60%,transparent)}
+.pg-compliance .dreq.held .track .hold{opacity:1}
+.pg-compliance .track .now{position:absolute;top:-5px;bottom:-5px;width:2px;border-radius:2px;background:var(--ink);transition:left .8s}
+.pg-compliance .track .flag{position:absolute;right:-1px;top:-7px;bottom:-7px;width:2px;background:var(--del);border-radius:2px}
+.pg-compliance .dreq.held .track .flag{background:var(--faint)}
+.pg-compliance .track .dot{position:absolute;top:50%;width:9px;height:9px;border-radius:50%;background:var(--card);border:2px solid var(--ice);transform:translate(-50%,-50%);opacity:0;transition:opacity .4s}
+.pg-compliance .dreq.held .track .dot{opacity:1}
+.pg-compliance .clab{display:flex;justify-content:space-between;font:11.5px var(--mono);color:var(--faint);gap:8px}
+.pg-compliance .clab .left{color:var(--ink);font-family:var(--sans);font-size:13px;font-weight:500}
+.pg-compliance .dreq.held .clab .left{color:var(--ice)}
+.pg-compliance .dreq.done .clab .left{color:var(--add)}
+.pg-compliance .dreq.done .track .el{background:var(--add);border-radius:6px}
+.pg-compliance .dreq .acts{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+.pg-compliance .dreq.flash{background:color-mix(in srgb,var(--ice) 12%,transparent)}
+.pg-compliance .dreq .snow{display:inline-grid;place-items:center;width:18px;height:18px;color:var(--ice)}
+.pg-compliance .tag.ice2{background:color-mix(in srgb,var(--ice) 18%,transparent);color:var(--ice)}
+html:not(.dark) .pg-compliance .tag.ice2{color:#2f6fae}
+html:not(.dark) .pg-compliance .dreq.held .clab .left{color:#2f6fae}
+
+/* holds */
+
+
+.pg-compliance .holds{display:grid;gap:0}
+.pg-compliance .hold2{display:grid;grid-template-columns:36px 1fr auto;gap:12px;align-items:start;padding:14px 18px}
+.pg-compliance .hold2+.hold2{border-top:1px solid var(--line)}
+.pg-compliance .hold2 .hi{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:color-mix(in srgb,var(--ice) 16%,transparent);color:var(--ice)}
+html:not(.dark) .pg-compliance .hold2 .hi{color:#2f6fae}
+.pg-compliance .hold2 b{font-weight:500;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pg-compliance .hold2 p{color:var(--soft);font-size:13px;margin-top:2px}
+.pg-compliance .hold2 small{color:var(--faint);font-size:12px;display:block;margin-top:4px}
+.pg-compliance .hold2.gone{opacity:0;transition:opacity .3s}
+
+/* retention lifespans */
+
+
+.pg-compliance .life{padding:8px 18px 16px}
+.pg-compliance .lrow{display:grid;grid-template-columns:220px 1fr 140px;gap:16px;align-items:center;padding:9px 0}
+.pg-compliance .lrow+.lrow{border-top:1px dashed var(--line)}
+.pg-compliance .lrow b{font-weight:500;font-size:13.5px;display:block}
+.pg-compliance .lrow small{color:var(--faint);font-size:12px;display:block;line-height:1.35}
+.pg-compliance .lbar{position:relative;height:22px}
+.pg-compliance .lbar .ax{position:absolute;left:0;right:0;top:10px;height:2px;background:var(--line)}
+.pg-compliance .lbar .sp{position:absolute;left:0;top:7px;height:8px;border-radius:6px;background:linear-gradient(90deg,color-mix(in srgb,var(--ink) 80%,transparent),color-mix(in srgb,var(--ink) 35%,transparent));transition:width .6s}
+.pg-compliance .lbar .sp.short{background:var(--soft)}
+.pg-compliance .lbar .sp.ext{background:repeating-linear-gradient(90deg,var(--faint) 0 4px,transparent 4px 8px);height:2px;top:10px}
+.pg-compliance .lbar .sp.held{outline:1.5px dashed var(--ice);outline-offset:3px}
+.pg-compliance .lbar .end{position:absolute;top:2px;width:2px;height:18px;border-radius:2px;background:var(--ink);transform:translateX(-1px)}
+.pg-compliance .lrow .v{font:13px var(--sans);color:var(--soft);text-align:right}
+.pg-compliance .lrow .v a{text-decoration:underline;text-underline-offset:3px}
+.pg-compliance .ticks{display:grid;grid-template-columns:220px 1fr 140px;gap:16px;padding:12px 18px 0;font:11px var(--mono);color:var(--faint)}
+.pg-compliance .ticks .tk{position:relative;height:14px}
+.pg-compliance .ticks .tk span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.pg-compliance .ticks .tk span:first-child{transform:none}
+.pg-compliance .ticks .tk span:last-child{transform:translateX(-100%)}
+
+/* export + reports */
+
+
+.pg-compliance .two{display:grid;grid-template-columns:1.15fr 1fr;gap:16px;align-items:start}
+.pg-compliance .exp{padding:16px 18px;display:grid;gap:14px}
+.pg-compliance .chk{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.pg-compliance .chk label{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:9px;border:1px solid var(--line2);font-size:13px;cursor:pointer}
+.pg-compliance .chk label small{margin-left:auto;font:11.5px var(--mono);color:var(--faint)}
+.pg-compliance .chk label:has(input:checked){border-color:var(--ink)}
+.pg-compliance .chk input{accent-color:var(--ink);margin:0}
+.pg-compliance .steps{display:grid;gap:8px}
+.pg-compliance .stp{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--faint)}
+.pg-compliance .stp i{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--line2);display:grid;place-items:center;flex:none}
+.pg-compliance .stp.on{color:var(--ink)}.pg-compliance .stp.on i{border-color:transparent}
+.pg-compliance .stp.ok{color:var(--soft)}.pg-compliance .stp.ok i{background:var(--addbg);border-color:transparent;color:var(--add)}
+.pg-compliance .exready{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:var(--addbg);flex-wrap:wrap}
+.pg-compliance .exready .fi{width:34px;height:34px;border-radius:9px;background:var(--card);display:grid;place-items:center;color:var(--add)}
+.pg-compliance .exready b{font-weight:500;display:block;font-size:13.5px}
+.pg-compliance .exready small{color:var(--soft);font-size:12px}
+.pg-compliance .exready .tx{flex:1 1 200px}
+.pg-compliance .rep{display:grid;grid-template-columns:32px 1fr auto;gap:12px;align-items:center;padding:12px 18px}
+.pg-compliance .rep+.rep{border-top:1px solid var(--line)}
+.pg-compliance .rep .ri{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;background:var(--chip);color:var(--soft)}
+.pg-compliance .rep b{font-weight:500;font-size:13.5px;display:block}
+.pg-compliance .rep small{color:var(--faint);font-size:12px;display:block}
+
+/* honest */
+
+
+.pg-compliance .honest{display:grid;grid-template-columns:1fr 1fr;gap:0;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.pg-compliance .honest>div{padding:18px 20px}
+.pg-compliance .honest>div+div{border-left:1px solid var(--line)}
+.pg-compliance .honest h3{font:500 15px var(--sans);margin-bottom:8px;display:flex;align-items:center;gap:8px}
+.pg-compliance .honest ul{margin:0;padding:0;list-style:none;display:grid;gap:7px;font-size:13.5px;color:var(--soft)}
+.pg-compliance .honest li{display:block;position:relative;padding-left:20px}
+.pg-compliance .honest li svg{position:absolute;left:0;top:5px}
+.pg-compliance .honest li a{text-decoration:underline;text-underline-offset:3px;color:var(--ink)}
+
+.pg-compliance .zero{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:40px 20px}
+.pg-compliance .zero b{font:500 16px var(--sans)}
+.pg-compliance .zero p{color:var(--soft);max-width:52ch;font-size:13.5px}
+
+@container (max-width:1000px){.pg-compliance .two{grid-template-columns:1fr}.pg-compliance .dreq{grid-template-columns:1fr 1fr}.pg-compliance .dreq .acts{grid-column:1/-1;justify-content:flex-start}}
+@container (max-width:900px){.pg-compliance .lrow,.pg-compliance .ticks{grid-template-columns:150px 1fr 96px}}
+@container (max-width:640px){
+  .pg-compliance .strip{grid-template-columns:1fr 1fr}
+  .pg-compliance .blk>h2{flex-wrap:wrap}.pg-compliance .blk>h2 small{flex-basis:100%}
+  .pg-compliance .dreq{grid-template-columns:1fr;gap:12px}
+  .pg-compliance .lrow{grid-template-columns:1fr 84px;gap:4px 10px}.pg-compliance .lrow .lbar{grid-column:1/-1;grid-row:2}.pg-compliance .lrow .v{grid-row:1;grid-column:2}
+  .pg-compliance .ticks{grid-template-columns:1fr}.pg-compliance .ticks>span{display:none}
+  .pg-compliance .chk{grid-template-columns:1fr}
+  .pg-compliance .honest{grid-template-columns:1fr}.pg-compliance .honest>div+div{border-left:0;border-top:1px solid var(--line)}
+  .pg-compliance .hold2{grid-template-columns:36px 1fr}.pg-compliance .hold2 .acts{grid-column:2}
+}
