@@ -1,0 +1,34 @@
+/* The states gallery (site/states.html): the switcher bar above the stage.
+   The bar is part of the gallery, not the product. Values from the design. */
+
+.page { flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; position:relative; container-type:inline-size; }
+
+.gal{flex:none;display:flex;align-items:center;gap:8px;height:46px;padding:0 12px 0 14px;border-bottom:1px dashed var(--line2);background:var(--side)}
+.gal .gl{font:500 12px var(--sans);color:var(--faint);white-space:nowrap;display:flex;align-items:center;gap:7px}
+.gal .gl i{width:6px;height:6px;border-radius:50%;background:conic-gradient(#ff8a5c,#ff5c8a,#7a8cff,#ff8a5c)}
+.chips{flex:1;display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding:2px;scroll-behavior:smooth;-webkit-mask:linear-gradient(90deg,transparent,#000 18px,#000 94%,transparent);mask:linear-gradient(90deg,transparent,#000 18px,#000 94%,transparent)}
+.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;height:28px;padding:0 10px;border-radius:8px;font-size:12.5px;color:var(--soft);white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.chips button:hover{background:var(--hover);color:var(--ink)}
+.chips button[aria-pressed=true]{background:var(--card);color:var(--ink);font-weight:500;box-shadow:0 0 0 1px var(--line2),0 1px 2px #0000000d}
+.chips .dv{flex:none;width:1px;height:16px;background:var(--line2);margin:0 4px;align-self:center}
+.chips b{width:6px;height:6px;border-radius:50%}
+.k-err{background:#e2735a}.k-limit{background:#e0a23c}.k-conn{background:#6b8cff}.k-empty{background:#b5b3ae}.k-access{background:#a07ad6}
+.gal .nx{display:flex;align-items:center;gap:2px}
+.gal .nx span{font:11.5px var(--mono);color:var(--faint);min-width:40px;text-align:center}
+
+.stage{flex:1;position:relative;overflow:hidden;isolation:isolate}
+
+@media (max-width:820px){
+  .gal{padding:0 6px 0 10px}
+  .gal .gl{display:none}
+  .gal .nx span{display:none}
+}
+
+/* The app draws a floating menu button on pages without their own; each
+   state's top bar has one on phones, so the floating one stays out of the
+   way of the switcher. (The lasting fix is adding /states to OWN_MENU in
+   routes/_app.tsx.) */
+@media (max-width:820px){
+  :global(.lcw .main):has(> .page) > :global(.floatmenu){display:none}
+}
