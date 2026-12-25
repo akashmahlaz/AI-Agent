@@ -302,3 +302,21 @@
     display: none;
   }
 }
+
+/* the designs' skeleton (a moving gradient, not kit's shimmer) */
+.setup .sk { background: linear-gradient(90deg, var(--chip) 0%, var(--line) 50%, var(--chip) 100%); background-size: 200% 100%; animation: setup-skl 1.2s linear infinite; border-radius: 6px; color: transparent !important; overflow: visible; }
+.setup .sk::after { content: none; }
+@keyframes setup-skl { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+/* menu options (popovers on these pages), as the designs' shared .opt */
+.setup .opt { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 8px; font-size: 13.5px; text-align: left; }
+.setup .opt:hover { background: var(--hover); }
+.setup .opt small { color: var(--faint); font-size: 12px; display: block; line-height: 1.3; }
+.setup .opt .ck { margin-left: auto; color: var(--ink); }
+
+/* the designs' shared motion */
+@keyframes setup-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes setup-pop { from { opacity: 0; transform: translateY(-4px); } }
+
+/* the designs' textarea line height */
+.kit.setup textarea.inp { line-height: 1.55; }
