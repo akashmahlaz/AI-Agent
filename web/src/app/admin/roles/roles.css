@@ -1,0 +1,125 @@
+/* The admin console's Roles page (design: roles.html), scoped under
+   .pg-roles. Exact design values; the shared controls, dialog and toast come
+   from ui-kit/kit.css, the top bar's long/short labels from admin.css. */
+/* role strip */
+.pg-roles .rstrip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px}
+.pg-roles .rc2{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:14px;background:var(--card);border:1px solid var(--line);text-align:left;min-height:124px;transition:border-color .2s,box-shadow .2s,transform .2s;position:relative}
+.pg-roles .rc2:hover{border-color:var(--line2);transform:translateY(-1px)}
+.pg-roles .rc2[aria-pressed=true]{border-color:var(--ink);box-shadow:0 12px 30px -22px #0007}
+.pg-roles .rc2 .rn{display:flex;align-items:center;gap:7px;font-weight:500;padding-right:58px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pg-roles .rc2 .rn>span{overflow:hidden;text-overflow:ellipsis}
+.pg-roles .rc2 .rn i{width:9px;height:9px;border-radius:3px;flex:none}
+.pg-roles .rc2 small{color:var(--faint);font-size:12px;line-height:1.4}
+.pg-roles .rc2 .ft{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:6px}
+.pg-roles .rc2 .ft .n{font:12px var(--mono);color:var(--soft)}
+.pg-roles .rc2 .tg{position:absolute;top:12px;right:12px;font-size:10.5px;color:var(--soft);border:1px solid var(--line2);border-radius:6px;padding:0 5px;line-height:17px}
+.pg-roles .rc2.add{border-style:dashed;align-items:center;justify-content:center;color:var(--soft);background:transparent}
+.pg-roles .rc2.add:hover{color:var(--ink);background:var(--card)}
+.pg-roles .rc2 .lockd{color:var(--faint)}
+/* builder */
+.pg-roles .bld{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:16px;align-items:start}
+.pg-roles .bhead{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;padding:16px 18px;border-bottom:1px solid var(--line)}
+.pg-roles .bhead .fld{flex:1 1 220px}
+.pg-roles .bhead .nm{font:500 18px var(--sans);letter-spacing:-.02em;height:42px}
+.pg-roles .bhead .start{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--faint)}
+.pg-roles .bhead .start .sel{height:34px;width:auto;font-size:13px}
+.pg-roles .area{border-bottom:1px solid var(--line)}
+.pg-roles .area:last-child{border-bottom:0}
+.pg-roles .ahd{display:flex;align-items:center;gap:10px;padding:12px 18px 6px;font:500 12.5px var(--sans);color:var(--faint)}
+.pg-roles .ahd .ic{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;background:var(--chip);color:var(--soft)}
+.pg-roles .ahd .ct{margin-left:auto;font:11.5px var(--mono)}
+.pg-roles .perm{display:grid;grid-template-columns:1fr auto;gap:14px;align-items:center;padding:9px 18px 9px 50px;transition:background .3s}
+.pg-roles .perm:hover{background:var(--hover)}
+.pg-roles .perm b{font-weight:400;font-size:13.5px;display:block}
+.pg-roles .perm small{display:block;color:var(--faint);font-size:12px;line-height:1.4}
+.pg-roles .perm.flash{background:color-mix(in srgb,var(--bluebg) 70%,transparent)}
+.pg-roles .perm .own{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--faint)}
+.pg-roles .perm .risk{display:inline-block;font-size:10.5px;color:var(--warn);background:var(--warnbg);border-radius:5px;padding:0 5px;margin-left:6px;line-height:17px;vertical-align:1px}
+.pg-roles .limits{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:14px 18px 18px}
+/* preview side */
+.pg-roles .pside{position:sticky;top:64px;display:flex;flex-direction:column;gap:12px}
+.pg-roles .sentence{position:relative;isolation:isolate;padding:18px;border-radius:16px;background:var(--card);border:1px solid var(--line);overflow:hidden}
+.pg-roles .sentence::before{content:"";position:absolute;inset:0;background:var(--glow);opacity:.22;z-index:-1}
+.pg-roles .sentence small{color:var(--faint);font-size:12px;display:block;margin-bottom:6px}
+.pg-roles .sentence p{font:400 16px/1.55 var(--sans);letter-spacing:-.01em}
+.pg-roles .sentence p b{font-weight:500}
+.pg-roles .sentence p .cant{color:var(--soft)}
+.pg-roles .reach{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:12px;color:var(--faint)}
+.pg-roles .reach .bars{display:flex;gap:3px;flex:1}
+.pg-roles .reach .bars i{flex:1;height:5px;border-radius:3px;background:var(--line);transition:background .3s}
+.pg-roles .reach .bars i.on{background:var(--ink)}
+.pg-roles .reach .bars i.on.hot{background:#f0883e}
+.pg-roles .ripple .rh{display:flex;align-items:center;gap:8px;padding:14px 16px 10px;flex-wrap:wrap}
+.pg-roles .ripple .rh b{font-weight:500}
+.pg-roles .ripple .rh .sum{font:12px var(--mono);color:var(--faint);margin-left:auto}
+.pg-roles .ripple .rh .sum .a{color:var(--add)}
+.pg-roles .ripple .rh .sum .d{color:var(--del)}
+.pg-roles .pick{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 12px}
+.pg-roles .pchip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 4px 0 3px;border-radius:999px;border:1px solid var(--line2);font-size:12.5px;background:var(--bg)}
+.pg-roles .pchip .av{width:20px;height:20px;font-size:9px}
+.pg-roles .pchip button{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;color:var(--faint)}
+.pg-roles .pchip button:hover{background:var(--hover);color:var(--ink)}
+.pg-roles .addp{position:relative}
+.pg-roles .addp .inp{height:28px;width:150px;border-radius:999px;font-size:12.5px;padding:0 10px}
+.pg-roles .sugg{position:absolute;top:32px;left:0;width:240px;background:var(--card);border:1px solid var(--line2);border-radius:12px;box-shadow:0 20px 40px -20px #0005;padding:4px;z-index:30;display:none;max-height:240px;overflow:auto}
+.pg-roles .sugg.open{display:block}
+.pg-roles .sugg button{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border-radius:8px;font-size:13px;text-align:left}
+.pg-roles .sugg button:hover,.pg-roles .sugg button:focus-visible{background:var(--hover)}
+.pg-roles .sugg button small{margin-left:auto;color:var(--faint);font-size:11.5px}
+.pg-roles .who2{display:grid;gap:0;border-top:1px solid var(--line);max-height:max(200px,calc(100dvh - 600px));overflow:auto}
+.pg-roles .pr{display:grid;grid-template-columns:30px 1fr;gap:10px;padding:12px 16px;transition:background .5s}
+.pg-roles .pr+.pr{border-top:1px solid var(--line)}
+.pg-roles .pr.flash{background:color-mix(in srgb,var(--bluebg) 60%,transparent)}
+.pg-roles .pr .nm{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13.5px}
+.pg-roles .pr .nm b{font-weight:500}
+.pg-roles .pr .nm .arrow{font-size:12px;color:var(--faint)}
+.pg-roles .pr .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.pg-roles .dchip{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border-radius:6px;font-size:11.5px;animation:roles-cin .35s cubic-bezier(.2,.7,.2,1)}
+.pg-roles .dchip.g{background:var(--addbg);color:var(--add)}
+.pg-roles .dchip.l{background:var(--delbg);color:var(--del)}
+.pg-roles .dchip.s{background:var(--chip);color:var(--faint)}
+@keyframes roles-cin{from{opacity:0;transform:translateY(4px) scale(.95)}}
+.pg-roles .pwarn{margin:0 16px 14px}
+.pg-roles .savebar{display:flex;gap:8px;align-items:center;padding:12px 16px;border-top:1px solid var(--line);background:var(--bg)}
+.pg-roles .savebar small{margin-right:auto;color:var(--faint);font-size:12px}
+/* compare */
+.pg-roles .cmpbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--line)}
+.pg-roles .cmpbar .lb{font-size:12.5px;color:var(--faint);margin-right:4px}
+.pg-roles .rchip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:9px;border:1px solid var(--line2);font-size:13px;color:var(--soft)}
+.pg-roles .rchip i{width:8px;height:8px;border-radius:3px}
+.pg-roles .rchip[aria-pressed=true]{border-color:var(--ink);color:var(--ink);background:var(--sel);font-weight:500}
+.pg-roles .cmpbar .dif{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--soft)}
+.pg-roles .cmp{width:100%;border-collapse:separate;border-spacing:0;font-size:13.5px}
+.pg-roles .cmp th,.pg-roles .cmp td{padding:10px 14px;border-bottom:1px solid var(--line);text-align:center}
+.pg-roles .cmp th:first-child,.pg-roles .cmp td:first-child{text-align:left;padding-left:18px}
+.pg-roles .cmp thead th{font:500 13px var(--sans);background:var(--card)}
+.pg-roles .cmp thead th small{display:block;font:400 11.5px var(--mono);color:var(--faint)}
+.pg-roles .cmp .ah td{font:500 12px var(--sans);color:var(--faint);background:var(--bg);padding-top:8px;padding-bottom:8px}
+.pg-roles .cmp tr.diff td{background:color-mix(in srgb,var(--warnbg) 45%,transparent)}
+.pg-roles .cmp td .y{color:var(--add)}
+.pg-roles .cmp td .n{color:var(--line2)}
+.pg-roles .cmp td .n svg{opacity:.9}
+.pg-roles .cmp tbody tr:last-child td{border-bottom:0}
+.pg-roles .cmpwrap{overflow-x:auto}
+.pg-roles .zero2{display:flex;gap:16px;align-items:center;padding:16px 18px;border-radius:14px;border:1px dashed var(--line2);background:var(--card)}
+.pg-roles .zero2 b{font-weight:500;display:block}
+.pg-roles .zero2 small{color:var(--faint);font-size:13px}
+@container (max-width:1180px){.pg-roles .rstrip{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@container (max-width:1000px){.pg-roles .bld{grid-template-columns:1fr}
+.pg-roles .pside{position:static;order:-1}
+.pg-roles .who2{max-height:none}}
+@container (max-width:640px){.pg-roles .blk>h2{flex-wrap:wrap}
+.pg-roles .blk>h2 small{flex-basis:100%}
+.pg-roles .cmp{font-size:12.5px}
+.pg-roles .cmp thead th{font-size:12px}
+.pg-roles .rstrip{grid-template-columns:1fr 1fr}
+.pg-roles .perm{padding-left:18px}
+.pg-roles .limits{grid-template-columns:1fr}
+.pg-roles .cmp th,.pg-roles .cmp td{padding:9px 8px}
+.pg-roles .cmp th:first-child,.pg-roles .cmp td:first-child{padding-left:14px;min-width:0}
+.pg-roles .cmpbar .dif{margin-left:0;width:100%}
+.pg-roles .zero2{flex-direction:column;align-items:flex-start}}
+/* The design loads Geist up to 600, so its plain <b> (bolder) is drawn at 600. */
+.pg-roles .pwarn b,.pg-roles .okbox b{font-weight:600}
+/* the browser's own dimming of a disabled select, which preflight's opacity:1 removes */
+.pg-roles select:disabled{opacity:.7}
