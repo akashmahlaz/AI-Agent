@@ -228,3 +228,6 @@
 @media (prefers-reduced-motion: reduce) {
   .kit *, .kit *::before, .kit *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
+
+/* Tailwind preflight sets opacity:1 on form controls; put back the browser's dimming of disabled ones. */
+.kit :is(select, input, textarea, button):disabled{opacity:revert}

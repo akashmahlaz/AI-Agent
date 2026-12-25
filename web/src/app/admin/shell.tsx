@@ -91,14 +91,13 @@ export function AdminShell() {
 /** The 14 tabs. The active one comes from the route; on a phone the bar scrolls sideways. */
 function AdminTabs({ active }: { active: string }) {
   const bar = useRef<HTMLElement>(null)
-  // Bring the active tab into view when it starts off-screen (a phone on
-  // /admin/billing); a tab already in view doesn't move the bar.
+  // Centre the active tab when the bar scrolls sideways (a phone), as the
+  // designs do; on a wide screen nothing moves.
   useEffect(() => {
     const b = bar.current
     const a = b?.querySelector<HTMLElement>('[aria-current=page]')
-    if (!b || !a) return
-    if (a.offsetLeft < b.scrollLeft || a.offsetLeft + a.offsetWidth > b.scrollLeft + b.clientWidth)
-      b.scrollTo({ left: a.offsetLeft - 12, behavior: 'instant' })
+    if (!b || !a || b.scrollWidth <= b.clientWidth) return
+    b.scrollTo({ left: a.offsetLeft - (b.clientWidth - a.offsetWidth) / 2, behavior: 'instant' })
   }, [active])
   return (
     <nav className="atabs" aria-label="Admin console" ref={bar}>
