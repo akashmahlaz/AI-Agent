@@ -1,0 +1,264 @@
+import '@/app/ui-kit/kit.css'
+import { SetupFrame, SetupTop } from '@/app/setup-nav/setup-nav'
+import './integrations.css'
+import { Link } from '@tanstack/react-router'
+import { useState } from 'react'
+import { NAME } from '@/lib/brand'
+import { WORKSPACE } from '@/app/org/data'
+import { route } from '@/app/org/routes'
+import { useToast } from '@/app/ui-kit/toast'
+import { cx, reducedMotion } from '@/app/ui-kit/cx'
+import { CATS, FILTS, INT, matches, perm, type Cat, type FilterId, type Integration } from './integrations.data'
+import { Gl } from './glyphs'
+import { Gate } from './gate'
+import { Sheet } from './sheet'
+import { ConnectDialog, DisconnectDialog, RequestDialog } from './dialogs'
+
+// /integrations: the tools the team works in, connected through one gate.
+// The live gate, the directory, the manage sheet and the connect flows.
+// Sample data; nothing is sent anywhere.
+
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, reducedMotion() ? 0 : ms))
+
+function Card({ x, flash, onAct }: { x: Integration; flash: boolean; onAct: (k: 'manage' | 'connect' | 'soon') => void }) {
+  const line =
+    x.st === 'on' ? (
+      <>
+        <i />
+        {x.idp ? 'Single sign-on and SCIM' : 'Connected'}
+      </>
+    ) : x.st === 'attn' ? (
+      <>
+        <i />
+        Needs attention
+      </>
+    ) : x.st === 'soon' ? (
+      'Coming soon'
+    ) : (
+      <>
+        <i />
+        Not connected
+      </>
+    )
+  const btn =
+    x.st === 'soon' ? (
+      <button type="button" className="btn sm" disabled={x.notify} onClick={() => onAct('soon')}>
+        {x.notify ? "We'll email you" : 'Tell me when'}
+      </button>
+    ) : x.idp ? (
+      <Link className="btn sm" to={route('/admin/sso')}>
+        {x.st === 'on' ? 'Manage in single sign-on' : 'Set up'}
+      </Link>
+    ) : x.st === 'on' ? (
+      <button type="button" className="btn sm" onClick={() => onAct('manage')}>
+        Manage
+      </button>
+    ) : x.st === 'attn' ? (
+      <button type="button" className="btn sm pri" onClick={() => onAct('manage')}>
+        Fix it
+      </button>
+    ) : (
+      <button type="button" className="btn sm" onClick={() => onAct('connect')}>
+        Connect
+      </button>
+    )
+  const tag =
+    x.st === 'on' && x.scope ? (
+      <span className="tag">
+        {x.scope.list.length} {x.scope.lab.toLowerCase()}
+      </span>
+    ) : x.idp && x.st === 'on' ? (
+      <span className="tag">48 members synced</span>
+    ) : null
+  return (
+    <article className={cx('it', x.st, flash && 'flash')}>
+      <div className="ih">
+        <Gl id={x.gl} />
+        <div>
+          <b>{x.n}</b>
+          <small>{line}</small>
+        </div>
+      </div>
+      <p>{x.what}</p>
+      <div className="if">
+        {tag}
+        <span className="sp" />
+        {btn}
+      </div>
+    </article>
+  )
+}
+
+export function IntegrationsPage() {
+  const [list, setList] = useState<Integration[]>(() => structuredClone(INT))
+  const [filt, setFilt] = useState<FilterId>('all')
+  const [query, setQuery] = useState('')
+  const [flash, setFlash] = useState<{ id: string; n: number } | null>(null)
+  const [sheetId, setSheetId] = useState<string | null>(null)
+  const [disId, setDisId] = useState<string | null>(null)
+  const [conId, setConId] = useState<string | null>(null)
+  const [tried, setTried] = useState(false)
+  const [req, setReq] = useState<{ open: boolean; name: string }>({ open: false, name: '' })
+  const [toastNode, toast] = useToast()
+
+  const get = (id: string | null) => (id ? (list.find((x) => x.id === id) ?? null) : null)
+  const patch = (id: string, p: Partial<Integration>) => setList((l) => l.map((x) => (x.id === id ? { ...x, ...p } : x)))
+  const doFlash = (id: string) => setFlash((f) => ({ id, n: (f?.n ?? 0) + 1 }))
+
+  const q = query.trim().toLowerCase()
+  const shown = list.filter((x) => matches(x, filt) && (!q || `${x.n} ${x.what} ${CATS[x.cat]}`.toLowerCase().includes(q)))
+  const connected = list.filter((x) => x.st === 'on' || x.st === 'attn').length
+  const groups: Cat[] = filt === 'all' || filt === 'connected' ? (Object.keys(CATS) as Cat[]).filter((c) => shown.some((x) => x.cat === c)) : [filt]
+
+  const act = (x: Integration, k: 'manage' | 'connect' | 'soon') => {
+    if (k === 'manage') setSheetId(x.id)
+    if (k === 'connect') setConId(x.id)
+    if (k === 'soon') {
+      patch(x.id, { notify: true })
+      toast(`We'll email you when ${x.n} is ready.`)
+    }
+  }
+
+  const connect = (x: Integration, hookUrl?: string) => {
+    if (x.hook && hookUrl) patch(x.id, { st: 'on', idp: false, what: `Sends task events to ${hookUrl.replace(/^https:\/\//, '')}.` })
+    else
+      patch(x.id, {
+        st: 'on',
+        by: 'Connected by Akashdeep just now',
+        perms: x.perms || x.yes!.map((y, i) => perm(i ? 'out' : 'in', y, i ? 'You can turn this off' : 'Needed for this integration', true, i ? null : 'Always on')),
+        never: x.never || x.no,
+        scope: x.scope || {
+          lab: x.site ? 'Services' : 'Channels',
+          list: [],
+          more: x.site ? ['checkout-api', 'search', 'payments-gateway'] : ['Kirana · Engineering', 'Kirana · Mobile'],
+        },
+        stats: [0, 0, 0],
+        deps: [],
+      })
+    doFlash(x.id)
+  }
+
+  const sheetX = get(sheetId)
+
+  return (
+    <SetupFrame
+      page="integrations"
+      top={
+        <SetupTop title="Integrations" sub={`${WORKSPACE.name} · Setup · ${connected} connected`}>
+          <button type="button" className="btn" onClick={() => setReq({ open: true, name: '' })}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+              <path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z" />
+            </svg>
+            <span className="lbl">Ask for an integration</span>
+          </button>
+        </SetupTop>
+      }
+    >
+      <div className="shead">
+        <h1>Integrations</h1>
+        <p>
+          Connect the tools your team already works in. The agents never reach them from their sandbox, which stays offline. They ask, and{' '}
+          <span>{NAME}</span> acts for them, only within the permissions you set here. Every request is written to the audit log.
+        </p>
+      </div>
+
+      <Gate />
+
+      <div className="tools">
+        <div className="seg" role="group" aria-label="Show">
+          {FILTS.map(([k, t]) => (
+            <button key={k} type="button" aria-pressed={filt === k} onClick={() => setFilt(k)}>
+              {t} <span className="n">{list.filter((x) => matches(x, k)).length}</span>
+            </button>
+          ))}
+        </div>
+        <div className="find">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+            <circle cx="7" cy="7" r="4.5" />
+            <path d="M10.5 10.5L14 14" />
+          </svg>
+          <input className="inp" placeholder="Search integrations" aria-label="Search integrations" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </div>
+      </div>
+
+      <div className="content" style={{ gap: 26 }}>
+        {!shown.length ? (
+          <div className="card">
+            <div className="emptybox">
+              <b>No integration called “{q}” yet</b>
+              <p>Tell us what the agents should do there, and we'll let you know when it's ready.</p>
+              <div className="btns">
+                <button type="button" className="btn pri" onClick={() => setReq({ open: true, name: q })}>
+                  Ask for {q || 'an integration'}
+                </button>
+                <button type="button" className="btn" onClick={() => setQuery('')}>
+                  Clear search
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          groups.map((c) => (
+            <section key={c} className="cat">
+              <h2>{CATS[c]}</h2>
+              <div className="grid">
+                {shown
+                  .filter((x) => x.cat === c)
+                  .map((x) => (
+                    <Card
+                      key={flash?.id === x.id ? `${x.id}${flash.n}` : x.id}
+                      x={x}
+                      flash={flash?.id === x.id}
+                      onAct={(k) => act(x, k)}
+                    />
+                  ))}
+              </div>
+            </section>
+          ))
+        )}
+      </div>
+
+      <Sheet
+        x={sheetX}
+        onClose={() => setSheetId(null)}
+        onSave={(perms, scope) => {
+          if (!sheetX) return
+          patch(sheetX.id, { perms: sheetX.perms!.map((p, i) => ({ ...p, on: perms[i]! })), scope: { ...sheetX.scope!, list: [...scope] } })
+          doFlash(sheetX.id)
+          toast(`Saved. ${sheetX.n} follows these permissions from the next request.`)
+        }}
+        onDisconnect={() => setDisId(sheetId)}
+        onReconnect={async () => {
+          if (!sheetX) return
+          await wait(1400)
+          patch(sheetX.id, { st: 'on', by: 'Reconnected by Akashdeep just now' })
+          doFlash(sheetX.id)
+          toast('Jira is back. The 2 waiting events are running now.')
+        }}
+      />
+      <DisconnectDialog
+        x={get(disId)}
+        onClose={() => setDisId(null)}
+        onGo={() => {
+          const x = get(disId)
+          if (!x) return
+          patch(x.id, { st: 'off' })
+          setSheetId(null)
+          doFlash(x.id)
+          toast(`${x.n} is disconnected.`)
+        }}
+      />
+      <ConnectDialog
+        x={get(conId)}
+        failFirst={!tried}
+        onClose={() => setConId(null)}
+        onConnected={connect}
+        onFailed={() => setTried(true)}
+        onChoose={(x) => setSheetId(x.id)}
+        onToast={toast}
+      />
+      <RequestDialog open={req.open} name={req.name} onClose={() => setReq((r) => ({ ...r, open: false }))} />
+      {toastNode}
+    </SetupFrame>
+  )
+}
