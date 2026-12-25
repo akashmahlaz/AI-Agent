@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NAME } from '@/lib/brand'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
@@ -339,6 +339,13 @@ export function RequestDialog({ open, name, onClose }: { open: boolean; name: st
   const [errs, setErrs] = useState({ tool: false, why: false })
   const [sent, setSent] = useState<string | null>(null)
   const [wasOpen, setWasOpen] = useState(false)
+  const toolRef = useRef<HTMLInputElement>(null)
+  const whyRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const t = setTimeout(() => (name ? whyRef : toolRef).current?.focus())
+    return () => clearTimeout(t)
+  }, [open, name])
   if (open && !wasOpen) {
     setWasOpen(true)
     setTool(name)
@@ -387,7 +394,7 @@ export function RequestDialog({ open, name, onClose }: { open: boolean; name: st
               id="ig-rqName"
               placeholder="For example, Bitbucket or Asana"
               value={tool}
-              autoFocus={!name}
+              ref={toolRef}
               onChange={(e) => setTool(e.target.value)}
             />
             {errs.tool && <span className="err">Which tool should we connect?</span>}
@@ -400,7 +407,7 @@ export function RequestDialog({ open, name, onClose }: { open: boolean; name: st
               rows={3}
               placeholder="Read failing builds and link pull requests to them."
               value={why}
-              autoFocus={!!name}
+              ref={whyRef}
               onChange={(e) => setWhy(e.target.value)}
             />
             {errs.why && <span className="err">A sentence helps us build the right permissions.</span>}
