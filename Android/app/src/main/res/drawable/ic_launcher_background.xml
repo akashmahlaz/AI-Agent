@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sunrise glow behind the agent (canvas: AppIcon). The design's 108 x 108 box is mapped
+     onto the 72 dp a launcher shows, so the masked icon matches the canvas preview. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="54" android:centerY="30.96" android:gradientRadius="61.20">
+                <item android:offset="0" android:color="#FFFFB477"/>
+                <item android:offset="0.45" android:color="#FFFFD9B4"/>
+                <item android:offset="1" android:color="#FFFFF3E6"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
