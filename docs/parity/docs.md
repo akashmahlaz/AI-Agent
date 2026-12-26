@@ -56,14 +56,14 @@ One long documentation page with a left nav, a right "On this page" list and a s
 | docs-050 | Providers | .agents/providers.yml example + Copy | Per-repo defaults, base_url, secrets, per-role modes | missing | The server doesn't read .agents/providers.yml. Needs repo config loading at run start + secrets references to Settings |
 | docs-051 | Providers | Auto, Fast and Deep table | Three choices mapped to the best model per provider, per role override | missing | Needs mode → model/reasoning mapping per provider (reasoning_effort exists) and per-role override |
 | docs-052 | Providers | Usage and spend limits | Per-task usage shown, monthly limit per provider, per-task cap pauses and asks | missing | Token usage is recorded per run (usage events, /admin/usage). Needs spend limits per provider and per task + pause-and-ask |
-| docs-053 | API | "Preview" tag and intro | Create a token in Settings → API (built links /settings?section=keys) | missing | No API tokens. Needs api_tokens table (hashed, prefix tok_live_), POST/GET/DELETE /api-tokens, bearer auth accepting them |
+| docs-053 | API | "Preview" tag and intro | Create a token in Settings → API (built links /settings?section=keys) | real | nothing (personal tokens in Settings → API keys and service account tokens; hashed, bearer auth with scopes) |
 | docs-054 | API | Auth snippet + Copy | export API_URL and API_TOKEN | real (client only) | nothing (copy works); depends on docs-053 |
-| docs-055 | API | Endpoint list | POST /v1/tasks, GET /v1/tasks/{id}, GET /v1/tasks/{id}/events, POST /v1/tasks/{id}/messages, POST /v1/tasks/{id}/pull-request, DELETE /v1/tasks/{id} | missing | None exist. Needs a /v1 public API over conversations + runs: create task (repo, branch base/create, prompt, team, mode), get, events, messages, pull-request, delete |
+| docs-055 | API | Endpoint list | POST /v1/tasks, GET /v1/tasks/{id}, GET /v1/tasks/{id}/events, POST /v1/tasks/{id}/messages, POST /v1/tasks/{id}/pull-request, DELETE /v1/tasks/{id} | real | nothing (POST /v1/tasks, GET /v1/tasks/{id}, GET /v1/tasks/{id}/events, POST /v1/tasks/{id}/messages, DELETE /v1/tasks/{id}; POST /v1/tasks/{id}/pull-request is refused to tokens: a person opens every pull request) |
 | docs-056 | API | Create a task code tabs | curl / TypeScript / Python; click or arrow keys switch | real (client only) | nothing |
 | docs-057 | API | Copy active tab | Copies the visible pane; "Copied" for 1.4s; selects text where the clipboard isn't available | real (client only) | nothing |
 | docs-058 | API | Response 201 example + Copy | id task_…, status, workspace network none, agents, pull_request null | real (client only) | nothing; the real response shape needs docs-055 |
-| docs-059 | API | Stream events text + SSE example + Copy | agent.message, test.run, task.status events; reconnect with Last-Event-ID | differs | GET /agent/runs/{id}/sse exists but resumes with ?last_seq, not Last-Event-ID, and has no agent.message / test.run / task.status event names. Needs the /v1 event names and Last-Event-ID support |
-| docs-060 | API | Errors table | 401 invalid_token, 403 repo_not_installed, 409 branch_exists, 429 rate_limited (Retry-After), 402 spend_limit | missing | Needs these error codes in the /v1 API, rate limiting with Retry-After, spend limits |
+| docs-059 | API | Stream events text + SSE example + Copy | agent.message, test.run, task.status events; reconnect with Last-Event-ID | real | nothing (GET /v1/tasks/{id}/events names its events agent.message, test.run, task.status and agent.event, with ids for Last-Event-ID) |
+| docs-060 | API | Errors table | 401 invalid_token, 403 repo_not_installed, 409 branch_exists, 429 rate_limited (Retry-After), 402 spend_limit | missing | 401 invalid_token and 403 repo_not_installed are answered by /v1; still needs 409 branch_exists, 429 with Retry-After on /v1 and 402 spend_limit |
 | docs-061 | Footer of article | Was this page helpful? Yes / Not yet | Buttons disappear and a thanks line shows (two texts) | real | nothing (POST /docs/feedback into docs_feedback; one vote per visitor per page a day, no address kept) |
 | docs-062 | Footer of article | Next links | Changelog; "Why we gave our agents a reviewer" blog post | real | nothing |
 | docs-063 | TOC | On this page | Overview, Quickstart, Agents, Workspaces, Model providers, API reference; current section marked by scroll spy | real (client only) | nothing |
@@ -88,4 +88,4 @@ One long documentation page with a left nav, a right "On this page" list and a s
 - GET /status/summary for the footer.
 
 ## Counts
-real: 23 · real (client only): 24 · sample: 1 · simulated: 0 · missing: 11 · differs: 10 · total: 69
+real: 26 · real (client only): 24 · sample: 1 · simulated: 0 · missing: 9 · differs: 9 · total: 69

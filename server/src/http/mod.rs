@@ -13,6 +13,7 @@ mod codex;
 mod conversations;
 mod enterprise;
 pub(crate) mod maintenance;
+mod v1;
 mod environments;
 mod error;
 pub(crate) mod repos;
@@ -307,6 +308,7 @@ pub fn router(state: AppState) -> Router {
         .merge(workspace_danger::routes())
         .merge(enterprise::routes())
         .merge(maintenance::routes())
+        .merge(v1::routes())
         // API tokens: scope, workspace and call counting on every route.
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), tokens::guard))
         // The caller's address, for workspaces that list where people may sign in from.

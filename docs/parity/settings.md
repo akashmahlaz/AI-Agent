@@ -91,7 +91,7 @@ One page for everything you set once: your account and sign-in, notifications an
 | settings-081 | API keys | Create key dialog | Name (required: "Give the key a name you'll recognise later."), scope radios (Read only / Start tasks / Full access) with descriptions, Expires (30 days, 90 days, one year, never) | real (Read only, Start tasks and Full access map to token scopes; expiry 30 days, 90 days or a year, as the policy caps tokens at a year) | "Never" expiring isn't offered: the token policy caps at 365 days |
 | settings-082 | API keys | Key reveal | Title "Copy your new key", "name · scope"; key decodes itself into place; Copy → "Copied" (or "Select and copy"); warning "This is the only time…"; "I've stored it" | real | nothing (the key comes from POST /me/tokens, shown once; the server keeps only a hash) |
 | settings-083 | API keys | Key count | Nav count and table follow creates and revokes | real (client only) | nothing once GET /api-keys exists |
-| settings-084 | API keys | Using a key | curl example "POST /v1/tasks" with repo, branch, prompt; "waits for a person to open the pull request"; link to docs | missing | No public API and no API-key auth. Needs bearer API-key auth middleware with scopes, POST /v1/tasks (repo, branch, prompt) and GET /v1/tasks/{id}; Start tasks scope can't open PRs |
+| settings-084 | API keys | Using a key | curl example "POST /v1/tasks" with repo, branch, prompt; "waits for a person to open the pull request"; link to docs | real | nothing (bearer API tokens with scopes; POST /v1/tasks {repo, branch, prompt} and GET /v1/tasks/{id}; no token scope opens a pull request) |
 | settings-085 | Billing | Current plan card | "Team · $40 per member a month, billed monthly"; 4 members · $160; 1,000 hours pooled (250 each); 6 tasks in parallel per member, 24 in all; renews January 1, 2027 | sample | BLOCKED: no payment provider chosen yet. Needs plans + subscriptions tables and a payment provider (Stripe or Razorpay) with GET /billing/plan |
 | settings-086 | Billing | Plan follows members | Lines recompute from billed members (pending invites not billed) | real (client only) | Server computes it once billing exists |
 | settings-087 | Billing | Change plan | Opens the plan picker; Cancel restores the current choice | real (client only) | nothing |
@@ -140,4 +140,4 @@ One page for everything you set once: your account and sign-in, notifications an
 - Usage metering: workspace hours per day from sandbox time, tasks, PRs, tokens per period, by repository (and by agent once agents are real); 80%/100% alerts, overage rule and spending cap enforced on POST /agent/runs
 
 ## Counts
-real: 65 · real (client only): 25 · sample: 6 · simulated: 6 · missing: 5 · differs: 10 · total: 117
+real: 66 · real (client only): 25 · sample: 6 · simulated: 6 · missing: 4 · differs: 10 · total: 117

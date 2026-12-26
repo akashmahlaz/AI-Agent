@@ -461,6 +461,28 @@ fn default_provider_base_url(provider: &str) -> &'static str {
 pub struct SseQuery {
     #[serde(default)]
     last_seq: Option<i64>,
+    /// The public API's event names (agent.message, test.run, task.status).
+    #[serde(skip)]
+    names: bool,
+}
+
+impl SseQuery {
+    /// The public API's stream: named events.
+    pub fn named(last_seq: Option<i64>) -> Self {
+        SseQuery { last_seq, names: true }
+    }
+}
+
+/// The public API's name for an event.
+fn api_name(frame: &Value) -> &'static str {
+    let ty = frame.get("type").and_then(Value::as_str).unwrap_or("");
+    let tool = frame.pointer("/data/toolName").or_else(|| frame.pointer("/data/name")).and_then(Value::as_str).unwrap_or("");
+    match ty {
+        "text-delta" | "text-end" => "agent.message",
+        t if t.starts_with("tool-call") && tool.to_ascii_lowercase().contains("test") => "test.run",
+        "progress" | "message-end" | "run-completed" | "run-failed" | "run-cancelled" | "warning" => "task.status",
+        _ => "agent.event",
+    }
 }
 
 pub async fn sse_run(
@@ -517,7 +539,8 @@ pub async fn sse_run(
     let replay_finished = replay.iter().any(|e| is_terminal_frame(&e.frame));
     let is_terminal = matches!(status.as_str(), "completed" | "failed" | "cancelled");
 
-    let replay_stream = stream::iter(replay.into_iter().map(|event| Ok(to_sse_event(event))));
+    let names = query.names;
+    let replay_stream = stream::iter(replay.into_iter().map(move |event| Ok(to_sse_event(event, names))));
     let done = || {
         stream::iter(std::iter::once(Ok(Event::default()
             .event("done")
@@ -541,7 +564,7 @@ pub async fn sse_run(
                         stopped = is_terminal_frame(&event.frame);
                         futures::future::ready(true)
                     })
-                    .map(|event| Ok::<_, Infallible>(to_sse_event(event)));
+                    .map(move |event| Ok::<_, Infallible>(to_sse_event(event, names)));
                 replay_stream.chain(live).chain(done()).boxed()
             }
             // Finished (or finished between the status read and the replay).
@@ -600,10 +623,10 @@ fn is_terminal_frame(frame: &Value) -> bool {
     )
 }
 
-fn to_sse_event(event: crate::agent::types::AgentEvent) -> Event {
-    Event::default()
-        .id(event.sequence.to_string())
-        .data(event.frame.to_string())
+fn to_sse_event(event: crate::agent::types::AgentEvent, names: bool) -> Event {
+    let e = Event::default().id(event.sequence.to_string());
+    let e = if names { e.event(api_name(&event.frame)) } else { e };
+    e.data(event.frame.to_string())
 }
 
 fn truncate_title(text: &str) -> String {

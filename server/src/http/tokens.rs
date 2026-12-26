@@ -164,6 +164,11 @@ pub fn scope_for(method: &Method, path: &str) -> Option<&'static str> {
         "/agent/runs" | "/agent/runs/{id}/cancel" if post => "start",
         "/agent/conversations/{id}/messages" if post => "comment",
         "/admin/usage" if get => "usage",
+        // The public API. Pull requests stay a person's step.
+        "/v1/tasks" if post => "start",
+        "/v1/tasks/{id}" | "/v1/tasks/{id}/events" if get => "read",
+        "/v1/tasks/{id}" if method == Method::DELETE => "start",
+        "/v1/tasks/{id}/messages" if post => "comment",
         "/workspaces/{id}/audit" | "/workspaces/{id}/audit/events" | "/workspaces/{id}/audit/events/{eid}" | "/workspaces/{id}/audit/histogram" | "/workspaces/{id}/audit/actors" if get => "audit",
         _ => return None,
     })
