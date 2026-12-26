@@ -45,7 +45,7 @@ One box, opened with ⌘K (or Ctrl K, or "/"), from any signed-in page: find tas
 | palette-039 | Preview | Nothing selected | "Tip: Type what you want done. If nothing matches, a sentence becomes a task. The palette picks the repository from your words and names the branch for you." | real (client only) | nothing |
 | palette-040 | Preview · new task | Card | "New task" kind, the sentence as a title (first letter capitalised), Repository (+ "Guessed from …" in italics), From "main", Branch with a blinking caret | real | nothing (From: the repository's default branch from GitHub) |
 | palette-041 | Preview · new task | "Start task ⌘↵" button | Disabled while the text is empty; "or keep typing" | real | nothing (as palette-028) |
-| palette-042 | Preview · new task | The four agents | Planner "Reads billing-api and splits the work" (lit), Coder "Makes the change in a private sandbox", Tester "Runs the tests and tries to break it", Reviewer "Reads every line before you see it"; note "Nothing reaches billing-api until you open the pull request." | real (content) | real separate agents to make it true (see app.md) |
+| palette-042 | Preview · new task | The four agents | Planner "Reads billing-api and splits the work" (lit), Coder "Makes the change in a private sandbox", Tester "Runs the tests and tries to break it", Reviewer "Reads every line before you see it"; note "Nothing reaches billing-api until you open the pull request." | differs (the four agents are real separate runs; "Nothing reaches <repo> until you open the pull request" is not: the Reviewer pushes the task's own branch first) | as onboarding-068 |
 | palette-043 | Preview · task | Card | State tag, title, one-line summary, Repository, Branch, Owner, Group, Changes (+/−), Pull request | real | nothing (state, title, first summary line or current step, repo, branch, owner, group, +/−, PR) |
 | palette-044 | Preview · task | Agents | One line per agent with its state (Working, Done, Waiting for an answer, Not started); faded when not on the task | real | nothing (each agent's state from conversations.team_state; "Waiting for an answer" on the agent whose question is open) |
 | palette-045 | Preview · task | "Open task" / "Open the review" | Opens the task (or the review when ready) | real | nothing (/chat/{id}, or /review/{id} when ready for review) |
@@ -102,4 +102,4 @@ One box, opened with ⌘K (or Ctrl K, or "/"), from any signed-in page: find tas
 - Global key handlers for ⌘⇧O, ⌘⇧L, G I, G B, G A (client)
 
 ## Counts
-real: 43 · real (client only): 37 · sample: 0 · simulated: 0 · missing: 1 · differs: 3 · total: 84
+real: 42 · real (client only): 37 · sample: 0 · simulated: 0 · missing: 1 · differs: 4 · total: 84
