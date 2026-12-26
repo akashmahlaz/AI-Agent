@@ -99,7 +99,7 @@ export function ExtraHours({ capUsd, fresh, onCap, onCapDone }: { capUsd: number
   )
 }
 
-export function PaymentMethod({ declined, onUpdate }: { declined: boolean; onUpdate: () => void }) {
+export function PaymentMethod({ declined, onUpdate, none }: { declined: boolean; onUpdate: () => void; /** No card on file: payments aren't connected yet. */ none?: boolean }) {
   return (
     <section className="card" aria-labelledby="bil-pmT">
       <div className="xh">
@@ -110,10 +110,10 @@ export function PaymentMethod({ declined, onUpdate }: { declined: boolean; onUpd
       </div>
       <div className="row">
         <div className="pm">
-          <span className="cardart">VISA</span>
+          <span className="cardart">{none ? '—' : 'VISA'}</span>
           <span className="rl">
-            <b>Visa ending in 4242</b>
-            <small>{declined ? <span style={{ color: 'var(--del)' }}>Declined on Dec 1 · insufficient funds</span> : 'Expires 08/2028 · billed to Kirana Labs Private Limited'}</small>
+            <b>{none ? 'No card on file' : 'Visa ending in 4242'}</b>
+            <small>{none ? 'Payments aren’t connected yet, so nothing is charged. Invoices are kept as records.' : declined ? <span style={{ color: 'var(--del)' }}>Declined on Dec 1 · insufficient funds</span> : 'Expires 08/2028 · billed to Kirana Labs Private Limited'}</small>
           </span>
         </div>
         <div className="rc">

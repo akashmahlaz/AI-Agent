@@ -4,9 +4,9 @@ import { useEffect, useState } from 'react'
 import { fmt, money } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import { cx } from '@/app/ui-kit/cx'
-import { DAYS, POOL, PRICE, TODAY } from './billing.data'
+import { DAYS, MON, POOL, PRICE, TODAY } from './billing.data'
 
-export function Tiles({ n, used, inv, loading, yearly, onYearly, onMonthly }: { n: number; used: number; inv: number; loading: boolean; yearly: boolean; onYearly: () => void; onMonthly: () => void }) {
+export function Tiles({ n, used, inv, loading, yearly, onYearly, onMonthly, invited = 3, extra = 0 }: { n: number; used: number; inv: number; invited?: number; extra?: number; loading: boolean; yearly: boolean; onYearly: () => void; onMonthly: () => void }) {
   const pool = n * POOL
   const pace = Math.round((used / TODAY) * DAYS)
   const usedP = Math.min(100, (used / pool) * 100)
@@ -29,7 +29,7 @@ export function Tiles({ n, used, inv, loading, yearly, onYearly, onMonthly }: { 
           </span>
           <span>{money(n * PRICE)}</span>
           <span>Extra hours so far</span>
-          <span>$0</span>
+          <span>{money(extra)}</span>
         </div>
       </div>
       <Link className="tile" to={route('/admin/members')}>
@@ -41,11 +41,11 @@ export function Tiles({ n, used, inv, loading, yearly, onYearly, onMonthly }: { 
           {Array.from({ length: n }, (_, i) => (
             <i key={i} />
           ))}
-          {Array.from({ length: n > 1 ? 3 : 0 }, (_, i) => (
+          {Array.from({ length: n > 1 ? invited : 0 }, (_, i) => (
             <i key={'v' + i} className="inv" />
           ))}
         </div>
-        <span className={cx('ln', sk)}>{n > 1 ? '+3 invited · billed only when they join' : 'Just you. Invite your team from Members.'}</span>
+        <span className={cx('ln', sk)}>{n > 1 && invited ? `+${invited} invited · billed only when they join` : n > 1 ? 'Invite more from Members.' : 'Just you. Invite your team from Members.'}</span>
       </Link>
       <div className="tile">
         <small>Workspace hours · December</small>
@@ -57,7 +57,7 @@ export function Tiles({ n, used, inv, loading, yearly, onYearly, onMonthly }: { 
           <i className="proj" style={{ left: grown ? usedP + '%' : 0, width: grown ? Math.max(0, Math.min(100, (pace / pool) * 100) - usedP) + '%' : 0 }} />
         </div>
         <span className={cx('ln', sk)}>
-          On pace for {fmt(pace)} by Dec 31{pace > pool ? ', past the pool' : ''}
+          On pace for {fmt(pace)} by {MON[0]} {DAYS}{pace > pool ? ', past the pool' : ''}
         </span>
       </div>
       <div className="tile">
