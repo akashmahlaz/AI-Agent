@@ -7,12 +7,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearch } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { cx } from '@/app/ui-kit/cx'
 import './members.css'
-import { GROUPS, INVITES, MEMBERS, PRICE, money, type OrgRole } from '@/app/org/data'
-import { apiFetch } from '@/lib/api'
+import { GROUPS, INVITES, MEMBERS, money, type OrgRole } from '@/app/org/data'
+import { api, apiFetch } from '@/lib/api'
+import { enforceApi, enforcementQuery, ssoQuery } from '../sso/sso.api'
+import { PROV, type ProvId } from '../sso/sso.data'
 import { ROLE_KEY, errText, groupsQuery, invitesQuery, membersQuery, toGroup, toInvite, toPerson, uuidOf, workspaceQuery, wsApi } from '@/app/org/api'
 import { planLabel, useWorkspaceId } from '@/app/org/workspace'
 import { MembersContext, SAMPLE_CTX, type MembersCtx } from './members-ctx'
@@ -57,9 +59,10 @@ export function MembersPage() {
   const [state, setState] = usePreview(STATES)
   const [view, setView] = useState<View>(state === 'filled' ? 'loading' : state)
   const loaded = useRef(false)
-  const [members, setMembers] = useState<Person[]>(SNAP)
-  const [invites, setInvites] = useState<PInvite[]>(INV_SNAP)
-  const [groups, setGroups] = useState<PGroup[]>(GROUPS0)
+  // Outside development the page never starts from the design's sample.
+  const [members, setMembers] = useState<Person[]>(DESIGN_TOOLS ? SNAP : [])
+  const [invites, setInvites] = useState<PInvite[]>(DESIGN_TOOLS ? INV_SNAP : [])
+  const [groups, setGroups] = useState<PGroup[]>(DESIGN_TOOLS ? GROUPS0 : [])
   const gm = useMemo(() => Object.fromEntries(groups.map((g) => [g.id, g])), [groups])
   const [tab, setTab] = useState<Tab>('people')
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
@@ -84,9 +87,18 @@ export function MembersPage() {
   const wQ = useQuery({ ...workspaceQuery(ws), enabled: live })
   const liveErr = live && (mQ.isError || gQ.isError || iQ.isError)
   const liveReady = live && !!mQ.data && !!gQ.data && !!iQ.data
-  const ctx: MembersCtx = live
-    ? { ws, name: wQ.data?.name ?? '', domain: wQ.data?.emailDomain ?? '', plan: planLabel(wQ.data?.plan ?? ''), repos: gQ.data?.repos ?? [] }
-    : SAMPLE_CTX
+  // Company sign-in, its rollout day and the seat price, for the page's wording.
+  const sQ = useQuery({ ...ssoQuery(ws), enabled: live, retry: false })
+  const eQ = useQuery({ ...enforcementQuery(ws), enabled: live, retry: false })
+  const bQ = useQuery({ queryKey: ['billing-summary', ws], queryFn: () => api<{ price: number }>(`/workspaces/${ws}/billing`), enabled: live, staleTime: 60_000, retry: false })
+  const conn = sQ.data?.connection
+  const idp = conn?.enabled ? (PROV[conn.provider as ProvId]?.n ?? conn.provider) : null
+  const enforceDay = eQ.data?.enforceAt && !eQ.data.enforcedAt ? new Date(eQ.data.enforceAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : null
+  const ctx: MembersCtx =
+    live || !DESIGN_TOOLS
+      ? { ws: live ? ws : undefined, name: wQ.data?.name ?? '', domain: wQ.data?.emailDomain ?? '', plan: planLabel(wQ.data?.plan ?? ''), repos: gQ.data?.repos ?? [], idp, enforceDay, price: bQ.data?.price ?? 0 }
+      : SAMPLE_CTX
+  const PRICE = ctx.price
   const uu = (ids: number[]) => ids.map(uuidOf)
   /** Reload everything this page shows from the server. */
   const refresh = useCallback(() => {
@@ -283,10 +295,10 @@ export function MembersPage() {
         title: `Remove ${names(ms)} from ${ctx.name}?`,
         text: `Their seats free up on the next invoice, saving ${money(ms.length * PRICE)} a month. Their tasks and pull requests stay with their groups.`,
         body:
-          ms.length > 1 ? (
+          ms.length > 1 && ctx.idp ? (
             <div className="warnbox">
               <Warn style={{ marginTop: 1 }} />
-              <span>Okta still assigns {ms.length > 2 ? 'some of them' : 'them'} to this app. Unassign them in Okta too, or SCIM adds them back on the next sync.</span>
+              <span>{ctx.idp} still assigns {ms.length > 2 ? 'some of them' : 'them'} to this app. Unassign them in {ctx.idp} too, or SCIM adds them back on the next sync.</span>
             </div>
           ) : undefined,
         ok: 'Remove',
@@ -533,7 +545,7 @@ export function MembersPage() {
       <div className="phead">
         <div className="tx">
           <h1>Members</h1>
-          <p>Roles decide what someone can change. Groups decide which repositories their agents can open. Everyone signs in through Okta.</p>
+          <p>Roles decide what someone can change. Groups decide which repositories their agents can open. {ctx.idp ? `Everyone signs in through ${ctx.idp}.` : 'People sign in with their own accounts until you turn on single sign-on.'}</p>
         </div>
         <div className="acts">
           <button type="button" className="btn" disabled={busy === 'export'} onClick={exportCsv}>
@@ -676,7 +688,10 @@ export function MembersPage() {
         onStep={step}
         onRole={(m) => setDialog({ k: 'role', ids: [m.id] })}
         onToggleGroup={toggleGroup}
-        onNudge={(m) => toast('Sent ' + first(m) + ' a link to sign in with Okta')}
+        onNudge={(m) => {
+          if (live) save(enforceApi.remind(ws, uuidOf(m.id))).then(() => toast('Sent ' + first(m) + ' a link to sign in with ' + (ctx.idp ?? 'single sign-on')), () => {})
+          else toast('Sent ' + first(m) + ' a link to sign in with Okta')
+        }}
         onSignOut={(m) => {
           if (live) save(wsApi.signOut(ws, uuidOf(m.id))).then(() => toast(first(m) + ' is signed out on every device'), () => {})
           else toast(first(m) + ' is signed out on every device')

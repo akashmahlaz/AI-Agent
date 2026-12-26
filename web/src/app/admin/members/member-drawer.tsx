@@ -189,12 +189,27 @@ function Body({
       <div className="dsec">
         <h4>Sign-in</h4>
         <div className="dline">
-          {gh ? <GitHub /> : <Okta />}
-          <span className="grow">
-            {gh ? 'GitHub only' : 'Okta single sign-on'}
-            <small>{gh ? 'Needs Okta from January 6. Reminder sent Dec 23.' : 'Provisioned by SCIM · 2 devices signed in'}</small>
-          </span>
-          {gh ? (
+          {gh ? <GitHub /> : m.via ? null : <Okta />}
+          {m.via ? (
+            <span className="grow">
+              {gh && ctx.idp ? 'GitHub only' : m.via}
+              <small>
+                {gh && ctx.idp
+                  ? ctx.enforceDay
+                    ? `Needs ${ctx.idp} from ${ctx.enforceDay}.`
+                    : `${ctx.idp} isn't required yet.`
+                  : ctx.idp
+                    ? `Signs in through ${ctx.idp}`
+                    : 'Single sign-on is off for this workspace'}
+              </small>
+            </span>
+          ) : (
+            <span className="grow">
+              {gh ? 'GitHub only' : 'Okta single sign-on'}
+              <small>{gh ? 'Needs Okta from January 6. Reminder sent Dec 23.' : 'Provisioned by SCIM · 2 devices signed in'}</small>
+            </span>
+          )}
+          {gh && (!m.via || ctx.idp) ? (
             <button
               type="button"
               className="btn sm"

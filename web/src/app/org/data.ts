@@ -15,6 +15,8 @@ export interface Group {
   repos: string[]
   /** One line on what the group owns. */
   d: string
+  /** Live: the identity provider's group SCIM keeps it in step with, if any. */
+  scim?: string | null
 }
 
 export type OrgRole = 'Owner' | 'Admin' | 'Member' | 'Viewer'
@@ -32,6 +34,8 @@ export interface Member {
   /** Last active, in minutes ago (0 is now). */
   last: number
   signin: SignIn
+  /** Live: how they sign in, in words ("Google", "Email and password", "GitHub"). */
+  via?: string
   status: MemberStatus
   /** Agent hours used this month. */
   hrs: number

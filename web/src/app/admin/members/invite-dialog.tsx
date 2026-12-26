@@ -2,10 +2,10 @@
 // and groups, and see what the seats will cost before anything is sent.
 import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import { Dialog } from '@/app/ui-kit/dialog'
-import { POOL, PRICE, money, type OrgRole } from '@/app/org/data'
+import { POOL, money, type OrgRole } from '@/app/org/data'
 import { short } from '@/app/org/api'
-import { useMembersCtx } from './members-ctx'
-import { PRORATED, type PGroup, type PInvite, type Person } from './members.data'
+import { prorated, useMembersCtx } from './members-ctx'
+import { type PGroup, type PInvite, type Person } from './members.data'
 import { Arrow, Info, X } from './icons'
 
 const EMAIL = /^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/i
@@ -79,8 +79,9 @@ export function InviteDialog({
   const cur = members.length
   const p = invites.filter((i) => i.st === 'pending').length
   const n = good.length
+  const PRICE = WORKSPACE.price
   const then = (cur + p + n) * PRICE
-  const pr = PRORATED(PRICE)
+  const { amount: pr, month } = prorated(PRICE)
   const groupsOk = picked.length > 0
   const sendable = n + re.length
   const repos = [...new Set(groups.filter((g) => picked.includes(g.id)).flatMap((g) => g.repos))]
@@ -261,8 +262,8 @@ export function InviteDialog({
           <Info />
           <span>
             {n
-              ? `Nothing is charged when you send. Each of the ${n} who accept${n === 1 ? 's' : ''} adds a prorated $${pr} for the rest of December, then $${PRICE} a month, and 250 hours to the shared pool (${(cur * POOL).toLocaleString()} \u2192 ${((cur + p + n) * POOL).toLocaleString()} if all ${p ? 'pending and new ' : ''}invites are accepted).`
-              : `Nothing is charged when you send. Each person who accepts adds a prorated $${pr} for the rest of December and 250 hours to the shared pool.`}
+              ? `Nothing is charged when you send. Each of the ${n} who accept${n === 1 ? 's' : ''} adds a prorated $${pr} for the rest of ${month}, then $${PRICE} a month, and 250 hours to the shared pool (${(cur * POOL).toLocaleString()} \u2192 ${((cur + p + n) * POOL).toLocaleString()} if all ${p ? 'pending and new ' : ''}invites are accepted).`
+              : `Nothing is charged when you send. Each person who accepts adds a prorated $${pr} for the rest of ${month} and 250 hours to the shared pool.`}
           </span>
         </div>
       </div>

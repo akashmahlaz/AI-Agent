@@ -111,7 +111,7 @@ export function GroupDialog({
   const pool = group ? members.filter((m) => m.groups.includes(group.id)) : members.filter((m) => m.role !== 'Viewer')
   const [lead, setLead] = useState(group ? group.lead : '')
   const [repos, setRepos] = useState<string[]>(group ? group.repos : [])
-  const { repos: REPOS } = useMembersCtx()
+  const { repos: REPOS, ws, idp } = useMembersCtx()
   return (
     <Dialog
       open
@@ -180,19 +180,37 @@ export function GroupDialog({
           ))}
         </div>
       </div>
-      <div className="fld">
-        <span className="lb">Synced from Okta</span>
-        <div className="dline">
-          <span className="grow">
-            <span className="mono">{group ? 'eng-' + group.id : 'Not linked yet'}</span>
-            <small>Membership follows this Okta group. Change people there.</small>
-          </span>
-          <span className="tag ok">
-            <i />
-            Synced
-          </span>
+      {!ws ? (
+        <div className="fld">
+          <span className="lb">Synced from Okta</span>
+          <div className="dline">
+            <span className="grow">
+              <span className="mono">{group ? 'eng-' + group.id : 'Not linked yet'}</span>
+              <small>Membership follows this Okta group. Change people there.</small>
+            </span>
+            <span className="tag ok">
+              <i />
+              Synced
+            </span>
+          </div>
         </div>
-      </div>
+      ) : (
+        group?.scim && (
+          <div className="fld">
+            <span className="lb">{`Synced from ${idp ?? 'your identity provider'}`}</span>
+            <div className="dline">
+              <span className="grow">
+                <span className="mono">{group.scim}</span>
+                <small>{`Membership follows this ${idp ?? 'identity provider'} group. Change people there.`}</small>
+              </span>
+              <span className="tag ok">
+                <i />
+                Synced
+              </span>
+            </div>
+          </div>
+        )
+      )}
     </Dialog>
   )
 }
