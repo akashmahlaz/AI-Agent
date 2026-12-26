@@ -196,7 +196,7 @@ export function ExportCard({ toast, live }: { toast: Toast; live?: LiveExport })
           Build the export
         </button>
         <small className="muted" style={{ fontSize: 12.5 }}>
-          {live?.sizes ? `About ${mode === 'person' ? live.sizes.person : live.sizes.ws} · usually ready in a minute` : mode === 'person' ? 'About 40 MB · usually ready in a minute' : 'About 1.8 GB · usually ready in a few minutes'}
+          {live?.sizes ? (mode === 'person' ? 'Usually ready in a minute' : `About ${live.sizes.ws} · usually ready in a minute`) : mode === 'person' ? 'About 40 MB · usually ready in a minute' : 'About 1.8 GB · usually ready in a few minutes'}
         </small>
       </div>
     </div>

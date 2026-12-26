@@ -17,7 +17,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [board](board.md) | 49 | 27 | 0 | 0 | 0 | 1 | 77 |
 | [careers](careers.md) | 10 | 29 | 6 | 2 | 1 | 1 | 49 |
 | [changelog](changelog.md) | 11 | 16 | 18 | 1 | 1 | 4 | 51 |
-| [compliance](compliance.md) | 5 | 19 | 25 | 15 | 2 | 0 | 66 |
+| [compliance](compliance.md) | 38 | 19 | 6 | 2 | 1 | 0 | 66 |
 | [contact](contact.md) | 5 | 33 | 3 | 6 | 0 | 2 | 49 |
 | [cookies](cookies.md) | 19 | 15 | 1 | 0 | 7 | 5 | 47 |
 | [customers](customers.md) | 23 | 17 | 1 | 0 | 1 | 0 | 42 |
@@ -62,7 +62,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 13 | 18 | 26 | 10 | 2 | 2 | 71 |
-| **All** | 1383 | 1243 | 483 | 311 | 224 | 203 | 3847 |
+| **All** | 1416 | 1243 | 464 | 298 | 223 | 203 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 
