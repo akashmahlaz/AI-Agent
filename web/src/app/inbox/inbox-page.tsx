@@ -16,7 +16,7 @@ import { listen } from '@/lib/live'
 import { inboxApi, inboxQuery, toItem } from './live'
 import { route } from '@/app/org/routes'
 import { reducedMotion } from '@/app/ui-kit/cx'
-import { usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, usePreview } from '@/app/ui-kit/preview'
 import { AG, PEOPLE, setDirectory, type AgentKey } from '@/app/board/board.data'
 import { CloseIc, MenuButton, StateMenu, isTyping, useRichToast } from '@/app/board/team-base'
 import { ITEMS, KINDS, PASS, SECTION, SHORTCUTS, SNOOZED, setItems, type Item, type Tab } from './inbox.data'
@@ -84,7 +84,7 @@ export function InboxPage() {
   const real = state === 'live' && !!ws
   const realRef = useRef(real)
   realRef.current = real
-  const WS = real ? (wsNow?.name ?? '') : 'Kirana Labs'
+  const WS = real || !DESIGN_TOOLS ? (wsNow?.name ?? '') : 'Kirana Labs'
   const oq = useQuery({ ...inboxQuery(ws), enabled: real })
   const dq = useQuery({ ...inboxQuery(ws, true), enabled: real })
 
@@ -139,6 +139,8 @@ export function InboxPage() {
       setDataTick((n) => n + 1)
       return
     }
+    // Outside development the inbox waits for the workspace; it never draws the sample.
+    if (!DESIGN_TOOLS) return setMode('loading')
     setItems()
     setOpen(all())
     setQOpen(all())

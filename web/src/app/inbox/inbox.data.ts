@@ -182,9 +182,11 @@ export let PASS = ['chen', 'sara', 'aiko', 'tomas']
 const SAMPLE_ITEMS = [...ITEMS]
 const SAMPLE_PASS = [...PASS]
 export function setItems(items?: Item[], pass?: string[]) {
-  ITEMS.splice(0, ITEMS.length, ...(items ?? SAMPLE_ITEMS))
-  PASS = pass ?? SAMPLE_PASS
+  // Outside development nothing is invented: no items until the person's load.
+  ITEMS.splice(0, ITEMS.length, ...(items ?? (import.meta.env.DEV ? SAMPLE_ITEMS : [])))
+  PASS = pass ?? (import.meta.env.DEV ? SAMPLE_PASS : [])
 }
+if (!import.meta.env.DEV) setItems()
 
 export const SNOOZED = 'Snoozed until tomorrow, 9:00'
 
