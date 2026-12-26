@@ -82,8 +82,16 @@ export const enforceApi = {
 
 export interface Live {
   ws: string
+  /** The workspace's name, for the page's wording. */
+  name: string
   data: ApiSso
   refresh: () => void
+}
+
+/** The connected provider's name ("Okta"), or "your identity provider". */
+export const providerName = (c: ApiSso['connection']) => {
+  const n: Record<string, string> = { okta: 'Okta', google: 'Google Workspace', entra: 'Microsoft Entra ID' }
+  return c ? (n[c.provider] ?? 'your identity provider') : 'your identity provider'
 }
 export const LiveSso = createContext<Live | null>(null)
 export const useLiveSso = () => useContext(LiveSso)

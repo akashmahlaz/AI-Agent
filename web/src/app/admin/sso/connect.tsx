@@ -411,6 +411,7 @@ function Trip({
   /** Live: the last real test brought claims back. */
   liveTested?: boolean
 }) {
+  const liveTrip = useLiveSso()
   const [hops, setHops] = useState<{ you: Hop; idp: Hop; us: Hop }>({ you: '', idp: '', us: '' })
   const [wires, setWires] = useState<{ a: Wire; b: Wire }>({ a: '', b: '' })
   const [out, setOut] = useState<Out>({ kind: 'idle' })
@@ -567,20 +568,20 @@ function Trip({
           <div className="claims">
             <div className="chd">
               <Tick />
-              <b>Signed in as {user?.name || 'Akashdeep'}</b>
+              <b>Signed in as {user?.name || user?.email || ''}</b>
               <span>· signature valid · clock difference 0.4s · took 2.1s</span>
             </div>
             <div className="crow">
               <span>Email</span>
-              <code>{user?.email || 'akashdeep@kirana.example'}</code>
+              <code>{user?.email || ''}</code>
               <Arrow s={14} />
               <span>Matches your account</span>
             </div>
             <div className="crow">
               <span>Name</span>
-              <code>{user?.name || 'Akashdeep'}</code>
+              <code>{user?.name || user?.email || ''}</code>
               <Arrow s={14} />
-              <span>{user?.name || 'Akashdeep'}</span>
+              <span>{user?.name || user?.email || ''}</span>
             </div>
             <div className="crow">
               <span>Groups</span>
@@ -613,7 +614,7 @@ function Trip({
           )}
         </button>
         <button type="button" className={cx('btn', !showOn && 'hidden')} onClick={onTurnOn}>
-          Turn on for Kirana Labs
+          Turn on for {liveTrip ? liveTrip.name || 'this workspace' : 'Kirana Labs'}
         </button>
       </div>
     </div>

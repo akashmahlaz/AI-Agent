@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { MEMBERS, ago } from '@/app/org/data'
-import { enforceApi, enforcementQuery, useLiveSso, type ApiEnforcement } from './sso.api'
+import { enforceApi, enforcementQuery, providerName, useLiveSso, type ApiEnforcement } from './sso.api'
 import { Avatar } from '@/app/ui-kit/avatar'
 import { Seg, Switch } from '@/app/ui-kit/controls'
 import { Dialog } from '@/app/ui-kit/dialog'
@@ -63,18 +63,24 @@ export function Enforce({
     setEnforced(!!en.enforcedAt)
     setExt(en.allowExternal)
   }, [en, setGrace, setEnforced])
-  const domain = en?.domain ?? 'kirana.example'
+  const domain = en?.domain ?? (liveSso ? '' : 'kirana.example')
+  // The live workspace's own names; the design's sample otherwise.
+  const idp = liveSso ? providerName(liveSso.data.connection) : 'Okta'
+  const wsn = liveSso ? liveSso.name || 'the workspace' : 'Kirana Labs'
+  const owner = en?.people.find((p) => p.owner)?.n ?? (liveSso ? 'The owner' : 'Akashdeep')
   const from = en?.savedAt && en.graceDays === grace ? new Date(en.savedAt) : new Date()
   const after = (d: number) => (en ? daysFrom(from, d) : dayAfter(d))
   // Who would be signed out: not on single sign-on, not suspended, not the owner (the way in if it's down).
   const affected = en ? en.people.filter((p) => p.method !== 'oidc' && !p.suspended && !p.owner && (!p.outside || !ext)) : []
-  const GH = en ? affected.map((p) => ({ n: p.n, last: minutesAgo(p.seen), id: p.id, how: METHOD[p.method] ?? 'Another sign-in' })) : SAMPLE_GH.map((m) => ({ n: m.n, last: m.last, id: '', how: 'GitHub' }))
+  const GH = en ? affected.map((p) => ({ n: p.n, last: minutesAgo(p.seen), id: p.id, how: METHOD[p.method] ?? 'Another sign-in' })) : liveSso ? [] : SAMPLE_GH.map((m) => ({ n: m.n, last: m.last, id: '', how: 'GitHub' }))
 
   const end = after(grace)
   const left = GH.filter((m) => !fixed.has(m.n))
   const squares = en
     ? en.people.map((p) => [p.e, p.suspended ? 'sus' : p.method === 'oidc' || p.owner ? '' : p.outside && ext ? 'ext' : 'gh'] as const)
-    : [
+    : liveSso
+      ? []
+      : [
         ...MEMBERS.map((m) => [m.n, m.status === 'suspended' ? 'sus' : m.signin === 'github' ? (fixed.has(m.n) ? 'fixd' : 'gh') : ''] as const),
         [OUTSIDER.e, 'ext'] as const,
       ]
@@ -123,10 +129,10 @@ export function Enforce({
             <span className="k">4</span>Enforce company sign-in{' '}
             <span className={cx('state-badge', enforced && 'ok')}>
               {dot}
-              {loading ? 'Starts January 6' : enforced ? 'Enforced' : grace ? `Starts ${end}` : 'Not scheduled'}
+              {loading ? '' : enforced ? 'Enforced' : grace ? `Starts ${end}` : 'Not scheduled'}
             </span>
           </h2>
-          <p>Make Okta the only way into Kirana Labs for anyone with a verified address. Roll it out with a warning period, and keep one way in for the owner if Okta ever goes down.</p>
+          <p>Make {idp} the only way into {wsn} for anyone with a verified address. Roll it out with a warning period, and keep one way in for the owner if {idp} ever goes down.</p>
         </div>
       </div>
       <div className={cx('card enf', !loading && !ready && 'locked')} data-why={lockWhy}>
@@ -159,7 +165,7 @@ export function Enforce({
           <div className="wkey">
             <span>
               <i />
-              Signs in with Okta
+              Signs in with {idp}
             </span>
             <span>
               <i className="gh" />
@@ -184,7 +190,7 @@ export function Enforce({
                       <Avatar name={m.n} size="sm" />
                       <span className="lgrow">
                         {m.n}
-                        <small>{done ? 'Signed in with Okta just now' : `${m.how} only · last active ` + ago(m.last).toLowerCase()}</small>
+                        <small>{done ? `Signed in with ${idp} just now` : `${m.how} only · last active ` + ago(m.last).toLowerCase()}</small>
                       </span>
                       {done ? (
                         <span className="tag ok">
@@ -204,7 +210,7 @@ export function Enforce({
                     <Avatar name={OUTSIDER.n} size="sm" />
                     <span className="lgrow">
                       {OUTSIDER.e}
-                      <small>Outside collaborator · would need an Okta account</small>
+                      <small>Outside collaborator · would need an {idp} account</small>
                     </span>
                     <span className="tag warn">Affected</span>
                   </div>
@@ -219,7 +225,7 @@ export function Enforce({
             <span className="lb">Warning period</span>
             <Seg options={GRACE} value={String(loading ? 12 : grace)} onChange={(g) => setGrace(+g)} />
           </div>
-          <div className="tl">{!loading && <Timeline grace={grace} people={GH.length} after={after} sent={en?.remindedAt ? daysFrom(new Date(en.remindedAt), 0) : en ? null : 'December 23'} domain={domain} />}</div>
+          <div className="tl">{!loading && <Timeline idp={idp} grace={grace} people={GH.length} after={after} sent={en?.remindedAt ? daysFrom(new Date(en.remindedAt), 0) : en ? null : 'December 23'} domain={domain} />}</div>
           <div className="row" style={{ padding: 0, gap: 14, marginBottom: 12 }}>
             <div className="rl">
               <b>Outside collaborators keep GitHub</b>
@@ -233,7 +239,7 @@ export function Enforce({
               className="btn pri"
               disabled={enforced}
               onClick={() => {
-                const msg = grace ? `Saved. Okta becomes required on ${end}; reminders go out automatically.` : 'Saved. Use Enforce now when you\u2019re ready.'
+                const msg = grace ? `Saved. ${idp} becomes required on ${end}; reminders go out automatically.` : 'Saved. Use Enforce now when you\u2019re ready.'
                 if (!liveSso) return toast(msg)
                 enforceApi.save(liveSso.ws, grace, ext).then(
                   (r) => {
@@ -259,7 +265,15 @@ export function Enforce({
         <span>
           <b>Break-glass account</b>
           <small>
-            If Okta goes down, <b style={{ fontWeight: 500, color: 'var(--ink)' }}>Akashdeep</b> can still sign in with a password and a security key. 8 of 10 recovery codes left. Every use is written to the audit log and emails every admin.
+            {liveSso ? (
+              <>
+                If {idp} goes down, <b style={{ fontWeight: 500, color: 'var(--ink)' }}>{owner}</b> can still sign in their usual way: the owner is never locked out by enforcement. Every sign-in is written to the audit log.
+              </>
+            ) : (
+              <>
+                If Okta goes down, <b style={{ fontWeight: 500, color: 'var(--ink)' }}>Akashdeep</b> can still sign in with a password and a security key. 8 of 10 recovery codes left. Every use is written to the audit log and emails every admin.
+              </>
+            )}
           </small>
         </span>
         <span className="rc">
@@ -303,8 +317,8 @@ export function Enforce({
             },
           )
         }}
-        title="Enforce Okta sign-in now?"
-        sub={`Everyone with a ${domain} address must sign in through Okta from this moment.`}
+        title={`Enforce ${idp} sign-in now?`}
+        sub={`Everyone with a ${domain} address must sign in through ${idp} from this moment.`}
         left="Running tasks keep going."
         actions={
           <>
@@ -322,10 +336,10 @@ export function Enforce({
           <span>
             {left.length ? (
               <>
-                <b style={{ fontWeight: 500 }}>{left.map((m) => m.n).join(', ')}</b> will be signed out and can{'\u2019'}t get back in until they have Okta.
+                <b style={{ fontWeight: 500 }}>{left.map((m) => m.n).join(', ')}</b> will be signed out and can{'\u2019'}t get back in until they have {idp}.
               </>
             ) : (
-              'Everyone already signs in with Okta. Nobody will be signed out.'
+              `Everyone already signs in with ${idp}. Nobody will be signed out.`
             )}
           </span>
         </div>
@@ -348,12 +362,12 @@ export function Enforce({
   )
 }
 
-function Timeline({ grace, people, after, sent, domain }: { grace: number; people: number; after: (d: number) => string; sent: string | null; domain: string }) {
+function Timeline({ grace, people, after, sent, domain, idp }: { grace: number; people: number; after: (d: number) => string; sent: string | null; domain: string; idp: string }) {
   if (grace === 0)
     return (
       <div className="now">
         <b>The moment you enforce</b>
-        <small>Everyone without Okta is signed out. Their running tasks keep going.</small>
+        <small>Everyone without {idp} is signed out. Their running tasks keep going.</small>
       </div>
     )
   return (
@@ -364,7 +378,7 @@ function Timeline({ grace, people, after, sent, domain }: { grace: number; peopl
       </div>
       <div className="now">
         <b>Today</b>
-        <small>A banner in their sidebar shows the date and a one-click Okta link.</small>
+        <small>A banner in their sidebar shows the date and a one-click {idp} link.</small>
       </div>
       {grace > 5 && (
         <div>
@@ -374,7 +388,7 @@ function Timeline({ grace, people, after, sent, domain }: { grace: number; peopl
       )}
       <div className="end">
         <b>{after(grace)}</b>
-        <small>Okta becomes the only way in for {domain}.</small>
+        <small>{idp} becomes the only way in for {domain}.</small>
       </div>
     </>
   )

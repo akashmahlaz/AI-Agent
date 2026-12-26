@@ -7,9 +7,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import { useWorkspaceId } from '@/app/org/workspace'
+import { useWorkspaceId, useWorkspaces } from '@/app/org/workspace'
 import { LiveSso, ssoQuery, toDomain, type Live } from './sso.api'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { cx } from '@/app/ui-kit/cx'
 import { AdminTop } from '../shell'
@@ -39,8 +39,8 @@ export function SsoPage() {
   const [toastNode, toast] = useToast()
 
   // What each state starts from (the design's setState).
-  const [doms, setDoms] = useState<Domain[]>(() => domainsFor('filled'))
-  const [conn, setConn] = useState<Conn | null>({ prov: 'okta', meta: OKTA_META })
+  const [doms, setDoms] = useState<Domain[]>(() => (DESIGN_TOOLS ? domainsFor('filled') : []))
+  const [conn, setConn] = useState<Conn | null>(DESIGN_TOOLS ? { prov: 'okta', meta: OKTA_META } : null)
   const [proto, setProto] = useState<Proto>('saml')
   const [failNext, setFailNext] = useState(false)
   const [scim, setScim] = useState(true)
@@ -53,10 +53,11 @@ export function SsoPage() {
   const wsId = useWorkspaceId()
   const isLive = state === 'filled' && !!wsId
   const ws = wsId ?? ''
+  const wsName = useWorkspaces().current?.name ?? ''
   const q = useQuery({ ...ssoQuery(ws), enabled: isLive })
   const live = useMemo<Live | null>(
-    () => (isLive && q.data ? { ws, data: q.data, refresh: () => void qc.invalidateQueries({ queryKey: ['workspace', ws, 'sso'] }) } : null),
-    [isLive, ws, q.data, qc],
+    () => (isLive && q.data ? { ws, name: wsName, data: q.data, refresh: () => void qc.invalidateQueries({ queryKey: ['workspace', ws, 'sso'] }) } : null),
+    [isLive, ws, wsName, q.data, qc],
   )
   // Live: the steps start from the server's state once it's loaded.
   const liveOnce = useRef(false)
@@ -93,7 +94,8 @@ export function SsoPage() {
   // The first time "Set up" opens, the design shows the skeleton for a moment,
   // then scrolls to the section in the address (#scim…).
   useEffect(() => {
-    if (isLive) {
+    // Outside development the page waits for the live workspace; it never draws the sample.
+    if (isLive || !DESIGN_TOOLS) {
       loaded.current = true
       return
     }
@@ -114,8 +116,9 @@ export function SsoPage() {
   useEffect(() => {
     if (view === 'loading') return
     const fresh = view === 'fresh'
-    setDoms(domainsFor(view))
-    setConn(fresh ? null : { prov: 'okta', meta: OKTA_META })
+    // Live, the effect above fills these from the server right after.
+    setDoms(isLive ? [] : domainsFor(view))
+    setConn(fresh || isLive ? null : { prov: 'okta', meta: OKTA_META })
     setProto('saml')
     setFailNext(view === 'error')
     setScim(!fresh)
@@ -123,6 +126,7 @@ export function SsoPage() {
     setEnforced(false)
     setReady(view)
     setResetN((n) => n + 1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view])
 
   const loading = view === 'loading'
@@ -155,14 +159,14 @@ export function SsoPage() {
           'connect',
           'Connect sign-in',
           sso ? (failNext ? 'err' : 'done') : '',
-          sso ? (failNext ? 'Certificate changed in Okta' : PROV[conn.prov].n + ' · ' + (proto === 'saml' ? 'SAML' : 'OIDC')) : 'Not connected',
+          sso ? (failNext ? `Certificate changed in ${PROV[conn.prov].n}` : PROV[conn.prov].n + ' · ' + (proto === 'saml' ? 'SAML' : 'OIDC')) : 'Not connected',
         ],
         ['scim', 'Provision with SCIM', sso && scim ? 'done' : '', sso ? (scim ? 'Synced 4 minutes ago' : 'Off') : 'Needs sign-in first'],
         [
           'enforce',
           'Enforce',
           enforced ? 'done' : sso && grace ? 'sched' : '',
-          enforced ? 'Okta only' : sso ? (grace ? 'Scheduled for ' + (live ? new Date(Date.now() + grace * 86_400_000).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : dayAfter(grace)) : 'Not scheduled') : 'Needs sign-in first',
+          enforced ? `${conn ? PROV[conn.prov].n : 'Company sign-in'} only` : sso ? (grace ? 'Scheduled for ' + (live ? new Date(Date.now() + grace * 86_400_000).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : dayAfter(grace)) : 'Not scheduled') : 'Needs sign-in first',
         ],
       ]
 
@@ -176,7 +180,7 @@ export function SsoPage() {
       <div className="phead">
         <div className="tx">
           <h1>Single sign-on</h1>
-          <p>Who can get into Kirana Labs, and how. Prove you own your domain, connect your identity provider, let it add and remove people for you, then make it the only way in.</p>
+          <p>Who can get into {live ? wsName || 'this workspace' : 'Kirana Labs'}, and how. Prove you own your domain, connect your identity provider, let it add and remove people for you, then make it the only way in.</p>
         </div>
       </div>
 
