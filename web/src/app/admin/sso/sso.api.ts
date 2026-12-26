@@ -40,7 +40,7 @@ export interface ApiSso {
     testError: string | null
     updatedAt: string
   }
-  signIns: { ok: number; failed: number }
+  signIns: { ok: number; failed: number; people?: number; last?: string | null; why?: string | null; maxHours?: number | null }
 }
 
 export const ssoQuery = (ws: string) => ({
