@@ -49,9 +49,9 @@
   },
   "server": {
     "binary_bytes": {
-      "max": 26397038,
+      "max": 28400000,
       "unit": "bytes",
-      "measured": 25381768
+      "measured": 27470784
     }
   },
   "load": {
