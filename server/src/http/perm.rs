@@ -310,23 +310,31 @@ impl Member {
     }
 }
 
-/// The person's active place in a workspace, or 403.
-pub async fn member<'e, E: PgExecutor<'e>>(db: E, workspace_id: Uuid, user_id: Uuid) -> AppResult<Member> {
-    let row = sqlx::query(
-        "select w.kind, m.role, m.status, r.id as custom_id, r.name as custom_name, r.permissions
+/// The columns and joins that make a Member, for both queries below.
+macro_rules! member_columns {
+    () => {
+        "w.kind, m.role, m.status, r.id as custom_id, r.name as custom_name, r.permissions
            from workspace_members m
            join workspaces w on w.id = m.workspace_id
            left join role_assignments ra
                   on ra.workspace_id = m.workspace_id and ra.user_id = m.user_id
                  and (ra.expires_at is null or ra.expires_at > now())
-           left join roles r on r.id = ra.role_id
-          where m.workspace_id = $1 and m.user_id = $2",
-    )
-    .bind(workspace_id)
-    .bind(user_id)
-    .fetch_optional(db)
-    .await?
-    .ok_or_else(|| AppError::Forbidden("you're not in this workspace".into()))?;
+           left join roles r on r.id = ra.role_id"
+    };
+}
+
+/// The person's active place in a workspace, or 403.
+pub async fn member<'e, E: PgExecutor<'e>>(db: E, workspace_id: Uuid, user_id: Uuid) -> AppResult<Member> {
+    let row = sqlx::query(concat!("select ", member_columns!(), " where m.workspace_id = $1 and m.user_id = $2"))
+        .bind(workspace_id)
+        .bind(user_id)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| AppError::Forbidden("you're not in this workspace".into()))?;
+    member_from(&row, workspace_id, user_id)
+}
+
+fn member_from(row: &sqlx::postgres::PgRow, workspace_id: Uuid, user_id: Uuid) -> AppResult<Member> {
     let status: String = row.try_get("status")?;
     match status.as_str() {
         "active" => {}
@@ -366,10 +374,51 @@ pub async fn current_workspace(state: &AppState, user_id: Uuid) -> AppResult<Uui
     }
 }
 
-/// The signed-in person in their current workspace.
+/// Each person's current workspace and place in it, for a short while: the
+/// task list asks on every load. Any change to roles, status, the current
+/// workspace or custom roles clears it (`changed`), so it is never staler
+/// than CURRENT_FRESH.
+static CURRENT: std::sync::LazyLock<dashmap::DashMap<Uuid, (Member, std::time::Instant)>> = std::sync::LazyLock::new(dashmap::DashMap::new);
+const CURRENT_FRESH: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Something that decides people's access changed: forget what was cached.
+pub fn changed() {
+    CURRENT.clear();
+}
+
+/// The signed-in person in their current workspace (one query, cached).
 pub async fn current(state: &AppState, auth: &Authed) -> AppResult<Member> {
-    let ws = current_workspace(state, auth.user_id).await?;
-    member(&state.db, ws, auth.user_id).await
+    if let Some(hit) = CURRENT.get(&auth.user_id) {
+        if hit.1.elapsed() < CURRENT_FRESH {
+            return Ok(hit.0.clone());
+        }
+    }
+    let m = current_uncached(state, auth).await?;
+    CURRENT.insert(auth.user_id, (m.clone(), std::time::Instant::now()));
+    Ok(m)
+}
+
+async fn current_uncached(state: &AppState, auth: &Authed) -> AppResult<Member> {
+    let row = sqlx::query(concat!(
+        "select m.workspace_id, ",
+        member_columns!(),
+        " where m.user_id = $1 and m.workspace_id = coalesce(
+                  (select x.workspace_id from users u join workspace_members x
+                      on x.workspace_id = u.current_workspace_id and x.user_id = u.id and x.status = 'active'
+                    where u.id = $1),
+                  (select id from workspaces where created_by = $1 and kind = 'personal'))"
+    ))
+    .bind(auth.user_id)
+    .fetch_optional(&state.db)
+    .await?;
+    match row {
+        Some(r) => member_from(&r, r.try_get("workspace_id")?, auth.user_id),
+        // No personal workspace yet (an account made before workspaces).
+        None => {
+            let ws = current_workspace(state, auth.user_id).await?;
+            member(&state.db, ws, auth.user_id).await
+        }
+    }
 }
 
 /// Repositories (lower-case owner/name) the person's groups may open.
