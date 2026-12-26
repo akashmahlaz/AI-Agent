@@ -92,6 +92,7 @@ export const WHEN_CHOICES: [When, string, string][] = [
 ]
 export const SWATCHES = ['p5', 'p6', 'p1', 'p3', 'p2', 'p4']
 export const AGENT_REPOS = ['kirana-app', 'dukaan-web', 'billing-api', 'ride-share-server', 'design-system', 'data-pipelines']
+const SAMPLE_REPOS = [...AGENT_REPOS]
 
 export const handle = (n: string) => '@' + n.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 export const whenTxt = (a: Custom) => {
@@ -102,7 +103,7 @@ export const whenTxt = (a: Custom) => {
 }
 
 // ---------- AGENTS.md ----------
-export const POLICY = ['Never commit secrets, keys or customer data, even in tests.', 'Every change needs a test, or a sentence in the pull request saying why not.']
+export const POLICY: string[] = ['Never commit secrets, keys or customer data, even in tests.', 'Every change needs a test, or a sentence in the pull request saying why not.']
 
 export const MD: Record<string, { st: MdState; t: string }> = {
   'kirana-app': { st: 'ok', t: `# kirana-app
@@ -239,3 +240,10 @@ export const SKILLS: Skill[] = [
   { n: 'Profile a slow endpoint', d: 'Measure first, then change one thing at a time', who: 'CT', src: 'Workspace', uses: 9, on: true },
   { n: 'Release notes from merged work', d: 'Plain-language notes for shop owners', who: 'P', src: 'dukaan-web/.{N}/skills/notes.md', uses: 0, on: false },
 ]
+
+const SAMPLE_POLICY = [...POLICY]
+/** The live page swaps in the workspace's repositories and policy (the sample comes back with no argument). */
+export function setWorkspaceFacts(repos?: string[], policy?: string[]) {
+  AGENT_REPOS.splice(0, AGENT_REPOS.length, ...(repos ?? SAMPLE_REPOS))
+  POLICY.splice(0, POLICY.length, ...(policy ?? SAMPLE_POLICY))
+}

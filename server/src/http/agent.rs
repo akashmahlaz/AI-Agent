@@ -37,7 +37,7 @@ use crate::{
     state::AppState,
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct CreateRunResponse {
     pub run_id: Uuid,
     pub conversation_id: Uuid,
@@ -68,48 +68,9 @@ pub async fn create_run(
         ("openai".to_owned(), model_full.clone())
     };
 
-    // Resolve API key: prefer stored profile key, fall back to env OPENAI_API_KEY.
-    let custom_base: Option<String>;
-    let api_key: String = {
-        use sqlx::Row;
-        let row = sqlx::query(
-            "select api_key_ciphertext, base_url from provider_profiles where user_id = $1 and provider = $2",
-        )
-        .bind(user_id)
-        .bind(&provider)
-        .fetch_optional(&state.db)
-        .await?;
-
-        // The server's own OpenAI key is only ever sent to OpenAI. Falling
-        // back to it for other providers would hand it to a third party.
-        let server_key = (provider == "openai")
-            .then(|| state.config.openai_api_key.clone())
-            .flatten();
-        let user_key = match &row {
-            Some(r) => r
-                .try_get::<Option<String>, _>("api_key_ciphertext")?
-                .filter(|k| !k.is_empty())
-                .map(|k| super::settings::open_key(&k))
-                .transpose()?,
-            None => None,
-        };
-        custom_base = row
-            .as_ref()
-            .and_then(|r| r.try_get::<Option<String>, _>("base_url").ok().flatten())
-            .filter(|u| !u.is_empty());
-        user_key.or(server_key).ok_or_else(|| {
-            AppError::ServiceUnavailable(format!("no API key for provider '{provider}'"))
-        })?
-    };
-
-    let custom_endpoint = custom_base.is_some();
-    let base_url = match custom_base {
-        Some(url) => {
-            super::settings::check_custom_endpoint(&url).await?;
-            url
-        }
-        None => provider_base_url(&provider),
-    };
+    let (api_key, base_url, custom_endpoint) = provider_access(&state, user_id, &provider)
+        .await?
+        .ok_or_else(|| AppError::ServiceUnavailable(format!("no API key for provider '{provider}'")))?;
 
     if runner::DRAINING.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(AppError::ServiceUnavailable(
@@ -236,20 +197,50 @@ pub async fn create_run(
             return Err(AppError::Forbidden(format!("none of your groups can open {r}; an admin can add it to one")));
         }
     }
+    // Who works it: the team led by the Planner, the one agent @mentioned,
+    // or (the workspace's single-agent setting) one agent alone.
+    let team = super::team::config(&state, member.workspace_id, user_id).await?;
+    let mention = payload.agent.as_deref().map(str::trim).filter(|a| !a.is_empty());
+    let (agent, team) = match (team, mention) {
+        (Some(t), None) => (crate::agent::team::AgentSlot::built_in("P"), Some(t)),
+        (Some(t), Some(who)) => {
+            let slot = t.agent(who).cloned().ok_or_else(|| AppError::BadRequest(format!("no agent called {who} on this team")))?;
+            (Some(slot), Some(t))
+        }
+        (None, Some(who)) => {
+            let t = super::team::config_any(&state, member.workspace_id, user_id).await?;
+            let slot = t.agent(who).cloned().ok_or_else(|| AppError::BadRequest(format!("no agent called {who} on this team")))?;
+            (Some(slot), Some(t))
+        }
+        (None, None) => (None, None),
+    };
+    // An agent with its own route thinks with it.
+    let (provider, model_id, api_key, base_url, custom_endpoint, reasoning_level) = match agent.as_ref().and_then(|a| team.as_ref()?.routes.get(&a.key)) {
+        Some(r) => (r.provider.clone(), r.model.clone(), r.api_key.clone(), r.base_url.clone(), r.custom_endpoint, r.reasoning.clone().or(payload.reasoning_level.clone())),
+        None => {
+            let effort = agent.as_ref().and_then(|a| team.as_ref()?.efforts.get(&a.key).cloned());
+            (provider, model_id, api_key, base_url, custom_endpoint, payload.reasoning_level.clone().or(effort))
+        }
+    };
+    let team = team.map(std::sync::Arc::new);
+
     let run_id = Uuid::now_v7();
     let run_metadata = build_run_metadata(&payload);
     sqlx::query(
-        "insert into runs (id, conversation_id, user_id, status, model, parent_run_id, parent_request_id, parent_tool_call_id, metadata, workspace_id) values ($1, $2, $3, 'queued', $4, $5, $6, $7, $8, $9)",
+        "insert into runs (id, conversation_id, user_id, status, model, parent_run_id, parent_request_id, parent_tool_call_id, metadata, workspace_id, agent_role, agent_key, reasoning_level) values ($1, $2, $3, 'queued', $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     )
     .bind(run_id)
     .bind(conversation_id)
     .bind(user_id)
-    .bind(&model_full)
+    .bind(format!("{provider}/{model_id}"))
     .bind(payload.parent_run_id)
     .bind(payload.parent_request_id.as_deref())
     .bind(payload.parent_tool_call_id.as_deref())
     .bind(run_metadata)
     .bind(member.workspace_id)
+    .bind(agent.as_ref().map(|a| a.role.as_str()))
+    .bind(agent.as_ref().map(|a| a.key.as_str()))
+    .bind(reasoning_level.as_deref())
     .execute(&state.db)
     .await?;
     audit::write(&state.db, Audit::person(user_id, "run.started").workspace(member.workspace_id).target("task", conversation_id, repo.as_deref()).after(json!({ "run": run_id, "model": model_full })).req(&headers)).await?;
@@ -307,13 +298,18 @@ pub async fn create_run(
             runner::default_max_steps()
         },
         channel: channel.to_owned(),
-        reasoning_level: payload.reasoning_level.clone(),
+        reasoning_level,
         agents: state.agents.clone(),
         instructions: super::settings::load_instructions(&state.db, user_id).await,
         repo,
         branch,
         work_branch,
         allowed_repos,
+        workspace_id: Some(member.workspace_id),
+        agent,
+        team,
+        brief: None,
+        parent_run_id: None,
     });
 
     Ok(Json(CreateRunResponse {
@@ -321,6 +317,40 @@ pub async fn create_run(
         conversation_id,
         status: RunStatus::Running.as_str(),
         model: model_full,
+    }))
+}
+
+/// The key, base URL and whether it is the person's own endpoint, for one
+/// provider: their saved key, or the server's own OpenAI key for OpenAI.
+pub(crate) async fn provider_access(state: &AppState, user_id: Uuid, provider: &str) -> AppResult<Option<(String, String, bool)>> {
+    use sqlx::Row;
+    let row = sqlx::query("select api_key_ciphertext, base_url from provider_profiles where user_id = $1 and provider = $2")
+        .bind(user_id)
+        .bind(provider)
+        .fetch_optional(&state.db)
+        .await?;
+    // The server's own OpenAI key is only ever sent to OpenAI. Falling
+    // back to it for other providers would hand it to a third party.
+    let server_key = (provider == "openai").then(|| state.config.openai_api_key.clone()).flatten();
+    let user_key = match &row {
+        Some(r) => r
+            .try_get::<Option<String>, _>("api_key_ciphertext")?
+            .filter(|k| !k.is_empty())
+            .map(|k| super::settings::open_key(&k))
+            .transpose()?,
+        None => None,
+    };
+    let custom_base = row
+        .as_ref()
+        .and_then(|r| r.try_get::<Option<String>, _>("base_url").ok().flatten())
+        .filter(|u| !u.is_empty());
+    let Some(key) = user_key.or(server_key) else { return Ok(None) };
+    Ok(Some(match custom_base {
+        Some(url) => {
+            super::settings::check_custom_endpoint(&url).await?;
+            (key, url, true)
+        }
+        None => (key, provider_base_url(provider), false),
     }))
 }
 

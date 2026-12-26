@@ -11,6 +11,7 @@ pub mod recovery;
 pub mod registry;
 pub mod runner;
 pub mod sandbox;
+pub mod team;
 pub mod tools;
 pub mod types;
 

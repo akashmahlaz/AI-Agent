@@ -14,6 +14,10 @@ export interface LiveAgent {
   ask: (prompt: string, signal: AbortSignal) => Promise<string>
   /** Refreshes the diff after the agent changed files. */
   refresh: () => void
+  /** Saves a person's line note on the task; answers its id. */
+  saveNote?: (n: { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string }) => Promise<string>
+  /** Marks a stored note open, resolved or fixed. */
+  noteState?: (id: string, state: string) => Promise<void>
 }
 
 const hex = () => Math.random().toString(16).slice(2, 9)
@@ -195,10 +199,24 @@ export function useReview(model: ReviewModel, toast: (t: string) => void, live?:
   const comment = useCallback(
     (lineIdOf: string, text: string) => {
       setComposing(null)
-      setNotes((ns) => [...ns, { id: noteId(), lineId: lineIdOf, state: 'pending', msgs: [{ who: 'A', text }] }])
+      const id = noteId()
+      setNotes((ns) => [...ns, { id, lineId: lineIdOf, state: 'pending', msgs: [{ who: 'A', text }] }])
+      // A real task keeps it on the server, so it is there next time too.
+      const hit = live?.saveNote && !model.sample ? lineById(files, lineIdOf) : undefined
+      if (hit && live?.saveNote) {
+        const left = hit.line.t === '-'
+        const line = (left ? hit.line.o : hit.line.n) ?? 1
+        live.saveNote({ path: hit.file.path, line, side: left ? 'LEFT' : 'RIGHT', body: text }).then(
+          (sid) => setNotes((ns) => ns.map((n) => (n.id === id ? { ...n, id: sid } : n))),
+          (e: unknown) => {
+            setNotes((ns) => ns.filter((n) => n.id !== id))
+            toast(e instanceof Error ? e.message : 'Couldn’t save the comment')
+          },
+        )
+      }
       toast('Comment saved. It posts with the pull request.')
     },
-    [toast],
+    [toast, live, model.sample, files],
   )
 
   const ask = useCallback(
@@ -212,7 +230,26 @@ export function useReview(model: ReviewModel, toast: (t: string) => void, live?:
     [model.sample, askLive, askSample, fixUpi, notes],
   )
 
-  const setNoteState = useCallback((id: string, state: Note['state']) => editNote(id, (n) => ({ ...n, state })), [editNote])
+  const setNoteState = useCallback(
+    (id: string, state: Note['state']) => {
+      editNote(id, (n) => ({ ...n, state }))
+      // Stored notes (not the ones made on this page a moment ago) keep their state.
+      if (!model.sample && live?.noteState && !id.startsWith('u')) live.noteState(id, state === 'resolved' ? 'resolved' : 'open').catch(() => {})
+    },
+    [editNote, live, model.sample],
+  )
+
+  /** A real Reviewer note: the Coder is asked to fix it in this task, and the note is resolved. */
+  const askFix = useCallback(
+    (id: string) => {
+      const n = notes.find((x) => x.id === id)
+      if (!n) return
+      if (model.sample) return void fixUpi()
+      setNoteState(id, 'resolved')
+      void askLive(n.lineId, `Please fix this review note: ${n.msgs[0]?.text ?? ''}`)
+    },
+    [notes, model.sample, fixUpi, setNoteState, askLive],
+  )
 
   const toggleShut = useCallback((path: string) => setShut((s) => flip(s, path)), [])
   const setViewed = useCallback(
@@ -256,6 +293,7 @@ export function useReview(model: ReviewModel, toast: (t: string) => void, live?:
     comment,
     ask,
     fixUpi,
+    askFix,
     setNoteState,
     toggleShut,
     setViewed,

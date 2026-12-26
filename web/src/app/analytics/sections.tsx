@@ -5,8 +5,8 @@ import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { route } from '@/app/org/routes'
 import { reducedMotion } from '@/app/ui-kit/cx'
-import { PEOPLE } from '@/app/board/board.data'
-import { AGC, G, PEOPLE_STATS, REPO_STATS, RF, RNAME, dlabel, fmtM, fmtN, series, type Range, type Totals } from './analytics.data'
+import { ME, PEOPLE } from '@/app/board/board.data'
+import { AGC, G, LIVE, PEOPLE_STATS, REPO_STATS, RF, RNAME, dlabel, fmtM, fmtN, series, type Range, type Totals } from './analytics.data'
 import { PRChart, Sparkline, TipRow, useTipOn } from './charts'
 
 export type View = { grp: string; r: Range }
@@ -80,9 +80,11 @@ export function Head({ t, view, anim }: { t: Totals; view: View; anim: number })
       <div className="card story">
         <span className="k">
           Hours saved in {RNAME[view.r]}{' '}
-          <span className="tag warn" style={{ height: 20 }}>
-            Sample
-          </span>
+          {!t.live && (
+            <span className="tag warn" style={{ height: 20 }}>
+              Sample
+            </span>
+          )}
         </span>
         <div className="hero">
           {fmtN(hero)}
@@ -114,10 +116,10 @@ export function Head({ t, view, anim }: { t: Totals; view: View; anim: number })
         </p>
       </div>
       <div className="tiles">
-        <Tile l="Pull requests opened" v={fmtN(t.o)} d={t.m ? 18 : 0} c="by the agents" />
-        <Tile l="Merged" v={fmtN(t.m)} d={t.m ? 22 : 0} c={`${rate}% of opened`} />
-        {t.m ? <Tile l="Review pass rate" v={Math.round(t.pass[0]!) + '%'} d={3} c="merged with no changes asked" unit="pts" /> : <Tile l="Review pass rate" v="—" d={0} c="nothing reviewed yet" />}
-        {t.m ? <Tile l="Task to merged" v={fmtM(total)} d={-14} c="median, start to merge" /> : <Tile l="Task to merged" v="—" d={0} c="nothing merged yet" />}
+        <Tile l="Pull requests opened" v={fmtN(t.o)} d={t.d ? t.d.o : t.m ? 18 : 0} c="by the agents" />
+        <Tile l="Merged" v={fmtN(t.m)} d={t.d ? t.d.m : t.m ? 22 : 0} c={`${rate}% of opened`} />
+        {t.m ? <Tile l="Review pass rate" v={Math.round(t.pass[0]!) + '%'} d={t.d ? t.d.pass : 3} c="merged with no changes asked" unit="pts" /> : <Tile l="Review pass rate" v="—" d={0} c="nothing reviewed yet" />}
+        {t.m ? <Tile l="Task to merged" v={fmtM(total)} d={t.d ? t.d.ttm : -14} c="median, start to merge" /> : <Tile l="Task to merged" v="—" d={0} c="nothing merged yet" />}
       </div>
     </section>
   )
@@ -400,12 +402,12 @@ function GroupBar({ row, max, dim }: { row: [string, number, number]; max: numbe
 export function GroupsCard({ view, table, onTable }: CardProps) {
   const f = RF[view.r]
   const rows: [string, number, number][] = Object.entries(G).map(([k, g]) => [k, Math.round(g.m * f), Math.round((g.o - g.m) * f)])
-  if (view.grp === 'Security' && view.r === 7) {
+  if (!LIVE.totals && view.grp === 'Security' && view.r === 7) {
     const s = rows.find((r) => r[0] === 'Security')!
     s[1] = 0
     s[2] = 1
   }
-  const max = Math.max(...rows.map((r) => r[1] + r[2]))
+  const max = Math.max(1, ...rows.map((r) => r[1] + r[2]))
   return (
     <Card h="Tasks per group" p={`Merged, and still open, ${RNAME[view.r]}`} table={table} onTable={onTable}>
       <div className="cb">
@@ -440,7 +442,8 @@ export function GroupsCard({ view, table, onTable }: CardProps) {
 
 export function ReposCard({ view }: { view: View }) {
   const f = RF[view.r]
-  const list = REPO_STATS.filter((r) => view.grp === 'all' || G[view.grp]!.repos.includes(r[0]))
+  // The real numbers are already for the group shown.
+  const list = LIVE.totals ? REPO_STATS : REPO_STATS.filter((r) => view.grp === 'all' || G[view.grp]!.repos.includes(r[0]))
   return (
     <Card h="Top repositories" p="Where the agents’ work was merged">
       <div className="cb" style={{ paddingTop: 6 }}>
@@ -460,12 +463,12 @@ export function ReposCard({ view }: { view: View }) {
             {list.map((r) => (
               <tr key={r[0]}>
                 <td>{r[0]}</td>
-                <td className="n">{Math.round(r[1] * f * (view.grp === 'all' ? 1 : 0.55))}</td>
+                <td className="n">{LIVE.totals ? r[1] : Math.round(r[1] * f * (view.grp === 'all' ? 1 : 0.55))}</td>
                 <td className="n">{r[2]}%</td>
                 <td className="n">{fmtM(r[3])}</td>
                 <td className="n">
                   <span style={{ display: 'inline-block' }}>
-                    <Sparkline name={r[0]} r={view.r} />
+                    {!LIVE.totals && <Sparkline name={r[0]} r={view.r} />}
                   </span>
                 </td>
               </tr>
@@ -481,7 +484,9 @@ export function ReposCard({ view }: { view: View }) {
 
 export function People({ view, q, onQ }: { view: View; q: string; onQ: (q: string) => void }) {
   const f = RF[view.r]
-  const list = PEOPLE_STATS.filter((p) => (view.grp === 'all' || p.group === view.grp) && PEOPLE[p.who]!.name.toLowerCase().includes(q.toLowerCase()))
+  const list = PEOPLE_STATS.filter((p) => (view.grp === 'all' || p.group === view.grp) && (PEOPLE[p.who]?.name ?? '').toLowerCase().includes(q.toLowerCase())).sort((a, b) =>
+    LIVE.totals ? (PEOPLE[a.who]?.name ?? '').localeCompare(PEOPLE[b.who]?.name ?? '') : 0,
+  )
   return (
     <>
       <section className="card ethic">
@@ -515,7 +520,7 @@ export function People({ view, q, onQ }: { view: View; q: string; onQ: (q: strin
         <div className="pgrid">
           {list.map((s) => {
             const p = PEOPLE[s.who]!
-            const mine = s.who === 'akash'
+            const mine = s.who === ME
             return (
               <article key={s.who} className={'card pc' + (mine ? ' mine' : '')}>
                 <div className="ph">
