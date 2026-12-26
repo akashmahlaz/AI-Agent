@@ -183,7 +183,11 @@ pub(crate) async fn start_run(
             run_member = Some(member);
             let id = Uuid::now_v7();
             let work_branch = match (&new_repo, work_branch) {
-                (Some(_), None) => Some(crate::agent::publish::default_work_branch(&id)),
+                (Some(_), None) => {
+                    // The workspace's branch prefix (settings → GitHub).
+                    let prefix: String = sqlx::query_scalar("select branch_prefix from workspaces where id = $1").bind(ws_id).fetch_optional(&state.db).await?.unwrap_or_else(|| "lc/".into());
+                    Some(crate::agent::publish::prefixed_work_branch(&prefix, &id))
+                }
                 (_, w) => w,
             };
             sqlx::query(

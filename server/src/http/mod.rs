@@ -199,6 +199,7 @@ pub fn router(state: AppState) -> Router {
         .route("/invites/{token}/accept", post(invites::accept))
         .route("/invites/{token}/request-new", post(invites::request_new))
         .route("/enterprise", get(workspaces::enterprise).post(workspaces::create_enterprise))
+        .route("/workspaces/{id}/github", get(workspaces::github_settings).patch(workspaces::set_github_settings))
         .route("/agent/runs", post(agent::create_run))
         .route("/agent/runs/{id}/sse", get(agent::sse_run))
         .route("/agent/runs/{id}/cancel", post(agent::cancel_run))

@@ -209,7 +209,9 @@ pub async fn open_pull_request(
         .await
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
 
-    // 2. Open the pull request into the chosen base.
+    // 2. Open the pull request into the chosen base, as a draft when the
+    //    workspace says so (settings → GitHub).
+    let ws_drafts: bool = sqlx::query_scalar("select draft_prs from workspaces where id = $1").bind(access.member.workspace_id).fetch_optional(&state.db).await?.unwrap_or(false);
     let base = asked_base
         .or_else(|| task.base.clone())
         .unwrap_or_else(|| pushed.default_branch.clone());
@@ -229,7 +231,7 @@ pub async fn open_pull_request(
         &pushed.branch,
         &base,
         body.body.as_deref().filter(|b| !b.trim().is_empty()),
-        body.draft,
+        body.draft || ws_drafts,
     )
     .await
     {

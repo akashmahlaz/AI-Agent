@@ -1354,6 +1354,80 @@ pub fn signature_ok(secret: &str, body: &[u8], header: Option<&str>) -> bool {
     mac.verify_slice(&tag).is_ok()
 }
 
+/// Keep agents on open pull requests (settings → GitHub): when a check
+/// suite fails or a reviewer asks for changes, the task's agents get a
+/// follow-up turn on the same branch, once per commit and kind, unless
+/// they're already working on it.
+async fn keep_agents_on(state: &AppState, task: Uuid, event: &str, v: &Value) -> AppResult<()> {
+    let (key, prompt) = match event {
+        "check_suite" if v.pointer("/check_suite/conclusion").and_then(Value::as_str) == Some("failure") => {
+            let sha = v.pointer("/check_suite/head_sha").and_then(Value::as_str).unwrap_or("");
+            let app = v.pointer("/check_suite/app/name").and_then(Value::as_str).unwrap_or("CI");
+            (format!("ci:{sha}"), format!("{app} failed on this task's pull request (commit {}). Read the failing checks, fix the cause and push the fix to the same branch.", &sha[..sha.len().min(7)]))
+        }
+        "pull_request_review" if v.get("action").and_then(Value::as_str) == Some("submitted") && v.pointer("/review/state").and_then(Value::as_str) == Some("changes_requested") => {
+            let id = v.pointer("/review/id").and_then(Value::as_i64).unwrap_or(0);
+            let who = v.pointer("/review/user/login").and_then(Value::as_str).unwrap_or("A reviewer");
+            let body: String = v.pointer("/review/body").and_then(Value::as_str).unwrap_or("").chars().take(4000).collect();
+            (format!("review:{id}"), format!("{who} asked for changes on this task's pull request on GitHub:\n\n{body}\n\nMake the changes and push them to the same branch."))
+        }
+        _ => return Ok(()),
+    };
+    let Some(r) = sqlx::query(
+        "select c.user_id, c.pr_state, c.pr_followup_key, w.keep_agents_on_prs,
+                exists(select 1 from runs x where x.conversation_id = c.id and x.status in ('queued', 'running', 'paused')) as busy
+           from conversations c join workspaces w on w.id = c.workspace_id where c.id = $1",
+    )
+    .bind(task)
+    .fetch_optional(&state.db)
+    .await?
+    else {
+        return Ok(());
+    };
+    let on: bool = r.try_get("keep_agents_on_prs")?;
+    let busy: bool = r.try_get("busy")?;
+    let open = matches!(r.try_get::<Option<String>, _>("pr_state")?.as_deref(), Some("open" | "draft"));
+    if !on || busy || !open || r.try_get::<Option<String>, _>("pr_followup_key")?.as_deref() == Some(key.as_str()) {
+        return Ok(());
+    }
+    let claimed = sqlx::query("update conversations set pr_followup_key = $2 where id = $1 and pr_followup_key is distinct from $2").bind(task).bind(&key).execute(&state.db).await?;
+    if claimed.rows_affected() == 0 {
+        return Ok(());
+    }
+    let owner: Uuid = r.try_get("user_id")?;
+    let payload: crate::agent::types::RunRequest =
+        serde_json::from_value(json!({ "prompt": prompt, "channel": "coding", "conversation_id": task })).map_err(|e| AppError::Internal(e.to_string()))?;
+    let auth = super::perm::Authed { user_id: owner, session_id: None };
+    super::agent::start_run(state, &auth, payload, None, None).await?;
+    Ok(())
+}
+
+/// A merged task's own branch goes, when its workspace says so (settings →
+/// GitHub): only the task's work branch, only in its own repository.
+async fn delete_merged_branch(state: &AppState, task: Uuid, pr: &Value) -> AppResult<()> {
+    let Some(r) = sqlx::query(
+        "select c.user_id, c.repo, c.work_branch, w.delete_merged_branches from conversations c join workspaces w on w.id = c.workspace_id where c.id = $1",
+    )
+    .bind(task)
+    .fetch_optional(&state.db)
+    .await?
+    else {
+        return Ok(());
+    };
+    let (user, repo, work, on): (Uuid, Option<String>, Option<String>, bool) = (r.try_get("user_id")?, r.try_get("repo")?, r.try_get("work_branch")?, r.try_get("delete_merged_branches")?);
+    let (Some(repo), Some(work)) = (repo, work) else { return Ok(()) };
+    let head = pr.pointer("/head/ref").and_then(Value::as_str).unwrap_or("");
+    let head_repo = pr.pointer("/head/repo/full_name").and_then(Value::as_str).unwrap_or("");
+    if !on || head != work || !head_repo.eq_ignore_ascii_case(&repo) {
+        return Ok(());
+    }
+    let Some(token) = super::github_app::token_for_repo(state, user, &repo).await? else { return Ok(()) };
+    let (owner, name) = repo.split_once('/').ok_or_else(|| AppError::Internal("bad repo name".into()))?;
+    crate::agent::github::delete_branch(crate::agent::net_guard::client(), &token, owner, name, &work).await.map_err(|e| AppError::ServiceUnavailable(e.to_string()))?;
+    super::audit::write_logged(&state.db, super::audit::Audit::system("github.branch_deleted").target("task", task, Some(&work)).after(json!({ "repo": repo, "branch": work }))).await;
+    Ok(())
+}
+
 /// POST /integrations/github/webhook — pull requests merged or closed, and
 /// checks finishing, as soon as GitHub says so. Needs the App's webhook
 /// secret in `GITHUB_APP_WEBHOOK_SECRET`; without it the poll keeps tasks
@@ -1375,7 +1449,7 @@ pub async fn github_webhook(State(state): State<AppState>, headers: HeaderMap, b
     super::automations::on_github_event(&state, event, &v).await;
     let repo = v.pointer("/repository/full_name").and_then(Value::as_str).unwrap_or("");
     let numbers: Vec<i64> = match event {
-        "pull_request" => v.pointer("/pull_request/number").and_then(Value::as_i64).into_iter().collect(),
+        "pull_request" | "pull_request_review" => v.pointer("/pull_request/number").and_then(Value::as_i64).into_iter().collect(),
         "check_suite" => v.pointer("/check_suite/pull_requests").and_then(Value::as_array).into_iter().flatten().filter_map(|p| p.get("number").and_then(Value::as_i64)).collect(),
         _ => vec![],
     };
@@ -1401,9 +1475,21 @@ pub async fn github_webhook(State(state): State<AppState>, headers: HeaderMap, b
             };
             let merged_at = pr.get("merged_at").and_then(Value::as_str).and_then(|s| s.parse::<DateTime<Utc>>().ok());
             apply_pr(&state, task, st, merged_at, None).await?;
+            if st == "merged" {
+                let (st2, pr2) = (state.clone(), pr.clone());
+                tokio::spawn(async move {
+                    if let Err(err) = delete_merged_branch(&st2, task, &pr2).await {
+                        tracing::warn!(%task, "deleting the merged branch failed: {err}");
+                    }
+                });
+            }
         } else {
             // A suite finished: read the PR again for its checks.
             let _ = sqlx::query("update conversations set pr_checked_at = null where id = $1").bind(task).execute(&state.db).await;
+        }
+        // CI failed or a reviewer asked for changes: the agents go back to it.
+        if let Err(err) = keep_agents_on(&state, task, event, &v).await {
+            tracing::warn!(%task, "sending the agents back to the pull request failed: {err}");
         }
     }
     if event == "check_suite" && touched > 0 {

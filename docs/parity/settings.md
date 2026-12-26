@@ -82,10 +82,10 @@ One page for everything you set once: your account and sign-in, notifications an
 | settings-072 | GitHub | Repo switch | Turning one off: toast "Agents lost access to akash/…" | differs | App opens GitHub to remove it (switch stays on). Needs PUT/DELETE installation repositories through the GitHub API, or keep the hand-off to GitHub |
 | settings-073 | GitHub | Add repositories | Dialog listing repos the app can't see yet, checkboxes, "Add selected"; toast "Added 2 repositories"; "Every repository on @akash is already added" | differs | App opens GitHub's install page. Same need as settings-072 |
 | settings-074 | GitHub | Permissions list | Contents RW, Pull requests RW, Checks R, Issues R, Metadata R, Workflows none, Administration none | differs | Shown as content. Check against the real GitHub App manifest's permissions; Checks and Issues read are needed for review-072 and must be in the manifest |
-| settings-075 | GitHub | Branch prefix | Field "lc/" with live example "lc/upi-checkout" | missing | Example updates, but the server ignores it. Needs workspace setting branch_prefix used by the runner for work_branch names |
-| settings-076 | GitHub | Open pull requests as drafts | Switch | missing | No effect. Needs workspace setting default_draft used by the PR endpoint (review-070) |
-| settings-077 | GitHub | Keep agents on open pull requests | Switch (on) | missing | No effect; nothing watches PRs. Needs the GitHub webhooks of review-072 and this setting |
-| settings-078 | GitHub | Delete the branch after merge | Switch (on) | missing | No effect. Needs pull_request closed+merged webhook that deletes the work branch |
+| settings-075 | GitHub | Branch prefix | Field "lc/" with live example "lc/upi-checkout" | real | nothing (workspaces.branch_prefix via GET/PATCH /workspaces/{id}/github, admins only; new tasks' work branches use it) |
+| settings-076 | GitHub | Open pull requests as drafts | Switch | real | nothing (workspaces.draft_prs; the pull request endpoint opens drafts when it's on) |
+| settings-077 | GitHub | Keep agents on open pull requests | Switch (on) | real | nothing (workspaces.keep_agents_on_prs; a failed check suite or a review asking for changes, from the GitHub webhook, gives the task's agents a follow-up turn on the same branch, once per commit and kind, unless they're already working) |
+| settings-078 | GitHub | Delete the branch after merge | Switch (on) | real | nothing (workspaces.delete_merged_branches; the merged pull_request webhook deletes the task's own work branch in its repository) |
 | settings-079 | API keys | Keys table | Name, masked prefix "lc_live_…4d2e", scope tag (Full access in amber), created, last used; "No keys yet…" empty row | real | nothing (your personal API tokens in this workspace from GET /me/tokens: name, lcp_…last4, scope, created, last used) |
 | settings-080 | API keys | Revoke | Inline "Scripts using it stop working. Revoke / Keep"; row fades, toast "… revoked" | real | nothing (DELETE /me/tokens/{id}) |
 | settings-081 | API keys | Create key dialog | Name (required: "Give the key a name you'll recognise later."), scope radios (Read only / Start tasks / Full access) with descriptions, Expires (30 days, 90 days, one year, never) | real (Read only, Start tasks and Full access map to token scopes; expiry 30 days, 90 days or a year, as the policy caps tokens at a year) | "Never" expiring isn't offered: the token policy caps at 365 days |
@@ -140,4 +140,4 @@ One page for everything you set once: your account and sign-in, notifications an
 - Usage metering: workspace hours per day from sandbox time, tasks, PRs, tokens per period, by repository (and by agent once agents are real); 80%/100% alerts, overage rule and spending cap enforced on POST /agent/runs
 
 ## Counts
-real: 58 · real (client only): 25 · sample: 6 · simulated: 6 · missing: 10 · differs: 12 · total: 117
+real: 62 · real (client only): 25 · sample: 6 · simulated: 6 · missing: 6 · differs: 12 · total: 117

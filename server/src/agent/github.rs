@@ -368,6 +368,22 @@ pub async fn list_pull_requests(
 }
 
 /// Makes a branch at a commit (POST /repos/{owner}/{repo}/git/refs).
+/// Deletes a branch (DELETE …/git/refs/heads/{branch}); 204 on success.
+pub async fn delete_branch(client: &Client, token: &str, owner: &str, repo: &str, branch: &str) -> Result<()> {
+    let resp = client
+        .delete(format!("{API_BASE}/repos/{owner}/{repo}/git/refs/heads/{branch}"))
+        .headers(auth_headers(token)?)
+        .send()
+        .await
+        .map_err(|e| anyhow!("github request failed: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(anyhow!("github error {status}: {body}"));
+    }
+    Ok(())
+}
+
 pub async fn create_branch(client: &Client, token: &str, owner: &str, repo: &str, branch: &str, sha: &str) -> Result<Value> {
     let body = json!({ "ref": format!("refs/heads/{branch}"), "sha": sha });
     send_json(client, token, reqwest::Method::POST, &format!("{API_BASE}/repos/{owner}/{repo}/git/refs"), &body).await

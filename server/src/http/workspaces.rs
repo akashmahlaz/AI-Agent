@@ -1698,6 +1698,83 @@ pub struct NewEnterprise {
     name: String,
 }
 
+/// GET /workspaces/{id}/github: how agents use GitHub here.
+pub async fn github_settings(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>) -> AppResult<Json<Value>> {
+    let auth = perm::authed(&state, &headers).await?;
+    perm::member(&state.db, ws, auth.user_id).await?;
+    let r = sqlx::query("select branch_prefix, draft_prs, keep_agents_on_prs, delete_merged_branches from workspaces where id = $1").bind(ws).fetch_one(&state.db).await?;
+    Ok(Json(json!({
+        "branchPrefix": r.try_get::<String, _>("branch_prefix")?,
+        "draftPrs": r.try_get::<bool, _>("draft_prs")?,
+        "keepAgentsOnPrs": r.try_get::<bool, _>("keep_agents_on_prs")?,
+        "deleteMergedBranches": r.try_get::<bool, _>("delete_merged_branches")?,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubSettings {
+    branch_prefix: Option<String>,
+    draft_prs: Option<bool>,
+    keep_agents_on_prs: Option<bool>,
+    delete_merged_branches: Option<bool>,
+}
+
+/// A branch prefix: up to 20 letters, digits, `-`, `_`, `.` or `/`, ending
+/// in `/` or `-`, that makes a valid branch name.
+pub fn prefix_problem(p: &str) -> Option<&'static str> {
+    if p.is_empty() || p.len() > 20 {
+        return Some("Use 1 to 20 characters.");
+    }
+    if !p.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) {
+        return Some("Use letters, numbers, dashes, dots and slashes.");
+    }
+    if !(p.ends_with('/') || p.ends_with('-')) {
+        return Some("End it with / or -.");
+    }
+    if !crate::agent::publish::valid_branch(&format!("{p}a1b2c3d4")) {
+        return Some("That doesn't make a valid branch name.");
+    }
+    None
+}
+
+/// PATCH /workspaces/{id}/github: admins change how agents use GitHub.
+pub async fn set_github_settings(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>, Json(b): Json<GithubSettings>) -> AppResult<Json<Value>> {
+    let auth = perm::authed(&state, &headers).await?;
+    let m = perm::member(&state.db, ws, auth.user_id).await?;
+    m.require_admin()?;
+    let prefix = b.branch_prefix.as_deref().map(str::trim);
+    if let Some(p) = prefix {
+        if let Some(why) = prefix_problem(p) {
+            return Err(AppError::BadRequest(why.into()));
+        }
+    }
+    let mut tx = state.db.begin().await?;
+    sqlx::query(
+        "update workspaces set branch_prefix = coalesce($2, branch_prefix), draft_prs = coalesce($3, draft_prs),
+                keep_agents_on_prs = coalesce($4, keep_agents_on_prs), delete_merged_branches = coalesce($5, delete_merged_branches), updated_at = now()
+          where id = $1",
+    )
+    .bind(ws)
+    .bind(prefix)
+    .bind(b.draft_prs)
+    .bind(b.keep_agents_on_prs)
+    .bind(b.delete_merged_branches)
+    .execute(&mut *tx)
+    .await?;
+    audit::write(
+        &mut *tx,
+        Audit::person(auth.user_id, "workspace.github_settings")
+            .workspace(ws)
+            .target_named("workspace", "GitHub")
+            .after(json!({ "branchPrefix": prefix, "draftPrs": b.draft_prs, "keepAgentsOnPrs": b.keep_agents_on_prs, "deleteMergedBranches": b.delete_merged_branches }))
+            .req(&headers),
+    )
+    .await?;
+    tx.commit().await?;
+    github_settings(State(state), headers, Path(ws)).await
+}
+
 /// POST /enterprise {name}: the owner of the current workspace starts a
 /// company account around it.
 pub async fn create_enterprise(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<NewEnterprise>) -> AppResult<Json<Value>> {
