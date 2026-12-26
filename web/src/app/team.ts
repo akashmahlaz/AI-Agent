@@ -28,7 +28,7 @@ export const AGENT: Record<Role, Agent> = Object.fromEntries(TEAM.map((a) => [a.
 
 /** Which agent a tool call belongs to, by what the tool does. */
 export function toolRole(name: string): Role {
-  if (name === 'publish_changes' || name === 'github_create_pr') return 'reviewer'
+  if (name === 'publish_changes' || name === 'open_pull_request' || name === 'github_create_pr') return 'reviewer'
   if (name === 'exec' || /background_task/.test(name)) return 'tester'
   if (/^(web_|http_request|memory_)/.test(name)) return 'planner'
   // Reading, listing, searching, writing and patching files.

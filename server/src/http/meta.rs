@@ -90,9 +90,9 @@ pub async fn connect(
     let me = meta_fetch(&client, token, "/me?fields=id,name").await?;
 
     tracing::info!(user_id = %user_id, meta_user = ?me.get("id"), "meta_connect_success");
-    // Store as legacy plaintext-compatible value for now; decrypt_token returns
-    // non-v1 strings unchanged. Provider profile keys elsewhere in this Rust
-    // backend are currently stored the same way despite the *_ciphertext name.
+    // Encrypted at rest; resolve_meta_token decrypts it (and still reads a
+    // plain value saved before tokens were encrypted).
+    let sealed = crate::tools::encrypt_token(token).map_err(|_| AppError::Internal("could not encrypt the token".into()))?;
     sqlx::query(
         r#"
         insert into auth_profiles (
@@ -108,7 +108,7 @@ pub async fn connect(
     )
     .bind(Uuid::now_v7())
     .bind(user_id)
-    .bind(token)
+    .bind(&sealed)
     .bind(token_ref(token))
     .bind(json!({ "metaUser": me }))
     .execute(&state.db)

@@ -6,7 +6,7 @@ import { useSidebar } from '@/lib/sidebar'
 import { ChangesSection } from './changes'
 import { Back, Check, FileIc, Folder, ListIc, Menu, PullIc, SummaryIc } from './icons'
 import { dirOf, lineById, nameOf } from './model'
-import { PullRequest, type Opened, type PrRequest } from './pull-request'
+import { PullRequest, type Opened, type PrOpened, type PrRequest } from './pull-request'
 import { TEAM } from './review.data'
 import s from './review.module.css'
 import type { ReviewModel } from './source'
@@ -25,7 +25,7 @@ export function ReviewPage({
 }: {
   model: ReviewModel
   live?: LiveAgent
-  sendPr?: (req: PrRequest, onText: (t: string) => void) => Promise<string>
+  sendPr?: (req: PrRequest) => Promise<PrOpened>
 }) {
   const [toastNode, toast] = useToast(s.toast!, s.on!)
   const st = useReview(model, toast, live)

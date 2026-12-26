@@ -34,9 +34,9 @@ One long documentation page with a left nav, a right "On this page" list and a s
 | docs-028 | Quickstart | Open pull request (preview) | Press: "Pull request opened" + line "Pull request #142 opened… This is a preview; nothing was sent." | real (client only) | nothing |
 | docs-029 | Quickstart | Next step / Start again | Advances; on the last step reads "Start again" and resets the PR button and the install button | real (client only) | nothing |
 | docs-030 | Quickstart | Progress dots | 4 dots, current one on | real (client only) | nothing |
-| docs-031 | Quickstart | Intro promise | "Nothing reaches your repository until the last step, and only when you press the button" | differs | The agent's publish_changes pushes and opens the PR itself. Needs a user-pressed PR (new POST /agent/conversations/{id}/pull-request) |
+| docs-031 | Quickstart | Intro promise | "Nothing reaches your repository until the last step, and only when you press the button" | differs | Partly true: the pull request opens only from the review page (POST /agent/conversations/{id}/pull-request), but the agent's publish_changes can still push the task's own branch before you press (never the default branch, the starting branch or a branch that was on GitHub before the task) |
 | docs-032 | Connect GitHub | Text + onboarding link | Link to onboarding | real | nothing |
-| docs-033 | Connect GitHub | Note "We never ask for a personal access token… short-lived tokens per task, scoped to one repository" | | differs | GitHub App install exists, but POST /integrations/github/token still accepts a pasted token, and tokens are not scoped to one repository per task. Needs the token route removed and per-task installation tokens limited to the task's repo |
+| docs-033 | Connect GitHub | Note "We never ask for a personal access token… short-lived tokens per task, scoped to one repository" |  | differs | GitHub App install exists and POST /integrations/github/token is gone; tokens are not yet scoped to one repository per task. Needs per-task installation tokens limited to the task's repo |
 | docs-034 | Pick | Text: type a new name, "Create branch"; branch exists only in the workspace until you open the PR | | differs | New branch from base exists (work_branch); "only in the workspace" fails because the agent pushes, see docs-031 |
 | docs-035 | First task | Good task advice (problem, finish line, edges) | | real | nothing |
 | docs-036 | First task | ⌘ Enter to send | | real (client only) | nothing (the app composer's own checklist confirms it) |
@@ -77,7 +77,7 @@ One long documentation page with a left nav, a right "On this page" list and a s
 ## Server work this page needs
 - Public /v1 API: POST /v1/tasks, GET /v1/tasks/{id}, GET /v1/tasks/{id}/events (SSE with Last-Event-ID and named events agent.message / test.run / task.status), POST /v1/tasks/{id}/messages, POST /v1/tasks/{id}/pull-request, DELETE /v1/tasks/{id}; error codes incl. 402/403/409/429 with Retry-After.
 - API tokens: api_tokens table (hashed), create/list/revoke endpoints, bearer auth accepting them.
-- User-pressed pull request; per-task GitHub installation tokens scoped to one repo; remove POST /integrations/github/token.
+- User-pressed pull request; per-task GitHub installation tokens scoped to one repo; POST /integrations/github/token removed Dec 26.
 - Planner plan edit/approve; role agents with @mention routing; pause / resume / mid-run steering.
 - Workspace prepare step (deps with network, then none), states, resume after restart, 14-day cleanup job, resource limits (CPU, memory, disk, 6h, parallel).
 - Auto/Fast/Deep mode mapping with per-role override; .agents/providers.yml loading; spend limits per provider and per task.

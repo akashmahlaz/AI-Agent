@@ -131,6 +131,16 @@ export function applyParts(prev: StreamState, parts: MessagePart[]): StreamState
         s.blocks[i] = b
         break
       }
+      case 'data-pull-request': {
+        // The server opened the pull request when the person pressed the
+        // button on the review page; it shows as the same card.
+        const n = typeof d.pr_number === 'number' ? d.pr_number : 0
+        const id = 'pr-' + n
+        if (s.blocks.some((b) => b.kind === 'tool' && b.id === id)) break
+        s.openText = -1
+        s.blocks.push({ kind: 'tool', id, name: 'open_pull_request', label: 'Opened the pull request', state: 'done', result: d, start: 0, ms: 0 })
+        break
+      }
       case 'stream-error':
       case 'error':
       case 'run-failed':

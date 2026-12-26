@@ -6,7 +6,7 @@ import type { Block } from '@/lib/stream'
 import { AGENT, type Role } from './team'
 import { ConfirmCard, DiffCard, ErrorLine, MessageActions, PullRequestCard, Reasoning, Waiting, WarnLine } from './cards'
 import { ReadsRow, ToolRow } from './tool-row'
-import { prLink, type Edit, type ToolBlock } from './reply'
+import { PR_TOOLS, prLink, type Edit, type ToolBlock } from './reply'
 
 export type TurnItem =
   | { kind: 'block'; key: string; block: Block }
@@ -81,7 +81,7 @@ const BlockView = memo(function BlockView({
     case 'reasoning':
       return <Reasoning block={block} live={live} />
     case 'tool': {
-      const pr = block.name === 'publish_changes' ? prLink(block.result) : null
+      const pr = PR_TOOLS.has(block.name) ? prLink(block.result) : null
       return pr ? <PullRequestCard {...pr} /> : <ToolRow block={block} live={live} />
     }
     case 'confirm':

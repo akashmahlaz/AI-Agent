@@ -32,7 +32,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [index](index.md) | 32 | 22 | 1 | 0 | 0 | 6 | 61 |
 | [integrations](integrations.md) | 13 | 25 | 29 | 12 | 3 | 0 | 82 |
 | [invite](invite.md) | 9 | 7 | 16 | 10 | 3 | 0 | 45 |
-| [login](login.md) | 15 | 12 | 3 | 0 | 2 | 3 | 35 |
+| [login](login.md) | 16 | 12 | 3 | 0 | 2 | 2 | 35 |
 | [members](members.md) | 2 | 49 | 33 | 19 | 5 | 0 | 108 |
 | [mobile](mobile.md) | 3 | 14 | 26 | 12 | 11 | 0 | 66 |
 | [onboarding](onboarding.md) | 22 | 33 | 0 | 0 | 2 | 16 | 73 |
@@ -43,26 +43,26 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [palette](palette.md) | 8 | 41 | 24 | 4 | 1 | 6 | 84 |
 | [policies](policies.md) | 4 | 34 | 43 | 16 | 3 | 0 | 100 |
 | [pricing](pricing.md) | 18 | 24 | 2 | 0 | 8 | 8 | 60 |
-| [privacy](privacy.md) | 29 | 9 | 1 | 2 | 17 | 3 | 61 |
+| [privacy](privacy.md) | 30 | 9 | 1 | 2 | 17 | 2 | 61 |
 | [product](product.md) | 32 | 17 | 1 | 0 | 2 | 14 | 66 |
 | [repos](repos.md) | 11 | 21 | 36 | 16 | 2 | 0 | 86 |
-| [review](review.md) | 27 | 39 | 1 | 4 | 8 | 20 | 99 |
+| [review](review.md) | 31 | 39 | 1 | 4 | 8 | 16 | 99 |
 | [roles](roles.md) | 2 | 40 | 11 | 4 | 3 | 0 | 60 |
 | [runners](runners.md) | 9 | 19 | 18 | 25 | 3 | 0 | 74 |
-| [security](security.md) | 12 | 19 | 1 | 2 | 18 | 26 | 78 |
-| [settings](settings.md) | 18 | 25 | 18 | 33 | 11 | 12 | 117 |
+| [security](security.md) | 13 | 19 | 1 | 2 | 18 | 25 | 78 |
+| [settings](settings.md) | 19 | 25 | 18 | 33 | 11 | 11 | 117 |
 | [share](share.md) | 9 | 17 | 23 | 8 | 3 | 0 | 60 |
 | [signup](signup.md) | 12 | 17 | 0 | 0 | 1 | 9 | 39 |
 | [sso](sso.md) | 7 | 28 | 27 | 22 | 4 | 0 | 88 |
 | [states](states.md) | 7 | 15 | 13 | 37 | 13 | 4 | 89 |
 | [status](status.md) | 7 | 12 | 16 | 3 | 2 | 0 | 40 |
 | [support](support.md) | 2 | 15 | 26 | 8 | 2 | 0 | 53 |
-| [terms](terms.md) | 33 | 9 | 1 | 0 | 10 | 6 | 59 |
+| [terms](terms.md) | 34 | 9 | 1 | 0 | 10 | 5 | 59 |
 | [tokens](tokens.md) | 5 | 27 | 23 | 10 | 3 | 0 | 68 |
 | [verify](verify.md) | 4 | 17 | 0 | 5 | 3 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 14 | 39 | 2 | 15 | 1 | 1 | 72 |
 | [workspaces](workspaces.md) | 5 | 18 | 33 | 11 | 2 | 2 | 71 |
-| **All** | 754 | 1303 | 816 | 477 | 274 | 223 | 3847 |
+| **All** | 763 | 1303 | 816 | 477 | 274 | 214 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 
