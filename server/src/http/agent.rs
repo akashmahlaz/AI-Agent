@@ -51,6 +51,19 @@ pub async fn create_run(
     Json(payload): Json<RunRequest>,
 ) -> AppResult<Json<CreateRunResponse>> {
     let auth = require_user(&state, &headers).await?;
+    start_run(&state, auth, &headers, payload).await
+}
+
+/// Starts a run for someone already signed in: a message they sent, a
+/// retry or rebase they asked for, or a run continued after a restart.
+pub(crate) async fn start_run(
+    state: &AppState,
+    auth: super::perm::Authed,
+    headers: &HeaderMap,
+    payload: RunRequest,
+) -> AppResult<Json<CreateRunResponse>> {
+    let state = state.clone();
+    let headers = headers.clone();
     let user_id = auth.user_id;
 
     let model_full = payload
@@ -429,7 +442,12 @@ pub async fn sse_run(
         return Err(err.into_response());
     }
 
-    let since = query.last_seq.unwrap_or(0);
+    // Resuming: `?last_seq=` or the standard Last-Event-ID header an
+    // EventSource sends when it reconnects.
+    let since = query
+        .last_seq
+        .or_else(|| headers.get("last-event-id").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()))
+        .unwrap_or(0);
     // Subscribe before reading history so no event can fall in the gap
     // between the two; live events already in the replay are skipped by
     // sequence number below.

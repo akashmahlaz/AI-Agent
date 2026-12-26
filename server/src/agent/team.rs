@@ -316,7 +316,8 @@ pub fn tool_definitions() -> Vec<Value> {
                     "duration_ms": { "type": "integer" },
                     "summary": { "type": "string" },
                     "output_tail": { "type": "string", "description": "The last lines of output" },
-                    "hand_back": { "type": "boolean", "description": "True when the Coder must fix something" }
+                    "hand_back": { "type": "boolean", "description": "True when the Coder must fix something" },
+                    "fix": { "type": "string", "description": "When it failed: the one change most likely to fix it, in a sentence (shown to the person as the retry option)" }
                 },
                 "required": ["command", "status", "summary"]
             }),
@@ -765,6 +766,10 @@ pub async fn dispatch(c: &Caller<'_>, tool: &str, input: &Value) -> Result<(Valu
             if let Some(ws) = c.workspace {
                 crate::live::publish_task(c.db, ws, c.conversation, "task.plan", json!({ "id": c.conversation, "plan": plan })).await;
             }
+            // A step newly done is a checkpoint a retry can start from.
+            if let Err(e) = super::states::on_plan(c.db, c.conversation, c.run_id, c.root, &plan).await {
+                tracing::warn!(error = %e, "saving a checkpoint failed");
+            }
             Ok((json!({ "saved": true, "plan": plan }), Some(json!({ "type": "plan", "data": plan }))))
         }
         "report_checks" => {
@@ -801,7 +806,8 @@ pub async fn dispatch(c: &Caller<'_>, tool: &str, input: &Value) -> Result<(Valu
             .bind(&tail)
             .execute(c.db)
             .await?;
-            let checks = json!({ "command": command, "status": status, "passed": passed, "failed": failed, "durationMs": duration, "summary": summary, "handBack": hand_back });
+            let fix: String = str_of(input, "fix").chars().take(300).collect();
+            let checks = json!({ "command": command, "status": status, "passed": passed, "failed": failed, "durationMs": duration, "summary": summary, "handBack": hand_back, "fix": fix, "runId": c.run_id });
             sqlx::query("update conversations set checks = $2 where id = $1")
                 .bind(c.conversation)
                 .bind(&checks)

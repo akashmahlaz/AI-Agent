@@ -13,6 +13,22 @@ use sqlx::{Pool, Postgres, Row};
 use uuid::Uuid;
 
 const NOTE: &str = "This reply stopped because the server restarted. Press retry to run it again.";
+/// When the task picks up again by itself.
+const NOTE_RESUMING: &str = "The server restarted while the agents worked. They pick up from here by themselves.";
+
+/// A task whose lead run a restart cut off, to continue once the server is up.
+#[derive(Debug, Clone)]
+pub struct Interrupted {
+    pub run_id: Uuid,
+    pub conversation_id: Uuid,
+    pub user_id: Uuid,
+}
+
+/// Whether runs cut off by a restart continue by themselves (the default;
+/// `OPERON_RESUME_AFTER_RESTART=0` turns it off).
+pub fn resume_enabled() -> bool {
+    !matches!(std::env::var("OPERON_RESUME_AFTER_RESTART").as_deref(), Ok("0" | "false" | "off"))
+}
 
 /// Event types worth keeping in the saved message; the rest (usage,
 /// progress, provider ids) only mattered while it streamed.
@@ -23,13 +39,20 @@ fn keep(kind: &str) -> bool {
         || kind == "warning"
 }
 
-pub async fn recover_interrupted_runs(db: &Pool<Postgres>) -> Result<usize> {
+pub async fn recover_interrupted_runs(db: &Pool<Postgres>) -> Result<Vec<Interrupted>> {
+    recover(db, None).await
+}
+
+/// `only`: one task's runs (tests share a database with live runs).
+pub(crate) async fn recover(db: &Pool<Postgres>, only: Option<Uuid>) -> Result<Vec<Interrupted>> {
+    let resume = resume_enabled();
     let runs = sqlx::query(
         "update runs set status = 'failed', last_error = 'interrupted: the server restarted',
                 completed_at = now(), updated_at = now()
-          where status in ('queued', 'running', 'paused')
-          returning id, conversation_id, user_id, model, parent_run_id",
+          where status in ('queued', 'running', 'paused') and ($1::uuid is null or conversation_id = $1)
+          returning id, conversation_id, user_id, model, parent_run_id, created_at > now() - interval '6 hours' as recent",
     )
+    .bind(only)
     .fetch_all(db)
     .await?;
 
@@ -42,12 +65,18 @@ pub async fn recover_interrupted_runs(db: &Pool<Postgres>) -> Result<usize> {
     .bind(runs.iter().filter_map(|r| r.try_get::<Uuid, _>("conversation_id").ok()).collect::<Vec<Uuid>>())
     .execute(db)
     .await;
+    let mut out = Vec::new();
     for run in &runs {
         let run_id: Uuid = run.try_get("id")?;
         let conversation_id: Uuid = run.try_get("conversation_id")?;
         let user_id: Uuid = run.try_get("user_id")?;
         let model: String = run.try_get("model")?;
         let parent: Option<Uuid> = run.try_get("parent_run_id")?;
+        let again = resume && parent.is_none() && run.try_get::<bool, _>("recent")?;
+        let note = if again { NOTE_RESUMING } else { NOTE };
+        if again {
+            out.push(Interrupted { run_id, conversation_id, user_id });
+        }
 
         // A subagent's output belongs to its parent's reply, so only a
         // top-level run gets a message of its own.
@@ -78,7 +107,7 @@ pub async fn recover_interrupted_runs(db: &Pool<Postgres>) -> Result<usize> {
                 }
                 parts.push(frame);
             }
-            parts.push(json!({ "type": "stream-error", "message": NOTE }));
+            parts.push(json!({ "type": "stream-error", "message": note }));
             sqlx::query(
                 "insert into messages (id, conversation_id, user_id, role, content, parts, model)
                  values ($1, $2, $3, 'assistant', $4, $5, $6)",
@@ -100,7 +129,7 @@ pub async fn recover_interrupted_runs(db: &Pool<Postgres>) -> Result<usize> {
                 .fetch_one(db)
                 .await?;
         for (offset, frame) in [
-            json!({ "type": "stream-error", "data": { "message": NOTE } }),
+            json!({ "type": "stream-error", "data": { "message": note } }),
             json!({ "type": "message-end", "data": {} }),
         ]
         .into_iter()
@@ -120,5 +149,5 @@ pub async fn recover_interrupted_runs(db: &Pool<Postgres>) -> Result<usize> {
             .await?;
         }
     }
-    Ok(runs.len())
+    Ok(out)
 }

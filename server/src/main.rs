@@ -49,11 +49,18 @@ async fn serve() -> Result<()> {
     }
     // Close runs a previous process left unfinished, before anyone can
     // open them and wait on a stream that will never end.
-    match agent::recovery::recover_interrupted_runs(&pool).await {
-        Ok(0) => {}
-        Ok(n) => tracing::warn!(runs = n, "closed runs left unfinished by a restart"),
-        Err(err) => tracing::error!("could not close unfinished runs: {err:#}"),
-    }
+    let interrupted = match agent::recovery::recover_interrupted_runs(&pool).await {
+        Ok(list) => {
+            if !list.is_empty() {
+                tracing::warn!(tasks = list.len(), "runs left unfinished by a restart continue");
+            }
+            list
+        }
+        Err(err) => {
+            tracing::error!("could not close unfinished runs: {err:#}");
+            Vec::new()
+        }
+    };
 
     let agents = AgentRegistry::new();
     let state = AppState {
@@ -65,6 +72,8 @@ async fn serve() -> Result<()> {
     };
 
     http::spawn_jobs(&state);
+    // Tasks a restart cut off pick up where they stopped.
+    http::resume_after_restart(state.clone(), interrupted);
     // Probe for the sandbox now, so the log says at startup whether agents
     // can run shell commands.
     agent::sandbox::available();
