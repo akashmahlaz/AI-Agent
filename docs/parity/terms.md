@@ -60,7 +60,7 @@ The agreement between users and the company. It is a reading page: a sticky numb
 | terms-054 | End | Questions card | "Questions about this agreement?" with Contact us → contact #support | real | nothing |
 | terms-055 | End | Previous / Next | Previous: Acceptable Use Policy; Next: Privacy Policy (the five documents wrap) | real | nothing |
 | terms-056 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop |
-| terms-057 | Footer | Status pill | "All systems working" | sample | GET /status |
+| terms-057 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | terms-058 | Layout | Responsive | ≤680 px tighter padding; tables scroll inside .tbl | real (client only) | nothing |
 | terms-059 | Meta | Title | "Terms of Service · lovecode" | real | nothing |
 
@@ -76,4 +76,4 @@ The agreement between users and the company. It is a reading page: a sticky numb
 - BLOCKED: counsel review of the text
 
 ## Counts
-real: 33 · real (client only): 9 · sample: 1 · simulated: 0 · missing: 10 · differs: 6 · total: 59
+real: 35 · real (client only): 9 · sample: 0 · simulated: 0 · missing: 10 · differs: 5 · total: 59

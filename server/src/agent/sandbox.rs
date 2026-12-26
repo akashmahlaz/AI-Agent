@@ -117,3 +117,21 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
+
+/// Runs `true` in a fresh sandbox now, for the status page's health check.
+/// Unlike `available`, this is asked again each time.
+pub async fn probe() -> bool {
+    if !available() {
+        return false;
+    }
+    Command::new(BWRAP)
+        .args(base_args())
+        .args(["--", "/usr/bin/true"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .map(|s| s.success())
+        .unwrap_or(false)
+}

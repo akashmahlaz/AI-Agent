@@ -81,7 +81,7 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 | security-073 | 11 Policies | Request documents | Sends the request | simulated (no request) | New POST /trust/document-requests (email, documents[]) + email to the security inbox; optional NDA e-sign step (BLOCKED: signing provider) |
 | security-074 | 11 Policies | Received message | "We'll send N documents to <email> within one business day. Some need a signed NDA first"; focus moves to it | differs (built says "as soon as it is ready") and simulated | security-073 |
 | security-075 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop |
-| security-076 | Footer | Status pill | "All systems working" | sample | GET /status |
+| security-076 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | security-077 | Layout | Responsive | ≤900 px body single column, disclosure steps 2×2 | real (client only) | nothing |
 | security-078 | Meta | Title | "Security and trust center · lovecode" | real | nothing |
 
@@ -99,4 +99,4 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 - Business/BLOCKED: SOC 2, pen test, counsel-reviewed DPA, written policy PDFs, staffed security inbox, operational access controls
 
 ## Counts
-real: 12 · real (client only): 19 · sample: 1 · simulated: 2 · missing: 18 · differs: 26 · total: 78
+real: 14 · real (client only): 19 · sample: 0 · simulated: 2 · missing: 18 · differs: 25 · total: 78

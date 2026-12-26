@@ -50,7 +50,7 @@ One form with three paths (Sales, Support, Press) that routes a message to the r
 | contact-044 | Before you write | Docs, Trust center, Careers cards | Links with one-line descriptions | real | nothing |
 | contact-045 | Hours | Reply-time table | Sales, Support (Free/Pro), Support (Enterprise blocking, 1 h, all day), Security, Press | sample (no staffed support or on-call exists) | BLOCKED: staffing and an on-call rota are business decisions; plan tier lookup if Enterprise routing should be automatic |
 | contact-046 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop |
-| contact-047 | Footer | Status pill | "All systems working" | sample | GET /status |
+| contact-047 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | contact-048 | Layout | Responsive | ≤980 px layout and hours stack, cards 2×2; ≤680 px single column | real (client only) | nothing |
 | contact-049 | Meta | Title | "Contact · lovecode" | real | nothing |
 
@@ -63,4 +63,4 @@ One form with three paths (Sales, Support, Press) that routes a message to the r
 - Business: staffed support hours and on-call, as the hours table promises
 
 ## Counts
-real: 5 · real (client only): 33 · sample: 3 · simulated: 6 · missing: 0 · differs: 2 · total: 49
+real: 6 · real (client only): 33 · sample: 2 · simulated: 6 · missing: 0 · differs: 2 · total: 49

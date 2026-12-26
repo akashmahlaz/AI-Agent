@@ -92,4 +92,4 @@ What the server does today for these steps: GitHub is real (GitHub App install v
 - Real separate agent roles
 
 ## Counts
-real: 22 · real (client only): 33 · sample: 0 · simulated: 0 · missing: 2 · differs: 16 · total: 73
+real: 21 · real (client only): 34 · sample: 0 · simulated: 0 · missing: 2 · differs: 16 · total: 73

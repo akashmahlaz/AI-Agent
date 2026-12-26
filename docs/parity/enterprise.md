@@ -61,7 +61,7 @@ The page for engineering leaders and their security teams. The special moment is
 | enterprise-055 | Page | Responsive | Console, rings and grids stack on narrow screens; audit columns hide on phones | real (client only) | nothing |
 | enterprise-056 | Footer | Shared footer columns | Product / Resources / Company / Legal | real | nothing |
 | enterprise-057 | Footer | "Screen map" link | screens.html in Resources | missing | Design index only; decide whether it ships |
-| enterprise-058 | Footer | "All systems working" | Fixed green text | sample | GET /status/summary (new, public) |
+| enterprise-058 | Footer | "All systems working" | Fixed green text | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | enterprise-059 | Data | Approved-providers policy (real) | Members can only use admin-added keys | missing | Needs org provider profiles + policy check in /providers and create_run |
 | enterprise-060 | Data | Parallel limit (real) | Extra tasks wait in a queue | missing | Needs a per-member running-run count check in POST /agent/runs and a queue |
 | enterprise-061 | Data | History retention (real) | Threads and diffs deleted after N days | missing | Needs a nightly retention job deleting conversations/messages/run_events older than the org's history_days |
@@ -82,4 +82,4 @@ The page for engineering leaders and their security teams. The special moment is
 - GET /status/summary for the footer.
 
 ## Counts
-real: 18 · real (client only): 17 · sample: 2 · simulated: 0 · missing: 14 · differs: 12 · total: 63
+real: 19 · real (client only): 17 · sample: 1 · simulated: 0 · missing: 14 · differs: 12 · total: 63

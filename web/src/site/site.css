@@ -102,3 +102,5 @@
 .site .reveal{opacity:1;transform:none}
 }
 
+/* The footer pill follows the status checker. */
+.site .site-footer .ok[data-level=deg] i{background:#f2b13a}.site .site-footer .ok[data-level=part] i{background:#f08a3e}.site .site-footer .ok[data-level=maj] i{background:#e0524f}.site .site-footer .ok[data-level=mnt] i{background:#7a8cff}

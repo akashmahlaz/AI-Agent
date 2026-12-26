@@ -49,7 +49,7 @@ Recruiting page: how the team works, benefits, open roles and the application fo
 | careers-043 | Apply | Send another | Resets the form and counter, focuses name | real (client only) | nothing |
 | careers-044 | Apply | 12-month deletion promise | "delete it after 12 months unless you ask us to keep it" | missing | Daily job deleting job_applications older than 12 months unless flagged keep |
 | careers-045 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop from design |
-| careers-046 | Footer | Status pill | "All systems working" | sample | GET /status |
+| careers-046 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | careers-047 | Layout | Responsive | ≤900 px hero, perks, apply and role body stack; aside becomes a row; captions stack | real (client only) | nothing |
 | careers-048 | Layout | Reduced motion | No animations; scroll jump is instant | real (client only) | nothing |
 | careers-049 | Meta | Title and description | "Careers · lovecode" | real | nothing |
@@ -62,4 +62,4 @@ Recruiting page: how the team works, benefits, open roles and the application fo
 - An email delivery provider (shared with contact, security, forgot, verify)
 
 ## Counts
-real: 10 · real (client only): 29 · sample: 6 · simulated: 2 · missing: 1 · differs: 1 · total: 49
+real: 11 · real (client only): 29 · sample: 5 · simulated: 2 · missing: 1 · differs: 1 · total: 49

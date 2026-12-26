@@ -114,4 +114,4 @@ The admin's front page for one team workspace (Kirana Labs): four tiles (seats, 
 - Done Dec 26: workspaces, members, groups, GET /workspaces, GET /workspaces/{id}, /me, POST …/switch, conversations/runs.workspace_id (backfilled), owner/admin guard on admin data, GET /workspaces/{id}/overview and /audit, the one audit writer. Left: live board, hours pool, needs list beyond invites, spend (BLOCKED).
 
 ## Counts
-real: 40 · real (client only): 17 · sample: 22 · simulated: 8 · missing: 0 · differs: 6 · total: 93
+real: 38 · real (client only): 19 · sample: 22 · simulated: 8 · missing: 0 · differs: 6 · total: 93

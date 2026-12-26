@@ -50,4 +50,4 @@ What the server's auth does today: POST /auth/login checks email + argon2 passwo
 - Optional: GET /activity/since for a real after-sign-in overnight summary
 
 ## Counts
-real: 15 · real (client only): 12 · sample: 3 · simulated: 0 · missing: 2 · differs: 3 · total: 35
+real: 16 · real (client only): 12 · sample: 3 · simulated: 0 · missing: 2 · differs: 2 · total: 35
