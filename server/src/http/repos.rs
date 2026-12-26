@@ -80,7 +80,10 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
     m.require(Perm::TaskRead)?;
     let db = &state.db;
     let repos = connected(&state, &m).await?;
-    let groups = sqlx::query("select lower(gr.repo) as repo, g.id, g.name, g.colour from group_repos gr join groups g on g.id = gr.group_id where g.workspace_id = $1 order by g.name")
+    let groups = sqlx::query(
+        "select lower(gr.repo) as repo, g.id, g.name, g.colour, coalesce(l.display_name, l.email) as lead
+           from group_repos gr join groups g on g.id = gr.group_id left join users l on l.id = g.lead_id where g.workspace_id = $1 order by g.name",
+    )
         .bind(m.workspace_id)
         .fetch_all(db)
         .await?;
@@ -110,6 +113,17 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
     let mine = sqlx::query("select repo from access_requests where workspace_id = $1 and user_id = $2 and state = 'pending'").bind(m.workspace_id).bind(auth.user_id).fetch_all(db).await?;
     let rules: Value = sqlx::query_scalar("select rules from workspaces where id = $1").bind(m.workspace_id).fetch_one(db).await?;
     let allowed = perm::allowed_repos(&state, &m).await?;
+    // What the GitHub App can see but the workspace hasn't connected.
+    let (seen, gh_error) = match super::github_app::repos(&state, auth.user_id).await {
+        Ok(v) => (v["repos"].as_array().cloned().unwrap_or_default(), false),
+        Err(_) => (Vec::new(), true),
+    };
+    let gh_of = |r: &str| seen.iter().find(|g| g["full_name"].as_str().is_some_and(|f| f.eq_ignore_ascii_case(r)));
+    let my_groups: Vec<String> = sqlx::query_scalar("select g.name from group_members gm join groups g on g.id = gm.group_id where gm.user_id = $1 and g.workspace_id = $2 order by g.name")
+        .bind(auth.user_id)
+        .bind(m.workspace_id)
+        .fetch_all(db)
+        .await?;
     let review = review_rule(&rules);
     let out: Vec<Value> = repos
         .iter()
@@ -123,7 +137,8 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
             let l = last.iter().find(|x| x.get::<String, _>("repo") == *r);
             json!({
                 "repo": r, "name": r.rsplit('/').next().unwrap_or(r),
-                "groups": groups.iter().filter(|g| g.get::<String, _>("repo") == *r).map(|g| json!({ "id": g.get::<Uuid, _>("id"), "n": g.get::<String, _>("name"), "c": g.get::<String, _>("colour") })).collect::<Vec<_>>(),
+                "groups": groups.iter().filter(|g| g.get::<String, _>("repo") == *r).map(|g| json!({ "id": g.get::<Uuid, _>("id"), "n": g.get::<String, _>("name"), "c": g.get::<String, _>("colour"), "lead": g.get::<Option<String>, _>("lead") })).collect::<Vec<_>>(),
+                "lang": gh_of(r).and_then(|g| g["language"].as_str()), "d": gh_of(r).and_then(|g| g["description"].as_str()),
                 "env": match e.map(|e| e.get::<String, _>("status")) { Some(s) if s == "ok" || s == "fail" => s, _ => "none".to_owned() },
                 "envAt": e.and_then(|e| e.get::<Option<chrono::DateTime<chrono::Utc>>, _>("at")),
                 "envHost": e.and_then(|e| e.get::<Option<String>, _>("host")),
@@ -136,11 +151,6 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
             })
         })
         .collect();
-    // What the GitHub App can see but the workspace hasn't connected.
-    let (seen, gh_error) = match super::github_app::repos(&state, auth.user_id).await {
-        Ok(v) => (v["repos"].as_array().cloned().unwrap_or_default(), false),
-        Err(_) => (Vec::new(), true),
-    };
     let not_connected: Vec<Value> = seen
         .iter()
         .filter(|g| g["full_name"].as_str().is_some_and(|f| !repos.contains(&f.to_ascii_lowercase())))
@@ -149,7 +159,7 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
         .collect();
     let gh = super::github_app::status(&state, auth.user_id).await.unwrap_or(json!({}));
     Ok(Json(json!({
-        "repos": out, "notConnected": not_connected, "githubError": gh_error,
+        "repos": out, "notConnected": not_connected, "githubError": gh_error, "myGroups": my_groups,
         "github": { "account": gh["login"], "manageUrl": gh["manageUrl"], "connected": gh["connected"] },
         "canConnect": m.can(Perm::RepoConnect) && m.kind == Kind::Team,
         "fetchedAt": chrono::Utc::now(),
@@ -280,7 +290,7 @@ pub async fn home(State(state): State<AppState>, headers: HeaderMap, Path((owner
     let is_lead = groups.iter().any(|g| g.get::<Option<Uuid>, _>("lead_id") == Some(auth.user_id));
     let reqs = if m.is_admin() || is_lead {
         sqlx::query(
-            "select a.id, a.why, a.created_at, coalesce(u.display_name, u.email) as who,
+            "select a.id, a.why, a.days, a.created_at, coalesce(u.display_name, u.email) as who,
                     (select g.name from group_members gm join groups g on g.id = gm.group_id where gm.user_id = a.user_id and g.workspace_id = a.workspace_id order by g.name limit 1) as grp
                from access_requests a join users u on u.id = a.user_id where a.workspace_id = $1 and a.repo = $2 and a.state = 'pending' order by a.created_at",
         )
@@ -292,9 +302,14 @@ pub async fn home(State(state): State<AppState>, headers: HeaderMap, Path((owner
         Vec::new()
     };
     let token = super::github_app::token_for_user(&state, auth.user_id).await.ok().flatten();
-    let gh = match token {
-        Some(tok) => crate::agent::github::get_repo(crate::agent::net_guard::client(), &tok, &owner, &name).await.ok(),
-        None => None,
+    // The repository and its rules file, read from GitHub side by side.
+    let (gh, rules) = match token {
+        Some(tok) => {
+            let c = crate::agent::net_guard::client();
+            let (g, f) = tokio::join!(crate::agent::github::get_repo(c, &tok, &owner, &name), crate::agent::github::read_file(c, &tok, &owner, &name, "AGENTS.md", None));
+            (g.ok(), f.ok().and_then(|f| f["contents"].as_str().map(|t| t.chars().take(8000).collect::<String>())))
+        }
+        None => (None, None),
     };
     let default_branch = gh.as_ref().and_then(|g| g["default_branch"].as_str()).unwrap_or("main").to_owned();
     let mut prot = vec![(default_branch.clone(), "Workspace")];
@@ -309,6 +324,7 @@ pub async fn home(State(state): State<AppState>, headers: HeaderMap, Path((owner
         "repo": repo, "name": name,
         "github": gh.as_ref().map(|g| json!({ "url": g["html_url"], "lang": g["language"], "d": g["description"], "defaultBranch": default_branch })),
         "githubError": gh.is_none(),
+        "rules": rules,
         "month": month,
         "running": by(&["running", "needs_you"]), "ready": by(&["ready_for_review"]), "done": by(&["pr_open", "merged", "closed"]).into_iter().take(5).collect::<Vec<_>>(),
         "prs": prs,
@@ -318,7 +334,7 @@ pub async fn home(State(state): State<AppState>, headers: HeaderMap, Path((owner
             "id": g.get::<Uuid, _>("id"), "n": g.get::<String, _>("name"), "c": g.get::<String, _>("colour"), "lead": g.get::<Option<String>, _>("lead"),
             "people": g.get::<i64, _>("people"), "faces": g.get::<Option<Vec<String>>, _>("faces").unwrap_or_default(),
         })).collect::<Vec<_>>(),
-        "requests": reqs.iter().map(|r| json!({ "id": r.get::<Uuid, _>("id"), "who": r.get::<String, _>("who"), "group": r.get::<Option<String>, _>("grp"), "why": r.get::<String, _>("why"), "at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at") })).collect::<Vec<_>>(),
+        "requests": reqs.iter().map(|r| json!({ "id": r.get::<Uuid, _>("id"), "who": r.get::<String, _>("who"), "group": r.get::<Option<String>, _>("grp"), "why": r.get::<String, _>("why"), "days": r.get::<i32, _>("days"), "at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at") })).collect::<Vec<_>>(),
         "protected": prot.iter().map(|(b, s)| json!([b, s])).collect::<Vec<_>>(),
         "canStart": m.can(Perm::TaskStart) && perm::repo_in(&allowed, &repo),
         "canDecide": m.is_admin() || is_lead,
@@ -331,7 +347,14 @@ pub async fn home(State(state): State<AppState>, headers: HeaderMap, Path((owner
 pub struct AskBody {
     #[serde(default)]
     pub why: String,
+    /// 7, 30, or 0 for until removed; 30 when left out.
+    #[serde(default)]
+    pub days: Option<i32>,
 }
+
+/// A grant "until removed" lasts a century: an ordinary row the same
+/// index and expiry checks read.
+const FOREVER_DAYS: i64 = 36_500;
 
 /// POST /repos/{owner}/{name}/access-requests — goes to the leads of the
 /// repository's groups (or the admins when it has none) in their inbox.
@@ -346,12 +369,13 @@ pub async fn ask(State(state): State<AppState>, headers: HeaderMap, Path((owner,
         return Err(AppError::NotFound(format!("{repo} isn't connected to this workspace")));
     }
     let id = Uuid::now_v7();
-    let n = sqlx::query("insert into access_requests (id, workspace_id, repo, user_id, why) values ($1, $2, $3, $4, $5) on conflict do nothing")
+    let n = sqlx::query("insert into access_requests (id, workspace_id, repo, user_id, why, days) values ($1, $2, $3, $4, $5, $6) on conflict do nothing")
         .bind(id)
         .bind(m.workspace_id)
         .bind(&repo)
         .bind(auth.user_id)
         .bind(b.why.trim().chars().take(500).collect::<String>())
+        .bind(b.days.unwrap_or(30).clamp(0, 365))
         .execute(&state.db)
         .await?
         .rows_affected();
@@ -431,7 +455,12 @@ pub async fn approve(State(state): State<AppState>, headers: HeaderMap, Path(id)
     let r = request_row(&state, &m, id).await?;
     let repo: String = r.get("repo");
     may_decide(&state, &m, &repo).await?;
-    let days = body.and_then(|b| b.0.days).unwrap_or(30).clamp(1, 365);
+    let asked: i32 = r.get("days");
+    let days = match body.and_then(|b| b.0.days) {
+        Some(d) => d.clamp(0, 365),
+        None => i64::from(asked),
+    };
+    let days = if days == 0 { FOREVER_DAYS } else { days };
     let who: Uuid = r.get("user_id");
     let mut tx = state.db.begin().await?;
     let until: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
@@ -451,7 +480,7 @@ pub async fn approve(State(state): State<AppState>, headers: HeaderMap, Path(id)
         .bind(m.workspace_id)
         .bind(who)
         .bind(auth.user_id)
-        .bind(format!("You can start tasks in {repo} until {}.", until.format("%B %-d")))
+        .bind(if days == FOREVER_DAYS { format!("You can start tasks in {repo} until someone removes it.") } else { format!("You can start tasks in {repo} until {}.", until.format("%B %-d")) })
         .execute(&mut *tx)
         .await?;
     audit::write(&mut *tx, Audit::person(auth.user_id, "repo.access_granted").workspace(m.workspace_id).repo(Some(&repo)).target("access_request", id, Some(&repo)).after(json!({ "user": who, "until": until })).req(&headers)).await?;
