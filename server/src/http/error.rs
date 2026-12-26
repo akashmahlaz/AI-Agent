@@ -62,9 +62,15 @@ impl IntoResponse for AppError {
             Self::Forbidden(m) | Self::NotFound(m) => (m, None),
             other => (other.to_string(), None),
         };
+        // A rate limit says when to come back, in the header too.
+        let retry = if code == "rate_limited" { detail.as_ref().and_then(|d| d["retry_after"].as_u64()) } else { None };
         let body = Json(ErrorBody { error: code, message, detail });
 
-        (status, body).into_response()
+        let mut res = (status, body).into_response();
+        if let Some(secs) = retry {
+            res.headers_mut().insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from(secs));
+        }
+        res
     }
 }
 

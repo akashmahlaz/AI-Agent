@@ -62,7 +62,7 @@ How the company collects, uses, shares and keeps personal data, and the rights p
 | privacy-056 | End | Questions card | "Questions about this policy?" with Contact us → contact #support | real | nothing |
 | privacy-057 | End | Previous / Next | Previous: Terms of Service; Next: Cookie Policy (the five documents wrap) | real | nothing |
 | privacy-058 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop |
-| privacy-059 | Footer | Status pill | "All systems working" | sample | GET /status |
+| privacy-059 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | privacy-060 | Layout | Responsive | ≤680 px tighter padding; tables scroll inside .tbl | real (client only) | nothing |
 | privacy-061 | Meta | Title | "Privacy Policy · lovecode" | real | nothing |
 
@@ -76,4 +76,4 @@ How the company collects, uses, shares and keeps personal data, and the rights p
 - BLOCKED: billing provider, second region, counsel review
 
 ## Counts
-real: 29 · real (client only): 9 · sample: 1 · simulated: 2 · missing: 17 · differs: 3 · total: 61
+real: 31 · real (client only): 9 · sample: 0 · simulated: 2 · missing: 17 · differs: 2 · total: 61

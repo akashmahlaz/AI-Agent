@@ -140,4 +140,4 @@ One page for everything you set once: your account and sign-in, notifications an
 - Usage metering: workspace hours per day from sandbox time, tasks, PRs, tokens per period, by repository (and by agent once agents are real); 80%/100% alerts, overage rule and spending cap enforced on POST /agent/runs
 
 ## Counts
-real: 18 · real (client only): 25 · sample: 18 · simulated: 33 · missing: 11 · differs: 12 · total: 117
+real: 19 · real (client only): 25 · sample: 18 · simulated: 33 · missing: 11 · differs: 11 · total: 117

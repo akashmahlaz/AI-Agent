@@ -48,7 +48,7 @@ Which cookies and browser storage the site and app use, and the visitor's choice
 | cookies-042 | End | Questions card | "Questions about this policy?" with Contact us → contact #support | real | nothing |
 | cookies-043 | End | Previous / Next | Previous: Privacy Policy; Next: Data Processing Agreement (the five documents wrap) | real | nothing |
 | cookies-044 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop |
-| cookies-045 | Footer | Status pill | "All systems working" | sample | GET /status |
+| cookies-045 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | cookies-046 | Layout | Responsive | ≤680 px tighter padding; tables scroll inside .tbl | real (client only) | nothing |
 | cookies-047 | Meta | Title | "Cookie Policy · lovecode" | real | nothing |
 
@@ -61,4 +61,4 @@ Which cookies and browser storage the site and app use, and the visitor's choice
 - GET /status
 
 ## Counts
-real: 19 · real (client only): 15 · sample: 1 · simulated: 0 · missing: 7 · differs: 5 · total: 47
+real: 20 · real (client only): 15 · sample: 0 · simulated: 0 · missing: 7 · differs: 5 · total: 47

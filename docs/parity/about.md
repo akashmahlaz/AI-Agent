@@ -42,7 +42,7 @@ Why the company exists and what it believes about people and agents building sof
 | about-036 | Letter | "To the people who will use this" | Lined note card, signed by "The lovecode team" | real | nothing |
 | about-037 | Close | Final call to action | "Give the team its first task": Start building → signup, Talk to us → contact | real | nothing |
 | about-038 | Footer | Link columns | Product, Resources, Company, Legal columns; Resources includes "Screen map" | differs (built footer has no "Screen map" link) | Add the /screens route link, or drop it from the design deliberately |
-| about-039 | Footer | Status pill | "All systems working" with green dot, links to status | sample (always says working) | New GET /status (shared with status.html) returning the current overall state |
+| about-039 | Footer | Status pill | "All systems working" with green dot, links to status | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | about-040 | Layout | Responsive | ≤900 px story, relay detail and work section stack; beliefs single column | real (client only) | nothing |
 | about-041 | Layout | Reduced motion | All animation and transitions off, reveals shown | real (client only) | nothing |
 | about-042 | Meta | Title and description | "About · lovecode", description meta | real | nothing |
@@ -55,4 +55,4 @@ Why the company exists and what it believes about people and agents building sof
 - GET /status (shared with status page and every footer)
 
 ## Counts
-real: 12 · real (client only): 19 · sample: 1 · simulated: 0 · missing: 1 · differs: 9 · total: 42
+real: 13 · real (client only): 19 · sample: 0 · simulated: 0 · missing: 1 · differs: 9 · total: 42

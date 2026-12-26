@@ -54,7 +54,7 @@ Every release in the order it shipped, each with what changed, why, and a small 
 | changelog-048 | Page | Responsive | Timeline goes single column; river stays scrollable | real (client only) | nothing |
 | changelog-049 | Footer | Shared footer | Columns and copyright | real | nothing |
 | changelog-050 | Footer | "Screen map" link | screens.html | missing | Design index only; decide whether it ships |
-| changelog-051 | Footer | "All systems working" | Fixed text | sample | GET /status/summary (new, public) |
+| changelog-051 | Footer | "All systems working" | Fixed text | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 
 ## Server work this page needs
 - Release-notes subscription: POST /subscriptions/release-notes (double opt-in), unsubscribe link, email service, a send job when a release is published.
@@ -63,4 +63,4 @@ Every release in the order it shipped, each with what changed, why, and a small 
 - GET /status/summary for the footer.
 
 ## Counts
-real: 11 · real (client only): 16 · sample: 18 · simulated: 1 · missing: 1 · differs: 4 · total: 51
+real: 12 · real (client only): 16 · sample: 17 · simulated: 1 · missing: 1 · differs: 4 · total: 51

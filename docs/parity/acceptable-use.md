@@ -41,7 +41,7 @@ What people and their agents may and may not do with the service. Shared legal r
 | acceptable-use-035 | End | Questions card | "Questions about this policy?" with Contact us → contact #support | real | nothing |
 | acceptable-use-036 | End | Previous / Next | Previous: Data Processing Agreement; Next: Terms of Service (the five documents wrap) | real | nothing |
 | acceptable-use-037 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop |
-| acceptable-use-038 | Footer | Status pill | "All systems working" | sample | GET /status |
+| acceptable-use-038 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | acceptable-use-039 | Layout | Responsive | ≤680 px tighter padding; tables scroll inside .tbl | real (client only) | nothing |
 | acceptable-use-040 | Meta | Title | "Acceptable Use Policy · lovecode" | real | nothing |
 
@@ -53,4 +53,4 @@ What people and their agents may and may not do with the service. Shared legal r
 - BLOCKED: CSAM reporting process with counsel
 
 ## Counts
-real: 22 · real (client only): 9 · sample: 1 · simulated: 1 · missing: 6 · differs: 1 · total: 40
+real: 23 · real (client only): 9 · sample: 0 · simulated: 1 · missing: 6 · differs: 1 · total: 40

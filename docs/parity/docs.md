@@ -72,7 +72,7 @@ One long documentation page with a left nav, a right "On this page" list and a s
 | docs-066 | Page | Reduced motion | Typing is instant | real (client only) | nothing |
 | docs-067 | Footer | Shared footer | Columns and copyright | real | nothing |
 | docs-068 | Footer | "Screen map" link | screens.html | missing | Design index only; decide whether it ships |
-| docs-069 | Footer | "All systems working" | Fixed text | sample | GET /status/summary (new, public) |
+| docs-069 | Footer | "All systems working" | Fixed text | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 
 ## Server work this page needs
 - Public /v1 API: POST /v1/tasks, GET /v1/tasks/{id}, GET /v1/tasks/{id}/events (SSE with Last-Event-ID and named events agent.message / test.run / task.status), POST /v1/tasks/{id}/messages, POST /v1/tasks/{id}/pull-request, DELETE /v1/tasks/{id}; error codes incl. 402/403/409/429 with Retry-After.
@@ -88,4 +88,4 @@ One long documentation page with a left nav, a right "On this page" list and a s
 - GET /status/summary for the footer.
 
 ## Counts
-real: 20 · real (client only): 24 · sample: 2 · simulated: 1 · missing: 11 · differs: 11 · total: 69
+real: 21 · real (client only): 24 · sample: 1 · simulated: 1 · missing: 11 · differs: 11 · total: 69

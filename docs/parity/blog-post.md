@@ -47,7 +47,7 @@ One long-form article, "Why we gave our agents a reviewer", built to be read: a 
 | blog-post-041 | Page | Responsive | Contents list hides or moves above on narrow screens; figures stack | real (client only) | nothing |
 | blog-post-042 | Footer | Shared footer | Columns and copyright | real | nothing |
 | blog-post-043 | Footer | "Screen map" link | screens.html | missing | Design index only; decide whether it ships |
-| blog-post-044 | Footer | "All systems working" | Fixed text | sample | GET /status/summary (new, public) |
+| blog-post-044 | Footer | "All systems working" | Fixed text | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 
 ## Server work this page needs
 - Nothing for the page itself (posts are content in the web app).
@@ -55,4 +55,4 @@ One long-form article, "Why we gave our agents a reviewer", built to be read: a 
 - GET /status/summary for the footer.
 
 ## Counts
-real: 21 · real (client only): 15 · sample: 1 · simulated: 0 · missing: 3 · differs: 4 · total: 44
+real: 22 · real (client only): 15 · sample: 0 · simulated: 0 · missing: 3 · differs: 4 · total: 44

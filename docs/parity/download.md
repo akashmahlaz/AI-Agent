@@ -47,7 +47,7 @@ Tells people the Mac and phone apps are coming, without inventing a date, and co
 | download-041 | Page | Responsive | Desk scene scales; menu bar hides Finder/File/Edit and clock on phones | real (client only) | nothing |
 | download-042 | Footer | Shared footer | Columns and copyright | real | nothing |
 | download-043 | Footer | "Screen map" link | screens.html | missing | Design index only; decide whether it ships |
-| download-044 | Footer | "All systems working" | Fixed text | sample | GET /status/summary (new, public) |
+| download-044 | Footer | "All systems working" | Fixed text | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 
 ## Server work this page needs
 - POST /waitlist (public, rate-limited, upsert by email) + waitlist table (email, platforms, how, early, created_at).
@@ -57,4 +57,4 @@ Tells people the Mac and phone apps are coming, without inventing a date, and co
 - GET /status/summary for the footer.
 
 ## Counts
-real: 16 · real (client only): 21 · sample: 1 · simulated: 1 · missing: 3 · differs: 2 · total: 44
+real: 17 · real (client only): 21 · sample: 0 · simulated: 1 · missing: 3 · differs: 2 · total: 44

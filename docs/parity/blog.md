@@ -35,7 +35,7 @@ The blog index: "Notes from the workbench". The special moment is the lamp: on a
 | blog-029 | Page | Fade-in, reduced motion | | real (client only) | nothing |
 | blog-030 | Footer | Shared footer | Columns and copyright | real | nothing |
 | blog-031 | Footer | "Screen map" link | screens.html | missing | Design index only; decide whether it ships |
-| blog-032 | Footer | "All systems working" | Fixed text | sample | GET /status/summary (new, public) |
+| blog-032 | Footer | "All systems working" | Fixed text | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 
 ## Server work this page needs
 - Blog subscription: POST /subscriptions/blog (double opt-in, engineering-only option), unsubscribe link, email service, send job on publish (can share one subscriptions table with the changelog list).
@@ -43,4 +43,4 @@ The blog index: "Notes from the workbench". The special moment is the lamp: on a
 - GET /status/summary for the footer.
 
 ## Counts
-real: 10 · real (client only): 15 · sample: 3 · simulated: 1 · missing: 1 · differs: 2 · total: 32
+real: 11 · real (client only): 15 · sample: 2 · simulated: 1 · missing: 1 · differs: 2 · total: 32

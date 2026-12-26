@@ -60,7 +60,7 @@ The processor terms for business customers, with three annexes. Shared legal rea
 | dpa-054 | End | Questions card | "Questions about this agreement?" with Contact us → contact #support | real | nothing |
 | dpa-055 | End | Previous / Next | Previous: Cookie Policy; Next: Acceptable Use Policy (the five documents wrap) | real | nothing |
 | dpa-056 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop |
-| dpa-057 | Footer | Status pill | "All systems working" | sample | GET /status |
+| dpa-057 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | dpa-058 | Layout | Responsive | ≤680 px tighter padding; tables scroll inside .tbl | real (client only) | nothing |
 | dpa-059 | Meta | Title | "Data Processing Agreement · lovecode" | real | nothing |
 
@@ -73,4 +73,4 @@ The processor terms for business customers, with three annexes. Shared legal rea
 - BLOCKED: counsel review, SOC 2, pen test, region choice, vendor selection
 
 ## Counts
-real: 29 · real (client only): 9 · sample: 1 · simulated: 1 · missing: 14 · differs: 5 · total: 59
+real: 30 · real (client only): 9 · sample: 0 · simulated: 1 · missing: 14 · differs: 5 · total: 59

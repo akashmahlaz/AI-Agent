@@ -9,6 +9,8 @@ mod codex;
 mod conversations;
 mod error;
 mod files;
+mod forms;
+pub(crate) mod limit;
 mod github_app;
 mod health;
 mod integrations;
@@ -18,6 +20,8 @@ mod meta;
 mod pull_request;
 mod perm;
 mod security;
+pub(crate) mod status;
+mod subscribe;
 mod session;
 mod sso;
 mod tokens;
@@ -33,6 +37,8 @@ pub(crate) mod workspaces;
 mod tests_admin;
 #[cfg(test)]
 mod tests_db;
+#[cfg(test)]
+mod tests_w6;
 
 use axum::{
     Router,
@@ -59,6 +65,9 @@ pub fn spawn_jobs(state: &AppState) {
     auth::spawn_jobs(state.db.clone());
     security::spawn_jobs(state.clone());
     sso::spawn_jobs(state.clone());
+    status::spawn_jobs(state.clone());
+    forms::spawn_jobs(state.db.clone());
+    limit::spawn_jobs();
 }
 
 pub fn router(state: AppState) -> Router {
@@ -206,6 +215,9 @@ pub fn router(state: AppState) -> Router {
         .merge(tokens::routes())
         .merge(security::routes())
         .merge(sso::routes())
+        .merge(status::routes())
+        .merge(subscribe::routes())
+        .merge(forms::routes())
         // API tokens: scope, workspace and call counting on every route.
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), tokens::guard))
         // The caller's address, for workspaces that list where people may sign in from.
@@ -213,6 +225,8 @@ pub fn router(state: AppState) -> Router {
         // Compress API JSON (conversations with tool output can be large).
         // The default predicate skips SSE, so streamed tokens flush at once.
         .route_layer(CompressionLayer::new())
+        // How long each API request takes, for the status page.
+        .route_layer(axum::middleware::from_fn(status::timing))
         .with_state(state.clone());
 
     // Optionally serve the web app (web/dist/client) from the same binary.
