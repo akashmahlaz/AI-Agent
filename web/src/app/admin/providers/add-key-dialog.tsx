@@ -9,7 +9,7 @@ import { GROUPS, type GroupId } from '@/app/org/data'
 import { CHECK, Glyph, LOCK } from './glyph'
 import { ALLG, BUDGET_ACTIONS, PROVS, type BudgetAction, type CompanyKey, type ProvId } from './providers.data'
 
-export type NewKey = Omit<CompanyKey, 'id'> & { secret?: string; url?: string }
+export type NewKey = Omit<CompanyKey, 'id'> & { secret?: string; url?: string; /** Dollars per million tokens, in and out, so spend can be counted. */ priceIn?: number; priceOut?: number }
 
 export function AddKeyDialog({
   open,
@@ -35,6 +35,8 @@ export function AddKeyDialog({
   const [groups, setGroups] = useState<GroupId[]>([])
   const [bud, setBud] = useState('')
   const [at, setAt] = useState<BudgetAction>(BUDGET_ACTIONS[0])
+  const [priceIn, setPriceIn] = useState('')
+  const [priceOut, setPriceOut] = useState('')
   const [bad, setBad] = useState({ label: false, key: false, url: false })
   const [checking, setChecking] = useState(false)
   const [check, setCheck] = useState<'ok' | 'no' | null>(null)
@@ -126,6 +128,8 @@ export function AddKeyDialog({
       groups: gs.length ? gs : ALLG.slice(),
       spend: 0,
       bud: +bud.replace(/[^\d]/g, '') || 0,
+      priceIn: priceIn ? +priceIn : undefined,
+      priceOut: priceOut ? +priceOut : undefined,
       req: 0,
       at,
       lat: 0,
@@ -313,6 +317,17 @@ export function AddKeyDialog({
               <option key={a}>{a}</option>
             ))}
           </select>
+        </div>
+      </div>
+      <div className="f2">
+        <div className="fld">
+          <label htmlFor="aPin">Price in, per million tokens</label>
+          <input className="inp mono" id="aPin" inputMode="decimal" placeholder="$3.00" value={priceIn} onChange={(e) => setPriceIn(e.target.value.replace(/[^\d.]/g, ''))} />
+          <span className="hint">What the provider charges you, so spend counts against the budget.</span>
+        </div>
+        <div className="fld">
+          <label htmlFor="aPout">Price out, per million tokens</label>
+          <input className="inp mono" id="aPout" inputMode="decimal" placeholder="$15.00" value={priceOut} onChange={(e) => setPriceOut(e.target.value.replace(/[^\d.]/g, ''))} />
         </div>
       </div>
     </Dialog>

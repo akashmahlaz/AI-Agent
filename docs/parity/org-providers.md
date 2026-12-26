@@ -26,7 +26,7 @@ The admin page for the company's own model-provider keys. Keys are pasted once, 
 | org-providers-020 | Relay | Stations | One station per key in relay order, "1 · Primary", "2 · Fallback"…, provider glyph and name, label and groups ("all groups"), link lines between | real | nothing (company_provider_keys in relay order) |
 | org-providers-021 | Relay | Station health | "Answering · 840 ms" or the failure ("Out of credit · 429", "Not answering · 30 s timeout", "Returning errors · 503") | real | nothing (from provider_requests) |
 | org-providers-022 | Relay | Running dots | Each running task as a dot on the key it uses; pinned tasks drawn differently; hover title "task · repo · group" | real | nothing (running runs with their key, repo and group) |
-| org-providers-023 | Relay | Station footer | "$1,588 left this month" / "No budget" / "N repositories pinned" / "Nothing pinned", and "N running" | real | spend needs a per-key price (price_in/out on the key, set with PATCH; no form yet), so it reads $0 until set; running count is real |
+| org-providers-023 | Relay | Station footer | "$1,588 left this month" / "No budget" / "N repositories pinned" / "Nothing pinned", and "N running" | real | nothing (prices per key come from the add-key form or PATCH; spend counts from them; running count is real) |
 | org-providers-024 | Relay | Reorder | Up/down arrows move a key earlier/later (disabled at the ends); ends a drill; running tasks stay put; toast "New tasks now start on X. Running tasks finish where they are."; focus stays on the arrow | real | nothing (PATCH …/providers/keys/order + audit; the relay reads the new order within 5 s) |
 | org-providers-025 | Relay | Waiting tray | "N waiting." with "Pinned to your endpoint, so they never fall back outside…" or "No healthy provider is open to their group…" | real | nothing (runs waiting on the relay) |
 | org-providers-026 | Relay | Empty relay | Four placeholder stations (Primary, Fallback ×3) and an "Add a key" button in the first | real (client only) | nothing |
@@ -38,7 +38,7 @@ The admin page for the company's own model-provider keys. Keys are pasted once, 
 | org-providers-032 | Relay | Legend and note | "A running task", "Pinned to your endpoint", "A drill moves nothing real…" | real | nothing |
 | org-providers-033 | Relay | Calm log | "23 tasks running on company keys. All four providers are answering." | real | nothing |
 | org-providers-034 | Relay | Real failover | When a provider fails or runs out of credit, each running task picks up on the next allowed provider at its next step, nobody restarts anything | real | nothing (the run engine moves a task to the next open key at its next step after a 401/402/429/5xx, in relay order, honouring group access and pins) |
-| org-providers-035 | Tiles | Spent this month | "$4,806 · of $8,000 in budgets · 60%"; empty "$0 · No company keys yet" | real | per-key prices have no form yet; spend counts only keys that have one |
+| org-providers-035 | Tiles | Spent this month | "$4,806 · of $8,000 in budgets · 60%"; empty "$0 · No company keys yet" | real | nothing (spend from each key's prices, set in the add-key form) |
 | org-providers-036 | Tiles | Requests this month | "563,770 · Dec 1 to today"; empty "Tasks use included hours" | real | nothing |
 | org-providers-037 | Tiles | Hand-overs this month | "3 · Longest pause 2.1 s · none restarted" (4 in the error state) | real | nothing (provider_handovers) |
 | org-providers-038 | Tiles | Running on company keys | "23 · 4 pinned to your endpoint" | real | nothing |
@@ -46,7 +46,7 @@ The admin page for the company's own model-provider keys. Keys are pasted once, 
 | org-providers-040 | Keys | Section copy | "Write-only. Once a key is saved it is sealed… Spend is billed to Kirana Labs by each provider" | real | nothing |
 | org-providers-041 | Keys | Key row identity | Glyph, "Anthropic · production", sealed tail "••••••••3f9a", "Wei Chen, Sep 4" | real | nothing (tail, added by, added on; the secret is sealed and never returned) |
 | org-providers-042 | Keys | Who may use it | "All groups" or one chip per group with its colour | real | nothing |
-| org-providers-043 | Keys | Budget meter | "$3,412 of $5,000", bar (warn at 80%+, red when out), "68% · then: move tasks to the next provider" | real | spend needs a per-key price; the at-budget rule is enforced by the relay |
+| org-providers-043 | Keys | Budget meter | "$3,412 of $5,000", bar (warn at 80%+, red when out), "68% · then: move tasks to the next provider" | real | nothing (spend from the key's prices; the at-budget rule is enforced by the relay) |
 | org-providers-044 | Keys | Company endpoint meter | "Your servers · no spend here · 38,120 requests served in-house" | real | nothing |
 | org-providers-045 | Keys | Requests and latency | "412,300 · 840 ms typical" | real | nothing |
 | org-providers-046 | Keys | Out of credit tag | Red "Out of credit" tag and "Provider says the credit ran out" | real | nothing |

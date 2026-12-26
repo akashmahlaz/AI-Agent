@@ -562,6 +562,8 @@ export function ProvidersPage() {
                 const all = nk.groups.length === GROUPS.length
                 const r = await providersApi.add(ws, { provider: nk.p, label: nk.label, key: nk.secret ?? '', baseUrl: nk.url, groups: all ? [] : nk.groups, budget: nk.bud || null, atBudget: AT_ID(nk.at) })
                 added.current = r.id
+                // Its prices, so spend counts against the budget.
+                if (nk.priceIn !== undefined || nk.priceOut !== undefined) await providersApi.price(ws, r.id, nk.priceIn, nk.priceOut)
               }
             : undefined
         }

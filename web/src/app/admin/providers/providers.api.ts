@@ -109,6 +109,7 @@ export const providersApi = {
   checkSaved: (ws: string, id: string) => post<{ ok: boolean; message: string }>(`/workspaces/${ws}/providers/keys/${id}/check`, {}),
   order: (ws: string, ids: string[]) => api(`/workspaces/${ws}/providers/keys/order`, { method: 'PATCH', body: JSON.stringify({ ids }) }),
   remove: (ws: string, id: string) => api(`/workspaces/${ws}/providers/keys/${id}`, { method: 'DELETE' }),
+  price: (ws: string, id: string, priceIn?: number, priceOut?: number) => api(`/workspaces/${ws}/providers/keys/${id}`, { method: 'PATCH', body: JSON.stringify({ priceIn, priceOut }) }),
   restore: (ws: string, id: string) => post(`/workspaces/${ws}/providers/keys/${id}/restore`, {}),
   rotate: (ws: string, id: string, key: string) => post<{ id: string; draining: number }>(`/workspaces/${ws}/providers/keys/${id}/rotate`, { key }),
   rules: (ws: string, b: Partial<ApiProviders['rules']>) => api<ApiProviders['rules']>(`/workspaces/${ws}/providers/rules`, { method: 'PUT', body: JSON.stringify(b) }),
