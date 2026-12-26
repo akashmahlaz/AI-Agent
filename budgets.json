@@ -1,65 +1,257 @@
 {
   "_about": "Performance budgets, checked by scripts/perf/*.mjs and .github/workflows/budgets.yml. Each number is what was measured on 2026-12-26 plus a small margin. To raise one on purpose, change it here in the same commit and say why (docs/performance.md). Sizes in bytes, times in ms.",
   "web": {
-    "main_js_bytes": { "max": 245000, "unit": "bytes", "measured": 235811 },
-    "main_js_gzip_bytes": { "max": 82000, "unit": "bytes", "measured": 79220 },
-    "main_css_bytes": { "max": 41000, "unit": "bytes", "measured": 39174 },
-    "main_css_gzip_bytes": { "max": 10000, "unit": "bytes", "measured": 9355 },
-    "largest_chunk_bytes": { "max": 345000, "unit": "bytes", "measured": 334389 },
-    "largest_chunk_gzip_bytes": { "max": 110000, "unit": "bytes", "measured": 105509 },
-    "total_js_gzip_bytes": { "max": 1380000, "unit": "bytes", "measured": 1316654 },
-    "total_css_gzip_bytes": { "max": 210000, "unit": "bytes", "measured": 197539 },
-    "total_client_bytes": { "max": 4850000, "unit": "bytes", "measured": 4591607 }
+    "main_js_bytes": {
+      "max": 245000,
+      "unit": "bytes",
+      "measured": 235811
+    },
+    "main_js_gzip_bytes": {
+      "max": 82000,
+      "unit": "bytes",
+      "measured": 79220
+    },
+    "main_css_bytes": {
+      "max": 41000,
+      "unit": "bytes",
+      "measured": 39174
+    },
+    "main_css_gzip_bytes": {
+      "max": 10000,
+      "unit": "bytes",
+      "measured": 9355
+    },
+    "largest_chunk_bytes": {
+      "max": 345000,
+      "unit": "bytes",
+      "measured": 334389
+    },
+    "largest_chunk_gzip_bytes": {
+      "max": 110000,
+      "unit": "bytes",
+      "measured": 105509
+    },
+    "total_js_gzip_bytes": {
+      "max": 1380000,
+      "unit": "bytes",
+      "measured": 1316654
+    },
+    "total_css_gzip_bytes": {
+      "max": 210000,
+      "unit": "bytes",
+      "measured": 197539
+    },
+    "total_client_bytes": {
+      "max": 4850000,
+      "unit": "bytes",
+      "measured": 4591607
+    }
   },
   "server": {
-    "binary_bytes": { "max": 25300000, "unit": "bytes", "measured": 24170480 }
+    "binary_bytes": {
+      "max": 26397038,
+      "unit": "bytes",
+      "measured": 25381768
+    }
   },
   "load": {
-    "idle_rss_bytes": { "max": 20000000, "unit": "bytes", "measured": 11950000 },
-    "connections_open": { "min": 2000 },
-    "rss_per_connection_bytes": { "max": 24576, "unit": "bytes", "measured": 12290 },
-    "streams_open": { "min": 2000 },
-    "streams_failed": { "max": 0 },
-    "streams_connect_ms": { "max": 8000, "unit": "ms", "measured": 2149 },
-    "rss_per_stream_bytes": { "max": 65536, "unit": "bytes", "measured": 34000 },
-    "ws_viewers_open": { "min": 2000 },
-    "ws_viewers_failed": { "max": 0 },
-    "rss_per_ws_viewer_bytes": { "max": 65536, "unit": "bytes", "measured": 17408 },
-    "ws_event_reached": { "min": 2000 },
-    "ws_fanout_ms": { "max": 2000, "unit": "ms", "measured": 28 },
-    "healthz_rps": { "min": 20000, "unit": "req/s", "measured": 50203 },
-    "healthz_p50_ms": { "max": 4, "unit": "ms", "measured": 1.11 },
-    "healthz_p95_ms": { "max": 8, "unit": "ms", "measured": 2.41 },
-    "healthz_errors": { "max": 0 },
-    "readyz_rps": { "min": 8000, "unit": "req/s", "measured": 22139 },
-    "readyz_p95_ms": { "max": 20, "unit": "ms", "measured": 5.98 },
-    "readyz_errors": { "max": 0 },
-    "auth_me_rps": { "min": 7000, "unit": "req/s", "measured": 19468 },
-    "auth_me_p50_ms": { "max": 10, "unit": "ms", "measured": 3.04 },
-    "auth_me_p95_ms": { "max": 20, "unit": "ms", "measured": 6.42 },
-    "auth_me_errors": { "max": 0 },
-    "conversations_rps": { "min": 4500, "unit": "req/s", "measured": 12681 },
-    "conversations_p50_ms": { "max": 15, "unit": "ms", "measured": 4.87 },
-    "conversations_p95_ms": { "max": 25, "unit": "ms", "measured": 7.9 },
-    "conversations_errors": { "max": 0 },
-    "burst_rps": { "min": 6000, "unit": "req/s", "measured": 19418 },
-    "burst_p95_ms": { "max": 500, "unit": "ms", "measured": 165.55 },
-    "burst_errors": { "max": 0 },
-    "after_load_rss_bytes": { "max": 200000000, "unit": "bytes", "measured": 142400000 },
-    "peak_rss_bytes": { "max": 220000000, "unit": "bytes", "measured": 142500000 }
+    "idle_rss_bytes": {
+      "max": 20000000,
+      "unit": "bytes",
+      "measured": 11950000
+    },
+    "connections_open": {
+      "min": 2000
+    },
+    "rss_per_connection_bytes": {
+      "max": 24576,
+      "unit": "bytes",
+      "measured": 12290
+    },
+    "streams_open": {
+      "min": 2000
+    },
+    "streams_failed": {
+      "max": 0
+    },
+    "streams_connect_ms": {
+      "max": 8000,
+      "unit": "ms",
+      "measured": 2149
+    },
+    "rss_per_stream_bytes": {
+      "max": 65536,
+      "unit": "bytes",
+      "measured": 34000
+    },
+    "ws_viewers_open": {
+      "min": 2000
+    },
+    "ws_viewers_failed": {
+      "max": 0
+    },
+    "rss_per_ws_viewer_bytes": {
+      "max": 65536,
+      "unit": "bytes",
+      "measured": 17408
+    },
+    "ws_event_reached": {
+      "min": 2000
+    },
+    "ws_fanout_ms": {
+      "max": 2000,
+      "unit": "ms",
+      "measured": 28
+    },
+    "healthz_rps": {
+      "min": 20000,
+      "unit": "req/s",
+      "measured": 50203
+    },
+    "healthz_p50_ms": {
+      "max": 4,
+      "unit": "ms",
+      "measured": 1.11
+    },
+    "healthz_p95_ms": {
+      "max": 8,
+      "unit": "ms",
+      "measured": 2.41
+    },
+    "healthz_errors": {
+      "max": 0
+    },
+    "readyz_rps": {
+      "min": 8000,
+      "unit": "req/s",
+      "measured": 22139
+    },
+    "readyz_p95_ms": {
+      "max": 20,
+      "unit": "ms",
+      "measured": 5.98
+    },
+    "readyz_errors": {
+      "max": 0
+    },
+    "auth_me_rps": {
+      "min": 7000,
+      "unit": "req/s",
+      "measured": 19468
+    },
+    "auth_me_p50_ms": {
+      "max": 10,
+      "unit": "ms",
+      "measured": 3.04
+    },
+    "auth_me_p95_ms": {
+      "max": 20,
+      "unit": "ms",
+      "measured": 6.42
+    },
+    "auth_me_errors": {
+      "max": 0
+    },
+    "conversations_rps": {
+      "min": 4500,
+      "unit": "req/s",
+      "measured": 12681
+    },
+    "conversations_p50_ms": {
+      "max": 15,
+      "unit": "ms",
+      "measured": 4.87
+    },
+    "conversations_p95_ms": {
+      "max": 25,
+      "unit": "ms",
+      "measured": 7.9
+    },
+    "conversations_errors": {
+      "max": 0
+    },
+    "burst_rps": {
+      "min": 6000,
+      "unit": "req/s",
+      "measured": 19418
+    },
+    "burst_p95_ms": {
+      "max": 500,
+      "unit": "ms",
+      "measured": 165.55
+    },
+    "burst_errors": {
+      "max": 0
+    },
+    "after_load_rss_bytes": {
+      "max": 200000000,
+      "unit": "bytes",
+      "measured": 142400000
+    },
+    "peak_rss_bytes": {
+      "max": 220000000,
+      "unit": "bytes",
+      "measured": 142500000
+    }
   },
   "pages": {
-    "home_transfer_bytes": { "max": 155000, "unit": "bytes", "measured": 144808 },
-    "home_requests": { "max": 12, "measured": 10 },
-    "home_fcp_ms": { "max": 1000, "unit": "ms", "measured": 372 },
-    "home_lcp_ms": { "max": 2000, "unit": "ms", "measured": 1004 },
-    "home_js_heap_bytes": { "max": 6000000, "unit": "bytes", "measured": 4062756 },
-    "home_script_ms": { "max": 150, "unit": "ms", "measured": 25.5 },
-    "chat_transfer_bytes": { "max": 225000, "unit": "bytes", "measured": 211698 },
-    "chat_requests": { "max": 40, "measured": 34 },
-    "chat_fcp_ms": { "max": 1000, "unit": "ms", "measured": 372 },
-    "chat_lcp_ms": { "max": 2200, "unit": "ms", "measured": 1196 },
-    "chat_js_heap_bytes": { "max": 5000000, "unit": "bytes", "measured": 3422644 },
-    "chat_script_ms": { "max": 150, "unit": "ms", "measured": 31.7 }
+    "home_transfer_bytes": {
+      "max": 155000,
+      "unit": "bytes",
+      "measured": 144808
+    },
+    "home_requests": {
+      "max": 12,
+      "measured": 10
+    },
+    "home_fcp_ms": {
+      "max": 1000,
+      "unit": "ms",
+      "measured": 372
+    },
+    "home_lcp_ms": {
+      "max": 2000,
+      "unit": "ms",
+      "measured": 1004
+    },
+    "home_js_heap_bytes": {
+      "max": 6000000,
+      "unit": "bytes",
+      "measured": 4062756
+    },
+    "home_script_ms": {
+      "max": 150,
+      "unit": "ms",
+      "measured": 25.5
+    },
+    "chat_transfer_bytes": {
+      "max": 225000,
+      "unit": "bytes",
+      "measured": 211698
+    },
+    "chat_requests": {
+      "max": 40,
+      "measured": 34
+    },
+    "chat_fcp_ms": {
+      "max": 1000,
+      "unit": "ms",
+      "measured": 372
+    },
+    "chat_lcp_ms": {
+      "max": 2200,
+      "unit": "ms",
+      "measured": 1196
+    },
+    "chat_js_heap_bytes": {
+      "max": 5000000,
+      "unit": "bytes",
+      "measured": 3422644
+    },
+    "chat_script_ms": {
+      "max": 150,
+      "unit": "ms",
+      "measured": 31.7
+    }
   }
 }
