@@ -43,7 +43,7 @@ Where an admin manages the people of a workspace: a seat strip that shows every 
 | members-037 | Bulk | Remove | Confirm "Remove … from Kirana Labs?" with the monthly saving; for 2+ people a warning "Okta still assigns them to this app. Unassign them in Okta too, or SCIM adds them back on the next sync."; toast "Removed …" with Undo | real | SCIM warning becomes true with SCIM (sso.md) |
 | members-038 | Confirm dialog | Shared confirm | Title, text, optional warning body, Cancel and a red action button | real (client only) | nothing |
 | members-039 | Role dialog | Title and subtitle | One person: "Change Meera's role · Meera Iyer is an admin in Payments."; many: "Change role for 3 people · Now: Member, Viewer." | real | nothing |
-| members-040 | Role dialog | Role radios | Owner (disabled, "One per workspace. Akashdeep can hand it over from their own profile."), Admin, Member, Viewer with descriptions; current role marked "· now" | sample (role descriptions are fixed content) | roles and their descriptions from GET /workspaces/{id}/roles (custom roles exist on roles.html) |
+| members-040 | Role dialog | Role radios | Owner (disabled, "One per workspace. Akashdeep can hand it over from their own profile."), Admin, Member, Viewer with descriptions; current role marked "· now" | real | nothing |
 | members-041 | Role dialog | What changes list | Nothing picked: "Pick a role to see what changes."; same role: what they can do now; one person: "What changes for Meera: Admin → Member" with + gains (with notes), − losses, · keeps; many people: "As members they can" list | real (client only) over sample capabilities | capability list per role from the server (same source as the Roles tab) |
 | members-042 | Role dialog | Footnote | "Takes effect on their next click. Running tasks keep going." / to Viewer: "Their running tasks finish; they can't start new ones." / to Admin: "Admins are listed in the audit log for every change they make." | real | nothing |
 | members-043 | Role dialog | Save disabled until a different role | "Change role" enabled only when the pick differs | real (client only) | nothing |
@@ -55,7 +55,7 @@ Where an admin manages the people of a workspace: a seat strip that shows every 
 | members-049 | Drawer | Open and close | Slides in from the right over a scrim; focus moves to Close; Close, scrim click or Escape (when no dialog is open) close it and return focus to the row | real (client only) | nothing |
 | members-050 | Drawer | Position and stepping | "3 of 48" among the shown rows; Previous/Next buttons, disabled at the ends | real (client only) | nothing |
 | members-051 | Drawer | Profile | Large avatar, name, email, role pill, status tag, "Joined Sep 2026" | real | nothing |
-| members-052 | Drawer | Stats | Tasks · Dec, Hours · Dec, Merged PRs | sample (merged = 62 % of tasks, made up) | per-member counts: tasks (conversations), hours (run durations), merged PRs (GitHub PR state) |
+| members-052 | Drawer | Stats | Tasks · Dec, Hours · Dec, Merged PRs | real | nothing (tasks, hours and merged pull requests this month, from GET /workspaces/{id}/members) |
 | members-053 | Drawer | Role and "Change" | Role and its description; "Change" opens the role dialog (not for the owner) | real | nothing |
 | members-054 | Drawer | Groups toggles | "Click to add or remove"; toggling joins/leaves; can't leave the last group ("Everyone needs at least one group"); toasts "Meera joined Data. Their agents can open data-pipelines" / "Meera left Payments" with Undo | real | nothing |
 | members-055 | Drawer | Repositories their agents can open | Every workspace repo, reachable ones "via Payments, Security", others struck through "no group" | real | nothing (runs and the agent’s GitHub tools only reach the starter’s group repositories) |
@@ -111,7 +111,7 @@ Where an admin manages the people of a workspace: a seat strip that shows every 
 | members-105 | Toast | Toast with Undo | 5 s with Undo, 2.6 s without | real (client only) | nothing |
 | members-106 | Responsive | Narrow layouts | ≤1080 px: sign-in and hours columns hidden, group grid narrower; ≤700 px: phone row layout; ≤640 px: role choices stack | real (client only) | nothing |
 | members-107 | Theme | Dark mode | All colours have dark variants | real (client only) | nothing |
-| members-108 | Okta/SCIM | Membership follows Okta | Explainer and group dialog say membership is synced from Okta; removing someone warns SCIM re-adds them | missing | SCIM 2.0 server (Users, Groups) — covered in sso.md |
+| members-108 | Okta/SCIM | Membership follows Okta | Explainer and group dialog say membership is synced from Okta; removing someone warns SCIM re-adds them | real | nothing (SCIM 2.0 at /scim/v2/{slug}; the removal warning shows only when a provider is connected) |
 
 ## Server work this page needs
 - `workspace_members` (role, status active/suspended, joined_at) and users.last_active_at; GET /workspaces/{id}/members (+ ?q, CSV export)
@@ -130,4 +130,4 @@ Where an admin manages the people of a workspace: a seat strip that shows every 
 - Done Dec 26: workspace_members (role, status, joined), groups/group_members/group_repos, workspace_invites, GET/PATCH/bulk members, suspend/restore/remove (+ Undo), sign out everywhere, members.csv, groups CRUD and membership with the at-least-one rule, invites (create with checks, resend, resend all, fix, revoke, restore, copy link), audit rows for each; runs and the agent only reach the starter's group repositories. Left: ownership pick-an-admin control, merged PR counts, SSO/SCIM lines, seat price (BLOCKED).
 
 ## Counts
-real: 69 · real (client only): 32 · sample: 3 · simulated: 1 · missing: 3 · differs: 0 · total: 108
+real: 72 · real (client only): 32 · sample: 1 · simulated: 1 · missing: 2 · differs: 0 · total: 108
