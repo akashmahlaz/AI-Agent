@@ -1287,6 +1287,11 @@ async fn new_device_alert(state: &AppState, user_id: Uuid, sid: Uuid, to: &str, 
     if earlier.iter().any(|a| super::session::device(a.as_deref()) == device) {
         return Ok(());
     }
+    // A device they confirmed ("Yes, it was me") isn't asked about again.
+    let trusted: bool = sqlx::query_scalar("select exists(select 1 from trusted_devices where user_id = $1 and device = $2)").bind(user_id).bind(&device).fetch_one(&state.db).await?;
+    if trusted {
+        return Ok(());
+    }
     let method = match method {
         "google" => "Google",
         "github" => "GitHub",
@@ -1296,7 +1301,8 @@ async fn new_device_alert(state: &AppState, user_id: Uuid, sid: Uuid, to: &str, 
     let when = Utc::now().format("%B %-d at %H:%M UTC").to_string();
     let ip = ip.map(|i| i.to_string()).unwrap_or_else(|| "Unknown".into());
     let link = format!("{}/settings?section=account", web(state));
-    let mail = crate::email::templates::device(&crate::email::templates::Device { to, device: &device, ip: &ip, when: &when, method, settings_link: &link });
+    let (not_me, was_me) = super::notices::device_links(state, user_id, sid, &device).map_err(|e| AppError::Internal(e.to_string()))?;
+    let mail = crate::email::templates::device(&crate::email::templates::Device { to, device: &device, ip: &ip, when: &when, method, settings_link: &link, not_me_link: &not_me, was_me_link: &was_me });
     state.mailer.send(&state.db, mail).await.map_err(|e| AppError::Internal(e.to_string()))
 }
 

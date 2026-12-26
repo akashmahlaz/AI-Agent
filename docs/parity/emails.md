@@ -61,8 +61,8 @@ A mail-client style gallery of the nine emails the product sends (Task: ready fo
 | emails-055 | Receipt | Real send | When a monthly invoice is paid, to the workspace's billing contacts | missing | BLOCKED: needs the payment provider the user hasn't chosen (its invoice.paid webhook and PDF) |
 | emails-056 | Device | Subject, preview, body | "New sign-in from Chrome on Windows" · "Near Pune, India, today at 07:58…" | real | nothing |
 | emails-057 | Device | Details | Map dot, Device, Where, When, Signed in with "Okta · Kirana Labs"; "The location comes from the network and is approximate." | real | no place lookup: the email shows the network address instead of a city |
-| emails-058 | Device | This wasn't me | → settings security | real | a signed one-click link that signs that session out (today it opens settings, where sessions are listed) |
-| emails-059 | Device | Yes, it was me | Shows "Thanks for checking. Nothing else to do, and we won't ask about this device again." | simulated | signed link marking the device trusted (auth_sessions.trusted) |
+| emails-058 | Device | This wasn't me | → settings security | real | nothing (a sealed one-click link, good for a week, asks once and signs that session out) |
+| emails-059 | Device | Yes, it was me | Shows "Thanks for checking. Nothing else to do, and we won't ask about this device again." | real | nothing (a sealed link, asked once, marks the device trusted: trusted_devices and auth_sessions.trusted; no more emails for it) |
 | emails-060 | Device | Real send | On a sign-in from a device/browser not seen before for that user (cannot be turned off) | real | OAuth callbacks too once they go through the same sign-in path (password and every method that issues a session already does) |
 | emails-061 | Deleted | Subject, preview, body | "Your account is deleted" · "Your personal tasks and keys are gone. You can still restore everything until 24 January." | real | nothing (POST /account/delete sends `notices::deleted` with the restore day and link) |
 | emails-062 | Deleted | Deleted now / Still yours | Two boxes listing what's gone and what stays | real | must match what deletion really does |
@@ -88,4 +88,4 @@ A mail-client style gallery of the nine emails the product sends (Task: ready fo
 - Account deletion with 30-day restore (`DELETE /me`, `POST /auth/restore`, purge job)
 
 ## Counts
-real: 46 · real (client only): 15 · sample: 1 · simulated: 1 · missing: 4 · differs: 2 · total: 69
+real: 47 · real (client only): 15 · sample: 1 · simulated: 0 · missing: 4 · differs: 2 · total: 69
