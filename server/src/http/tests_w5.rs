@@ -5,7 +5,7 @@
 
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
 };
 use serde_json::{Value, json};
@@ -416,4 +416,204 @@ async fn github_uninstall_and_reconnect_and_restart_recovery() {
     assert!(note.to_string().contains("pick up from here by themselves"));
     let s: String = sqlx::query_scalar("select status from runs where id = $1").bind(run).fetch_one(&st.db).await.unwrap();
     assert_eq!(s, "failed");
+}
+
+// ── automations, integrations, webhooks ───────────────────────────────
+
+#[tokio::test]
+async fn router_builds_with_every_route() {
+    let st = st!();
+    let _ = super::router(st);
+}
+
+#[tokio::test]
+async fn automations_save_list_limits_and_events() {
+    use super::automations as au;
+    let st = st!();
+    let owner = person(&st, "Meera").await;
+    let viewer = person(&st, "Vik").await;
+    let ws = team(&st, &owner, &[(&viewer, "viewer")]).await;
+    let base = json!({ "trig": "label", "p": "agent:fix", "repo": "billing-api", "br": "main", "ag": "PCTR", "appr": "trig", "instr": "Fix the issue with a test.", "max": 1, "hrs": 2, "dup": true });
+    // Checks repeated from the builder.
+    let mut bad = base.clone();
+    bad["instr"] = json!(" ");
+    assert_eq!(status(&au::create(State(st.clone()), h(&owner.token), body(bad)).await.unwrap_err()), StatusCode::BAD_REQUEST);
+    let mut bad = base.clone();
+    bad["max"] = json!(60);
+    assert_eq!(status(&au::create(State(st.clone()), h(&owner.token), body(bad)).await.unwrap_err()), StatusCode::BAD_REQUEST);
+    let mut bad = base.clone();
+    bad["repo"] = json!("nope");
+    assert_eq!(status(&au::create(State(st.clone()), h(&owner.token), body(bad)).await.unwrap_err()), StatusCode::BAD_REQUEST);
+    assert_eq!(status(&au::create(State(st.clone()), h(&viewer.token), body(base.clone())).await.unwrap_err()), StatusCode::FORBIDDEN);
+    let Json(v) = au::create(State(st.clone()), h(&owner.token), body(base.clone())).await.unwrap();
+    let id: Uuid = v["id"].as_str().unwrap().parse().unwrap();
+    let mut cron = base.clone();
+    cron["trig"] = json!("cron");
+    cron["p"] = json!("Monday at 07:00");
+    let Json(c) = au::create(State(st.clone()), h(&owner.token), body(cron)).await.unwrap();
+    let cron_id: Uuid = c["id"].as_str().unwrap().parse().unwrap();
+    let next: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar("select next_run_at from automations where id = $1").bind(cron_id).fetch_one(&st.db).await.unwrap();
+    assert!(next.unwrap() > chrono::Utc::now());
+
+    // A label event on the repository: stored for dry runs; this automation's run starts
+    // (its maker has no model key here, so the start fails and says why).
+    let ev = json!({ "action": "labeled", "label": { "name": "agent:fix" }, "repository": { "full_name": "kirana-labs/billing-api" },
+                     "issue": { "number": 412, "title": "Cart total is off", "body": "Two coupons" }, "sender": { "login": "ritu" } });
+    au::on_github_event(&st, "issues", &ev).await;
+    let r = sqlx::query("select result, title, actor, item_key from automation_runs where automation_id = $1").bind(id).fetch_all(&st.db).await.unwrap();
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].get::<String, _>("title"), "#412 Cart total is off");
+    assert_eq!(r[0].get::<String, _>("actor"), "Labelled by ritu");
+    // A different label doesn't match.
+    let mut other = ev.clone();
+    other["label"]["name"] = json!("docs");
+    au::on_github_event(&st, "issues", &other).await;
+    // The daily limit (1) skips the next one, with its reason.
+    au::on_github_event(&st, "issues", &ev).await;
+    let r = sqlx::query("select result, skip_reason from automation_runs where automation_id = $1 order by started_at").bind(id).fetch_all(&st.db).await.unwrap();
+    assert_eq!(r.len(), 2);
+    assert_eq!(r[1].get::<String, _>("result"), "skip");
+    assert_eq!(r[1].get::<Option<String>, _>("skip_reason").as_deref(), Some("daily limit"));
+    // Paused: skipped, not queued.
+    au::toggle(State(st.clone()), h(&owner.token), Path(id), body(json!({ "enabled": false }))).await.unwrap();
+    au::on_github_event(&st, "issues", &ev).await;
+    let n: i64 = sqlx::query_scalar("select count(*) from automation_runs where automation_id = $1").bind(id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 2);
+
+    // The list shows it with its runs and the week.
+    let Json(l) = au::list(State(st.clone()), h(&viewer.token)).await.unwrap();
+    let a = l["automations"].as_array().unwrap().iter().find(|a| a["id"] == id.to_string()).unwrap().clone();
+    assert_eq!(a["on"], false);
+    assert_eq!(a["runs"].as_array().unwrap().len(), 2);
+    assert_eq!(a["recent"][0]["result"], "skip");
+    assert_eq!(l["stats"]["skipped"], 1);
+    assert_eq!(l["canEdit"], false);
+    // The dry run finds the real event.
+    let Json(d) = au::dry_run(State(st.clone()), h(&owner.token), body(json!({ "trig": "label", "p": "agent:fix", "repo": "billing-api" }))).await.unwrap();
+    assert_eq!(d["event"]["t"], "#412 Cart total is off");
+    assert!(d["week"][0].as_i64().unwrap() >= 2);
+
+    // Duplicate (paused copy), delete (audited).
+    let Json(dup) = au::duplicate(State(st.clone()), h(&owner.token), Path(id)).await.unwrap();
+    let dup: Uuid = dup["id"].as_str().unwrap().parse().unwrap();
+    let on: bool = sqlx::query_scalar("select enabled from automations where id = $1").bind(dup).fetch_one(&st.db).await.unwrap();
+    assert!(!on);
+    au::remove(State(st.clone()), h(&owner.token), Path(dup)).await.unwrap();
+    let n: i64 = sqlx::query_scalar("select count(*) from audit_logs where workspace_id = $1 and action like 'automation.%'").bind(ws).fetch_one(&st.db).await.unwrap();
+    assert!(n >= 5);
+
+    // The generic webhook trigger checks its signature.
+    let mut hook = base.clone();
+    hook["trig"] = json!("hook");
+    hook["p"] = json!("");
+    let Json(hk) = au::create(State(st.clone()), h(&owner.token), body(hook)).await.unwrap();
+    let hid: Uuid = hk["id"].as_str().unwrap().parse().unwrap();
+    let secret = hk["secret"].as_str().unwrap().to_owned();
+    let payload = br#"{"title":"Deploy failed","key":"deploy-9"}"#;
+    let mut hh = HeaderMap::new();
+    hh.insert("x-lovecode-signature", HeaderValue::from_static("sha256=00"));
+    assert_eq!(status(&au::generic_hook(State(st.clone()), hh, Path(hid), axum::body::Bytes::from_static(payload)).await.unwrap_err()), StatusCode::UNAUTHORIZED);
+    use hmac::{KeyInit, Mac};
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(payload);
+    let sig = format!("sha256={}", mac.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let mut hh = HeaderMap::new();
+    hh.insert("x-lovecode-signature", HeaderValue::from_str(&sig).unwrap());
+    au::generic_hook(State(st.clone()), hh, Path(hid), axum::body::Bytes::from_static(payload)).await.unwrap();
+    let t: String = sqlx::query_scalar("select title from automation_runs where automation_id = $1").bind(hid).fetch_one(&st.db).await.unwrap();
+    assert_eq!(t, "Deploy failed");
+
+    // A task an automation started that becomes ready tells its approver.
+    let conv = Uuid::now_v7();
+    sqlx::query("insert into conversations (id, user_id, title, channel, workspace_id) values ($1, $2, 'Fix #412', 'coding', $3)").bind(conv).bind(owner.id).bind(ws).execute(&st.db).await.unwrap();
+    sqlx::query("update automations set approver = $2 where id = $1").bind(id).bind(viewer.id.to_string()).execute(&st.db).await.unwrap();
+    sqlx::query("update automation_runs set conversation_id = $2, result = 'run' where automation_id = $1 and result = 'fail'").bind(id).bind(conv).execute(&st.db).await.unwrap();
+    au::task_moved(&st.db, conv, "ready_for_review").await;
+    let n: i64 = sqlx::query_scalar("select count(*) from inbox_items where user_id = $1 and conversation_id = $2 and kind = 'approval'").bind(viewer.id).bind(conv).fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 1);
+    au::task_moved(&st.db, conv, "pr_open").await;
+    let res: String = sqlx::query_scalar("select result from automation_runs where conversation_id = $1").bind(conv).fetch_one(&st.db).await.unwrap();
+    assert_eq!(res, "ok");
+}
+
+#[tokio::test]
+async fn integrations_permissions_gate_log_and_webhooks() {
+    use super::{hooks, hub};
+    let st = st!();
+    let owner = person(&st, "Ananya").await;
+    let member = person(&st, "Mo").await;
+    let ws = team(&st, &owner, &[(&member, "member")]).await;
+    let Json(v) = hub::list(State(st.clone()), h(&member.token)).await.unwrap();
+    let gh = v["integrations"].as_array().unwrap().iter().find(|i| i["id"] == "github").unwrap().clone();
+    assert_eq!(gh["perms"].as_array().unwrap().len(), 6);
+    assert_eq!(gh["never"][0], "Merge a pull request or push to main");
+    assert_eq!(v["canEdit"], false);
+    // Members can't change permissions; owners can, but never a locked one.
+    assert_eq!(status(&hub::save(State(st.clone()), h(&member.token), Path("github".into()), body(json!({ "permissions": { "review": false } }))).await.unwrap_err()), StatusCode::FORBIDDEN);
+    hub::save(State(st.clone()), h(&owner.token), Path("github".into()), body(json!({ "permissions": { "review": false, "read": false }, "scope": ["billing-api"] }))).await.unwrap();
+    let saved: Value = sqlx::query_scalar("select permissions from workspace_integrations where workspace_id = $1 and provider = 'github'").bind(ws).fetch_one(&st.db).await.unwrap();
+    assert_eq!(saved, json!({ "review": false }));
+    // Slack isn't connected, so it can't be configured; its Connect says what's missing.
+    assert_eq!(status(&hub::save(State(st.clone()), h(&owner.token), Path("slack".into()), body(json!({ "scope": ["#x"] }))).await.unwrap_err()), StatusCode::BAD_REQUEST);
+    let e = hub::connect(State(st.clone()), h(&owner.token), Path("slack".into())).await.unwrap_err();
+    assert!(e.to_string().contains("SLACK_CLIENT_ID"));
+
+    // The gate, as an agent's tool call meets it.
+    let ctx = {
+        let w = crate::agent::tools::Workspace::new(std::env::temp_dir().join(format!("gate-{}", Uuid::now_v7().simple()))).unwrap();
+        let mut c = crate::agent::tools::AgentContext::new(w, reqwest::Client::new(), None, "coding".into(), owner.id, st.db.clone());
+        c.workspace_id = Some(ws);
+        c.agent_key = Some("C".into());
+        c.repo = Some("kirana-labs/billing-api".into());
+        c.work_branch = Some("main".into());
+        c
+    };
+    let refused = crate::agent::gate::check(&ctx, "publish_changes", &json!({})).await.unwrap_err();
+    assert!(refused.to_string().contains("never main"));
+    crate::agent::gate::check(&ctx, "github_read_file", &json!({ "owner": "kirana-labs", "repo": "billing-api", "path": "README.md" })).await.unwrap();
+    let off = crate::agent::gate::check(&ctx, "github_list_pull_requests", &json!({ "owner": "kirana-labs", "repo": "billing-api" })).await.unwrap_err();
+    assert!(off.to_string().contains("Off in your GitHub settings"));
+    let scope = crate::agent::gate::check(&ctx, "github_read_file", &json!({ "owner": "kirana-labs", "repo": "dukaan-web", "path": "x" })).await.unwrap_err();
+    assert!(scope.to_string().contains("Not in the repositories you added"));
+    let Json(log) = hub::gate_log(State(st.clone()), h(&member.token), Query(Default::default())).await.unwrap();
+    let log = log["log"].as_array().unwrap();
+    assert_eq!(log.len(), 4);
+    assert_eq!(log[3]["ok"], false);
+    assert_eq!(log[3]["agent"], "C");
+    let Json(v) = hub::list(State(st.clone()), h(&owner.token)).await.unwrap();
+    let gh = v["integrations"].as_array().unwrap().iter().find(|i| i["id"] == "github").unwrap().clone();
+    assert_eq!(gh["stats"], json!([1, 0, 3]));
+    let audited: i64 = sqlx::query_scalar("select count(*) from audit_logs where workspace_id = $1 and action = 'integration.request_refused'").bind(ws).fetch_one(&st.db).await.unwrap();
+    assert_eq!(audited, 3);
+
+    // Webhooks: https only, public only; events queue for the ones that want them.
+    assert_eq!(status(&hooks::create(State(st.clone()), h(&owner.token), body(json!({ "url": "http://hooks.example/x", "events": ["task.started"] }))).await.unwrap_err()), StatusCode::BAD_REQUEST);
+    assert_eq!(status(&hooks::create(State(st.clone()), h(&owner.token), body(json!({ "url": "https://127.0.0.1/x", "events": ["task.started"] }))).await.unwrap_err()), StatusCode::BAD_REQUEST);
+    assert_eq!(status(&hooks::create(State(st.clone()), h(&member.token), body(json!({ "url": "https://hooks.example/x", "events": ["task.started"] }))).await.unwrap_err()), StatusCode::FORBIDDEN);
+    let Json(wh) = hooks::create(State(st.clone()), h(&owner.token), body(json!({ "url": "https://hooks.example.invalid/agents", "events": ["task.started", "task.failed"] }))).await.unwrap();
+    assert!(wh["secret"].as_str().unwrap().starts_with("whsec_"));
+    let hook: Uuid = wh["id"].as_str().unwrap().parse().unwrap();
+    hooks::emit(&st.db, ws, "task.started", json!({ "task": "t1" })).await;
+    hooks::emit(&st.db, ws, "pull_request.opened", json!({ "task": "t1" })).await;
+    let n: i64 = sqlx::query_scalar("select count(*) from webhook_deliveries where webhook_id = $1").bind(hook).fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 1);
+    // The endpoint can't be reached: kept for a retry, not dropped.
+    hooks::deliver_due(&st.db).await.unwrap();
+    let r = sqlx::query("select status, attempts, next_at > now() as later from webhook_deliveries where webhook_id = $1").bind(hook).fetch_one(&st.db).await.unwrap();
+    assert_eq!((r.get::<String, _>("status"), r.get::<i32, _>("attempts"), r.get::<bool, _>("later")), ("pending".into(), 1, true));
+    // Past 24 hours it gives up.
+    sqlx::query("update webhook_deliveries set created_at = now() - interval '25 hours', next_at = now() where webhook_id = $1").bind(hook).execute(&st.db).await.unwrap();
+    hooks::deliver_due(&st.db).await.unwrap();
+    let s: String = sqlx::query_scalar("select status from webhook_deliveries where webhook_id = $1").bind(hook).fetch_one(&st.db).await.unwrap();
+    assert_eq!(s, "gave_up");
+    // Disconnecting webhooks turns them off.
+    hub::disconnect(State(st.clone()), h(&owner.token), Path("webhooks".into())).await.unwrap();
+    let on: bool = sqlx::query_scalar("select enabled from webhooks where id = $1").bind(hook).fetch_one(&st.db).await.unwrap();
+    assert!(!on);
+    // Requests and the waitlist.
+    assert_eq!(status(&hub::request(State(st.clone()), h(&member.token), body(json!({ "tool": "Asana", "what": "x" }))).await.unwrap_err()), StatusCode::BAD_REQUEST);
+    hub::request(State(st.clone()), h(&member.token), body(json!({ "tool": "Asana", "what": "Move tasks to done when merged" }))).await.unwrap();
+    hub::notify(State(st.clone()), h(&member.token), body(json!({ "provider": "gitlab" }))).await.unwrap();
+    let Json(v) = hub::list(State(st.clone()), h(&member.token)).await.unwrap();
+    assert_eq!(v["waiting"], json!(["gitlab"]));
 }

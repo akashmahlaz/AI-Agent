@@ -373,14 +373,14 @@ pub fn is_team_tool(name: &str) -> bool {
 /// Where a task stands: idle, running, needs_you, ready_for_review,
 /// pr_open, merged or closed.
 pub async fn set_state(db: &PgPool, conversation: Uuid, state: &str, step: Option<&str>) -> Result<Option<Uuid>> {
-    let ws: Option<Option<Uuid>> = sqlx::query_scalar(
+    let row = sqlx::query(
         "update conversations
             set task_state = $2,
                 state_changed_at = case when task_state = $2 then state_changed_at else now() end,
                 current_step = coalesce($3, current_step),
                 updated_at = now()
           where id = $1
-      returning workspace_id",
+      returning workspace_id, state_changed_at = now() as changed, title, repo",
     )
     .bind(conversation)
     .bind(state)
@@ -388,9 +388,20 @@ pub async fn set_state(db: &PgPool, conversation: Uuid, state: &str, step: Optio
     .fetch_optional(db)
     .await
     .context("setting task state")?;
-    let ws = ws.flatten();
+    let ws = row.as_ref().and_then(|r| r.try_get::<Option<Uuid>, _>("workspace_id").ok().flatten());
     if let Some(ws) = ws {
         crate::live::publish_task(db, ws, conversation, "task.updated", json!({ "id": conversation, "state": state, "step": step })).await;
+        // A real change: outbound webhooks and the automation that started it hear of it.
+        if row.as_ref().is_some_and(|r| r.try_get::<Option<bool>, _>("changed").ok().flatten().unwrap_or(false)) {
+            let r = row.as_ref().expect("row");
+            let data = json!({ "task": conversation, "title": r.try_get::<String, _>("title").unwrap_or_default(), "repo": r.try_get::<Option<String>, _>("repo").ok().flatten(), "state": state });
+            match state {
+                "running" => crate::http::hooks::emit(db, ws, "task.started", data).await,
+                "ready_for_review" => crate::http::hooks::emit(db, ws, "task.ready_for_review", data).await,
+                _ => {}
+            }
+            crate::http::automations::task_moved(db, conversation, state).await;
+        }
     }
     Ok(ws)
 }

@@ -1,6 +1,7 @@
 pub mod anthropic;
 pub mod context;
 pub mod events;
+pub mod gate;
 pub mod git;
 pub mod github;
 pub mod net_guard;

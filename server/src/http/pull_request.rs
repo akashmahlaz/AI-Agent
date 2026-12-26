@@ -295,6 +295,8 @@ pub async fn open_pull_request(
         .bind(if draft { "draft" } else { "open" })
         .execute(&state.db)
         .await?;
+    crate::http::hooks::emit(&state.db, access.workspace_id, "pull_request.opened", json!({ "task": id, "repo": access.repo, "number": number, "url": url })).await;
+    crate::http::automations::task_moved(&state.db, id, "pr_open").await;
     crate::agent::team::set_state(&state.db, id, "pr_open", None).await.map_err(super::team::internal)?;
     super::audit::write_logged(
         &state.db,

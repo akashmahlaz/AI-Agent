@@ -235,6 +235,15 @@ pub async fn after_run(db: &PgPool, conversation: Uuid, run_id: Uuid, error: Opt
         },
     };
     let needs_you = state.as_ref().is_some_and(|s| s["resolved"] != true && s["kind"] != "rate");
+    let failed = needs_you && state.as_ref().is_some_and(|s| s["runId"] == json!(run_id));
+    if failed {
+        let row = sqlx::query("select workspace_id, title, repo from conversations where id = $1").bind(conversation).fetch_one(db).await?;
+        if let Some(ws) = row.try_get::<Option<Uuid>, _>("workspace_id")? {
+            let s = state.as_ref().expect("state");
+            crate::http::hooks::emit(db, ws, "task.failed", json!({ "task": conversation, "title": row.try_get::<String, _>("title")?, "repo": row.try_get::<Option<String>, _>("repo")?, "kind": s["kind"], "step": s["step"], "cause": s["detail"] })).await;
+        }
+        crate::http::automations::task_moved(db, conversation, "failed").await;
+    }
     set(db, conversation, state).await?;
     if needs_you {
         super::team::set_state(db, conversation, "needs_you", Some("Stopped · needs you")).await?;
