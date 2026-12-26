@@ -93,6 +93,8 @@ export type Totals = {
   /** Real numbers: change against the period before (% for counts, points for the pass rate). */
   d?: { o: number; m: number; pass: number; ttm: number }
   live?: boolean
+  /** Live: h is the estimate of hand-made hours saved (else the agents' own hours, for lack of history). */
+  est?: boolean
 }
 
 /** The headline numbers for a group (or 'all') and range. */
@@ -161,6 +163,8 @@ export interface ApiTot {
   pass: [number, number, number]
   toMerge: number
   wait: number
+  /** Estimated hand-made hours saved, in tens; null until the workspace has history. */
+  saved?: number | null
 }
 export interface ApiAnalytics {
   range: number
@@ -171,7 +175,7 @@ export interface ApiAnalytics {
   /** [repository, merged, hours, opened, pass rate %, minutes to merged] */
   repos: [string, number, number, number, number, number][]
   agents: Record<string, { ms: number; runs: number }>
-  people: { id: string; who: string; group: string; merged: number; hours: number; reviews: number; shipped: string[] }[]
+  people: { id: string; who: string; group: string; merged: number; hours: number; saved?: number | null; reviews: number; shipped: string[] }[]
   names: Record<string, { name: string; initial: string; tone: string; group: string }>
   tasks: number
 }
@@ -217,14 +221,15 @@ export function setLive(d?: { all: ApiAnalytics; view: ApiAnalytics; grp: string
   GROUP_NAMES = Object.keys(G).sort()
   for (const k of Object.keys(RF) as unknown as Range[]) RF[k] = 1
   REPO_STATS.splice(0, REPO_STATS.length, ...d.view.repos.map((r): [string, number, number, number] => [r[0], r[1], r[4], r[5]]))
-  PEOPLE_STATS.splice(0, PEOPLE_STATS.length, ...d.view.people.map((p) => ({ who: p.id, group: p.group, merged: p.merged, hours: p.hours, reviews: p.reviews, shipped: p.shipped })))
+  PEOPLE_STATS.splice(0, PEOPLE_STATS.length, ...d.view.people.map((p) => ({ who: p.id, group: p.group, merged: p.merged, hours: p.saved ?? p.hours, reviews: p.reviews, shipped: p.shipped })))
   const t = d.view.totals
   const now = pct(t.pass)
   const before = pct(d.view.prev.pass)
   LIVE.totals = {
     o: t.o,
     m: t.m,
-    h: Math.round(t.h),
+    h: t.saved ?? Math.round(t.h),
+    est: t.saved != null,
     pass: now,
     // The agents' part, then waiting for a person, so they add up to request-to-merged.
     flow: [...agentFlow, Math.max(t.wait, t.toMerge - agentFlow.reduce((a, b) => a + b, 0))],

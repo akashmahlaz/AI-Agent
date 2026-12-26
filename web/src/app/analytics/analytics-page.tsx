@@ -17,7 +17,7 @@ import { useWorkspaces } from '@/app/org/workspace'
 import { setDirectory } from '@/app/board/board.data'
 import { route } from '@/app/org/routes'
 import { reducedMotion } from '@/app/ui-kit/cx'
-import { usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, usePreview } from '@/app/ui-kit/preview'
 import { MenuButton, StateMenu, WarnIc, useRichToast } from '@/app/board/team-base'
 import { GROUP_NAMES, RNAME, series, setLive, totals, type ApiAnalytics, type Range } from './analytics.data'
 import { TipProvider } from './charts'
@@ -104,7 +104,8 @@ export function AnalyticsPage() {
       setMode('live')
       setAnim((n) => n + 1)
     }
-    if (state === 'live' && ws) return setMode('loading')
+    // Outside development the page waits for the workspace; it never draws the sample.
+    if (state === 'live' && (ws || !DESIGN_TOOLS)) return setMode('loading')
     if (state === 'loading' || (state === 'live' && pick === 0)) {
       setMode('loading')
       later(done, state === 'loading' ? 1800 : reducedMotion() ? 0 : 500)
@@ -262,7 +263,7 @@ export function AnalyticsPage() {
         <div className="title">
           <b>Analytics</b>
           <small>
-            {real ? wsNow?.name : 'Kirana Labs'} · {view.grp === 'all' ? 'all groups' : view.grp} · {RNAME[view.r]}
+            {real || !DESIGN_TOOLS ? wsNow?.name : 'Kirana Labs'} · {view.grp === 'all' ? 'all groups' : view.grp} · {RNAME[view.r]}
           </small>
         </div>
         {!real && (
