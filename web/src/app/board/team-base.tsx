@@ -7,7 +7,7 @@ import './team-base.css'
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useSidebar } from '@/lib/sidebar'
 import { KitLayer } from '@/app/ui-kit/layer'
-import type { PreviewStates } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, type PreviewStates } from '@/app/ui-kit/preview'
 
 /** A 16-unit stroke icon, as the designs draw them. */
 export function Svg({ s = 16, w = 1.6, fill, children, className, style }: { s?: number; w?: number; fill?: boolean; children: ReactNode; className?: string; style?: React.CSSProperties }) {
@@ -93,7 +93,12 @@ export function usePop<T extends HTMLElement = HTMLDivElement>(): [boolean, (o: 
  * `onPick` runs on every pick, also of the state already shown, so a page
  * can start that state over as the design does.
  */
-export function StateMenu<K extends string>({ states, onPick }: { states: PreviewStates<K>; onPick: (k: K) => void }) {
+export function StateMenu<K extends string>(props: { states: PreviewStates<K>; onPick: (k: K) => void }) {
+  // A design tool: only in development.
+  return DESIGN_TOOLS ? <StateMenuInner {...props} /> : null
+}
+
+function StateMenuInner<K extends string>({ states, onPick }: { states: PreviewStates<K>; onPick: (k: K) => void }) {
   const [open, setOpen, ref] = usePop()
   return (
     <div style={{ position: 'relative' }} ref={ref}>

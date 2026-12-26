@@ -118,7 +118,7 @@ function AdminTabs({ active, members }: { active: string; members?: number }) {
             {t.icon}
           </svg>
           {t.label}
-          {t.count !== undefined && <span className="ct">{t.id === 'members' && members !== undefined ? members : t.count}</span>}
+          {t.count !== undefined && (t.id !== 'members' || members !== undefined) && <span className="ct">{t.id === 'members' ? members : t.count}</span>}
         </Link>
       ))}
     </nav>

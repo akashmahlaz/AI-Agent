@@ -11,7 +11,7 @@ import { ApiError, api, apiFetch, clearSession, getUser, post } from '@/lib/api'
 import { short } from '@/app/org/api'
 import { NAME } from '@/lib/brand'
 import { route } from '@/app/org/routes'
-import { usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, usePreview } from '@/app/ui-kit/preview'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { AuBar } from '../au-bar'
 import './invite.css'
@@ -79,7 +79,8 @@ function toView(i: ServerInvite): InviteView {
 
 /** A link that finds no invite: nothing to name but the way forward. */
 const BROKEN: InviteView = {
-  ...SAMPLE_VIEW,
+  invite: { email: '', first: '', from: 'Your team', fromFirst: '', fromRole: 'An admin', when: '', role: '', group: { n: '', lead: '', c: '#ff8a5c' }, expires: '', workspace: 'the workspace', repos: [] },
+  access: { workspace: 'the workspace', tag: '', group: '', repos: [] },
   expired: { email: '', from: 'Your team', fromRole: 'An admin', when: '', ended: '', workspace: 'the workspace' },
   personalEmail: '',
 }
@@ -88,7 +89,9 @@ export function InvitePage() {
   const [state, setState] = usePreview(STATES)
   const { token } = useParams({ strict: false }) as { token?: string }
   // Opened from a link (no ?state): the real invite.
-  const live = (useSearch({ strict: false }) as Record<string, unknown>).state === undefined && !!token
+  // Outside development the Preview switcher is gone and every link is live.
+  const asked = (useSearch({ strict: false }) as Record<string, unknown>).state
+  const live = (!DESIGN_TOOLS || asked === undefined) && !!token
   const q = useQuery({
     queryKey: ['invite', token],
     queryFn: () => api<ServerInvite>(`/invites/${token}`),
@@ -157,7 +160,7 @@ export function InvitePage() {
           <span className="alt" />
         </AuBar>
       )}
-      <div className="pv" role="group" aria-label="Preview a state of this page">
+      {DESIGN_TOOLS && <div className="pv" role="group" aria-label="Preview a state of this page">
         <span>Preview</span>
         <div className="seg">
           {STATES.map(([k, l]) => (
@@ -166,7 +169,7 @@ export function InvitePage() {
             </button>
           ))}
         </div>
-      </div>
+      </div>}
     </div>
   )
 }

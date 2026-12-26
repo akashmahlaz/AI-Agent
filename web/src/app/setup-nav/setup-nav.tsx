@@ -6,7 +6,7 @@ import "./setup.css";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useSidebar } from "@/lib/sidebar";
-import { MEMBERS } from "@/app/org/data";
+import { useWorkspaces } from "@/app/org/workspace";
 import { route } from "@/app/org/routes";
 import { cx } from "@/app/ui-kit/cx";
 
@@ -89,7 +89,7 @@ const ORGANIZATION: {
   {
     label: "Members",
     to: "/admin/members",
-    count: MEMBERS.length,
+    count: -1,
     icon: (
       <svg {...svg}>
         <circle cx="5.5" cy="6" r="2.2" />
@@ -131,6 +131,8 @@ const ORGANIZATION: {
 
 /** The "Setup / Organization" section list (a row of pills on narrow screens). */
 export function SetupNav({ current }: { current: SetupPageId }) {
+  // The member count is the current workspace's (-1 marks it in the list).
+  const members = useWorkspaces().current?.members;
   return (
     <nav className="snav" aria-label="Setup">
       <div className="lab">Setup</div>
@@ -149,7 +151,7 @@ export function SetupNav({ current }: { current: SetupPageId }) {
         <Link key={o.label} to={route(o.to)}>
           {o.icon}
           {o.label}
-          {o.count != null && <span className="ct">{o.count}</span>}
+          {o.count === -1 ? members != null && <span className="ct">{members}</span> : o.count != null && <span className="ct">{o.count}</span>}
         </Link>
       ))}
     </nav>

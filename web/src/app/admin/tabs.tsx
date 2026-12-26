@@ -1,6 +1,5 @@
 // The admin console's 14 tabs, in the designs' order, with their icons.
 import type { ReactNode } from 'react'
-import { MEMBERS } from '@/app/org/data'
 
 export type AdminTabId =
   | 'org' | 'workspaces' | 'members' | 'roles' | 'sso' | 'security' | 'tokens'
@@ -19,7 +18,7 @@ export interface AdminTab {
 export const ADMIN_TABS: AdminTab[] = [
   { id: 'org', to: '/admin', label: 'Overview', icon: <><rect x="2" y="2" width="5" height="5" rx="1.4" /><rect x="9" y="2" width="5" height="5" rx="1.4" /><rect x="2" y="9" width="5" height="5" rx="1.4" /><rect x="9" y="9" width="5" height="5" rx="1.4" /></> },
   { id: 'workspaces', to: '/admin/workspaces', label: 'Workspaces', icon: <><rect x="1.8" y="5" width="5" height="8.5" rx="1.2" /><rect x="9.2" y="2.5" width="5" height="11" rx="1.2" /><path d="M6.8 9h2.4" /></> },
-  { id: 'members', to: '/admin/members', label: 'Members', count: MEMBERS.length, icon: <><circle cx="5.5" cy="6" r="2.2" /><circle cx="11" cy="6.5" r="1.8" /><path d="M1.8 13c.5-2.2 2-3.2 3.7-3.2S8.7 10.8 9.2 13M9.6 9.8c1.9-.4 3.9.4 4.6 3.2" /></> },
+  { id: 'members', to: '/admin/members', label: 'Members', count: 0, icon: <><circle cx="5.5" cy="6" r="2.2" /><circle cx="11" cy="6.5" r="1.8" /><path d="M1.8 13c.5-2.2 2-3.2 3.7-3.2S8.7 10.8 9.2 13M9.6 9.8c1.9-.4 3.9.4 4.6 3.2" /></> },
   { id: 'roles', to: '/admin/roles', label: 'Roles', icon: <><circle cx="8" cy="5" r="2.4" /><path d="M3.5 13.5c.6-2.6 2.4-3.9 4.5-3.9s3.9 1.3 4.5 3.9" /><path d="M12.2 2.8l.6 1.2 1.3.2-.95.9.2 1.3-1.15-.6-1.15.6.2-1.3-.95-.9 1.3-.2z" strokeWidth="1.1" /></> },
   { id: 'sso', to: '/admin/sso', label: 'Single sign-on', icon: <><rect x="3" y="7" width="10" height="7" rx="2" /><path d="M5.5 7V5a2.5 2.5 0 015 0v2" /></> },
   { id: 'security', to: '/admin/security', label: 'Security', icon: <path d="M4.5 6.5a3.5 3.5 0 017 0v1.2M8 6.5v3.2c0 1.6-.6 2.9-1.6 3.8M10.9 9.5c-.1 1.6-.6 3-1.4 4M5 9.2c0 1.5-.4 2.5-1.1 3.3" /> },

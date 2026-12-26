@@ -3,7 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import { errText, wsApi } from '@/app/org/api'
-import { usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, usePreview } from '@/app/ui-kit/preview'
 import { route } from '@/app/org/routes'
 import { getUser } from '@/lib/api'
 import { AccountPage, AuBar } from '../au-bar'
@@ -58,16 +58,18 @@ export function WorkspaceNewPage() {
     >
       <Setup key={preview} preview={preview} toast={toast} />
       {toastNode}
-      <div className="wn-pv" role="group" aria-label="Preview a state of this page">
-        <span>Preview</span>
-        <div className="seg">
-          {PREVIEW.map(([k, l]) => (
-            <button key={k} type="button" aria-pressed={k === preview} onClick={() => setPreview(k)}>
-              {l}
-            </button>
-          ))}
+      {DESIGN_TOOLS && (
+        <div className="wn-pv" role="group" aria-label="Preview a state of this page">
+          <span>Preview</span>
+          <div className="seg">
+            {PREVIEW.map(([k, l]) => (
+              <button key={k} type="button" aria-pressed={k === preview} onClick={() => setPreview(k)}>
+                {l}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </AccountPage>
   )
 }
