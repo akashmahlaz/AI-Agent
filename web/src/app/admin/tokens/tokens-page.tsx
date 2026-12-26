@@ -4,20 +4,26 @@ import './tokens.css'
 // for CI and scripts with a role, repositories, scopes and an end date;
 // tokens shown once, then sealed; rotate with an overlap and see what would
 // notice; revoke; and the personal tokens admins can see and revoke.
-// Four preview states: Filled, Loading, No accounts and Error. Sample data
-// until the server has service accounts.
+// Four preview states: Filled, Loading, No accounts and Error. Filled shows
+// the live workspace's accounts and tokens from the server (and turns into
+// Loading, No accounts or Error as the real data does); the other states
+// keep the design's sample.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { errText, groupsQuery, rolesQuery, short } from '@/app/org/api'
 import { route } from '@/app/org/routes'
+import { useWorkspaceId, useWorkspaces } from '@/app/org/workspace'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { AdminTop, useAdminScroller } from '../shell'
 import { AccountDetail, AccountList } from './accounts'
-import { NewDialog, RevokeDialog, RotateDialog } from './dialogs'
+import { NewDialog, RevokeDialog, RotateDialog, type NewChoices } from './dialogs'
 import { Plus } from './icons'
 import { PersonalTokens } from './personal'
 import { Empty, ErrorState, Loading, Rules, StaleBanner, Strip } from './sections'
+import { chartDays, fpShort, personalQuery, toAccount, toPersonal, tokensApi, tokensQuery, type ApiAccount } from './tokens.api'
 import { freshAccounts, PERSONAL_TOKENS, STALE_ID, type PersonalToken, type ServiceAccount } from './tokens.data'
 
 const STATES = [
@@ -32,6 +38,16 @@ const ul = { textDecoration: 'underline', textUnderlineOffset: 3 } as const
 
 export function TokensPage() {
   const [state, setState] = usePreview(STATES)
+  const qc = useQueryClient()
+  const wsId = useWorkspaceId()
+  const wsName = useWorkspaces().current?.name
+  const live = state === 'filled' && !!wsId
+  const ws = wsId ?? ''
+  const aQ = useQuery({ ...tokensQuery(ws), enabled: live })
+  const pQ = useQuery({ ...personalQuery(ws), enabled: live })
+  const gQ = useQuery({ ...groupsQuery(ws), enabled: live })
+  const rQ = useQuery({ ...rolesQuery(ws), enabled: live })
+  const colour = useCallback((gid: string | null) => gQ.data?.groups.find((g) => g.id === gid)?.colour ?? 'var(--soft)', [gQ.data])
   // What is drawn. The first time Filled opens it shows Loading for a moment.
   const [view, setView] = useState<View>(state === 'filled' ? 'loading' : state)
   const loaded = useRef(false)
@@ -56,7 +72,19 @@ export function TokensPage() {
     if (v === 'empty') setAccounts([])
   }, [])
 
+  // Live: the view follows the real data.
   useEffect(() => {
+    if (!live) return
+    if (aQ.isError && !aQ.data) return setView('error')
+    if (!aQ.data || !pQ.data) return setView('loading')
+    const list = aQ.data.accounts.map((a) => toAccount(a, colour))
+    setAccounts(list)
+    setTokens(pQ.data.map(toPersonal))
+    setView(list.length ? 'filled' : 'empty')
+  }, [live, aQ.data, aQ.isError, pQ.data, colour])
+
+  useEffect(() => {
+    if (live) return
     if (state === 'filled' && !loaded.current) {
       loaded.current = true
       show('loading')
@@ -64,7 +92,7 @@ export function TokensPage() {
       return () => clearTimeout(t)
     }
     show(state)
-  }, [state, show])
+  }, [state, show, live])
 
   // Keep a valid account picked.
   useEffect(() => {
@@ -87,7 +115,9 @@ export function TokensPage() {
     setRevId(id)
   }
 
+  const refresh = () => qc.invalidateQueries({ queryKey: ['workspace', ws, 'service-accounts'] })
   const rotated = (id: string, h: number, tail: string) => {
+    if (live) void refresh()
     setAccounts((a) =>
       a.map((s) =>
         s.id !== id
@@ -106,6 +136,7 @@ export function TokensPage() {
   }
 
   const revoked = (id: string) => {
+    if (live) void refresh()
     const left = accounts.filter((s) => s.id !== id)
     setAccounts(left)
     if (cur === id) setCur(left[0]?.id ?? null)
@@ -114,34 +145,82 @@ export function TokensPage() {
   }
 
   const created = (s: ServiceAccount) => {
+    if (live) void refresh()
     setAccounts((a) => (a.some((x) => x.id === s.id) ? a : [s, ...a]))
     setCur(s.id)
     setView('filled')
   }
 
+  // A real revoke can't be taken back, so in the live workspace it's sent
+  // once the toast's Undo has gone (or at once if the page closes first).
+  const pending = useRef(new Map<string, () => void>())
+  useEffect(() => {
+    const p = pending.current
+    return () => p.forEach((send) => send())
+  }, [])
+  const later = (key: string, send: () => Promise<unknown>) => {
+    let done = false
+    const go = () => {
+      if (done) return
+      done = true
+      clearTimeout(t)
+      pending.current.delete(key)
+      send().then(
+        () => qc.invalidateQueries({ queryKey: ['workspace', ws, 'personal-tokens'] }),
+        (e) => {
+          toast(errText(e))
+          void qc.invalidateQueries({ queryKey: ['workspace', ws, 'personal-tokens'] })
+        },
+      )
+    }
+    const t = setTimeout(go, 5000)
+    pending.current.set(key, go)
+    return () => {
+      done = true
+      clearTimeout(t)
+      pending.current.delete(key)
+    }
+  }
   const revokePersonal = (p: PersonalToken) => {
+    const cancel = live && p.id ? later(p.id, () => tokensApi.revokePersonal(ws, p.id!)) : () => {}
     setGone((g) => [...g, p.i])
     setTimeout(() => {
       setTokens((t) => t.filter((x) => x.i !== p.i))
       setGone((g) => g.filter((x) => x !== p.i))
     }, 300)
     const idx = tokens.indexOf(p)
-    toast(`Revoked ${p.n.split(' ')[0]}'s “${p.t}” token. Their scripts get a 401 from now on.`, () =>
+    toast(`Revoked ${p.n.split(' ')[0]}'s “${p.t}” token. Their scripts get a 401 from now on.`, () => {
+      cancel()
       setTokens((t) => {
         const n = t.filter((x) => x.i !== p.i)
         n.splice(idx, 0, p)
         return n
-      }),
-    )
+      })
+    })
   }
   const revokeStale = () => {
     const out = tokens.filter((p) => p.k === 1)
+    const cancel = live ? later('unused', () => tokensApi.revokeUnused(ws)) : () => {}
     setTokens((t) => t.filter((p) => p.k !== 1))
-    toast(`Revoked ${out.length} tokens nobody used in 30 days. Owners get an email.`, () => setTokens((t) => [...t, ...out.filter((p) => !t.includes(p))].sort((a, b) => a.i - b.i)))
+    toast(`Revoked ${out.length} tokens nobody used in 30 days. Owners get an email.`, () => {
+      cancel()
+      setTokens((t) => [...t, ...out.filter((p) => !t.includes(p))].sort((a, b) => a.i - b.i))
+    })
   }
+
+  // Live: what the dialogs offer and the calls they make.
+  const choices = useMemo<NewChoices | undefined>(() => {
+    if (!live || !gQ.data || !rQ.data) return undefined
+    const roles = rQ.data.roles.filter((r) => (r.builtIn ? r.id === 'member' || r.id === 'viewer' : true)).map((r) => ({ id: r.id, n: r.name }))
+    return { groups: gQ.data.groups.map((g) => ({ id: g.id, n: g.name, repos: g.repos.map(short) })), roles, repos: gQ.data.repos.map(short) }
+  }, [live, gQ.data, rQ.data])
+  const sidOf = (id: string | null) => accounts.find((s) => s.id === id)?.sid ?? ''
+  const realNow = () => new Date()
 
   const tokenCount = accounts.reduce((a, s) => a + s.tokens.length, 0)
   const account = accounts.find((s) => s.id === cur)
+  // The stale banner: the sample's deploy-preview, or the live account quiet longest.
+  const stale = live ? accounts.filter((s) => s.st === 'off').sort((a, b) => (b.quiet ?? 0) - (a.quiet ?? 0))[0] : accounts.find((s) => s.id === STALE_ID)
   return (
     <div className="wrap pg-tokens">
       <AdminTop>
@@ -168,14 +247,15 @@ export function TokensPage() {
 
       {view === 'filled' && (
         <div>
-          <Strip accounts={accounts} />
-          {accounts.some((s) => s.id === STALE_ID) && (
+          <Strip accounts={accounts} quietPersonal={tokens.filter((p) => p.k === 1).length} />
+          {stale && (
             <StaleBanner
+              account={stale}
               onLook={() => {
-                setCur(STALE_ID)
+                setCur(stale.id)
                 requestAnimationFrame(toDetail)
               }}
-              onRevoke={() => openRev(STALE_ID)}
+              onRevoke={() => openRev(stale.id)}
             />
           )}
           <Rules />
@@ -188,19 +268,43 @@ export function TokensPage() {
             </h2>
             <div className="sagrid">
               <AccountList accounts={accounts} cur={cur} onPick={pick} />
-              <AccountDetail s={account} detRef={det} onRotate={openRot} onRevoke={openRev} />
+              <AccountDetail s={account} detRef={det} onRotate={openRot} onRevoke={openRev} days={live ? chartDays() : undefined} />
             </div>
           </div>
           <PersonalTokens tokens={tokens} gone={gone} onRevoke={revokePersonal} onRevokeStale={revokeStale} />
         </div>
       )}
       {view === 'loading' && <Loading />}
-      {view === 'empty' && <Empty onNew={() => setNewOpen(true)} />}
-      {view === 'error' && <ErrorState onRetry={() => setState('filled')} />}
+      {view === 'empty' && <Empty onNew={() => setNewOpen(true)} ws={live ? wsName : undefined} />}
+      {view === 'error' && <ErrorState onRetry={() => (live ? void aQ.refetch() : setState('filled'))} />}
 
-      <RotateDialog account={accounts.find((s) => s.id === rotFor)} open={rotId != null} onClose={() => setRotId(null)} onRotated={rotated} toast={toast} />
-      <RevokeDialog account={accounts.find((s) => s.id === revFor)} open={revId != null} onClose={() => setRevId(null)} onRevoked={revoked} />
-      <NewDialog open={newOpen} onClose={() => setNewOpen(false)} existing={accounts.map((s) => s.id)} onCreated={created} toast={toast} />
+      <RotateDialog
+        account={accounts.find((s) => s.id === rotFor)}
+        open={rotId != null}
+        onClose={() => setRotId(null)}
+        onRotated={rotated}
+        toast={toast}
+        now={live ? realNow : undefined}
+        make={live ? (h) => tokensApi.rotate(ws, sidOf(rotFor), h).then((r) => ({ token: r.token, fp: fpShort(r.fingerprint) })) : undefined}
+      />
+      <RevokeDialog
+        account={accounts.find((s) => s.id === revFor)}
+        open={revId != null}
+        onClose={() => setRevId(null)}
+        onRevoked={revoked}
+        toast={toast}
+        remove={live ? (typed) => tokensApi.revoke(ws, sidOf(revFor), typed) : undefined}
+      />
+      <NewDialog
+        open={newOpen}
+        onClose={() => setNewOpen(false)}
+        existing={accounts.map((s) => s.id)}
+        onCreated={created}
+        toast={toast}
+        now={live ? realNow : undefined}
+        choices={choices}
+        create={live ? (b) => tokensApi.create(ws, b).then((r) => ({ token: r.token, fp: fpShort(r.fingerprint), account: toAccount(r.account as ApiAccount, colour) })) : undefined}
+      />
       <PreviewBar states={STATES} value={state} onChange={setState} />
       {toastNode}
     </div>

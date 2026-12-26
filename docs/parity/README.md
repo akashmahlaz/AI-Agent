@@ -58,11 +58,11 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [status](status.md) | 7 | 12 | 16 | 3 | 2 | 0 | 40 |
 | [support](support.md) | 2 | 15 | 26 | 8 | 2 | 0 | 53 |
 | [terms](terms.md) | 34 | 9 | 1 | 0 | 10 | 5 | 59 |
-| [tokens](tokens.md) | 5 | 27 | 23 | 10 | 3 | 0 | 68 |
+| [tokens](tokens.md) | 52 | 16 | 0 | 0 | 0 | 0 | 68 |
 | [verify](verify.md) | 4 | 17 | 0 | 5 | 3 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 13 | 18 | 26 | 10 | 2 | 2 | 71 |
-| **All** | 946 | 1263 | 729 | 434 | 264 | 211 | 3847 |
+| **All** | 993 | 1252 | 706 | 424 | 261 | 211 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 
