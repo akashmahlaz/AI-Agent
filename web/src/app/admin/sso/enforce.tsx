@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { MEMBERS, ago } from '@/app/org/data'
 import { enforceApi, enforcementQuery, providerName, useLiveSso, type ApiEnforcement } from './sso.api'
+import { api, getUser, post } from '@/lib/api'
+import { errText } from '@/app/org/api'
 import { Avatar } from '@/app/ui-kit/avatar'
 import { Seg, Switch } from '@/app/ui-kit/controls'
 import { Dialog } from '@/app/ui-kit/dialog'
@@ -110,7 +112,26 @@ export function Enforce({
     setTypeErr(false)
     setDialog(true)
   }
+  // Live: the owner's own way in when company sign-in is down: their
+  // password with two-step codes, and how many recovery codes are left.
+  const meOwner = !!en && en.people.some((p) => p.owner && p.id === getUser()?.id)
+  const tsQ = useQuery({ queryKey: ['me-two-step'], queryFn: () => api<{ enabled: boolean; recoveryCodesLeft: number }>('/me/two-step'), enabled: meOwner })
+  const ts = meOwner ? tsQ.data : undefined
+  const [codesOpen, setCodesOpen] = useState(false)
+  const [code, setCode] = useState('')
+  const [codeErr, setCodeErr] = useState<string | null>(null)
+  const [fresh, setFresh] = useState<string[] | null>(null)
   const testBg = () => {
+    if (liveSso) {
+      if (!meOwner) return toast('Only the owner can test their own way in.')
+      setBgTesting(true)
+      void tsQ.refetch().then((r) => {
+        setBgTesting(false)
+        const d = r.data
+        toast(d?.enabled ? `Your way in works: two-step is on, with ${d.recoveryCodesLeft} recovery codes left.` : 'Two-step sign-in is off for you. Turn it on in Security so this way in is protected.')
+      })
+      return
+    }
     setBgTesting(true)
     later(() => {
       setBgTesting(false)
@@ -267,7 +288,13 @@ export function Enforce({
           <small>
             {liveSso ? (
               <>
-                If {idp} goes down, <b style={{ fontWeight: 500, color: 'var(--ink)' }}>{owner}</b> can still sign in their usual way: the owner is never locked out by enforcement. Every sign-in is written to the audit log.
+                If {idp} goes down, <b style={{ fontWeight: 500, color: 'var(--ink)' }}>{owner}</b> can still sign in{' '}
+                {ts?.enabled
+                  ? `with their password and two-step codes. ${ts.recoveryCodesLeft} of 10 recovery codes left.`
+                  : ts
+                    ? 'with their password. Turn on two-step sign-in in Security to protect that way in.'
+                    : 'their usual way: the owner is never locked out by enforcement.'}{' '}
+                Every sign-in is written to the audit log.
               </>
             ) : (
               <>
@@ -287,7 +314,19 @@ export function Enforce({
               'Test it'
             )}
           </button>
-          <button type="button" className="btn ghost" onClick={() => toast('10 new recovery codes are ready to download. The old ones stopped working.')}>
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={() => {
+              if (!liveSso) return toast('10 new recovery codes are ready to download. The old ones stopped working.')
+              if (!meOwner) return toast('Only the owner can renew their own recovery codes.')
+              if (!ts?.enabled) return toast('Turn on two-step sign-in in Security first; recovery codes come with it.')
+              setCode('')
+              setCodeErr(null)
+              setFresh(null)
+              setCodesOpen(true)
+            }}
+          >
             New recovery codes
           </button>
         </span>
@@ -357,6 +396,75 @@ export function Enforce({
           />
           {typeErr && <span className="err">That doesn't match the domain.</span>}
         </div>
+      </Dialog>
+
+      <Dialog
+        open={codesOpen}
+        noValidate
+        onClose={() => setCodesOpen(false)}
+        title={fresh ? 'Your new recovery codes' : 'New recovery codes'}
+        sub={fresh ? 'Each works once. Keep them somewhere safe; they won\u2019t be shown again.' : 'Enter a code from your authenticator app. The old recovery codes stop working straight away.'}
+        actions={
+          fresh ? (
+            <>
+              <button
+                className="btn"
+                type="button"
+                onClick={() => {
+                  const a = document.createElement('a')
+                  a.href = URL.createObjectURL(new Blob([fresh.join('\n') + '\n'], { type: 'text/plain' }))
+                  a.download = 'recovery-codes.txt'
+                  a.click()
+                  URL.revokeObjectURL(a.href)
+                }}
+              >
+                Download
+              </button>
+              <button className="btn pri" value="cancel">
+                Done
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="btn" value="cancel" formNoValidate>
+                Cancel
+              </button>
+              <button className="btn pri" value="ok">
+                Make new codes
+              </button>
+            </>
+          )
+        }
+        onSubmit={(v) => {
+          if (v !== 'ok' || fresh) return
+          if (!/^[\w-]{6,12}$/.test(code.trim())) {
+            setCodeErr('Enter the 6-digit code from your app.')
+            return false
+          }
+          post<{ recoveryCodes: string[] }>('/me/two-step/recovery-codes', { code: code.trim() }).then(
+            (r) => {
+              setFresh(r.recoveryCodes)
+              void qc.invalidateQueries({ queryKey: ['me-two-step'] })
+              toast('10 new recovery codes are ready. The old ones stopped working.')
+            },
+            (e: unknown) => setCodeErr(errText(e)),
+          )
+          return false
+        }}
+      >
+        {fresh ? (
+          <div className="reveal">
+            <code className="mono" style={{ whiteSpace: 'pre', lineHeight: 1.7 }}>
+              {fresh.join('\n')}
+            </code>
+          </div>
+        ) : (
+          <div className="fld">
+            <label htmlFor="bgCode">Code from your app</label>
+            <input className={cx('inp mono', codeErr && 'bad')} id="bgCode" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />
+            {codeErr && <span className="err">{codeErr}</span>}
+          </div>
+        )}
       </Dialog>
     </section>
   )
