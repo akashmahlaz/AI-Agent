@@ -2,6 +2,8 @@ mod admin;
 mod agent;
 mod agent_skills;
 pub(crate) mod audit;
+mod audit_dest;
+mod audit_read;
 mod auth;
 mod codex;
 mod conversations;
@@ -20,6 +22,8 @@ pub(crate) mod settings;
 mod uploads;
 pub(crate) mod workspaces;
 #[cfg(test)]
+mod tests_admin;
+#[cfg(test)]
 mod tests_db;
 
 use axum::{
@@ -36,6 +40,12 @@ use tower_http::set_header::SetResponseHeader;
 use crate::state::AppState;
 
 pub use auth::token_from_request;
+
+/// Background jobs the admin pages rely on (audit retention and delivery).
+pub fn spawn_jobs(db: sqlx::PgPool) {
+    audit_read::spawn_jobs(db.clone());
+    audit_dest::spawn_worker(db);
+}
 
 pub fn router(state: AppState) -> Router {
     let router = Router::new()
@@ -142,6 +152,8 @@ pub fn router(state: AppState) -> Router {
         .route("/memory", get(settings::memory))
         .route("/memory/{id}", delete(settings::delete_memory))
         .route("/workspace-files", get(settings::workspace_files).post(settings::save_workspace_file))
+        .merge(audit_read::routes())
+        .merge(audit_dest::routes())
         // Compress API JSON (conversations with tool output can be large).
         // The default predicate skips SSE, so streamed tokens flush at once.
         .route_layer(CompressionLayer::new())

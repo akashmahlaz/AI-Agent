@@ -43,6 +43,7 @@ async fn main() -> Result<()> {
         Err(err) => tracing::error!("could not close unfinished runs: {err:#}"),
     }
 
+    http::spawn_jobs(pool.clone());
     let agents = AgentRegistry::new();
     let state = AppState {
         codex: CodexBridge::new(config.codex_command.clone()),
