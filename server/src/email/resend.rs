@@ -61,6 +61,9 @@ pub fn body(email: &Email, from: &str) -> Value {
     if let Some(h) = &email.html {
         b["html"] = Value::String(h.clone());
     }
+    if let Some(u) = &email.list_unsubscribe {
+        b["headers"] = json!({ "List-Unsubscribe": format!("<{u}>"), "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
+    }
     b
 }
 
@@ -211,11 +214,16 @@ mod tests {
 
     #[test]
     fn the_body_has_what_resend_needs() {
-        let e = Email { kind: "verify", to: "a@b.example".into(), subject: "S".into(), text: "T".into(), html: Some("<p>H</p>".into()), workspace_id: None };
+        let e = Email { kind: "verify", to: "a@b.example".into(), subject: "S".into(), text: "T".into(), html: Some("<p>H</p>".into()), workspace_id: None, list_unsubscribe: None };
         let b = body(&e, "lovecode <hi@mail.example>");
         assert_eq!(b["to"], json!(["a@b.example"]));
         assert_eq!(b["from"], "lovecode <hi@mail.example>");
         assert_eq!(b["html"], "<p>H</p>");
         assert_eq!(b["tags"][0]["value"], "verify");
+        assert!(b.get("headers").is_none());
+        let e = Email { list_unsubscribe: Some("https://api.example/email/unsubscribe?t=x".into()), ..e };
+        let b = body(&e, "x <hi@mail.example>");
+        assert_eq!(b["headers"]["List-Unsubscribe"], "<https://api.example/email/unsubscribe?t=x>");
+        assert_eq!(b["headers"]["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
     }
 }

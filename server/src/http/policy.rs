@@ -1649,7 +1649,6 @@ pub async fn may_share(state: &AppState, m: &Member, conversation: Uuid) -> AppR
 /// Hosts a person's sandbox may reach while installing, for `repo`: the
 /// policy's list plus approved requests. The environment's own list can
 /// only narrow this.
-#[allow(dead_code)]
 pub async fn install_hosts(state: &AppState, m: &Member) -> AppResult<Option<Vec<String>>> {
     if m.kind != Kind::Team {
         return Ok(None);

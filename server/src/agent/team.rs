@@ -316,7 +316,8 @@ pub fn tool_definitions() -> Vec<Value> {
                     "duration_ms": { "type": "integer" },
                     "summary": { "type": "string" },
                     "output_tail": { "type": "string", "description": "The last lines of output" },
-                    "hand_back": { "type": "boolean", "description": "True when the Coder must fix something" }
+                    "hand_back": { "type": "boolean", "description": "True when the Coder must fix something" },
+                    "fix": { "type": "string", "description": "When it failed: the one change most likely to fix it, in a sentence (shown to the person as the retry option)" }
                 },
                 "required": ["command", "status", "summary"]
             }),
@@ -372,14 +373,14 @@ pub fn is_team_tool(name: &str) -> bool {
 /// Where a task stands: idle, running, needs_you, ready_for_review,
 /// pr_open, merged or closed.
 pub async fn set_state(db: &PgPool, conversation: Uuid, state: &str, step: Option<&str>) -> Result<Option<Uuid>> {
-    let ws: Option<Option<Uuid>> = sqlx::query_scalar(
+    let row = sqlx::query(
         "update conversations
             set task_state = $2,
                 state_changed_at = case when task_state = $2 then state_changed_at else now() end,
                 current_step = coalesce($3, current_step),
                 updated_at = now()
           where id = $1
-      returning workspace_id",
+      returning workspace_id, state_changed_at = now() as changed, title, repo",
     )
     .bind(conversation)
     .bind(state)
@@ -387,9 +388,23 @@ pub async fn set_state(db: &PgPool, conversation: Uuid, state: &str, step: Optio
     .fetch_optional(db)
     .await
     .context("setting task state")?;
-    let ws = ws.flatten();
+    let ws = row.as_ref().and_then(|r| r.try_get::<Option<Uuid>, _>("workspace_id").ok().flatten());
     if let Some(ws) = ws {
         crate::live::publish_task(db, ws, conversation, "task.updated", json!({ "id": conversation, "state": state, "step": step })).await;
+        // A real change: outbound webhooks and the automation that started it hear of it.
+        if row.as_ref().is_some_and(|r| r.try_get::<Option<bool>, _>("changed").ok().flatten().unwrap_or(false)) {
+            let r = row.as_ref().expect("row");
+            let data = json!({ "task": conversation, "title": r.try_get::<String, _>("title").unwrap_or_default(), "repo": r.try_get::<Option<String>, _>("repo").ok().flatten(), "state": state });
+            match state {
+                "running" => crate::http::hooks::emit(db, ws, "task.started", data).await,
+                "ready_for_review" => {
+                    crate::http::hooks::emit(db, ws, "task.ready_for_review", data).await;
+                    crate::notify::queue_review(db, conversation).await;
+                }
+                _ => {}
+            }
+            crate::http::automations::task_moved(db, conversation, state).await;
+        }
     }
     Ok(ws)
 }
@@ -673,6 +688,8 @@ pub async fn store_question(
         crate::live::publish_to(ws, owner, "inbox.created", json!({ "id": item, "userId": owner, "kind": "agent" }));
         crate::live::publish_task(db, ws, conversation, "task.needs_person", json!({ "id": conversation, "agent": agent_key, "question": question, "options": options })).await;
     }
+    // Emailed (and pushed) if nobody answers or opens it in a couple of minutes.
+    crate::notify::queue_ask(db, id, conversation, owner, workspace).await;
     Ok(id)
 }
 
@@ -765,6 +782,10 @@ pub async fn dispatch(c: &Caller<'_>, tool: &str, input: &Value) -> Result<(Valu
             if let Some(ws) = c.workspace {
                 crate::live::publish_task(c.db, ws, c.conversation, "task.plan", json!({ "id": c.conversation, "plan": plan })).await;
             }
+            // A step newly done is a checkpoint a retry can start from.
+            if let Err(e) = super::states::on_plan(c.db, c.conversation, c.run_id, c.root, &plan).await {
+                tracing::warn!(error = %e, "saving a checkpoint failed");
+            }
             Ok((json!({ "saved": true, "plan": plan }), Some(json!({ "type": "plan", "data": plan }))))
         }
         "report_checks" => {
@@ -801,7 +822,8 @@ pub async fn dispatch(c: &Caller<'_>, tool: &str, input: &Value) -> Result<(Valu
             .bind(&tail)
             .execute(c.db)
             .await?;
-            let checks = json!({ "command": command, "status": status, "passed": passed, "failed": failed, "durationMs": duration, "summary": summary, "handBack": hand_back });
+            let fix: String = str_of(input, "fix").chars().take(300).collect();
+            let checks = json!({ "command": command, "status": status, "passed": passed, "failed": failed, "durationMs": duration, "summary": summary, "handBack": hand_back, "fix": fix, "runId": c.run_id });
             sqlx::query("update conversations set checks = $2 where id = $1")
                 .bind(c.conversation)
                 .bind(&checks)

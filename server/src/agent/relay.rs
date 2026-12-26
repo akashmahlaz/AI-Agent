@@ -91,6 +91,9 @@ pub struct RunGov {
     pub key: Mutex<Option<Uuid>>,
     /// The server's own key and model, for "use the included hours".
     pub included: Option<(String, String, String)>,
+    /// Hosts the policy lets setup reach while installing (the
+    /// environment's own list can only narrow it); None outside a team.
+    pub install_hosts: Option<Vec<String>>,
 }
 
 impl RunGov {
@@ -123,6 +126,7 @@ impl RunGov {
             counting_since: Mutex::new(*self.counting_since.lock().expect("relay time lock")),
             key: Mutex::new(self.current_key()),
             included: self.included.clone(),
+            install_hosts: self.install_hosts.clone(),
         }
     }
 

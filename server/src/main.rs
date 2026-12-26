@@ -3,8 +3,10 @@ mod codex;
 mod config;
 mod db;
 mod email;
+mod env;
 mod http;
 mod live;
+mod notify;
 mod state;
 mod tools;
 
@@ -18,12 +20,22 @@ use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberI
 
 use crate::{agent::AgentRegistry, codex::CodexBridge, config::Config, state::AppState};
 
+fn main() -> Result<()> {
+    // Inside a setup sandbox this binary is only the network relay.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some(env::proxy::RELAY_ARG) {
+        env::proxy::relay_main(&args[2..]);
+    }
+    serve()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn serve() -> Result<()> {
     dotenvy::dotenv().ok();
     init_tracing();
 
     let config = Config::from_env()?;
+    env::init(config.workspace_root.clone());
     let pool = db::connect(&config.database_url).await?;
     // Opt-in so an existing database that was set up by hand isn't touched.
     if matches!(std::env::var("OPERON_MIGRATE").as_deref(), Ok("1" | "true")) {
@@ -38,11 +50,18 @@ async fn main() -> Result<()> {
     }
     // Close runs a previous process left unfinished, before anyone can
     // open them and wait on a stream that will never end.
-    match agent::recovery::recover_interrupted_runs(&pool).await {
-        Ok(0) => {}
-        Ok(n) => tracing::warn!(runs = n, "closed runs left unfinished by a restart"),
-        Err(err) => tracing::error!("could not close unfinished runs: {err:#}"),
-    }
+    let interrupted = match agent::recovery::recover_interrupted_runs(&pool).await {
+        Ok(list) => {
+            if !list.is_empty() {
+                tracing::warn!(tasks = list.len(), "runs left unfinished by a restart continue");
+            }
+            list
+        }
+        Err(err) => {
+            tracing::error!("could not close unfinished runs: {err:#}");
+            Vec::new()
+        }
+    };
 
     let agents = AgentRegistry::new();
     let state = AppState {
@@ -54,6 +73,8 @@ async fn main() -> Result<()> {
     };
 
     http::spawn_jobs(&state);
+    // Tasks a restart cut off pick up where they stopped.
+    http::resume_after_restart(state.clone(), interrupted);
     // Probe for the sandbox now, so the log says at startup whether agents
     // can run shell commands.
     agent::sandbox::available();

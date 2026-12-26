@@ -13,28 +13,30 @@ use uuid::Uuid;
 
 use super::Email;
 
-const SANS: &str = "\"Geist\",ui-sans-serif,system-ui,-apple-system,sans-serif";
-const MONO: &str = "\"Geist Mono\",ui-monospace,Menlo,monospace";
-const NAME: &str = "lovecode";
+pub(super) const SANS: &str = "\"Geist\",ui-sans-serif,system-ui,-apple-system,sans-serif";
+pub(super) const MONO: &str = "\"Geist Mono\",ui-monospace,Menlo,monospace";
+pub(super) const NAME: &str = "lovecode";
 
 // The design's light palette.
-const BG: &str = "#f4f2ef";
-const CARD: &str = "#ffffff";
-const INK: &str = "#14141a";
-const SOFT: &str = "#55565f";
-const FAINT: &str = "#8c8d96";
-const LINE: &str = "#ebe9e6";
-const CHIP: &str = "#f5f3f0";
-const HERO_BG: &str = "#fff1ea";
-const HERO_IMG: &str = "linear-gradient(120deg,#ffe6da 0%,#ffe3ee 48%,#e3eaff 100%)";
-const HERO_K: &str = "#8a4b33";
-const MAP: &str = "#eef1f6";
+pub(super) const BG: &str = "#f4f2ef";
+pub(super) const CARD: &str = "#ffffff";
+pub(super) const INK: &str = "#14141a";
+pub(super) const SOFT: &str = "#55565f";
+pub(super) const FAINT: &str = "#8c8d96";
+pub(super) const LINE: &str = "#ebe9e6";
+pub(super) const CHIP: &str = "#f5f3f0";
+pub(super) const HERO_BG: &str = "#fff1ea";
+pub(super) const HERO_IMG: &str = "linear-gradient(120deg,#ffe6da 0%,#ffe3ee 48%,#e3eaff 100%)";
+pub(super) const HERO_K: &str = "#8a4b33";
+pub(super) const MAP: &str = "#eef1f6";
 
 /// Kinds as stored, back to the static names `Email` carries.
 pub fn kind_static(kind: &str) -> &'static str {
-    const KINDS: [&str; 14] = [
+    const KINDS: [&str; 20] = [
         "invite", "invite_request", "ownership_transfer", "token_revoked", "token_ending", "verify", "password_reset", "password_changed", "new_device",
         "security_alert", "sso_domain", "test", "sign_in_code", "other",
+        // Notices (notices.rs).
+        "review", "ask", "weekly", "budget", "receipt", "account_deleted",
     ];
     KINDS.into_iter().find(|k| *k == kind).unwrap_or("other")
 }
@@ -42,17 +44,17 @@ pub fn kind_static(kind: &str) -> &'static str {
 pub fn esc(s: &str) -> String {
     html_escape::encode_text(s).into_owned()
 }
-fn attr(s: &str) -> String {
+pub(super) fn attr(s: &str) -> String {
     html_escape::encode_double_quoted_attribute(s).into_owned()
 }
 
 /// A layout table with no spacing or borders.
-fn table(style: &str, inner: &str) -> String {
+pub(super) fn table(style: &str, inner: &str) -> String {
     format!("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;{style}\"><tbody>{inner}</tbody></table>")
 }
 
 /// The whole document: the page behind the email, a hidden preview line.
-fn page(subject: &str, preview: &str, inner: &str) -> String {
+pub(super) fn page(subject: &str, preview: &str, inner: &str) -> String {
     format!(
         "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
 <meta name=\"color-scheme\" content=\"light\"><title>{title}</title>\
@@ -72,7 +74,7 @@ fn mark() -> String {
 }
 
 /// The logo line above the card, with the workspace on the right.
-fn logo(ws: &str) -> String {
+pub(super) fn logo(ws: &str) -> String {
     let right = if ws.is_empty() {
         String::new()
     } else {
@@ -93,16 +95,16 @@ fn logo(ws: &str) -> String {
     )
 }
 
-fn card(rows: &str) -> String {
+pub(super) fn card(rows: &str) -> String {
     format!("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:separate;background:{CARD};border-radius:14px;overflow:hidden;border:1px solid {LINE}\"><tbody>{rows}</tbody></table>")
 }
 
-fn h2(text: &str, style: &str) -> String {
+pub(super) fn h2(text: &str, style: &str) -> String {
     format!("<h2 style=\"margin:0;font:500 25px/1.22 {SANS};letter-spacing:-.025em;color:{INK};{style}\">{}</h2>", esc(text))
 }
 
 /// The coloured band at the top of a card: a small label and the headline.
-fn hero(k: &str, title: &str) -> String {
+pub(super) fn hero(k: &str, title: &str) -> String {
     format!(
         "<tr><td data-email-hero=\"\" style=\"background-color:{HERO_BG};background-image:{HERO_IMG};padding:28px 36px 24px\"><div style=\"font:500 12px {MONO};color:{HERO_K};letter-spacing:.02em;margin-bottom:8px\">{}</div>{}</td></tr>",
         esc(k),
@@ -111,23 +113,23 @@ fn hero(k: &str, title: &str) -> String {
 }
 
 /// The card's text area.
-fn inside(top: Option<u32>, inner: &str) -> String {
+pub(super) fn inside(top: Option<u32>, inner: &str) -> String {
     format!("<tr><td data-email-in=\"\" style=\"padding:{}px 36px 30px 36px\">{inner}</td></tr>", top.unwrap_or(26))
 }
 
 /// A paragraph; `html` is already escaped.
-fn p(html: &str, small: bool, style: &str) -> String {
+pub(super) fn p(html: &str, small: bool, style: &str) -> String {
     let colour = if small { FAINT } else { SOFT };
     let size = if small { "font-size:13px;" } else { "" };
     format!("<p style=\"margin:0 0 14px;color:{colour};{size}{style}\">{html}</p>")
 }
 
 /// Bold words inside a paragraph.
-fn b(text: &str) -> String {
+pub(super) fn b(text: &str) -> String {
     format!("<b style=\"color:{INK};font-weight:500\">{}</b>", esc(text))
 }
 
-fn btn(href: &str, label: &str) -> String {
+pub(super) fn btn(href: &str, label: &str) -> String {
     format!(
         "<a href=\"{}\" style=\"display:inline-block;background:{INK};color:#ffffff;text-decoration:none;font-weight:500;font-size:15px;padding:12px 20px;border-radius:10px;margin:6px 0 4px\">{}</a>",
         attr(href),
@@ -135,7 +137,7 @@ fn btn(href: &str, label: &str) -> String {
     )
 }
 
-fn btn2(href: &str, label: &str) -> String {
+pub(super) fn btn2(href: &str, label: &str) -> String {
     format!(
         "<a href=\"{}\" style=\"display:inline-block;color:{INK};text-decoration:none;font-weight:500;font-size:14.5px;padding:11px 16px;border-radius:10px;border:1px solid {LINE};margin:6px 0 4px 6px\">{}</a>",
         attr(href),
@@ -143,12 +145,12 @@ fn btn2(href: &str, label: &str) -> String {
     )
 }
 
-fn hr() -> String {
+pub(super) fn hr() -> String {
     format!("<div style=\"border-top:1px solid {LINE};margin:22px 0;height:0;line-height:0;font-size:0\"></div>")
 }
 
 /// Label and value lines, as in a receipt.
-fn rows(list: &[(&str, String)]) -> String {
+pub(super) fn rows(list: &[(&str, String)]) -> String {
     let n = list.len();
     let tr: String = list
         .iter()
@@ -171,8 +173,8 @@ fn foot(why: &str, base: &str, extra: &str) -> String {
     )
 }
 
-fn email(kind: &'static str, to: &str, subject: String, preview: &str, body: String, text: String, workspace_id: Option<Uuid>) -> Email {
-    Email { kind, to: to.to_owned(), html: Some(page(&subject, preview, &body)), subject, text, workspace_id }
+pub(super) fn email(kind: &'static str, to: &str, subject: String, preview: &str, body: String, text: String, workspace_id: Option<Uuid>) -> Email {
+    Email { kind, to: to.to_owned(), html: Some(page(&subject, preview, &body)), subject, text, workspace_id, list_unsubscribe: None }
 }
 
 /// A short email with one button: the shape of the emails the designs
@@ -194,7 +196,7 @@ pub fn simple(kind: &'static str, to: &str, subject: String, lines: &[String], b
 }
 
 /// "https://app.example" from a link into the app.
-fn origin_of(link: &str) -> String {
+pub(super) fn origin_of(link: &str) -> String {
     url::Url::parse(link).ok().map(|u| u.origin().ascii_serialization()).unwrap_or_default()
 }
 

@@ -207,6 +207,40 @@ async fn push_bundle(work: &Path, bundle_src: &Path, repo: &str, token: &str, br
     Ok(())
 }
 
+/// The base branch as it is on GitHub now, as a bundle of the commits since
+/// `old`, placed at `.git/operon-base.bundle` in the task's checkout for the
+/// sandbox to fetch from (the rebase before a pull request). Git runs only
+/// in a scratch directory here, never in the agent's checkout.
+pub async fn fetch_base_bundle(root: &Path, repo: &str, token: &str, base: &str, old: &str) -> Result<()> {
+    if !base.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/')) || !old.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("not a branch and commit");
+    }
+    let work = scratch_dir("base")?;
+    let result = async {
+        let bare = work.join("repo.git");
+        let mut init = host_git(&work, None);
+        init.args(["init", "--quiet", "--bare"]).arg(&bare);
+        run(init, "git init", 30).await?;
+        let mut fetch = host_git(&work, Some(token));
+        fetch.arg("-C").arg(&bare).args(["fetch", "--quiet", "--depth", "200", "--no-tags", &remote_url(repo)]).arg(format!("refs/heads/{base}:refs/heads/{base}"));
+        run(fetch, "git fetch", 300).await?;
+        let mut have = host_git(&work, Some(token));
+        have.arg("-C").arg(&bare).args(["fetch", "--quiet", "--depth", "1", "--no-tags", &remote_url(repo), old]);
+        run(have, "git fetch", 180).await?;
+        let bundle = work.join("base.bundle");
+        let mut b = host_git(&work, None);
+        b.arg("-C").arg(&bare).args(["bundle", "create", "--quiet"]).arg(&bundle).arg(format!("{old}..refs/heads/{base}"));
+        run(b, "git bundle", 120).await?;
+        let dest = root.join(".git").join("operon-base.bundle");
+        let _ = std::fs::remove_file(&dest);
+        std::fs::copy(&bundle, &dest).context("placing the bundle")?;
+        Ok(())
+    }
+    .await;
+    std::fs::remove_dir_all(&work).ok();
+    result
+}
+
 /// Commit ids the bundle builds on: header lines that start with `-`.
 fn bundle_prerequisites(bundle: &Path) -> Result<Vec<String>> {
     use std::io::{BufRead, BufReader};

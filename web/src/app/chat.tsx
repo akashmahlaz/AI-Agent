@@ -15,6 +15,7 @@ import { Composer, type Attachment } from './composer'
 import { EmptyState } from './empty-state'
 import { ChatList, liveTurns, type AnswerFn, type ChatActions } from './thread'
 import { learnAgent, mentionedAgent, type Role } from './team'
+import { RunStateCard } from './run-state'
 import { TopBar, type ChangeCounts } from './top-bar'
 import { REPO_RE } from './pickers'
 import { findPr } from './reply'
@@ -357,6 +358,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel }: ChatP
               question={openQuestion}
               onReview={conversation?.repo ? panel?.onReview : undefined}
             />
+            {conversationId && <RunStateCard conversationId={conversationId} busy={busy} wait={stream?.wait} onRun={setActiveRun} />}
           </div>
           <div className="dock">
             {composer}

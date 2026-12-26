@@ -235,7 +235,9 @@ async fn send_anthropic_stream_request(
                 delay_ms: delay.as_millis() as u64,
                 message: "anthropic was rate limited; retried request".to_owned(),
             });
+            crate::agent::states::rate_wait(delay, "anthropic").await;
             tokio::time::sleep(delay).await;
+            crate::agent::states::rate_resumed(delay).await;
             continue;
         }
 

@@ -41,6 +41,14 @@ export interface Env {
   failOn?: string;
   cacheOn?: boolean;
   cleared?: boolean;
+  /** The last setup as it really ran (from the server). */
+  run?: Step[];
+  /** Cache misses in the last 40 tasks, oldest first. */
+  misses?: boolean[];
+  /** "Last rebuilt <day>, when …" from the server. */
+  rebuilt?: string;
+  versions?: Record<string, string>;
+  dockerfile?: string;
 }
 
 /** Colours of the timeline's segments, in order. */
@@ -409,6 +417,7 @@ export const plural = (n: number, w: string, ws = w + "es") =>
 
 /** The steps a setup goes through for this recipe, as the design computes them. */
 export function steps(name: string, r: Env): Step[] {
+  if (r.run?.length) return r.run;
   const S: Step[] = [];
   const machine = SIZES.find((z) => z.id === r.mach)!;
   S.push({
