@@ -104,6 +104,14 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
   const membersQ = useQuery({ ...membersQuery(wid), enabled: on && team && admin, staleTime: 60_000, retry: false })
   const inboxQ = useQuery({ ...inboxCountQuery(wid), enabled: on && !!wid, staleTime: 20_000, retry: false })
   const teamQ = useQuery({ ...teamQuery(taskId ?? ''), enabled: on && !!taskId, staleTime: 5_000 })
+  // This month's hours against the pool (the billing summary admins can read; shared with the admin pages' cache).
+  const billQ = useQuery({
+    queryKey: ['billing-summary', wid] as const,
+    queryFn: () => api<{ used: number; pool: number }>(`/workspaces/${wid}/billing`),
+    enabled: on && team && admin && !!wid,
+    staleTime: 60_000,
+    retry: false,
+  })
 
   const pack = useMemo<Pack>(() => {
     const res = tasksQ.data
@@ -261,7 +269,10 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
           w.kind === 'personal'
             ? [`Your own tasks and repositories. Nothing here is shared with ${others.filter((n) => n !== w.name).join(', ') || 'anyone'}.`]
             : w.current && res
-              ? [`${plural(res.groups.length, 'group')} · ${res.repos.length} ${res.repos.length === 1 ? 'repository' : 'repositories'}`, `${plural(w.members, 'member')}`]
+              ? [
+                  `${plural(res.groups.length, 'group')} · ${res.repos.length} ${res.repos.length === 1 ? 'repository' : 'repositories'}`,
+                  billQ.data ? `${Math.round(billQ.data.used).toLocaleString('en-US')} of ${billQ.data.pool.toLocaleString('en-US')} hours used this month` : `${plural(w.members, 'member')}`,
+                ]
               : [plural(w.members, 'member')]
         return {
           type: 'wsrow',
@@ -302,7 +313,7 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
 
     const all: Entry[] = [...tasks, ...own, ...repos, ...folks, ...settings, ...cmds]
     return { all, jump, suggest, goto, ws: wsRows, stop: cur && run ? { title: cur.title, agents: busy } : null, home, guess }
-  }, [tasksQ.data, convQ.data, reposQ.data, membersQ.data, inboxQ.data, teamQ.data, ws, list, team, admin, taskId])
+  }, [tasksQ.data, convQ.data, reposQ.data, membersQ.data, inboxQ.data, teamQ.data, billQ.data, ws, list, team, admin, taskId])
 
   const run = teamQ.data?.runs.find((r) => !r.parentRunId && (r.status === 'running' || r.status === 'queued'))
   return {
