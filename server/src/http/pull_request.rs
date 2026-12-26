@@ -177,6 +177,17 @@ pub async fn open_pull_request(
     let workspace = Workspace::new(root).map_err(|e| AppError::Internal(e.to_string()))?;
     let http = crate::agent::net_guard::client();
 
+    // The base branch moved under files this task changed: the conflict
+    // card instead of a pull request that can't merge. A check GitHub
+    // doesn't answer doesn't stop the pull request.
+    if let Some(repo) = &access.repo {
+        if let Ok(Some(c)) = super::run_states::check(&state, id, repo, &gh, workspace.root()).await {
+            let n = c["files"].as_array().map(Vec::len).unwrap_or(0);
+            let msg = format!("{} changed while the agents worked. It changes {n} of the same file{}. Let the agents rebase and fix it, or resolve it yourself.", c["base"].as_str().unwrap_or("The base branch"), if n == 1 { "" } else { "s" });
+            return Err(AppError::Detail(axum::http::StatusCode::CONFLICT, "conflict", msg, c));
+        }
+    }
+
     // 1. Commit what's in the workspace and push the task's own branch.
     //    When the agent already pushed everything, this only checks that
     //    the branch is up to date.

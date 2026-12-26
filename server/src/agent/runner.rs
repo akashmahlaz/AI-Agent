@@ -235,6 +235,11 @@ impl RunHandle {
         }
     }
 
+    /// The agent's key (P, C, T, R…), when this run is one of the team.
+    pub fn agent_key(&self) -> Option<String> {
+        self.agent.as_ref().and_then(|a| a.get("key")).and_then(Value::as_str).map(str::to_owned)
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
         self.broadcast.subscribe()
     }
@@ -476,10 +481,11 @@ fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver<AgentEvent
     tokio::spawn(async move {
         let cancel = task_handle.cancel.clone();
         let result = tokio::select! {
-            r = run(spec, task_handle.clone()) => r,
+            r = super::states::RUN.scope(task_handle.clone(), run(spec, task_handle.clone())) => r,
             _ = cancel.cancelled() => Err(anyhow::anyhow!("run cancelled by user")),
         };
         let ok = result.is_ok();
+        let failure = result.as_ref().err().map(|e| e.to_string());
         if let Err(err) = result {
             tracing::warn!(run_id = %task_handle.run_id, error = %err, "agent run errored");
             let _ = task_handle.emit(&events::error(&err.to_string())).await;
@@ -498,6 +504,9 @@ fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver<AgentEvent
         if let Some((conversation, root, has_repo)) = finish {
             if let Err(err) = team::finish(&db, conversation, &root, has_repo, ok).await {
                 tracing::warn!(run_id = %task_handle.run_id, error = %err, "storing the task's state failed");
+            }
+            if let Err(err) = super::states::after_run(&db, conversation, task_handle.run_id, failure.as_deref()).await {
+                tracing::warn!(run_id = %task_handle.run_id, error = %err, "storing the task's state card failed");
             }
         }
     });

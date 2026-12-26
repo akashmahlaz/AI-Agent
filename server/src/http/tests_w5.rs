@@ -288,3 +288,132 @@ async fn setup_runs_in_the_sandbox_and_is_stored() {
     assert_eq!(o.cache, "miss");
     std::fs::remove_dir_all(&root).ok();
 }
+
+// ── run states ─────────────────────────────────────────────────────────
+
+/// A task in a personal workspace with a git checkout in its workspace.
+async fn task_with_checkout(st: &AppState, p: &Person) -> (Uuid, std::path::PathBuf) {
+    let id = Uuid::now_v7();
+    let ws = super::perm::current_workspace(st, p.id).await.unwrap();
+    sqlx::query("insert into conversations (id, user_id, title, channel, repo, workspace_id) values ($1, $2, 'Upgrade to React 19', 'coding', 'me/app', $3)")
+        .bind(id)
+        .bind(p.id)
+        .bind(ws)
+        .execute(&st.db)
+        .await
+        .unwrap();
+    let root = super::agent::workspace_path_for(st, &p.id, &id, None).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    let init = "git init -q && echo one > a.txt && git add -A && git -c user.name=t -c user.email=t@t commit -qm init && git config operon.base master";
+    crate::agent::sandbox::shell(init, &root, &root).status().await.unwrap();
+    (id, root)
+}
+
+#[tokio::test]
+async fn failed_runs_leave_a_card_with_a_checkpoint_to_retry_from() {
+    let st = st!();
+    if !crate::agent::sandbox::available() {
+        return;
+    }
+    let p = person(&st, "Asha").await;
+    let (id, root) = task_with_checkout(&st, &p).await;
+    let run = Uuid::now_v7();
+    // The plan moves on: two steps done, so two checkpoints.
+    std::fs::write(root.join("a.txt"), "two\n").unwrap();
+    let plan = json!({ "steps": [
+        { "text": "Bump react and its types", "agent": "C", "status": "done" },
+        { "text": "Fix type errors from refs", "agent": "C", "status": "done" },
+        { "text": "Run the full test suite", "agent": "T", "status": "active" }
+    ] });
+    sqlx::query("update conversations set plan = $2 where id = $1").bind(id).bind(&plan).execute(&st.db).await.unwrap();
+    crate::agent::states::on_plan(&st.db, id, run, &root, &plan).await.unwrap();
+    let n: i64 = sqlx::query_scalar("select count(*) from run_checkpoints where conversation_id = $1 and tree is not null").bind(id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 2);
+    // The Tester reported failing checks with a fix, and the run ended.
+    sqlx::query("update conversations set checks = $2 where id = $1")
+        .bind(id)
+        .bind(json!({ "status": "failed", "command": "pnpm test", "passed": 418, "failed": 3, "summary": "3 tests in CartDrawer fail: the test library is too old for React 19.", "fix": "Upgrade @testing-library/react to 16", "runId": run }))
+        .execute(&st.db)
+        .await
+        .unwrap();
+    crate::agent::states::after_run(&st.db, id, run, None).await.unwrap();
+    let Json(v) = super::run_states::get(State(st.clone()), h(&p.token), Path(id)).await.unwrap();
+    let card = &v["state"];
+    assert_eq!(card["kind"], "failed");
+    assert_eq!(card["step"], "Run the full test suite");
+    assert_eq!(card["fix"], "Upgrade @testing-library/react to 16");
+    assert_eq!(card["checkpoint"]["n"], 2);
+    assert_eq!(card["rail"][2]["status"], "failed");
+    assert_eq!(card["rail"][0]["label"], "Bump react and");
+    assert_eq!(v["checkpoints"].as_array().unwrap().len(), 2);
+    let ts: String = sqlx::query_scalar("select task_state from conversations where id = $1").bind(id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(ts, "needs_you");
+    // Someone else can't see it.
+    let other = person(&st, "Other").await;
+    assert_eq!(status(&super::run_states::get(State(st.clone()), h(&other.token), Path(id)).await.unwrap_err()), StatusCode::NOT_FOUND);
+
+    // The retry prompt names the checkpoint, the cause and the fix.
+    let (prompt, tree, next) = crate::agent::states::retry_plan(&st.db, id, true).await.unwrap();
+    assert!(prompt.contains("checkpoint 2") && prompt.contains("Upgrade @testing-library/react to 16") && prompt.contains("too old"));
+    assert_eq!(next["lastRetry"], "fix");
+    // Files changed after the checkpoint go back.
+    std::fs::write(root.join("a.txt"), "broken\n").unwrap();
+    crate::agent::states::restore(&root, &tree.unwrap()).await.unwrap();
+    assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "two\n");
+    // A retry needs a model key here, so it can't start; the card stays as it was.
+    let e = super::run_states::retry(State(st.clone()), h(&p.token), Path(id), Some(body(json!({ "fix": true })))).await.unwrap_err();
+    assert_ne!(status(&e), StatusCode::OK);
+    let card: Value = sqlx::query_scalar("select run_state from conversations where id = $1").bind(id).fetch_one(&st.db).await.unwrap();
+    assert!(card.get("retrying").is_none());
+
+    // A later run that passes turns the card green.
+    sqlx::query("update conversations set checks = jsonb_set(checks, '{status}', '\"passed\"') where id = $1").bind(id).execute(&st.db).await.unwrap();
+    crate::agent::states::after_run(&st.db, id, Uuid::now_v7(), None).await.unwrap();
+    let card: Value = sqlx::query_scalar("select run_state from conversations where id = $1").bind(id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(card["resolved"], true);
+    let e = crate::agent::states::retry_plan(&st.db, id, false).await.unwrap_err();
+    assert!(e.to_string().contains("back on track"));
+
+    // A provider out of credit is its own card.
+    crate::agent::states::after_run(&st.db, id, Uuid::now_v7(), Some("anthropic error 400: Your credit balance is too low")).await.unwrap();
+    let card: Value = sqlx::query_scalar("select run_state from conversations where id = $1").bind(id).fetch_one(&st.db).await.unwrap();
+    assert_eq!((card["kind"].as_str(), card["cause"].as_str()), (Some("provider"), Some("credit")));
+    // A cancel leaves no card change.
+    crate::agent::states::after_run(&st.db, id, Uuid::now_v7(), Some("run cancelled by user")).await.unwrap();
+    let card2: Value = sqlx::query_scalar("select run_state from conversations where id = $1").bind(id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(card, card2);
+}
+
+#[tokio::test]
+async fn github_uninstall_and_reconnect_and_restart_recovery() {
+    let st = st!();
+    let p = person(&st, "Rohan").await;
+    let id = Uuid::now_v7();
+    sqlx::query("insert into conversations (id, user_id, title, channel, repo, task_state) values ($1, $2, 'Hindi menu', 'coding', 'kirana-labs/app', 'running')").bind(id).bind(p.id).execute(&st.db).await.unwrap();
+    let inst = 900_000_000 + (Uuid::now_v7().as_u128() % 1_000_000) as i64;
+    sqlx::query("insert into oauth_accounts (id, user_id, provider, provider_account_id, scopes) values ($1, $2, 'github_app', $3, '{kirana-labs}')")
+        .bind(Uuid::now_v7())
+        .bind(p.id)
+        .bind(format!("{inst}:{}", p.id))
+        .execute(&st.db)
+        .await
+        .unwrap();
+    let n = super::run_states::github_cut(&st, &json!({ "action": "deleted", "installation": { "id": inst, "account": { "login": "kirana-labs" } }, "sender": { "login": "rohan" } })).await.unwrap();
+    assert_eq!(n, 1);
+    let card: Value = sqlx::query_scalar("select run_state from conversations where id = $1").bind(id).fetch_one(&st.db).await.unwrap();
+    assert_eq!((card["kind"].as_str(), card["by"].as_str(), card["account"].as_str()), (Some("github"), Some("rohan"), Some("kirana-labs")));
+    super::run_states::github_back(&st, p.id).await;
+    let card: Value = sqlx::query_scalar("select run_state from conversations where id = $1").bind(id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(card["resolved"], true);
+
+    // A run cut off by a restart is closed and listed to continue.
+    let run = Uuid::now_v7();
+    sqlx::query("insert into runs (id, conversation_id, user_id, status, model) values ($1, $2, $3, 'running', 'openai/m')").bind(run).bind(id).bind(p.id).execute(&st.db).await.unwrap();
+    let list = crate::agent::recovery::recover(&st.db, Some(id)).await.unwrap();
+    let mine = list.iter().find(|i| i.run_id == run).expect("listed to continue");
+    assert_eq!((mine.conversation_id, mine.user_id), (id, p.id));
+    let note: Value = sqlx::query_scalar("select parts from messages where conversation_id = $1 order by created_at desc limit 1").bind(id).fetch_one(&st.db).await.unwrap();
+    assert!(note.to_string().contains("pick up from here by themselves"));
+    let s: String = sqlx::query_scalar("select status from runs where id = $1").bind(run).fetch_one(&st.db).await.unwrap();
+    assert_eq!(s, "failed");
+}

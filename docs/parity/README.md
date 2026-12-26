@@ -54,7 +54,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [share](share.md) | 42 | 17 | 0 | 1 | 0 | 0 | 60 |
 | [signup](signup.md) | 13 | 17 | 0 | 0 | 1 | 8 | 39 |
 | [sso](sso.md) | 29 | 27 | 19 | 11 | 2 | 0 | 88 |
-| [states](states.md) | 7 | 15 | 13 | 37 | 13 | 4 | 89 |
+| [states](states.md) | 25 | 15 | 13 | 20 | 9 | 7 | 89 |
 | [status](status.md) | 7 | 12 | 16 | 3 | 2 | 0 | 40 |
 | [support](support.md) | 2 | 15 | 26 | 8 | 2 | 0 | 53 |
 | [terms](terms.md) | 33 | 9 | 1 | 0 | 10 | 6 | 59 |
@@ -62,7 +62,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 13 | 18 | 26 | 10 | 2 | 2 | 71 |
-| **All** | 1300 | 1233 | 555 | 324 | 227 | 208 | 3847 |
+| **All** | 1318 | 1233 | 555 | 307 | 223 | 211 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 
