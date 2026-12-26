@@ -41,6 +41,10 @@ export interface Member {
   hrs: number
   /** Tasks this month. */
   tasks: number
+  /** Live: pull requests merged this month, SCIM-provisioned, signed-in sessions. */
+  merged?: number
+  provisioned?: boolean
+  sessions?: number
   joined: string
 }
 
