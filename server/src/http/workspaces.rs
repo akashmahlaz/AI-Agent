@@ -581,7 +581,10 @@ async fn member_rows(state: &AppState, ws: Uuid, q: Option<&str>) -> AppResult<V
                 coalesce((select array_agg(distinct o.provider) from oauth_accounts o where o.user_id = u.id), '{}') as providers,
                 (select count(*) from auth_sessions s where s.user_id = u.id and s.revoked_at is null and s.expires_at > now()) as sessions,
                 (select count(*) from conversations c where c.workspace_id = m.workspace_id and c.user_id = u.id
-                   and c.created_at >= date_trunc('month', now())) as tasks
+                   and c.created_at >= date_trunc('month', now())) as tasks,
+                (select count(*) from conversations c where c.workspace_id = m.workspace_id and coalesce(c.assignee_id, c.user_id) = u.id
+                   and c.merged_at >= date_trunc('month', now())) as merged,
+                m.scim_external_id is not null as provisioned
            from workspace_members m join users u on u.id = m.user_id
            left join role_assignments ra on ra.workspace_id = m.workspace_id and ra.user_id = m.user_id
                  and (ra.expires_at is null or ra.expires_at > now())
@@ -625,6 +628,8 @@ async fn member_rows(state: &AppState, ws: Uuid, q: Option<&str>) -> AppResult<V
                 "signIn": sign_in,
                 "sessions": r.try_get::<i64, _>("sessions")?,
                 "tasks": r.try_get::<i64, _>("tasks")?,
+                "merged": r.try_get::<i64, _>("merged")?,
+                "provisioned": r.try_get::<bool, _>("provisioned")?,
                 "hours": (hours.get(&id).copied().unwrap_or(0.0) * 10.0).round() / 10.0,
             }))
         })

@@ -1,5 +1,6 @@
 // Change one or more people's role, with a clear list of what they gain,
 // lose and keep; and the small "add to a group" dialog for bulk actions.
+import { useMembersCtx } from './members-ctx'
 import { useState, type ReactNode } from 'react'
 import { short } from '@/app/org/api'
 import { Dialog } from '@/app/ui-kit/dialog'
@@ -7,6 +8,7 @@ import type { OrgRole } from '@/app/org/data'
 import { CAPS, ROLES, ROLE_D, aRole, first, groupNames, has, names, type GroupMap, type PGroup, type Person } from './members.data'
 
 export function RoleDialog({ targets, gm, onClose, onSave }: { targets: Person[]; gm: GroupMap; onClose: () => void; onSave: (to: OrgRole) => void }) {
+  const ctx = useMembersCtx()
   const cur = [...new Set(targets.map((m) => m.role))]
   const [to, setTo] = useState<OrgRole | null>(cur.length === 1 ? cur[0]! : null)
   const one = targets.length === 1 ? targets[0]! : null
@@ -121,7 +123,7 @@ export function RoleDialog({ targets, gm, onClose, onSave }: { targets: Person[]
                     </>
                   )}
                 </b>
-                <small>{r === 'Owner' ? 'One per workspace. Akashdeep can hand it over from their own profile.' : ROLE_D[r]}</small>
+                <small>{r === 'Owner' ? `One per workspace. ${ctx.ws ? 'The owner' : 'Akashdeep'} can hand it over from their own profile.` : ROLE_D[r]}</small>
               </span>
             </label>
           )

@@ -13,6 +13,9 @@ import { useMembersCtx } from './members-ctx'
 import { Chevron, GitHub, Lock, Okta, X } from './icons'
 import { RoleMark, StatusTag } from './people'
 
+/** This month, short ("Dec"). */
+const MON = new Date().toLocaleDateString('en-US', { month: 'short' })
+
 export function MemberDrawer({
   m,
   pos,
@@ -123,16 +126,16 @@ function Body({
       </div>
       <div className="trio">
         <div>
-          <small>Tasks · Dec</small>
+          <small>Tasks · {MON}</small>
           <b>{m.tasks}</b>
         </div>
         <div>
-          <small>Hours · Dec</small>
+          <small>Hours · {MON}</small>
           <b>{m.hrs}</b>
         </div>
         <div>
           <small>Merged PRs</small>
-          <b>{Math.round(m.tasks * 0.62)}</b>
+          <b>{m.merged ?? Math.round(m.tasks * 0.62)}</b>
         </div>
       </div>
       <div className="dsec">
@@ -199,7 +202,7 @@ function Body({
                     ? `Needs ${ctx.idp} from ${ctx.enforceDay}.`
                     : `${ctx.idp} isn't required yet.`
                   : ctx.idp
-                    ? `Signs in through ${ctx.idp}`
+                    ? `Signs in through ${ctx.idp}${m.provisioned ? ' · provisioned by SCIM' : ''}${m.sessions ? ` · ${m.sessions} ${m.sessions === 1 ? 'device' : 'devices'} signed in` : ''}`
                     : 'Single sign-on is off for this workspace'}
               </small>
             </span>

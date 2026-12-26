@@ -62,6 +62,10 @@ export interface ApiMember {
   signIn: 'google' | 'password' | 'github'
   sessions: number
   tasks: number
+  /** Pull requests of theirs merged this month. */
+  merged: number
+  /** Added by the identity provider over SCIM. */
+  provisioned: boolean
   hours: number
 }
 
@@ -291,6 +295,9 @@ export function toPerson(m: ApiMember) {
     status,
     hrs: Math.round(m.hours),
     tasks: m.tasks,
+    merged: m.merged,
+    provisioned: m.provisioned,
+    sessions: m.sessions,
     joined: joinedDays < 1 ? DAY.format(new Date(m.joinedAt)) : MONTH.format(new Date(m.joinedAt)),
   }
 }
