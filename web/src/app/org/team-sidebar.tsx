@@ -7,10 +7,11 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import * as Ic from '@/components/icons'
 import { NAME } from '@/lib/brand'
 import { useToast } from '@/app/ui-kit/toast'
-import { INBOX_UNREAD } from './data'
 import type { Ws } from './api'
 import { route } from './routes'
-import { planLabel } from './workspace'
+import { planLabel, useWorkspaceId } from './workspace'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { inboxCountQuery, listen } from '@/lib/live'
 
 const svg = (w: number, s = 15) => ({ width: s, height: s, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: w, 'aria-hidden': true })
 
@@ -177,7 +178,6 @@ const NAV: { to: string; label: string; badge?: number; icon: ReactNode }[] = [
   {
     to: '/inbox',
     label: 'Inbox',
-    badge: INBOX_UNREAD,
     icon: (
       <>
         <path d="M2 9.5l1.8-5.6c.2-.5.6-.9 1.2-.9h6c.6 0 1 .4 1.2.9L14 9.5V12a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 012 12z" />
@@ -200,14 +200,29 @@ const NAV: { to: string; label: string; badge?: number; icon: ReactNode }[] = [
 ]
 
 /** Inbox (with its unread count), Board, Automations and Analytics. */
+/** What waits on the person in this workspace, kept current by the live channel. */
+function useInboxCount() {
+  const ws = useWorkspaceId() ?? ''
+  const qc = useQueryClient()
+  const { data } = useQuery({ ...inboxCountQuery(ws), enabled: !!ws })
+  useEffect(() => {
+    if (!ws) return
+    return listen(ws, (e) => {
+      if (e.type === 'resync' || e.type.startsWith('inbox.')) void qc.invalidateQueries({ queryKey: ['inbox', ws, 'count'] })
+    })
+  }, [ws, qc])
+  return data?.open ?? 0
+}
+
 export function TeamNav() {
+  const inbox = useInboxCount()
   return (
     <nav className="nav" aria-label="Team">
       {NAV.map((n) => (
         <Link key={n.to} className="nv" to={route(n.to)} activeProps={{ className: 'on', 'aria-current': 'page' }}>
           <svg {...svg(1.5)}>{n.icon}</svg>
           <span>{n.label}</span>
-          {n.badge ? <span className="badge">{n.badge}</span> : <span />}
+          {(n.to === '/inbox' ? inbox : n.badge) ? <span className="badge">{n.to === '/inbox' ? inbox : n.badge}</span> : <span />}
         </Link>
       ))}
     </nav>
