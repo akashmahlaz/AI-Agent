@@ -65,3 +65,4 @@ DEPLOY.md
 
 # Files uploaded during local runs
 server/local_uploads/
+/perf-results.json
