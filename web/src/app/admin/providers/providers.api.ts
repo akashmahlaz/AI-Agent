@@ -41,9 +41,17 @@ export interface ApiProviders {
   repos: string[]
 }
 
+/** Thirty days of measured health per provider, from the workspace's own requests. */
+export interface ApiHealth {
+  days: number
+  providers: { provider: string; up: number; errors: number; cells: { day: string; requests: number; errors: number; typicalMs: number | null; downMinutes: number; state: 'ok' | 'slow' | 'down' }[] }[]
+}
 export const providersQuery = (ws: string) => ({
   queryKey: ['workspace', ws, 'providers'] as const,
-  queryFn: () => api<ApiProviders>(`/workspaces/${ws}/providers/overview`),
+  queryFn: async () => {
+    const [o, health] = await Promise.all([api<ApiProviders>(`/workspaces/${ws}/providers/overview`), api<ApiHealth>(`/workspaces/${ws}/providers/health?days=30`).catch(() => null)])
+    return { ...o, health }
+  },
 })
 export const useLiveProviders = (ws: string | undefined, on: boolean) => useQuery({ ...providersQuery(ws ?? ''), enabled: on && !!ws, refetchOnWindowFocus: false })
 
@@ -80,7 +88,7 @@ export function toKey(k: ApiKey, all: GroupId[]): CompanyKey {
 }
 
 /** Fills the page's lists with the workspace's; gives back its keys, failing keys and pins. */
-export function applyLive(d: ApiProviders) {
+export function applyLive(d: ApiProviders & { health?: ApiHealth | null }) {
   const groups: Group[] = d.groups.map((g) => ({ id: g.id as GroupId, n: g.name, c: g.colour, lead: '', repos: [], d: '' }))
   replace(GROUPS, groups)
   for (const k of Object.keys(G)) delete (G as Record<string, Group>)[k]
