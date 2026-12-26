@@ -231,6 +231,8 @@ pub struct AgentContext {
     pub repo: Option<String>,
     /// Branch the user chose for this chat's work, if any.
     pub work_branch: Option<String>,
+    /// The conversation (task) this run belongs to.
+    pub conversation_id: Option<Uuid>,
 }
 
 impl AgentContext {
@@ -251,6 +253,7 @@ impl AgentContext {
             db,
             repo: None,
             work_branch: None,
+            conversation_id: None,
         }
     }
 
@@ -392,15 +395,13 @@ fn all_tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "publish_changes",
-            "Commit every change in the checked-out repository to a new branch, push it to GitHub and open a pull request (or update the one already open for that branch). Call this once the work is done and tested. Only available when the conversation has a repository.",
+            "Commit every change in the checked-out repository and push it to this task's own branch on GitHub. It never opens a pull request: the person opens it from the review page when they are ready. It refuses the repository's default branch, the branch the task started from, and any branch that was on GitHub before this task pushed it. Only available when the conversation has a repository.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["title"],
                 "properties": {
-                    "title": { "type": "string", "description": "Pull request title, also used as the commit message. Short and in the imperative, like 'Fix login redirect'." },
-                    "body": { "type": "string", "description": "Pull request description in Markdown: what changed and how it was tested." },
-                    "branch": { "type": "string", "description": "Branch name to push to. Leave it out to reuse this conversation's branch." }
+                    "title": { "type": "string", "description": "Commit message. Short and in the imperative, like 'Fix login redirect'." }
                 }
             }),
         ),
@@ -547,74 +548,6 @@ fn all_tool_definitions() -> Vec<Value> {
                     "auto_init":          { "type": "boolean", "default": true },
                     "gitignore_template": { "type": "string", "description": "e.g. 'Rust', 'Node', 'Python'." },
                     "license_template":   { "type": "string", "description": "e.g. 'mit', 'apache-2.0'." }
-                }
-            }),
-        ),
-        tool_def(
-            "github_create_branch",
-            "Create a new branch in a GitHub repository, branched off `from_branch` (defaults to the repo default branch).",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["owner", "repo", "branch"],
-                "properties": {
-                    "owner":       { "type": "string" },
-                    "repo":        { "type": "string" },
-                    "branch":      { "type": "string" },
-                    "from_branch": { "type": "string" }
-                }
-            }),
-        ),
-        tool_def(
-            "github_write_file",
-            "Create or update a file in a GitHub repository via the API. Pass the existing `sha` to update an existing file; omit to create a new one. Content is plain text and base64-encoded automatically. Use this — NOT `git push` or `gh` shell commands — to ship a file change in web mode.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["owner", "repo", "path", "contents", "message"],
-                "properties": {
-                    "owner":    { "type": "string" },
-                    "repo":     { "type": "string" },
-                    "path":     { "type": "string" },
-                    "contents": { "type": "string" },
-                    "message":  { "type": "string", "description": "Commit message." },
-                    "branch":   { "type": "string" },
-                    "sha":      { "type": "string", "description": "Existing file blob sha when updating." }
-                }
-            }),
-        ),
-        tool_def(
-            "github_delete_file",
-            "Delete a file from a GitHub repository via the API. Requires the existing blob `sha`.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["owner", "repo", "path", "message", "sha"],
-                "properties": {
-                    "owner":   { "type": "string" },
-                    "repo":    { "type": "string" },
-                    "path":    { "type": "string" },
-                    "message": { "type": "string" },
-                    "sha":     { "type": "string" },
-                    "branch":  { "type": "string" }
-                }
-            }),
-        ),
-        tool_def(
-            "github_create_pr",
-            "Open a pull request from `head` (e.g. 'feature-branch') into `base` (e.g. 'main').",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["owner", "repo", "title", "head", "base"],
-                "properties": {
-                    "owner": { "type": "string" },
-                    "repo":  { "type": "string" },
-                    "title": { "type": "string" },
-                    "head":  { "type": "string" },
-                    "base":  { "type": "string" },
-                    "body":  { "type": "string" },
-                    "draft": { "type": "boolean", "default": false }
                 }
             }),
         ),
@@ -1204,104 +1137,6 @@ async fn dispatch_github(client: &Client, token: &str, tool: &str, input: &Value
             )
             .await
         }
-        "github_create_branch" => {
-            #[derive(Deserialize)]
-            struct A {
-                owner: String,
-                repo: String,
-                branch: String,
-                #[serde(default)]
-                from_branch: Option<String>,
-            }
-            let a: A = serde_json::from_value(input.clone())?;
-            github::create_branch(
-                client,
-                token,
-                &a.owner,
-                &a.repo,
-                &a.branch,
-                a.from_branch.as_deref(),
-            )
-            .await
-        }
-        "github_write_file" => {
-            #[derive(Deserialize)]
-            struct A {
-                owner: String,
-                repo: String,
-                path: String,
-                contents: String,
-                message: String,
-                #[serde(default)]
-                branch: Option<String>,
-                #[serde(default)]
-                sha: Option<String>,
-            }
-            let a: A = serde_json::from_value(input.clone())?;
-            github::write_file(
-                client,
-                token,
-                &a.owner,
-                &a.repo,
-                &a.path,
-                &a.contents,
-                &a.message,
-                a.branch.as_deref(),
-                a.sha.as_deref(),
-            )
-            .await
-        }
-        "github_delete_file" => {
-            #[derive(Deserialize)]
-            struct A {
-                owner: String,
-                repo: String,
-                path: String,
-                message: String,
-                sha: String,
-                #[serde(default)]
-                branch: Option<String>,
-            }
-            let a: A = serde_json::from_value(input.clone())?;
-            github::delete_file(
-                client,
-                token,
-                &a.owner,
-                &a.repo,
-                &a.path,
-                &a.message,
-                &a.sha,
-                a.branch.as_deref(),
-            )
-            .await
-        }
-        "github_create_pr" => {
-            #[derive(Deserialize)]
-            struct A {
-                owner: String,
-                repo: String,
-                title: String,
-                head: String,
-                base: String,
-                #[serde(default)]
-                body: Option<String>,
-                #[serde(default)]
-                draft: bool,
-            }
-            let a: A = serde_json::from_value(input.clone())?;
-            github::create_pull_request(
-                client,
-                token,
-                &a.owner,
-                &a.repo,
-                &a.title,
-                &a.head,
-                &a.base,
-                a.body.as_deref(),
-                a.draft,
-            )
-            .await
-        }
         other => Err(anyhow!("unknown github tool: {other}")),
     }
 }
@@ -1552,42 +1387,53 @@ async fn publish_changes(ctx: &AgentContext, input: &Value) -> Result<Value> {
     #[derive(Deserialize)]
     struct Args {
         title: String,
-        #[serde(default)]
-        body: Option<String>,
+        /// Older calls named a branch; only the task's own branch is accepted.
         #[serde(default)]
         branch: Option<String>,
     }
     let args: Args = serde_json::from_value(input.clone())?;
-    let repo = ctx
-        .repo
-        .as_deref()
-        .ok_or_else(|| anyhow!("this conversation has no repository; use the GitHub API tools instead"))?;
+    if ctx.repo.is_none() {
+        bail!("this conversation has no repository; there is nothing to push");
+    }
+    let conversation_id = ctx
+        .conversation_id
+        .ok_or_else(|| anyhow!("this run isn't tied to a task, so it has no branch to push"))?;
     let token = ctx
         .github_token
         .as_deref()
-        .ok_or_else(|| anyhow!("GitHub is not connected; ask the user to add a token in Settings"))?;
+        .ok_or_else(|| anyhow!("GitHub is not connected; ask the user to connect GitHub"))?;
     let title = args.title.trim();
     if title.is_empty() || title.len() > 200 {
         bail!("title must be 1 to 200 characters");
     }
-    // One branch per conversation unless the agent names another, so
-    // follow-up work updates the same pull request.
-    // The workspace folder is the conversation id; its last characters are
-    // the random part, so two chats never share a branch.
-    let folder = ctx.workspace.root().file_name().and_then(|n| n.to_str()).unwrap_or("changes");
-    let default_branch = ctx
-        .work_branch
-        .clone()
-        .unwrap_or_else(|| format!("operon/{}", &folder[folder.len().saturating_sub(8)..]));
-    let branch = args.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()).unwrap_or(&default_branch);
-    let branch_ok = branch.len() <= 200
-        && !branch.starts_with('-')
-        && !branch.contains("..")
-        && branch.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
-    if !branch_ok {
-        bail!("branch may use letters, digits, '-', '_', '.' and '/'");
+    let task = super::publish::load(&ctx.db, conversation_id, ctx.user_id)
+        .await?
+        .ok_or_else(|| anyhow!("this task has no repository"))?;
+    if let Some(asked) = args.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+        if asked != task.work {
+            bail!(
+                "this task pushes only to its own branch `{}`; leave `branch` out",
+                task.work
+            );
+        }
     }
-    super::git::publish(&ctx.http, ctx.workspace.root(), repo, token, branch, title, args.body.as_deref()).await
+    let pushed = super::publish::push(
+        &ctx.db,
+        &ctx.http,
+        token,
+        ctx.workspace.root(),
+        conversation_id,
+        ctx.user_id,
+        title,
+    )
+    .await?;
+    Ok(json!({
+        "pushed": true,
+        "repo": pushed.repo,
+        "branch": pushed.branch,
+        "base": pushed.started_from,
+        "pull_request": "not opened: the person opens it from the review page",
+    }))
 }
 
 async fn web_search(ctx: &AgentContext, input: &Value) -> Result<Value> {
@@ -2436,5 +2282,39 @@ mod workspace_tests {
         assert!(ws.resolve("inside/new.rs").is_ok());
         assert!(ws.resolve("src/main.rs").is_ok());
         std::fs::remove_dir_all(base).ok();
+    }
+}
+
+#[cfg(test)]
+mod github_write_tests {
+    use super::*;
+
+    const WRITES: [&str; 4] = ["github_create_branch", "github_write_file", "github_delete_file", "github_create_pr"];
+
+    #[test]
+    fn the_agent_has_no_tool_that_writes_to_an_existing_repo() {
+        let names: Vec<String> = all_tool_definitions()
+            .iter()
+            .filter_map(|d| d.pointer("/function/name").and_then(Value::as_str).map(str::to_owned))
+            .collect();
+        for w in WRITES {
+            assert!(!names.iter().any(|n| n == w), "{w} is still offered");
+        }
+        // publish_changes can't be pointed at another branch or asked for a pull request.
+        let publish = all_tool_definitions()
+            .into_iter()
+            .find(|d| d.pointer("/function/name").and_then(Value::as_str) == Some("publish_changes"))
+            .unwrap();
+        let props = publish.pointer("/function/parameters/properties").unwrap().as_object().unwrap();
+        assert_eq!(props.keys().collect::<Vec<_>>(), vec!["title"]);
+    }
+
+    #[tokio::test]
+    async fn calls_to_removed_write_tools_are_refused() {
+        let http = Client::new();
+        for w in WRITES {
+            let err = dispatch_github(&http, "token", w, &json!({})).await.unwrap_err();
+            assert!(err.to_string().contains("unknown github tool"), "{w}: {err}");
+        }
     }
 }

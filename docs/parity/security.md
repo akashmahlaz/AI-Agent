@@ -46,7 +46,7 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 | security-038 | 02 Network | "Model calls happen outside" | Control plane calls the model with your key and returns only the reply | real | nothing |
 | security-039 | 02 Network | "Two narrow doors" | Snapshot in, diff out, nothing else | differs (clone in, commits pushed out by the server) | security-004 |
 | security-040 | 02 Network | "Everything is logged" | Each model call, command and file change recorded in the task thread | differs (commands and file changes show; model calls are not listed) | security-055 |
-| security-041 | 03 Secrets | Short-lived GitHub tokens | Installation token under 1 h, used by the control plane; push "when you choose" | differs (token real; push happens when the agent calls publish_changes, not when you choose) | security-004 |
+| security-041 | 03 Secrets | Short-lived GitHub tokens | Installation token under 1 h, used by the control plane; push "when you choose" | differs (token real; the PR opens when you press, but the agent can push the task's own branch earlier) | security-004 |
 | security-042 | 03 Secrets | "Model keys are sealed" | Encrypted with a key unique to your account, decrypted only in memory | differs (AES-256-GCM with one server key, not per account) | security-048 |
 | security-043 | 03 Secrets | "Keys are write-only to you" | Saved keys can be replaced or deleted but never shown again | real (GET /providers returns no key) | nothing |
 | security-044 | 03 Secrets | "Secrets are kept out of transcripts" | Values that look like keys or tokens are masked in threads and logs | missing (built says "Planned") | Redaction pass on stored messages, tool output and /logs (patterns for sk-, ghp_, github_pat_, AKIA, PEM blocks, high-entropy strings) |
@@ -60,7 +60,7 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 | security-052 | 05 Retention | Logs, backups, closed accounts rows | Ops logs 30 days; backups 35 days rolling; account data deleted within 30 days of closing | missing (built shows one "Planned" row) | Log purge job (30 d) over logs/run_events/audit_logs; backup policy with 35-day expiry; DELETE /account + 30-day purge job |
 | security-053 | 06 GitHub | Permissions table | Contents rw (write only when you open a PR), Pull requests rw, Metadata r, Checks and statuses r, Issues r (optional) | differs (built: Issues rw "granted today… planned to drop"; "Checks and Actions" read) | Change the GitHub App's permissions to the design's set (Issues read only, add Checks/Statuses read) in the app settings |
 | security-054 | 06 GitHub | Never requested list | Administration, Repository secrets, Workflows, Organization members, Deployments, Webhooks | real (matches the app today, per built page) | Keep the app's permission set in sync |
-| security-055 | 06 GitHub | Callout | "The app never pushes to an existing branch and never merges." | differs (built drops "never pushes to an existing branch"; publish_changes can push to any branch, including main) | Server guard: publish_changes refuses the default branch and any existing branch the task didn't create |
+| security-055 | 06 GitHub | Callout | "The app never pushes to an existing branch and never merges." | real | nothing (server guard: a push goes only to the task's own branch, never the default branch, the starting branch or a branch that existed before the task; the agent has no merge or file-write tools) |
 | security-056 | 06 GitHub | Show CI results next to the task | Checks permission "Show your CI results next to the task" | missing | GET /agent/conversations/{id}/checks reading check runs for the task branch |
 | security-057 | 06 GitHub | Start a task from an issue | Issues permission "Lets you start a task from an issue" | missing | Issue picker in the composer + GET /integrations/github/issues |
 | security-058 | 07 Models | Copy and four specs | Never train; you pick where it goes; minimal context; visible in thread | real (content) | nothing |
@@ -88,7 +88,7 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 ## Server work this page needs
 - Per-task microVM runner (create from base image, mount snapshot, destroy on close), checkpoint/resume, cgroup and run-time caps, seccomp
 - Offline dependency prefetch mounted read-only into the sandbox
-- Human-triggered PR endpoint; publish_changes limited to the task's own new branch (never default or existing branches)
+- Done Dec 26: human-triggered PR endpoint; publish_changes limited to the task's own new branch (never default or existing branches)
 - Workspace cleanup job (7 days after close, immediate on delete); log purge (30 d); backup policy (35 d); DELETE /account + 30-day purge; DELETE all chats
 - Secret redaction in messages, tool output and logs
 - Per-account envelope encryption with KMS; encryption at rest for DB, backups, disks; HSTS header

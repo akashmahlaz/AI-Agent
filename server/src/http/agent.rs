@@ -86,7 +86,9 @@ pub async fn create_run(
         let user_key = match &row {
             Some(r) => r
                 .try_get::<Option<String>, _>("api_key_ciphertext")?
-                .filter(|k| !k.is_empty()),
+                .filter(|k| !k.is_empty())
+                .map(|k| super::settings::open_key(&k))
+                .transpose()?,
             None => None,
         };
         custom_base = row
@@ -139,6 +141,10 @@ pub async fn create_run(
         None => None,
     };
 
+    if work_branch.is_some() && work_branch == branch {
+        return Err(AppError::BadRequest("the task's branch must be a new branch, not the one it starts from".into()));
+    }
+
     let (conversation_id, repo, branch, work_branch) = match payload.conversation_id {
         Some(id) => {
             // verify the user owns it, and update the title to the first prompt
@@ -169,6 +175,20 @@ pub async fn create_run(
                     let repo: Option<String> = r.try_get("repo")?;
                     let saved_branch: Option<String> = r.try_get("branch")?;
                     let saved_work: Option<String> = r.try_get("work_branch")?;
+                    // A task on a repo always has its own branch; an older
+                    // one that never named it gets the default now.
+                    let saved_work = match (&repo, saved_work) {
+                        (Some(_), None) => {
+                            let work = crate::agent::publish::default_work_branch(&id);
+                            sqlx::query("update conversations set work_branch = $2 where id = $1 and work_branch is null")
+                                .bind(id)
+                                .bind(&work)
+                                .execute(&state.db)
+                                .await?;
+                            Some(work)
+                        }
+                        (_, w) => w,
+                    };
                     (id, repo, saved_branch, saved_work)
                 }
                 None => return Err(AppError::BadRequest("unknown conversation".into())),
@@ -176,6 +196,10 @@ pub async fn create_run(
         }
         None => {
             let id = Uuid::now_v7();
+            let work_branch = match (&new_repo, work_branch) {
+                (Some(_), None) => Some(crate::agent::publish::default_work_branch(&id)),
+                (_, w) => w,
+            };
             sqlx::query(
                 "insert into conversations (id, user_id, title, channel, repo, branch, work_branch) values ($1, $2, $3, $4, $5, $6, $7)",
             )
