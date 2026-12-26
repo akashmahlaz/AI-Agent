@@ -397,7 +397,10 @@ pub async fn set_state(db: &PgPool, conversation: Uuid, state: &str, step: Optio
             let data = json!({ "task": conversation, "title": r.try_get::<String, _>("title").unwrap_or_default(), "repo": r.try_get::<Option<String>, _>("repo").ok().flatten(), "state": state });
             match state {
                 "running" => crate::http::hooks::emit(db, ws, "task.started", data).await,
-                "ready_for_review" => crate::http::hooks::emit(db, ws, "task.ready_for_review", data).await,
+                "ready_for_review" => {
+                    crate::http::hooks::emit(db, ws, "task.ready_for_review", data).await;
+                    crate::notify::queue_review(db, conversation).await;
+                }
                 _ => {}
             }
             crate::http::automations::task_moved(db, conversation, state).await;
@@ -685,6 +688,8 @@ pub async fn store_question(
         crate::live::publish_to(ws, owner, "inbox.created", json!({ "id": item, "userId": owner, "kind": "agent" }));
         crate::live::publish_task(db, ws, conversation, "task.needs_person", json!({ "id": conversation, "agent": agent_key, "question": question, "options": options })).await;
     }
+    // Emailed (and pushed) if nobody answers or opens it in a couple of minutes.
+    crate::notify::queue_ask(db, id, conversation, owner, workspace).await;
     Ok(id)
 }
 

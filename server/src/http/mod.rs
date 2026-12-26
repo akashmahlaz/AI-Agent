@@ -11,6 +11,7 @@ mod conversations;
 mod environments;
 mod error;
 pub(crate) mod repos;
+mod notices;
 pub(crate) mod hub;
 pub(crate) mod hooks;
 mod run_states;
@@ -69,6 +70,7 @@ pub fn spawn_jobs(state: &AppState) {
     sso::spawn_jobs(state.clone());
     hooks::spawn_worker(state.db.clone());
     automations::spawn_jobs(state.clone());
+    crate::notify::spawn(state.clone());
 }
 
 /// Starts a run again for each task a restart cut off, as the person who
@@ -254,6 +256,7 @@ pub fn router(state: AppState) -> Router {
         .merge(automations::routes())
         .merge(hub::routes())
         .merge(repos::routes())
+        .merge(notices::routes())
         // API tokens: scope, workspace and call counting on every route.
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), tokens::guard))
         // The caller's address, for workspaces that list where people may sign in from.

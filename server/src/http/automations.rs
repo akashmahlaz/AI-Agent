@@ -79,7 +79,7 @@ fn can_edit(m: &Member) -> bool {
 
 /// Fixed-offset time zones the schedule offers (no daylight saving, so the
 /// next run is exact without a time zone database).
-fn tz_offset(tz: &str) -> Option<i32> {
+pub(crate) fn tz_offset(tz: &str) -> Option<i32> {
     Some(match tz {
         "Asia/Kolkata" => 330,
         "UTC" | "Etc/UTC" => 0,
