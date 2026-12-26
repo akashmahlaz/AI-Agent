@@ -5,15 +5,19 @@ import './share.css'
 // link expires; the person who shared it manages the link from there.
 // Preview states (the ⋯ menu): Viewing a shared link, You shared it, Shared
 // without code, Loading, Link expired, Link turned off, Not in the
-// workspace. Sample content until the server can share a task; nothing is
-// sent anywhere.
-import { Link } from '@tanstack/react-router'
-import { useEffect, useState, type ReactNode } from 'react'
+// workspace. A real link shows its task from the server (and its owner
+// manages it for real); the ⋯ menu's states, and the design's own sample
+// link, show the sample.
+import { Link, useParams } from '@tanstack/react-router'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { getUser } from '@/lib/api'
+import { fromServer, shareApi, shareQuery } from './live'
 import { NAME } from '@/lib/brand'
 import { route } from '@/app/org/routes'
 import { usePreview } from '@/app/ui-kit/preview'
 import { StateMenu, usePop, useRichToast } from '@/app/board/team-base'
-import { LINK } from './share.data'
+import { LINK, VIEW, setShare } from './share.data'
 import { ShareBody } from './body'
 
 const STATES = [
@@ -30,6 +34,8 @@ type GateKind = 'expired' | 'revoked' | 'noaccess'
 const GATES: readonly string[] = ['expired', 'revoked', 'noaccess']
 
 const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`
+/** "expires in 6 days", or that a link never ends (-1). */
+const expires = (n: number) => (n < 0 ? 'doesn’t expire' : `expires in ${days(n)}`)
 
 const CopyIc = () => (
   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -71,17 +77,56 @@ export function SharePage() {
   const [revoked, setRevoked] = useState(false)
   const [toastNode, toast] = useRichToast()
 
+  // A real link: its task from the server, unless a preview state was
+  // picked. A link the server doesn't know (the design's sample) shows the sample.
+  const { id } = useParams({ strict: false }) as { id?: string }
+  const qc = useQueryClient()
+  const previewing = pick > 0 || (typeof location !== 'undefined' && new URLSearchParams(location.search).has('state'))
+  const sq = useQuery({ ...shareQuery(id ?? ''), enabled: !!id && !previewing })
+  const live = !previewing && !!id && !sq.data?.missing
+  const shown = useMemo(() => {
+    if (!live || !sq.data?.data) return null
+    const v = fromServer(sq.data.data)
+    setShare(v)
+    return { v, mine: sq.data.data.mine, code: sq.data.data.link.includeCode }
+  }, [live, sq.data])
+  const liveGate = live ? sq.data?.gate : undefined
+  if (liveGate) {
+    LINK.workspace = liveGate.workspace || LINK.workspace
+    if (liveGate.by) LINK.by = liveGate.by
+    if (liveGate.title) LINK.title = liveGate.title
+  }
   useEffect(() => {
+    if (!shown) return
+    setExpDays(shown.v.link.days)
+    setShowDiff(shown.code)
+  }, [shown])
+  // The sample comes back when a real link closes.
+  useEffect(() => (live ? () => setShare() : undefined), [live])
+  const sid = id ?? ''
+  /** Saves a change to the link; a refusal says why. */
+  const save = (p: Promise<unknown>, ok: string) =>
+    p.then(
+      () => {
+        toast(ok)
+        void qc.invalidateQueries({ queryKey: ['share', sid] })
+      },
+      (e: unknown) => toast(e instanceof Error ? e.message : 'Couldn’t change the link'),
+    )
+
+  useEffect(() => {
+    if (live) return
     setShowDiff(state !== 'nodiff')
     setRevoked(false)
     if (state !== 'loading') return setLoaded(true)
     setLoaded(false)
     const t = setTimeout(() => setLoaded(true), 1400)
     return () => clearTimeout(t)
-  }, [state, pick])
+  }, [state, pick, live])
 
-  const gate: GateKind | null = revoked ? 'revoked' : GATES.includes(state) ? (state as GateKind) : null
-  const owner = state === 'owner' && !gate
+  const gate: GateKind | null = revoked ? 'revoked' : live ? (liveGate?.kind ?? null) : GATES.includes(state) ? (state as GateKind) : null
+  const owner = (live ? !!shown?.mine : state === 'owner') && !gate
+  const ready = live ? !!shown || !!liveGate : loaded
 
   const copyLink = () => {
     toast(`Link copied. It opens for people in ${LINK.workspace} until it expires.`)
@@ -102,7 +147,7 @@ export function SharePage() {
           </Link>
           <span className="slash">/</span>
           <span className="wsname">
-            <span className="wsm k" style={{ width: 20, height: 20, fontSize: 10, borderRadius: 6 }}>K</span>
+            <span className="wsm k" style={{ width: 20, height: 20, fontSize: 10, borderRadius: 6 }}>{LINK.workspace.slice(0, 1).toUpperCase()}</span>
             {LINK.workspace}
           </span>
           <span className="sp" />
@@ -110,13 +155,13 @@ export function SharePage() {
             {!gate &&
               (owner ? (
                 <span>
-                  You shared this on {LINK.on} · <b>expires in {days(expDays)}</b>
+                  You shared this on {LINK.on} · <b>{expires(expDays)}</b>
                 </span>
               ) : (
                 <>
-                  <span className="av xs">A</span>
+                  <span className="av xs">{VIEW.initial}</span>
                   <span>
-                    Shared by <b>{LINK.by}</b> · {LINK.on} · expires in {days(expDays)}
+                    Shared by <b>{LINK.by}</b> · {LINK.on} · {expires(expDays)}
                   </span>
                 </>
               ))}
@@ -124,18 +169,33 @@ export function SharePage() {
           <ManageLink
             expDays={expDays}
             onExpires={(n) => {
+              if (live) {
+                setExpDays(n === 0 ? -1 : n)
+                return void save(shareApi.update(sid, { expires_in_days: n }), n === 0 ? 'The link no longer expires' : `The link now expires in ${days(n)}`)
+              }
               setExpDays(n)
               toast(`The link now expires in ${days(n)}`)
             }}
             showDiff={showDiff}
             onShowDiff={(v) => {
               setShowDiff(v)
-              toast(v ? 'The diff and test log are back on the page' : 'Viewers now see the summary without code')
+              const said = v ? 'The diff and test log are back on the page' : 'Viewers now see the summary without code'
+              if (live) return void save(shareApi.update(sid, { include_code: v }), said)
+              toast(said)
             }}
             onCopy={copyLink}
             onRevoke={() => {
+              const said = 'Link turned off. Anyone who opens it now sees that it was turned off.'
+              if (live)
+                return void shareApi.revoke(sid).then(
+                  () => {
+                    setRevoked(true)
+                    toast(said)
+                  },
+                  (e: unknown) => toast(e instanceof Error ? e.message : 'Couldn’t turn the link off'),
+                )
               setRevoked(true)
-              toast('Link turned off. Anyone who opens it now sees that it was turned off.')
+              toast(said)
             }}
           />
           {!owner && !gate && (
@@ -145,7 +205,7 @@ export function SharePage() {
             </button>
           )}
           {(!gate || gate === 'expired') && (
-            <Link className="btn sm pri" to={route('/chat')}>
+            <Link className="btn sm pri" to={route(VIEW.task)}>
               <span>Open in {NAME}</span>
             </Link>
           )}
@@ -165,8 +225,8 @@ export function SharePage() {
         <div className="sscroll">
           <main className="page">
             {gate ? (
-              <Gate kind={gate} key={gate + pick} />
-            ) : !loaded ? (
+              <Gate kind={gate} key={gate + pick} live={live} sso={liveGate?.sso} onAsk={live ? () => shareApi.requestNew(sid) : undefined} />
+            ) : !ready ? (
               <>
                 <div className="skel" style={{ height: 28, width: 260, borderRadius: 999 }} />
                 <div className="skel" style={{ height: 52, width: '80%' }} />
@@ -175,7 +235,7 @@ export function SharePage() {
                 <div className="skel skr" style={{ height: 140 }} />
               </>
             ) : (
-              <ShareBody owner={owner} showDiff={showDiff} autoplay={state !== 'nodiff'} run={pick} />
+              <ShareBody owner={owner} showDiff={showDiff} autoplay={live ? true : state !== 'nodiff'} run={pick} />
             )}
           </main>
         </div>
@@ -257,8 +317,16 @@ function ManageLink(p: {
 }
 
 /** The pages for a link that no longer opens, or a person outside the workspace. */
-function Gate({ kind }: { kind: GateKind }) {
+function Gate({ kind, onAsk, live, sso }: { kind: GateKind; onAsk?: () => Promise<unknown>; live?: boolean; sso?: boolean }) {
   const [asked, setAsked] = useState(false)
+  const ask = () => {
+    if (!onAsk) return setAsked(true)
+    onAsk().then(
+      () => setAsked(true),
+      () => setAsked(false),
+    )
+  }
+  const outsider = live ? (getUser()?.email ?? 'this account') : LINK.outsider
   const G: Record<GateKind, { ic: ReactNode; h: string; p: string; acts: ReactNode }> = {
     expired: {
       ic: (
@@ -271,7 +339,7 @@ function Gate({ kind }: { kind: GateKind }) {
       p: `${LINK.by} shared “${LINK.title}” for 7 days, and that time is up. Ask them for a new link, or open the task if you work on ${LINK.repo}.`,
       acts: (
         <>
-          <button type="button" className="btn" disabled={asked} onClick={() => setAsked(true)}>
+          <button type="button" className="btn" disabled={asked} onClick={ask}>
             {asked ? `Asked. ${LINK.by} will see it in their inbox` : `Ask ${LINK.by} for a new link`}
           </button>
           <Link className="btn pri" to={route('/chat')}>
@@ -293,7 +361,7 @@ function Gate({ kind }: { kind: GateKind }) {
     noaccess: {
       ic: <LockIc s={20} />,
       h: `This page is for ${LINK.workspace}`,
-      p: `You’re signed in as ${LINK.outsider}, which isn’t part of ${LINK.workspace}. Shared tasks only open for people in the workspace.`,
+      p: `You’re signed in as ${outsider}, which isn’t part of ${LINK.workspace}. Shared tasks only open for people in the workspace.`,
       acts: (
         <>
           <Link className="btn" to={route('/login')}>
@@ -313,9 +381,9 @@ function Gate({ kind }: { kind: GateKind }) {
       <h2>{g.h}</h2>
       <p>{g.p}</p>
       <div className="acts">{g.acts}</div>
-      {kind === 'noaccess' && (
+      {kind === 'noaccess' && (!live || sso) && (
         <div className="card" style={{ marginTop: 14 }}>
-          <span className="wsm k" style={{ width: 28, height: 28, borderRadius: 8 }}>K</span>
+          <span className="wsm k" style={{ width: 28, height: 28, borderRadius: 8 }}>{LINK.workspace.slice(0, 1).toUpperCase()}</span>
           <span>{LINK.workspace} uses single sign-on. An admin approves new members.</span>
         </div>
       )}

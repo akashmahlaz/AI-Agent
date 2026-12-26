@@ -177,6 +177,13 @@
 .lcw .ccard .acts:not(:where(.kit *)) { display: flex; gap: 8px; }
 .lcw .ccard .btn:not(:where(.kit *)) { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line2); font-weight: 500; font-size: 13px; }
 .lcw .ccard .btn.primary:not(:where(.kit *)) { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.lcw .ccard .btn:disabled:not(:where(.kit *)) { opacity: .55; }
+.lcw .ccard .qin:not(:where(.kit *)) { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2); background: transparent; color: inherit; font: inherit; font-size: 13px; }
+.lcw .tail .pass:not(:where(.kit *)) { color: var(--add); }
+.lcw .plan:not(:where(.kit *)) { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.lcw .plan li:not(:where(.kit *)) { display: flex; gap: 10px; align-items: center; }
+.lcw .plan .ok:not(:where(.kit *)) { color: var(--add); flex: none; }
+.lcw .plan li.wait:not(:where(.kit *)) { color: var(--faint); }
 .lcw .summ:not(:where(.kit *)) { border: 1px dashed var(--line2); border-radius: 12px; }
 .lcw .summ > button:not(:where(.kit *)) { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 12px; color: var(--faint); font-size: 13.5px; text-align: left; }
 .lcw .summ > div:not(:where(.kit *)) { border-top: 1px dashed var(--line2); padding: 10px 14px; }

@@ -6,15 +6,20 @@ import './analytics.css'
 // pull request waiting for a person. Team and People views; every chart has
 // a table view. Preview states (the ⋯ menu): Filled, Loading, New workspace,
 // A group with nothing merged, What if reviews took 30 minutes, People view,
-// Analytics failed to load. Sample data, labelled as such; nothing is sent
-// anywhere (Export CSV saves the sample series on this computer).
+// Analytics failed to load. Filled shows the workspace's real numbers from
+// its stored tasks and runs; the other states show the design's sample,
+// labelled as such. Export CSV saves the series shown on this computer.
 import { Link } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, getUser } from '@/lib/api'
+import { useWorkspaces } from '@/app/org/workspace'
+import { setDirectory } from '@/app/board/board.data'
 import { route } from '@/app/org/routes'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { usePreview } from '@/app/ui-kit/preview'
 import { MenuButton, StateMenu, WarnIc, useRichToast } from '@/app/board/team-base'
-import { GROUP_NAMES, RNAME, series, totals, type Range } from './analytics.data'
+import { GROUP_NAMES, RNAME, series, setLive, totals, type ApiAnalytics, type Range } from './analytics.data'
 import { TipProvider } from './charts'
 import { Flow, GroupsCard, Head, PRCard, PassCard, People, ReposCard, type View } from './sections'
 
@@ -35,6 +40,9 @@ const RANGES: [Range, string][] = [
   [90, 'Quarter'],
 ]
 
+/** The signed-in person's id, for "You" on their own card. */
+const meId = () => getUser()?.id ?? ''
+
 export function AnalyticsPage() {
   const [state, setState] = usePreview(STATES)
   const [pick, setPick] = useState(0)
@@ -52,6 +60,39 @@ export function AnalyticsPage() {
   const later = useCallback((fn: () => void, ms: number) => void timers.current.push(setTimeout(fn, ms)), [])
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
 
+  // The real numbers: the whole workspace (for the groups card) and the
+  // group shown, for the range shown.
+  const { current: wsNow } = useWorkspaces()
+  const ws = wsNow?.id ?? ''
+  const real = state === 'live' && !!ws
+  const fetchOne = (grp: string) => api<ApiAnalytics>(`/workspaces/${ws}/analytics?range=${view.r}${grp === 'all' ? '' : '&group=' + encodeURIComponent(grp)}`)
+  const allQ = useQuery({ queryKey: ['analytics', ws, view.r, 'all'], queryFn: () => fetchOne('all'), enabled: real })
+  const grpQ = useQuery({ queryKey: ['analytics', ws, view.r, view.grp], queryFn: () => fetchOne(view.grp), enabled: real && view.grp !== 'all' })
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (!real) return
+    if (allQ.isError || grpQ.isError) return setMode('error')
+    const all = allQ.data
+    const shown = view.grp === 'all' ? all : grpQ.data
+    if (!all || !shown) return
+    setLive({ all, view: shown, grp: view.grp })
+    setDirectory({ me: wsNow?.id ? meId() : '', people: all.names, groups: [], repos: [] })
+    setMode(all.tasks ? 'live' : 'empty')
+    setTick((n) => n + 1)
+    // wsNow is read for the person's id only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [real, allQ.data, grpQ.data, allQ.isError, grpQ.isError, view.grp])
+  useEffect(
+    () =>
+      real
+        ? () => {
+            setLive()
+            setDirectory()
+          }
+        : undefined,
+    [real],
+  )
+
   // A state picked from the ⋯ menu (or the first visit).
   useEffect(() => {
     timers.current.forEach(clearTimeout)
@@ -63,6 +104,7 @@ export function AnalyticsPage() {
       setMode('live')
       setAnim((n) => n + 1)
     }
+    if (state === 'live' && ws) return setMode('loading')
     if (state === 'loading' || (state === 'live' && pick === 0)) {
       setMode('loading')
       later(done, state === 'loading' ? 1800 : reducedMotion() ? 0 : 500)
@@ -74,7 +116,7 @@ export function AnalyticsPage() {
     if (state === 'whatif') setWhatIf(true)
     if (state === 'people') setTab('people')
     setAnim((n) => n + 1)
-  }, [state, pick, later])
+  }, [state, pick, later, ws])
 
   const t = totals(view.grp, view.r)
   const setGrp = (grp: string) => {
@@ -92,10 +134,10 @@ export function AnalyticsPage() {
     const csv = ['date,opened,merged', ...sr.o.map((x, i) => `${x.d.toISOString().slice(0, 10)},${x.v},${sr.m[i]!.v}`)].join('\n')
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
-    a.download = `kirana-labs-pull-requests-${view.r}d.csv`
+    a.download = `${real ? (wsNow?.slug ?? 'workspace') : 'kirana-labs'}-pull-requests-${view.r}d.csv`
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-    toast(`Saved ${sr.o.length} rows of sample data as CSV`)
+    toast(real ? `Saved ${sr.o.length} rows as CSV` : `Saved ${sr.o.length} rows of sample data as CSV`)
   }
 
   let body
@@ -162,6 +204,10 @@ export function AnalyticsPage() {
             className="btn pri"
             onClick={() => {
               setMode('loading')
+              if (real) {
+                void Promise.all([allQ.refetch(), view.grp === 'all' ? null : grpQ.refetch()])
+                return
+              }
               later(() => {
                 setMode('live')
                 bump()
@@ -216,12 +262,14 @@ export function AnalyticsPage() {
         <div className="title">
           <b>Analytics</b>
           <small>
-            Kirana Labs · {view.grp === 'all' ? 'all groups' : view.grp} · {RNAME[view.r]}
+            {real ? wsNow?.name : 'Kirana Labs'} · {view.grp === 'all' ? 'all groups' : view.grp} · {RNAME[view.r]}
           </small>
         </div>
-        <span className="tag warn samp" title="These numbers are made up for the design">
-          Sample data
-        </span>
+        {!real && (
+          <span className="tag warn samp" title="These numbers are made up for the design">
+            Sample data
+          </span>
+        )}
         <button type="button" className="btn sm ghost" onClick={exportCsv}>
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
             <path d="M8 2.5v8M4.5 7L8 10.5 11.5 7M3 13.5h10" />

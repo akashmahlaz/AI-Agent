@@ -366,3 +366,21 @@ pub async fn list_pull_requests(
     )
     .await
 }
+
+/// Makes a branch at a commit (POST /repos/{owner}/{repo}/git/refs).
+pub async fn create_branch(client: &Client, token: &str, owner: &str, repo: &str, branch: &str, sha: &str) -> Result<Value> {
+    let body = json!({ "ref": format!("refs/heads/{branch}"), "sha": sha });
+    send_json(client, token, reqwest::Method::POST, &format!("{API_BASE}/repos/{owner}/{repo}/git/refs"), &body).await
+}
+
+/// Writes one file on a branch as one commit (PUT …/contents/{path}).
+/// `sha` is the blob being replaced; None makes a new file.
+#[allow(clippy::too_many_arguments)]
+pub async fn put_file(client: &Client, token: &str, owner: &str, repo: &str, path: &str, branch: &str, message: &str, contents: &str, sha: Option<&str>) -> Result<Value> {
+    use base64ct::{Base64, Encoding};
+    let mut body = json!({ "message": message, "content": Base64::encode_string(contents.as_bytes()), "branch": branch });
+    if let Some(s) = sha {
+        body["sha"] = json!(s);
+    }
+    send_json(client, token, reqwest::Method::PUT, &format!("{API_BASE}/repos/{owner}/{repo}/contents/{path}"), &body).await
+}
