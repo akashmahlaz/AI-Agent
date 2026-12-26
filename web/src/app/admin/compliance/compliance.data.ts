@@ -1,7 +1,8 @@
 // The compliance page's sample content (design: compliance.html): deletion
 // requests with their clocks, legal holds, how long each kind of data lives,
-// what an export can include and the reports. Sample data until the server
-// keeps these; replace the exports with queries of the same shape.
+// what an export can include and the reports. compliance.api.ts fills the
+// lists below with the live workspace's own while the live state shows.
+import { MEMBERS } from '@/app/org/data'
 
 /** "Today" on the sample page. */
 export const TODAY = new Date(2026, 11, 25)
@@ -36,6 +37,9 @@ export interface DeletionRequest {
   hold?: string
   holdOn?: Date
   doneOn?: Date
+  /** The deletion receipt and the day backups clear (live requests). */
+  receipt?: string
+  backupsClear?: Date
 }
 
 export interface Hold {
@@ -136,4 +140,9 @@ export const EXPORT_STEPS = ['Gathering tasks and transcripts', 'Taking out secr
 export const REVIEW_DATES = ['March 31, 2027', 'June 30, 2027', 'No date, until lifted']
 
 /** The repositories a hold can cover, in the design's order. */
-export const HOLD_REPOS = ['billing-api', 'kirana-app', 'dukaan-web', 'ride-share-server', 'design-system', 'data-pipelines']
+/** The people a hold can cover (former members too), and those an export can. */
+export const NAMES: string[] = [...new Set(['Gabriel Silva', ...MEMBERS.map((m) => m.n)])]
+export const EXPORT_PEOPLE: string[] = MEMBERS.map((m) => m.n)
+/** A person's id by name, for the live workspace. */
+export const PERSON_ID: Record<string, string> = {}
+export const HOLD_REPOS: string[] = ['billing-api', 'kirana-app', 'dukaan-web', 'ride-share-server', 'design-system', 'data-pipelines']
