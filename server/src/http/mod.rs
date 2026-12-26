@@ -44,6 +44,7 @@ pub(crate) mod status;
 mod subscribe;
 mod session;
 mod spa;
+mod scim;
 mod sso;
 pub(crate) mod support;
 mod tokens;
@@ -295,6 +296,7 @@ pub fn router(state: AppState) -> Router {
         .merge(tokens::routes())
         .merge(security::routes())
         .merge(sso::routes())
+        .merge(scim::routes())
         .merge(policy::routes())
         .merge(org_providers::routes())
         .merge(billing::routes())
