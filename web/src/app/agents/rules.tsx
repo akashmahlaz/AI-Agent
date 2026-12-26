@@ -34,6 +34,7 @@ export function Rules({
   onReaderHover,
   onSaved,
   onToast,
+  propose,
 }: {
   md: Record<string, { st: MdState; t: string }>
   customs: Custom[]
@@ -46,15 +47,21 @@ export function Rules({
   onReaderHover: (k: string | null) => void
   onSaved: (repo: string, text: string) => void
   onToast: (t: string) => void
+  /** The live page: opens the real pull request with the new AGENTS.md. */
+  propose?: (repo: string, text: string) => Promise<{ number: number | null; url: string }>
 }) {
-  const [repo, setRepo] = useState('kirana-app')
-  const [text, setText] = useState(md['kirana-app']!.t)
+  const firstRepo = Object.keys(md)[0] ?? ''
+  const [repo, setRepo] = useState(firstRepo)
+  const [text, setText] = useState(md[firstRepo]?.t ?? '')
+  // Pull requests opened from here this visit, by repository.
+  const [prs, setPrs] = useState<Record<string, { number: number | null; url: string }>>({})
   const [shown, setShown] = useState(text)
   const [note, setNote] = useState<ReactNode>(MD_NOTE)
   const [empty, setEmpty] = useState(false)
   const [gen, setGen] = useState<{ i: number; done: boolean }[] | null>(null)
   const [saving, setSaving] = useState(false)
-  const saved = md[repo]!.t
+  const saved = md[repo]?.t ?? ''
+  useEffect(() => setEmpty(!!propose && md[repo]?.st === 'none' && !md[repo]?.t), [propose, md, repo])
 
   // The preview follows the editor a moment later, as the design does.
   useEffect(() => {
@@ -71,13 +78,20 @@ export function Rules({
     setShown(m.t)
     setEmpty(m.st === 'none' && !m.t)
     setGen(null)
+    const pr = prs[k]
     setNote(
       m.st === 'draft' ? (
         <>
           A pull request with these rules is open:{' '}
-          <Link className="lnk" to={to('/review/sample')}>
-            #433 Add AGENTS.md
-          </Link>
+          {pr ? (
+            <a className="lnk" href={pr.url} target="_blank" rel="noreferrer">
+              #{pr.number} Update AGENTS.md
+            </a>
+          ) : (
+            <Link className="lnk" to={to('/review/sample')}>
+              #433 Add AGENTS.md
+            </Link>
+          )}
           . Agents use them once it is merged.
         </>
       ) : (
@@ -87,6 +101,15 @@ export function Rules({
   }
 
   const suggest = async () => {
+    if (propose) {
+      // No reading of the repository yet: start from the outline.
+      setEmpty(false)
+      const t = `# ${repo}\n\n## All agents\n- \n`
+      setText(t)
+      setShown(t)
+      setNote('Write the rules every agent follows here, then open a pull request.')
+      return
+    }
     const steps: { i: number; done: boolean }[] = []
     for (let i = 0; i < GEN_STEPS.length; i++) {
       steps.push({ i, done: false })
@@ -108,6 +131,31 @@ export function Rules({
       return
     }
     setSaving(true)
+    if (propose) {
+      try {
+        const pr = await propose(repo, text)
+        setPrs((p) => ({ ...p, [repo]: pr }))
+        onSaved(repo, text)
+        setNote(
+          <>
+            <span style={{ color: 'var(--add)' }}>
+              Opened{' '}
+              <a className="lnk" href={pr.url} target="_blank" rel="noreferrer">
+                #{pr.number} Update AGENTS.md
+              </a>{' '}
+              in {repo}.
+            </span>{' '}
+            Agents use the new rules once it is merged.
+          </>,
+        )
+        onToast('Pull request opened. Nothing changes until it is merged.')
+      } catch (e) {
+        setNote(<span style={{ color: 'var(--del)' }}>{e instanceof Error ? e.message : 'Couldn’t open the pull request.'}</span>)
+      } finally {
+        setSaving(false)
+      }
+      return
+    }
     await wait(1000)
     setSaving(false)
     onSaved(repo, text)
@@ -128,7 +176,7 @@ export function Rules({
   }
 
   const dirty = text !== saved
-  const st = md[repo]!.st
+  const st = md[repo]?.st ?? 'none'
   const ruleState = (readers: string[]) => (litAgent ? (readers.includes(litAgent) ? 'lit' : 'dim') : undefined)
   const who = (keys: string[]) => (
     <span className="who">
