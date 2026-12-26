@@ -67,4 +67,4 @@ What the agents shipped with the team, for the whole workspace or one group, ove
 - PR reviews given per member (GitHub reviews)
 
 ## Counts
-real: 26 · real (client only): 22 · sample: 0 · simulated: 2 · missing: 0 · differs: 1 · total: 52
+real: 27 · real (client only): 22 · sample: 0 · simulated: 2 · missing: 0 · differs: 1 · total: 52
