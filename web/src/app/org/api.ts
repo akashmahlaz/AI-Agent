@@ -300,7 +300,7 @@ export const short = (repo: string) => repo.split('/').pop() ?? repo
 
 /** A server group as the members page holds one. */
 export function toGroup(g: ApiGroup, nameOf: (uid: string | null) => string) {
-  return { id: g.id, n: g.name, c: g.colour, lead: nameOf(g.leadId), repos: g.repos, d: g.description || 'No description yet' }
+  return { id: g.id, n: g.name, c: g.colour, lead: nameOf(g.leadId), repos: g.repos, d: g.description || 'No description yet', scim: g.idpGroup }
 }
 
 const relDay = (iso: string) => {
