@@ -23,7 +23,7 @@ Tells people the Mac and phone apps are coming, without inventing a date, and co
 | download-017 | Mac | Copy and 4 bullets | ⌥ Space hand-off, drop screenshot/log, quiet notifications, review and open PR without a tab | missing | The Mac app doesn't exist. Needs the native Mac app (menu bar, global shortcut, notifications) on the existing API; quiet notifications need a "task ready / has a question" event feed (new GET /events/stream or push) |
 | download-018 | Phone | Lock screen picture | 7:58 "Wednesday, on the train", notification "Tester has a question" with Show it last / Hide it actions, second notification "Upgrade to React 19 is ready" | real | nothing (illustration) |
 | download-019 | Phone | Copy and 4 bullets | Follow live, reply with a tap or a sentence, read summaries/tests/diffs, start a task by voice | missing | Phone apps don't exist. Needs iOS and Android apps, push notifications (APNs/FCM, new device_tokens table + POST /devices), actionable answers (agent questions with choices, see product checklist), voice input |
-| download-020 | Today | "No app needed" band | Copy says the browser app does everything incl. open PRs; "Add it to your home screen" | differs | Opening a PR is done by the agent, not a button (see product checklist). "Add to home screen" has no web app manifest or icons in web/public. Needs manifest.webmanifest + apple-touch-icon |
+| download-020 | Today | "No app needed" band | Copy says the browser app does everything incl. open PRs; "Add it to your home screen" | real | nothing (pull requests open from the review page; manifest.webmanifest, app icons and apple-touch-icon make "Add to home screen" work) |
 | download-021 | Today | Open in the browser, Create an account | To /chat and /signup | real | nothing |
 | download-022 | Waitlist | Copy and 3 facts | One email at launch, no date made up, apps included with Pro / Team / Enterprise | real | nothing (content); "one email at launch" needs the launch email (download-033) |
 | download-023 | Waitlist | Email field | Label, placeholder you@example.com, autocomplete email | real (client only) | nothing |
@@ -57,4 +57,4 @@ Tells people the Mac and phone apps are coming, without inventing a date, and co
 - GET /status/summary for the footer.
 
 ## Counts
-real: 18 · real (client only): 21 · sample: 0 · simulated: 0 · missing: 3 · differs: 2 · total: 44
+real: 19 · real (client only): 21 · sample: 0 · simulated: 0 · missing: 3 · differs: 1 · total: 44
