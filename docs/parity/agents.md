@@ -76,12 +76,12 @@ Where the team that works every task is set up: the four built-in agents in hand
 | agents-070 | New agent dialog | First error focus | Focuses the first invalid field | real (client only) | nothing |
 | agents-071 | New agent dialog | Add to the team | Picks a free letter from the name, adds it on, selects it, opens its panel; toast "<name> joined the team. Mention @handle in a task to bring it in." or "It joins the next matching task." | real | nothing (POST /agents picks the free letter) |
 | agents-072 | Skills | Section header + Add a skill | Opens the skill dialog | real (client only) | nothing |
-| agents-073 | Skills | Table rows | Name + description, Used by (agent tags), From ("Workspace" or "<repo>/.lovecode/skills/<file>.md"), This month count, On switch; off rows dim | sample | existing `GET /agent-skills` (agent_skills table with invocation_count) + repo skill files from GitHub |
+| agents-073 | Skills | Table rows | Name + description, Used by (agent tags), From ("Workspace" or "<repo>/.lovecode/skills/<file>.md"), This month count, On switch; off rows dim | real | nothing (GET /skills: the workspace's skills; From is Workspace, repository skill files aren't read yet) |
 | agents-074 | Skills | Columns hidden on phones | Used by, From, This month hidden | real (client only) | nothing |
-| agents-075 | Skills | On/off switch | Toasts "Agents can use “<skill>” again." / "Agents won't load “<skill>”." | simulated | `PATCH /agent-skills/{id}` {enabled} (add enabled column) |
+| agents-075 | Skills | On/off switch | Toasts "Agents can use “<skill>” again." / "Agents won't load “<skill>”." | real | nothing (PATCH /skills/{id}) |
 | agents-076 | Skill dialog | Fields | Name, When to use it, Steps (mono, one per line), Who can use it (checkboxes, Coder checked) | real (client only) | nothing |
 | agents-077 | Skill dialog | Validation | "Give it a short name." / "Say when an agent should reach for it." / "Add the steps, one per line." | real (client only) | nothing |
-| agents-078 | Skill dialog | Add skill | Adds at the top (flash), toast "“<name>” is ready. Agents load it when a task fits its description." | simulated | `POST /agent-skills` (name, trigger, steps, agents) |
+| agents-078 | Skill dialog | Add skill | Adds at the top (flash), toast "“<name>” is ready. Agents load it when a task fits its description." | real | nothing (POST /skills) |
 | agents-079 | Skills | Agents load skills by description | Skills loaded when a task fits | missing | runner offers skill descriptions to agents and loads steps on demand (registry) |
 | agents-080 | Page | Toasts, dark mode, reduced motion, phone layout | 2.6s toast; dark variants; no smooth scroll; stacked | real (client only) | nothing |
 
@@ -95,4 +95,4 @@ Where the team that works every task is set up: the four built-in agents in hand
 - workspaces / members; `GET /inbox/count`
 
 ## Counts
-real: 39 · real (client only): 35 · sample: 2 · simulated: 3 · missing: 1 · differs: 0 · total: 80
+real: 42 · real (client only): 35 · sample: 1 · simulated: 1 · missing: 1 · differs: 0 · total: 80

@@ -7,9 +7,9 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [404](404.md) | 8 | 21 | 0 | 0 | 1 | 0 | 30 |
 | [about](about.md) | 14 | 19 | 0 | 0 | 0 | 9 | 42 |
 | [acceptable-use](acceptable-use.md) | 24 | 9 | 0 | 0 | 6 | 1 | 40 |
-| [agents](agents.md) | 39 | 35 | 2 | 3 | 1 | 0 | 80 |
+| [agents](agents.md) | 42 | 35 | 1 | 1 | 1 | 0 | 80 |
 | [analytics](analytics.md) | 27 | 22 | 0 | 2 | 0 | 1 | 52 |
-| [app](app.md) | 75 | 27 | 3 | 0 | 0 | 7 | 112 |
+| [app](app.md) | 76 | 27 | 2 | 0 | 0 | 7 | 112 |
 | [audit](audit.md) | 51 | 25 | 0 | 0 | 2 | 0 | 78 |
 | [automations](automations.md) | 53 | 24 | 3 | 1 | 0 | 5 | 86 |
 | [blog-post](blog-post.md) | 22 | 15 | 0 | 0 | 3 | 4 | 44 |
@@ -33,12 +33,12 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [integrations](integrations.md) | 47 | 23 | 6 | 3 | 0 | 3 | 82 |
 | [invite](invite.md) | 27 | 7 | 5 | 6 | 0 | 0 | 45 |
 | [login](login.md) | 17 | 13 | 3 | 0 | 1 | 1 | 35 |
-| [members](members.md) | 61 | 32 | 10 | 2 | 3 | 0 | 108 |
+| [members](members.md) | 69 | 32 | 3 | 1 | 3 | 0 | 108 |
 | [mobile](mobile.md) | 8 | 14 | 25 | 10 | 8 | 1 | 66 |
 | [onboarding](onboarding.md) | 35 | 34 | 0 | 0 | 0 | 4 | 73 |
 | [org-billing](org-billing.md) | 46 | 25 | 1 | 9 | 1 | 0 | 82 |
 | [org-providers](org-providers.md) | 57 | 22 | 0 | 1 | 0 | 0 | 80 |
-| [org-security](org-security.md) | 38 | 17 | 8 | 7 | 3 | 0 | 73 |
+| [org-security](org-security.md) | 41 | 17 | 5 | 7 | 3 | 0 | 73 |
 | [org](org.md) | 66 | 19 | 4 | 0 | 0 | 4 | 93 |
 | [palette](palette.md) | 42 | 37 | 0 | 0 | 1 | 4 | 84 |
 | [policies](policies.md) | 65 | 34 | 0 | 1 | 0 | 0 | 100 |
@@ -46,14 +46,14 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [privacy](privacy.md) | 38 | 9 | 0 | 0 | 12 | 2 | 61 |
 | [product](product.md) | 33 | 17 | 0 | 0 | 2 | 14 | 66 |
 | [repos](repos.md) | 62 | 17 | 4 | 0 | 1 | 2 | 86 |
-| [review](review.md) | 45 | 39 | 1 | 1 | 3 | 10 | 99 |
+| [review](review.md) | 48 | 39 | 1 | 1 | 1 | 9 | 99 |
 | [roles](roles.md) | 24 | 28 | 5 | 2 | 1 | 0 | 60 |
 | [runners](runners.md) | 41 | 19 | 4 | 8 | 2 | 0 | 74 |
 | [security](security.md) | 16 | 19 | 0 | 1 | 18 | 24 | 78 |
-| [settings](settings.md) | 66 | 25 | 6 | 6 | 4 | 10 | 117 |
+| [settings](settings.md) | 69 | 25 | 3 | 6 | 4 | 10 | 117 |
 | [share](share.md) | 42 | 17 | 0 | 1 | 0 | 0 | 60 |
 | [signup](signup.md) | 16 | 18 | 0 | 0 | 0 | 5 | 39 |
-| [sso](sso.md) | 40 | 27 | 12 | 7 | 2 | 0 | 88 |
+| [sso](sso.md) | 51 | 26 | 5 | 4 | 1 | 1 | 88 |
 | [states](states.md) | 30 | 15 | 11 | 18 | 8 | 7 | 89 |
 | [status](status.md) | 27 | 12 | 0 | 0 | 1 | 0 | 40 |
 | [support](support.md) | 35 | 14 | 3 | 1 | 0 | 0 | 53 |
@@ -62,8 +62,8 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 50 | 18 | 0 | 2 | 1 | 0 | 71 |
-| **All** | 2041 | 1226 | 146 | 101 | 151 | 182 | 3847 |
+| **All** | 2073 | 1225 | 124 | 95 | 148 | 182 | 3847 |
 
-Lines marked BLOCKED (need a decision or contract outside the code): 48.
+Lines marked BLOCKED (need a decision or contract outside the code): 47.
 
 Today values: `real` works end to end · `real (client only)` needs no server · `sample` hard-coded data · `simulated` acts out a server action · `missing` in the design, not built · `differs` built differently from the design.
