@@ -5,9 +5,11 @@ import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { Avatar } from '@/app/ui-kit/avatar'
 import { Drawer } from '@/app/ui-kit/drawer'
-import { REPOS, WORKSPACE } from '@/app/org/data'
+import { useQuery } from '@tanstack/react-query'
+import { ago, auditQuery, describe, short, uuidOf } from '@/app/org/api'
 import { route } from '@/app/org/routes'
 import { RECENT, RECENT_WHEN, ROLE_D, type PGroup, type Person } from './members.data'
+import { useMembersCtx } from './members-ctx'
 import { Chevron, GitHub, Lock, Okta, X } from './icons'
 import { RoleMark, StatusTag } from './people'
 
@@ -96,6 +98,10 @@ function Body({
   const from = (r: string) => mine.filter((g) => g.repos.includes(r)).map((g) => g.n).join(', ')
   const isOwner = m.role === 'Owner'
   const seed = m.id * 7
+  const ctx = useMembersCtx()
+  const REPOS = ctx.repos
+  // Live: the person's last three audit events.
+  const recent = useQuery({ ...auditQuery(ctx.ws ?? '', ctx.ws ? uuidOf(m.id) : undefined, 3), enabled: !!ctx.ws })
   const gh = m.signin === 'github'
   return (
     <>
@@ -167,13 +173,13 @@ function Body({
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--add)" strokeWidth="1.8" aria-hidden>
                   <path d="M3.5 8.5l3 3 6-7" />
                 </svg>
-                <code>{r}</code>
+                <code>{short(r)}</code>
                 <small>{`via ${from(r)}`}</small>
               </div>
             ) : (
               <div className="repo off" key={r}>
                 <Lock />
-                <code>{r}</code>
+                <code>{short(r)}</code>
                 <small>no group</small>
               </div>
             ),
@@ -223,7 +229,15 @@ function Body({
           </Link>
         </h4>
         <div className="acts-list">
-          {m.status === 'new' ? (
+          {ctx.ws ? (
+            (recent.data ?? []).map((e) => (
+              <div className="al" key={e.id}>
+                <i />
+                <span>{describe(e)}</span>
+                <small>{ago(e.createdAt)}</small>
+              </div>
+            ))
+          ) : m.status === 'new' ? (
             <div className="al">
               <i />
               <span>Joined through an invite from Meera Iyer</span>
@@ -245,7 +259,7 @@ function Body({
           <h4>Ownership</h4>
           <div className="dline">
             <span className="grow">
-              {`You own ${WORKSPACE.name}`}
+              {`You own ${ctx.name}`}
               <small>Billing and deleting the workspace are yours. Hand it to an admin if you leave.</small>
             </span>
             <button type="button" className="btn sm" onClick={onTransfer}>
