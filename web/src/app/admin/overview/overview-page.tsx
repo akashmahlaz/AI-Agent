@@ -8,12 +8,12 @@ import './overview.css'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
-import { GROUPS, MEMBERS, WORKSPACE } from '@/app/org/data'
+import { GROUPS, MEMBERS, WORKSPACE, money } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import { ago, describe, overviewQuery, wsApi, type ApiEvent } from '@/app/org/api'
-import { planLabel, useWorkspaceId } from '@/app/org/workspace'
+import { planLabel, useWorkspaceId, useWorkspaces } from '@/app/org/workspace'
 import { AdminTop } from '../shell'
 import { Events } from './events'
 import { LiveBoard } from './live-board'
@@ -83,7 +83,8 @@ export function OverviewPage() {
       return
     }
     setNeeds(ALL_NEEDS)
-    if (view === 'error') return say(['Last updated 2 minutes ago.'])
+    if (view === 'error')
+      return say([live ? (oQ.dataUpdatedAt ? `Last updated ${new Date(oQ.dataUpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : 'Not updated yet.') : 'Last updated 2 minutes ago.'])
     if (live) return
     start()
   }, [view, start, stop, say, live])
@@ -144,19 +145,24 @@ export function OverviewPage() {
   const empty = view === 'empty'
   const loading = view === 'loading'
   // Live numbers where the server has them.
-  const wsName = o ? o.workspace.name : WORKSPACE.name
-  const plan = o ? planLabel(o.workspace.plan) : WORKSPACE.plan
-  const memberCount = o ? o.workspace.members : MEMBERS.length
-  const groupCount = o ? o.workspace.groups : GROUPS.length
+  // Outside development nothing here is sample: while the live page loads
+  // the current workspace's name and plan come from the switcher's list.
+  const wsNow = useWorkspaces().current
+  const wsName = o ? o.workspace.name : DESIGN_TOOLS && !live ? WORKSPACE.name : (wsNow?.name ?? '')
+  const plan = o ? planLabel(o.workspace.plan) : DESIGN_TOOLS && !live ? WORKSPACE.plan : planLabel(wsNow?.plan ?? '')
+  const memberCount = o ? o.workspace.members : DESIGN_TOOLS && !live ? MEMBERS.length : (wsNow?.members ?? 0)
+  const groupCount = o ? o.workspace.groups : DESIGN_TOOLS && !live ? GROUPS.length : 0
+  const renews = bQ.data ? dayLabel(bQ.data.renews) : DESIGN_TOOLS && !live ? WORKSPACE.renews : ''
   const liveInvites = o?.pendingInvites.map((i): [string, string, boolean] => {
     const days = Math.ceil((Date.parse(i.expiresAt) - Date.now()) / 86_400_000)
     return [i.email, days <= 1 ? 'Expires tomorrow' : `${days} days left`, days <= 1]
   })
   // Live: only what the server found (and an admin hasn't snoozed).
-  const liveNeeds = o ? needs.filter((n) => (n === 'inv' ? o.pendingInvites.length > 0 : !!o.needs[n])) : needs
-  const events: AuditEvent[] | null = loading ? null : o ? o.events.map(toEvent) : empty ? [FIRST_EVENT] : EVENTS
+  const liveNeeds = o ? needs.filter((n) => (n === 'inv' ? o.pendingInvites.length > 0 : !!o.needs[n])) : loading || (DESIGN_TOOLS && !live) ? needs : []
+  const events: AuditEvent[] | null = loading ? null : o ? o.events.map(toEvent) : empty ? [FIRST_EVENT] : DESIGN_TOOLS ? EVENTS : []
   const links = LINKS.map((l) => {
-    if (!o) return l
+    if (!o) return DESIGN_TOOLS && !live ? l : { ...l, status: '', warn: false }
+    if (l.to === '/admin/billing') return { ...l, status: bQ.data ? `${money(bQ.data.upcoming.total)} due ${dayLabel(bQ.data.upcoming.date, 'short')}` : '' }
     if (l.to === '/admin/members') return { ...l, status: `${memberCount} ${memberCount === 1 ? 'person' : 'people'} · ${groupCount} ${groupCount === 1 ? 'group' : 'groups'}` }
     if (l.to === '/admin/sso') return { ...l, status: o.cards.sso }
     if (l.to === '/admin/policies') return { ...l, status: o.cards.policies, warn: o.cards.policiesWarn }
@@ -179,7 +185,7 @@ export function OverviewPage() {
           <p>
             {empty || (o && memberCount === 1)
               ? `${plan} plan · just you for now. Invite your engineers and every task they hand the agents shows up here.`
-              : `${plan} plan · ${memberCount} members in ${groupCount} groups · renews ${WORKSPACE.renews}. Everything your teams hand to the agents, on one page.`}
+              : `${plan} plan · ${memberCount} members in ${groupCount} groups${renews ? ` · renews ${renews}` : ''}. Everything your teams hand to the agents, on one page.`}
           </p>
         </div>
       </div>
@@ -290,5 +296,22 @@ function tileHours(b: ApiBilling): TileHours {
   const now = new Date()
   const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
   const short = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' }).format(first)
-  return { used: b.used, pool: b.pool, pace: b.pace, extraHours: b.extraHours, month: new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' }).format(first), end: `${short} ${b.daysInMonth}` }
+  return {
+    used: b.used,
+    pool: b.pool,
+    pace: b.pace,
+    extraHours: b.extraHours,
+    month: new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' }).format(first),
+    end: `${short} ${b.daysInMonth}`,
+    price: b.price,
+    spend: b.upcoming.total,
+    due: dayLabel(b.upcoming.date, 'short'),
+    through: Math.min(1, b.today / Math.max(1, b.daysInMonth)),
+  }
+}
+
+/** "2027-01-01" → "January 1" (long) or "Jan 1" (short). */
+function dayLabel(iso: string, month: 'long' | 'short' = 'long') {
+  const d = new Date(iso.slice(0, 10) + 'T00:00:00Z')
+  return Number.isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('en-US', { month, day: 'numeric', timeZone: 'UTC' }).format(d)
 }

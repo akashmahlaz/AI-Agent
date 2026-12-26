@@ -5,7 +5,7 @@ import './kit.css'
 
 export { cx, reducedMotion } from './cx'
 export { KitLayer } from './layer'
-export { usePreview, PreviewBar, type PreviewStates } from './preview'
+export { DESIGN_TOOLS, usePreview, PreviewBar, type PreviewStates } from './preview'
 export { useToast } from './toast'
 export { Dialog } from './dialog'
 export { Drawer } from './drawer'
