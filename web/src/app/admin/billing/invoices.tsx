@@ -6,7 +6,9 @@ import { Dialog } from '@/app/ui-kit/dialog'
 import { EXTRA, INV, PRICE, invTotal, type Invoice } from './billing.data'
 import { Skel, Svg } from './bits'
 
-export function Invoices({ mode, failed, toast }: { mode: 'filled' | 'loading' | 'empty'; failed: boolean; toast: (m: string) => void }) {
+export function Invoices({ mode, failed, toast, live }: { mode: 'filled' | 'loading' | 'empty'; failed: boolean; toast: (m: string) => void; live?: { date: string; period: string; seats: number; total: number; legal: string } }) {
+  // PDFs come once payments are connected; live invoices are records for now.
+  const pdf = (i: Invoice) => toast(live ? `${i.id} is kept as a record. PDF invoices come once payments are connected.` : `${i.id}.pdf is downloading`)
   const [open, setOpen] = useState<Invoice | null>(null)
   let body
   if (mode === 'loading')
@@ -40,16 +42,16 @@ export function Invoices({ mode, failed, toast }: { mode: 'filled' | 'loading' |
         <tbody>
           <tr>
             <td>
-              <b style={{ fontWeight: 500 }}>Jan 1, 2027</b>
-              <small style={{ display: 'block', color: 'var(--faint)', fontSize: 12.5 }}>December 2026 · upcoming</small>
+              <b style={{ fontWeight: 500 }}>{live ? live.date : 'Jan 1, 2027'}</b>
+              <small style={{ display: 'block', color: 'var(--faint)', fontSize: 12.5 }}>{live ? live.period : 'December 2026'} · upcoming</small>
             </td>
             <td className="mono hide-s" style={{ color: 'var(--faint)' }}>
               Draft
             </td>
             <td className="hide-s" style={{ color: 'var(--soft)' }}>
-              48 seats · extra hours if any
+              {live ? live.seats : 48} seats · extra hours if any
             </td>
-            <td className="num">$1,920</td>
+            <td className="num">{live ? money(live.total) : '$1,920'}</td>
             <td>
               <span className="tag">Estimate</span>
             </td>
@@ -75,6 +77,11 @@ export function Invoices({ mode, failed, toast }: { mode: 'filled' | 'loading' |
                     <i />
                     Retrying Dec 27
                   </span>
+                ) : i.st === 'issued' ? (
+                  <span className="tag">
+                    <i />
+                    Not charged
+                  </span>
                 ) : (
                   <span className="tag ok">
                     <i />
@@ -89,7 +96,7 @@ export function Invoices({ mode, failed, toast }: { mode: 'filled' | 'loading' |
                   aria-label={`Download ${i.id}`}
                   onClick={(e) => {
                     e.stopPropagation()
-                    toast(`${i.id}.pdf is downloading`)
+                    pdf(i)
                   }}
                 >
                   <Svg size={14}>
@@ -103,26 +110,26 @@ export function Invoices({ mode, failed, toast }: { mode: 'filled' | 'loading' |
         </tbody>
       </table>
     )
-  const seatAmt = open ? Math.round(open.seats * PRICE * (open.pro || 1)) : 0
+  const seatAmt = open ? (open.seatTotal ?? Math.round(open.seats * PRICE * (open.pro || 1))) : 0
   return (
     <div className="blk mt">
       <h2>
         Invoices<span className="sp" />
-        <small>Paid automatically on the 1st</small>
+        <small>{live ? 'Issued on the 1st · not charged while payments aren’t connected' : 'Paid automatically on the 1st'}</small>
       </h2>
       <div className="card">{body}</div>
       <Dialog
         open={open != null}
         onClose={() => setOpen(null)}
         title={open?.id ?? 'Invoice'}
-        sub={open ? `Issued ${open.date} · ${open.period} · paid with the Visa ending in 4242` : ''}
-        left="Kirana Labs Private Limited · GSTIN 29ABCDE1234F1Z5"
+        sub={open ? (open.st === 'issued' ? `Issued ${open.date} · ${open.period} · not charged` : `Issued ${open.date} · ${open.period} · paid with the Visa ending in 4242`) : ''}
+        left={live ? live.legal : 'Kirana Labs Private Limited · GSTIN 29ABCDE1234F1Z5'}
         actions={
           <>
             <button className="btn" value="close">
               Close
             </button>
-            <button type="button" className="btn pri" onClick={() => open && toast(`${open.id}.pdf is downloading`)}>
+            <button type="button" className="btn pri" onClick={() => open && pdf(open)}>
               Download PDF
             </button>
           </>
@@ -134,7 +141,7 @@ export function Invoices({ mode, failed, toast }: { mode: 'filled' | 'loading' |
               <span>
                 <b>{NAME}</b>
                 <br />
-                <span style={{ color: 'var(--faint)' }}>Billed to Kirana Labs Private Limited, Bengaluru</span>
+                <span style={{ color: 'var(--faint)' }}>Billed to {live ? live.legal : 'Kirana Labs Private Limited, Bengaluru'}</span>
               </span>
               <span className="mono" style={{ color: 'var(--faint)', textAlign: 'right' }}>
                 {open.id}
@@ -153,15 +160,17 @@ export function Invoices({ mode, failed, toast }: { mode: 'filled' | 'loading' |
                 {open.extra > 0 && (
                   <tr>
                     <td>Extra hours · {fmt(open.extra)} × $0.25</td>
-                    <td>{money(open.extra * EXTRA)}</td>
+                    <td>{money(open.extraTotal ?? open.extra * EXTRA)}</td>
                   </tr>
                 )}
-                <tr>
-                  <td>Integrated GST (reverse charge)</td>
-                  <td>$0</td>
-                </tr>
+                {!live && (
+                  <tr>
+                    <td>Integrated GST (reverse charge)</td>
+                    <td>$0</td>
+                  </tr>
+                )}
                 <tr className="t">
-                  <td>Total paid</td>
+                  <td>{open.st === 'issued' ? 'Total' : 'Total paid'}</td>
                   <td>{money(invTotal(open))}</td>
                 </tr>
               </tbody>

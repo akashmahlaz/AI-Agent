@@ -5,7 +5,7 @@ import { fmt } from '@/app/org/data'
 import { KitLayer } from '@/app/ui-kit/layer'
 import { Seg } from '@/app/ui-kit/controls'
 import { cx } from '@/app/ui-kit/cx'
-import { DAYS, TODAY, USED, series, type Budgets, type Dim } from './billing.data'
+import { DAYS, MON, TODAY, USED, series, type Budgets, type Dim } from './billing.data'
 import { Skel } from './bits'
 
 const HT = 240
@@ -62,7 +62,7 @@ export function Usage({ B, mode }: { B: Budgets; mode: 'filled' | 'loading' | 'e
     <section className="card mt" aria-labelledby="bil-uT">
       <div className="uh">
         <h3 id="bil-uT">
-          Hours used in December<small>{fresh ? 'December 2026' : `${fmt(USED)} hours so far · each bar is one day · Dec 26 to 31 at today’s pace`}</small>
+          Hours used in {MON[1]}<small>{fresh ? `${MON[1]} 2026` : `${fmt(USED)} hours so far · each bar is one day · ${MON[0]} ${TODAY + 1} to ${DAYS} at today’s pace`}</small>
         </h3>
         {!fresh && (
           <>

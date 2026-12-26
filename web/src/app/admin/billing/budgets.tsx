@@ -7,7 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import { fmt, money, type GroupId } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
-import { DAYS, EXTRA, G2, POOLH, PRICE, RULE, SEATS, TODAY, dayShort, sim, type BGroup, type Budget, type Budgets, type Rule } from './billing.data'
+import { DAYS, EXTRA, G2, GRANTED, MON, POOLH, PRICE, RULE, SEATS, TODAY, dayShort, sim, type BGroup, type Budget, type Budgets, type Rule } from './billing.data'
 import { BudgetDialog } from './budget-dialog'
 import { Skel, Svg, type Toast } from './bits'
 
@@ -36,10 +36,13 @@ export function Budgets({
   capUsd,
   mode,
   toast,
+  live,
 }: {
   B: Budgets
   setB: (b: Budgets) => void
   capUsd: number
+  /** The live workspace: saving a budget and approving hours reach the server. */
+  live?: { save: (id: GroupId, b: Budget) => Promise<void>; grant: (id: GroupId, hours: number) => Promise<void> }
   /** filled, loading (skeleton lanes) or empty (no groups yet). */
   mode: 'filled' | 'loading' | 'empty'
   toast: Toast
@@ -49,7 +52,7 @@ export function Budgets({
   m.current.B = B
   m.current.capUsd = capUsd
   const [, redraw] = useReducer((x: number) => x + 1, 0)
-  const [story, setStoryState] = useState<{ node: ReactNode; n: number }>({ node: 'It’s December 25. Press play to run the rest of the month at today’s pace.', n: 0 })
+  const [story, setStoryState] = useState<{ node: ReactNode; n: number }>({ node: `It’s ${MON[1]} ${TODAY}. Press play to run the rest of the month at today’s pace.`, n: 0 })
   const setStory = useCallback((node: ReactNode) => setStoryState((s) => ({ node, n: s.n + 1 })), [])
   const [flash, setFlash] = useState<Partial<Record<GroupId, boolean>>>({})
   const flashLane = useCallback((id: GroupId) => {
@@ -90,13 +93,13 @@ export function Budgets({
         }
         if (!reached) c.lastHits.delete(g.id)
       }
-      if (c.day === TODAY && say !== false) setStory(`It’s December 25. Press play to run the rest of the month at ${paceWords(c.pace)}.`)
+      if (c.day === TODAY && say !== false) setStory(`It’s ${MON[1]} ${TODAY}. Press play to run the rest of the month at ${paceWords(c.pace)}.`)
       if (c.day >= DAYS && say !== false && !c.playing) {
         const hits = G2.filter((g) => S.out[g.id].hit !== null && S.out[g.id].hit! <= DAYS)
         setStory(
           hits.length ? (
             <>
-              By December 31, <b>{hits.map((g) => g.n).join(', ')}</b> {hits.length > 1 ? 'reach their budgets' : 'reaches its budget'}. The invoice{' '}
+              By {MON[1]} {DAYS}, <b>{hits.map((g) => g.n).join(', ')}</b> {hits.length > 1 ? 'reach their budgets' : 'reaches its budget'}. The invoice{' '}
               {S.extra > 0 ? (
                 <>
                   grows by <b>{money(S.extra * EXTRA)}</b>
@@ -165,11 +168,11 @@ export function Budgets({
     const c = m.current
     c.day = TODAY
     c.pace = 1
-    c.approved = {}
+    c.approved = { ...GRANTED }
     c.lastHits.clear()
     if (mode === 'filled') update()
     else if (mode === 'empty') setStory('Budgets appear here once your workspace has groups.')
-    else setStory('It’s December 25. Press play to run the rest of the month at today’s pace.')
+    else setStory(`It’s ${MON[1]} ${TODAY}. Press play to run the rest of the month at today’s pace.`)
   }, [mode, stop, update])
   // A new cap or budget redraws the run without telling a story.
   useEffect(() => {
@@ -183,7 +186,15 @@ export function Budgets({
   const left = POOLH - Math.min(used, POOLH)
   const inv = SEATS * PRICE + S.extra * EXTRA
 
-  const save = (id: GroupId, b: Budget) => {
+  const save = async (id: GroupId, b: Budget) => {
+    if (live) {
+      try {
+        await live.save(id, b)
+      } catch (e) {
+        toast(e instanceof Error ? e.message : 'The budget didn’t save. Try again.')
+        return
+      }
+    }
     setB({ ...B, [id]: b })
     c.approved[id] = 0
     c.lastHits.delete(id)
@@ -209,7 +220,7 @@ export function Budgets({
         </div>
         <div className="runner">
           <div className="scrub">
-            <button type="button" className="play" aria-label={c.playing ? 'Pause' : 'Play the rest of December'} onClick={() => mode === 'filled' && play()}>
+            <button type="button" className="play" aria-label={c.playing ? 'Pause' : `Play the rest of ${MON[1]}`} onClick={() => mode === 'filled' && play()}>
               {c.playing ? PAUSE : PLAY}
             </button>
             <label htmlFor="bil-day">Run to</label>
@@ -227,7 +238,7 @@ export function Budgets({
                 update()
               }}
             />
-            <output htmlFor="bil-day">Dec {Math.floor(c.day)}</output>
+            <output htmlFor="bil-day">{MON[0]} {Math.floor(c.day)}</output>
           </div>
           <div className="seg" role="group" aria-label="Pace for the rest of the month">
             {PACES.map(([p, l]) => (
@@ -238,7 +249,7 @@ export function Budgets({
                 onClick={() => {
                   c.pace = p
                   c.lastHits.clear()
-                  c.approved = {}
+                  c.approved = { ...GRANTED }
                   update()
                 }}
               >
@@ -298,7 +309,18 @@ export function Budgets({
               day={c.day}
               flash={!!flash[g.id]}
               onEdit={() => setEditing(g.id)}
-              onApprove={() => {
+              onApprove={async () => {
+                // On the live workspace, a group already at its budget today gets the hours for real.
+                const now = S.out[g.id]
+                if (live && now.hit !== null && now.hit <= TODAY) {
+                  try {
+                    await live.grant(g.id, 300)
+                    GRANTED[g.id] = (GRANTED[g.id] || 0) + 300
+                  } catch (e) {
+                    toast(e instanceof Error ? e.message : 'The hours weren’t approved. Try again.')
+                    return
+                  }
+                }
                 c.approved[g.id] = (c.approved[g.id] || 0) + 300
                 c.lastHits.delete(g.id)
                 update(false)
