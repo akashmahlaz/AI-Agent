@@ -31,7 +31,8 @@ const FILTERS: [Filter, string][] = [
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, reducedMotion() ? 0 : ms))
 
 export function AutomationsPage() {
-  const [autos, setAutos] = useState<Automation[]>(() => structuredClone(AUTOMATIONS))
+  // Outside development the list starts empty and waits for the workspace.
+  const [autos, setAutos] = useState<Automation[]>(() => (import.meta.env.DEV ? structuredClone(AUTOMATIONS) : []))
   const [loading, setLoading] = useState(true)
   const [filt, setFilt] = useState<Filter>('all')
   const [query, setQuery] = useState('')
@@ -53,7 +54,7 @@ export function AutomationsPage() {
   const aq = useQuery({ ...autosQuery(ws), enabled: !!ws })
   const gq = useQuery({ ...groupsQuery(ws), enabled: !!ws && wsNow?.kind === 'team' })
   const live = !!aq.data
-  const stats = useMemo(() => (aq.data ? { ...STATS, ...aq.data.stats } : STATS), [aq.data])
+  const stats = useMemo(() => (aq.data ? { ...STATS, ...aq.data.stats } : import.meta.env.DEV ? STATS : { ...STATS, runs: 0, skipped: 0, prs: 0, people: 0 }), [aq.data])
   const me = getUser()
   const myName = me?.display_name || me?.name || 'You'
   const refetch = () => void qc.invalidateQueries({ queryKey: ['automations', ws] })
@@ -78,7 +79,8 @@ export function AutomationsPage() {
     setLoading(false)
   }, [aq.data, gq.data])
   useEffect(() => {
-    // The skeleton shows while the list loads (the design's 650 ms without a server).
+    // The skeleton shows while the list loads (the design's 650 ms without a server, in development).
+    if (!import.meta.env.DEV) return
     const t = setTimeout(() => setLoading(false), ws ? 4000 : reducedMotion() ? 0 : 650)
     return () => clearTimeout(t)
   }, [ws])
@@ -185,7 +187,16 @@ export function AutomationsPage() {
   }
 
   let listBody
-  if (loading) listBody = <Skeleton />
+  if (aq.isError && !aq.data)
+    listBody = (
+      <div className="errbox" role="alert">
+        <span className="sp">Automations didn{'\u2019'}t load. Nothing has changed; try again in a moment.</span>
+        <button type="button" className="btn sm" onClick={() => void aq.refetch()}>
+          Try again
+        </button>
+      </div>
+    )
+  else if (loading) listBody = <Skeleton />
   else if (!autos.length)
     listBody = (
       <div className="card">
@@ -258,7 +269,7 @@ export function AutomationsPage() {
       top={
         <SetupTop
           title="Automations"
-          sub={`${wsNow?.name ?? WORKSPACE.name} · Setup · ${autos.length} automation${autos.length === 1 ? '' : 's'}`}
+          sub={`${wsNow?.name ?? (import.meta.env.DEV ? WORKSPACE.name : '')} · Setup · ${autos.length} automation${autos.length === 1 ? '' : 's'}`}
         >
           <button type="button" className="btn pri" onClick={() => openBuilder(null)}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
@@ -301,7 +312,7 @@ export function AutomationsPage() {
         <div className="stat">
           <small>Workspace hours used</small>
           <b>
-            {STATS.hours} <span>of {STATS.pool}</span>
+            {aq.data ? aq.data.stats.hours.toLocaleString('en-US') : import.meta.env.DEV ? STATS.hours : '—'} <span>of {aq.data ? aq.data.stats.pool.toLocaleString('en-US') : import.meta.env.DEV ? STATS.pool : '—'}</span>
           </b>
         </div>
       </div>

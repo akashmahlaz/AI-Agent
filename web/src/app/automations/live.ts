@@ -36,7 +36,7 @@ interface ApiAuto {
 }
 export interface AutosResponse {
   automations: ApiAuto[]
-  stats: { runs: number; skipped: number; prs: number; people: number }
+  stats: { runs: number; skipped: number; prs: number; people: number; hours: number; pool: number }
   approvers: { id: string; name: string; role: string; group: string | null }[]
   canEdit: boolean
   mention: string

@@ -251,6 +251,8 @@ pub fn router(state: AppState) -> Router {
         .route("/agent/conversations/{id}/conflicts", get(run_states::conflicts))
         .route("/agent/conversations/{id}/rebase", post(run_states::rebase))
         .route("/agent-skills", get(agent_skills::list_agent_skills))
+        .route("/skills", get(agent_skills::list).post(agent_skills::create))
+        .route("/skills/{id}", patch(agent_skills::set_enabled))
         .route("/meta/status", get(meta::status))
         .route("/meta/connect", post(meta::connect))
         .route("/meta/campaigns", get(meta::campaigns))

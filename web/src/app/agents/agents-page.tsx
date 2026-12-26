@@ -8,7 +8,7 @@ import { useWorkspaces } from '@/app/org/workspace'
 import { groupsQuery } from '@/app/org/api'
 import { githubReposQuery } from '@/lib/queries'
 import { getUser } from '@/lib/api'
-import { agentsApi, agentsQuery, proposeRules, readRules, toCustoms, toTeam } from './live'
+import { agentsApi, agentsQuery, proposeRules, readRules, toCustoms, toTeam, skillsApi, skillsQuery, toSkill } from './live'
 import { useToast } from '@/app/ui-kit/toast'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { CUSTOMS, MD, SKILLS, TEAM, handle, setWorkspaceFacts, type BuiltIn, type Custom, type Skill } from './agents.data'
@@ -21,7 +21,7 @@ import type { Mark } from './marks'
 // /agents: who is on the team, how hard each one thinks, the rules they read
 // in each repository (AGENTS.md), custom agents and skills. Signed in to a
 // workspace, the team, custom agents and AGENTS.md rules are the server's
-// and every change is saved there; skills keep the design's sample.
+// and every change is saved there, skills included.
 
 const PLUS = (s: number, w: number) => (
   <svg width={s} height={s} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={w} aria-hidden>
@@ -31,9 +31,10 @@ const PLUS = (s: number, w: number) => (
 
 export function AgentsPage() {
   const [team, setTeam] = useState<BuiltIn[]>(() => structuredClone(TEAM))
-  const [customs, setCustoms] = useState<Custom[]>(() => structuredClone(CUSTOMS))
-  const [md, setMd] = useState(() => structuredClone(MD))
-  const [skills, setSkills] = useState<Skill[]>(() => structuredClone(SKILLS))
+  const [customs, setCustoms] = useState<Custom[]>(() => (import.meta.env.DEV ? structuredClone(CUSTOMS) : []))
+  const [md, setMd] = useState(() => (import.meta.env.DEV ? structuredClone(MD) : ({} as typeof MD)))
+  // Outside development nothing here starts from the design's sample.
+  const [skills, setSkills] = useState<(Skill & { id?: string })[]>(() => (import.meta.env.DEV ? structuredClone(SKILLS) : []))
   const [skFlash, setSkFlash] = useState<{ i: number; n: number } | null>(null)
   const [sel, setSel] = useState<string | null>(null)
   const [cfgKey, setCfgKey] = useState(0)
@@ -53,6 +54,10 @@ export function AgentsPage() {
   const ws = wsNow?.id ?? ''
   const aq = useQuery({ ...agentsQuery(ws), enabled: !!ws })
   const live = !!ws && !!aq.data
+  const sq = useQuery({ ...skillsQuery(ws), enabled: !!ws })
+  useEffect(() => {
+    if (sq.data) setSkills(sq.data.map(toSkill))
+  }, [sq.data])
   const gq = useQuery({ ...groupsQuery(ws), enabled: !!ws && wsNow?.kind === 'team' })
   const rq = useQuery({ ...githubReposQuery, enabled: !!ws && wsNow?.kind === 'personal' })
   const fullRepos = useMemo(
@@ -133,7 +138,7 @@ export function AgentsPage() {
       page="agents"
       bodyRef={body}
       top={
-        <SetupTop title="Agents" sub={`${live ? (wsNow?.name ?? '') : WORKSPACE.name} · Setup · ${agents.length} agents`}>
+        <SetupTop title="Agents" sub={`${live || !import.meta.env.DEV ? (wsNow?.name ?? '') : WORKSPACE.name} · Setup · ${agents.length} agents`}>
           <button type="button" className="btn pri" onClick={() => setAgOpen(true)}>
             {PLUS(14, 1.8)}
             <span className="lbl">New agent</span>
@@ -241,7 +246,9 @@ export function AgentsPage() {
           onToggle={(i, on) => {
             const s = skills[i]!
             setSkills((l) => l.map((x, k) => (k === i ? { ...x, on } : x)))
-            toast(on ? `Agents can use “${s.n}” again.` : `Agents won't load “${s.n}”.`)
+            const said = on ? `Agents can use “${s.n}” again.` : `Agents won't load “${s.n}”.`
+            if (live && s.id) return void save(skillsApi.enable(s.id, on), said)
+            toast(said)
           }}
         />
       </section>
@@ -264,7 +271,7 @@ export function AgentsPage() {
           }
           const used = new Set(agents.map((x) => x.k))
           const k = [...a.n.toUpperCase().replace(/[^A-Z]/g, '')].find((c) => !used.has(c)) || 'X'
-          setCustoms((l) => [...l, { ...a, k, on: true, by: 'Akashdeep', tasks: 0 }])
+          setCustoms((l) => [...l, { ...a, k, on: true, by: getUser()?.display_name ?? getUser()?.name ?? '', tasks: 0 }])
           select(k)
           toast(`${a.n} joined the team. ${a.when === 'mention' ? `Mention ${handle(a.n)} in a task to bring it in.` : 'It joins the next matching task.'}`)
         }}
@@ -274,6 +281,16 @@ export function AgentsPage() {
         agents={agents}
         onClose={() => setSkOpen(false)}
         onAdd={(s) => {
+          if (live)
+            return void skillsApi.add(s).then(
+              (r) => {
+                setSkills((l) => [toSkill(r), ...l])
+                setSkFlash((f) => ({ i: 0, n: (f?.n ?? 0) + 1 }))
+                toast(`“${s.n}” is ready. Agents load it when a task fits its description.`)
+                void qc.invalidateQueries({ queryKey: ['skills', ws] })
+              },
+              (e: unknown) => toast(e instanceof Error ? e.message : 'Couldn’t add the skill'),
+            )
           setSkills((l) => [{ ...s, src: 'Workspace', uses: 0, on: true }, ...l])
           setSkFlash((f) => ({ i: 0, n: (f?.n ?? 0) + 1 }))
           toast(`“${s.n}” is ready. Agents load it when a task fits its description.`)
