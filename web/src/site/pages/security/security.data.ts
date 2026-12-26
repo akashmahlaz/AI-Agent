@@ -158,7 +158,7 @@ export const SECRETS: Spec[] = [
   },
   { b: 'Model keys are encrypted', t: 'Your provider keys are stored encrypted with AES-256-GCM, and decrypted on the server only when a call is made.' },
   { b: 'Kept out of the sandbox', t: 'Every sandboxed command starts with an empty environment, so no key or token can be read from it.' },
-  { b: 'Planned: masking in chats', t: 'Hiding values that look like keys or tokens in task chats and logs is planned, not built.' },
+  { b: 'Secrets kept out of transcripts', t: 'Values that look like keys or tokens, and each task\u2019s own secrets, are replaced with [sealed] before a task\u2019s chat or tool output is saved or shown.' },
 ]
 
 export const ENCRYPTION: Spec[] = [
