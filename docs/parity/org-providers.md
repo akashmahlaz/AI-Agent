@@ -33,7 +33,7 @@ The admin page for the company's own model-provider keys. Keys are pasted once, 
 | org-providers-027 | Relay | Drill controls | Pick which key fails ("1. Anthropic · production fails"…), how (runs out of credit / stops answering / returns errors), Run a drill; hidden with no keys; disabled in the error state | real (client only) | nothing |
 | org-providers-028 | Relay | Run a drill | Station turns failed; log lines with hh:mm:ss.mmm stamps: "Drill. X returned 429…", "Stopped sending new requests to X. N running tasks keep their sandboxes, files and progress.", dots fly to the next key each group may use, "Handing over at each task's next step: N to …", Data skip note, "N of M handed over. None restarted. Longest pause 1.4 s.", waiting line | real | nothing (POST …/providers/drill: dry run of where each running task would move) |
 | org-providers-029 | Relay | Drill with nothing running | "Nothing was running on X. The relay skips it until it answers again." | real | nothing |
-| org-providers-030 | Relay | Drill end line | "In a real outage we would now alert #platform-alerts in Slack and email 5 admins. This drill sent nothing." | sample | Alert channel and admin count from workspace settings |
+| org-providers-030 | Relay | Drill end line | "In a real outage we would now alert #platform-alerts in Slack and email 5 admins. This drill sent nothing." | real | nothing (owners and admins counted from members, Slack from the connected integration) |
 | org-providers-031 | Relay | End drill | Restores every key, dots fly home, log "Drill over…", Run a drill enabled again | real (client only) | nothing |
 | org-providers-032 | Relay | Legend and note | "A running task", "Pinned to your endpoint", "A drill moves nothing real…" | real | nothing |
 | org-providers-033 | Relay | Calm log | "23 tasks running on company keys. All four providers are answering." | real | nothing |
@@ -99,4 +99,4 @@ The admin page for the company's own model-provider keys. Keys are pasted once, 
 - Shared: workspace model, role guard, GET /admin/groups, /admin/members
 
 ## Counts
-real: 56 · real (client only): 22 · sample: 1 · simulated: 1 · missing: 0 · differs: 0 · total: 80
+real: 57 · real (client only): 22 · sample: 0 · simulated: 1 · missing: 0 · differs: 0 · total: 80
