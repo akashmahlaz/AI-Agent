@@ -501,9 +501,28 @@ pub async fn finish(db: &PgPool, conversation: Uuid, root: &Path, has_repo: bool
     if let Some(ws) = set_state(db, conversation, state, None).await? {
         // Ready for review: the task's owner hears about it in the inbox.
         if state == "ready_for_review" {
-            let row = sqlx::query("select user_id, title from conversations where id = $1").bind(conversation).fetch_one(db).await?;
+            let row = sqlx::query("select user_id, title, repo, checks, review, diff_added, diff_removed, diff_files from conversations where id = $1").bind(conversation).fetch_one(db).await?;
             let owner: Uuid = row.try_get("user_id")?;
             let title: String = row.try_get("title")?;
+            let repo: String = row.try_get::<Option<String>, _>("repo")?.map(|r| r.rsplit('/').next().unwrap_or(&r).to_owned()).unwrap_or_default();
+            // The facts under the item: tests, the Reviewer's outcome, the change.
+            let checks: Value = row.try_get::<Option<Value>, _>("checks")?.unwrap_or(Value::Null);
+            let review: Value = row.try_get::<Option<Value>, _>("review")?.unwrap_or(Value::Null);
+            let mut facts: Vec<Value> = Vec::new();
+            if let Some(p) = checks.get("passed").and_then(Value::as_i64) {
+                let f = checks.get("failed").and_then(Value::as_i64).unwrap_or(0);
+                facts.push(if f > 0 { json!({ "text": format!("{} tests, {f} failing", p + f) }) } else { json!({ "ok": format!("{p} tests passed") }) });
+            }
+            match review.get("verdict").and_then(Value::as_str) {
+                Some("approve") => {
+                    let n = review.get("attention").and_then(Value::as_array).map(Vec::len).unwrap_or(0);
+                    facts.push(json!({ "ok": if n > 0 { format!("Reviewer approved, {n} {}", if n == 1 { "note" } else { "notes" }) } else { "Reviewer approved".to_owned() } }));
+                }
+                Some(_) => facts.push(json!({ "text": "Reviewer asked for changes" })),
+                None => {}
+            }
+            let files: i32 = row.try_get("diff_files")?;
+            facts.push(json!({ "diff": [row.try_get::<i32, _>("diff_added")?, row.try_get::<i32, _>("diff_removed")?], "post": format!(" · {files} {}", if files == 1 { "file" } else { "files" }), "mono": "all" }));
             let open: bool = sqlx::query_scalar("select exists(select 1 from inbox_items where conversation_id = $1 and kind = 'review' and state <> 'done')")
                 .bind(conversation)
                 .fetch_one(db)
@@ -511,15 +530,19 @@ pub async fn finish(db: &PgPool, conversation: Uuid, root: &Path, has_repo: bool
             if !open {
                 let id = Uuid::now_v7();
                 sqlx::query(
-                    "insert into inbox_items (id, workspace_id, user_id, kind, conversation_id, agent_key, body, options)
-                     values ($1, $2, $3, 'review', $4, 'R', $5, $6)",
+                    "insert into inbox_items (id, workspace_id, user_id, kind, conversation_id, agent_key, body, options, context)
+                     values ($1, $2, $3, 'review', $4, 'R', $5, $6, $7)",
                 )
                 .bind(id)
                 .bind(ws)
                 .bind(owner)
                 .bind(conversation)
-                .bind(format!("“{title}” is ready for your review."))
-                .bind(json!([{ "label": "Open review", "say": null, "to": format!("/review/{conversation}") }]))
+                .bind(format!("The team finished “{title}”. The pull request is ready for you to open."))
+                .bind(json!([
+                    { "label": "Review changes", "say": null, "to": format!("/review/{conversation}") },
+                    { "label": "Open pull request", "say": format!("Opened the pull request on {repo}") },
+                ]))
+                .bind(json!([{ "facts": facts }]))
                 .execute(db)
                 .await?;
                 crate::live::publish_to(ws, owner, "inbox.created", json!({ "id": id, "userId": owner, "kind": "review" }));

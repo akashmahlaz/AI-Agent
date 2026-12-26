@@ -613,8 +613,23 @@ pub async fn inbox_answer(State(state): State<AppState>, headers: HeaderMap, Pat
         return Err(AppError::Conflict("that item is already done".into()));
     }
     resolved(&row, id)?;
-    // An approval (a policy request, a sign-off, a budget) is decided now.
-    if let Some(a) = row.try_get::<Option<Uuid>, _>("approval_id")? {
+    let kind: String = row.try_get("kind")?;
+    let task: Option<Uuid> = row.try_get("conversation_id")?;
+    let mut opened: Option<Value> = None;
+    // A review item's "Open pull request": the person opens it here, as on the review page.
+    if let (true, Some(t)) = (kind == "review" && answer.to_ascii_lowercase().contains("pull request"), task) {
+        let title: String = sqlx::query_scalar("select title from conversations where id = $1").bind(t).fetch_one(&state.db).await?;
+        let body: super::pull_request::PullRequestBody = serde_json::from_value(json!({ "title": title })).map_err(|e| AppError::Internal(e.to_string()))?;
+        match super::pull_request::open_pull_request(State(state.clone()), Path(t), headers.clone(), Json(body)).await {
+            Ok(Json(pr)) => opened = Some(pr),
+            Err(e) => {
+                // Not opened: the item stays open.
+                sqlx::query("update inbox_items set state = 'open', answered_with = null, answered_at = null, deliver_at = null where id = $1").bind(id).execute(&state.db).await?;
+                return Err(e);
+            }
+        }
+        sqlx::query("update inbox_items set delivered_at = now() where id = $1").bind(id).execute(&state.db).await?;
+    } else if let Some(a) = row.try_get::<Option<Uuid>, _>("approval_id")? {
         let yes = answer.to_ascii_lowercase().starts_with("approve") || answer.eq_ignore_ascii_case("yes");
         super::policy::decide(&state, a, auth.user_id, yes).await?;
         sqlx::query("update inbox_items set delivered_at = now() where id = $1").bind(id).execute(&state.db).await?;
@@ -631,7 +646,7 @@ pub async fn inbox_answer(State(state): State<AppState>, headers: HeaderMap, Pat
     }
     let ws: Uuid = row.try_get("workspace_id")?;
     audit::write(&state.db, Audit::person(auth.user_id, "inbox.answered").workspace(ws).target("inbox_item", id, None).after(json!({ "answer": answer })).req(&headers)).await?;
-    Ok(Json(json!({ "ok": true, "undoSeconds": UNDO_WINDOW.as_secs() })))
+    Ok(Json(json!({ "ok": true, "undoSeconds": UNDO_WINDOW.as_secs(), "pullRequest": opened })))
 }
 
 /// Delivers an inbox answer to its agent, unless it was undone.

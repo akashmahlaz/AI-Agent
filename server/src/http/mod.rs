@@ -32,7 +32,7 @@ mod integrations;
 mod invites;
 mod logs;
 mod meta;
-mod pull_request;
+pub(crate) mod pull_request;
 mod repo_profile;
 mod perm;
 pub(crate) mod org_providers;

@@ -67,6 +67,8 @@ export function toItem(a: ApiItem): Item {
     text: a.text,
     ctx: Array.isArray(a.ctx) ? a.ctx : [],
     acts: (a.acts ?? []).map((x) => ({ label: x.label, say: x.say ?? null, to: x.to, ask: x.ask })),
+    // A review's primary button opens the pull request, as designed.
+    pri: a.kind === 'review' && (a.acts ?? []).some((x) => x.label === 'Open pull request') ? (a.acts ?? []).findIndex((x) => x.label === 'Open pull request') : undefined,
     reply: a.reply ?? undefined,
     open: { label: a.open.label, to: a.open.to },
   }
