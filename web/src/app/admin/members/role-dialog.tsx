@@ -1,6 +1,7 @@
 // Change one or more people's role, with a clear list of what they gain,
 // lose and keep; and the small "add to a group" dialog for bulk actions.
 import { useState, type ReactNode } from 'react'
+import { short } from '@/app/org/api'
 import { Dialog } from '@/app/ui-kit/dialog'
 import type { OrgRole } from '@/app/org/data'
 import { CAPS, ROLES, ROLE_D, aRole, first, groupNames, has, names, type GroupMap, type PGroup, type Person } from './members.data'
@@ -170,7 +171,7 @@ export function BulkGroupDialog({ targets, groups, onClose, onSave }: { targets:
             {g.repos.map((r, i) => (
               <span key={r}>
                 {i > 0 && ' and '}
-                <code>{r}</code>
+                <code>{short(r)}</code>
               </span>
             ))}
             .

@@ -3,15 +3,16 @@
 // one you point at, exactly what agents can and can't do there.
 import { useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { TEAM } from '../team'
-import { CAN, CANT, REPO_ACCESS } from './invite.data'
+import { CAN, CANT, SAMPLE_VIEW, type InviteView } from './invite.data'
 import { Info, Lock, No, Yes } from './icons'
 
 export type MapState = 'reach' | 'joining' | 'in'
 
-export function AccessMap({ state, lit }: { state: MapState; lit: CSSProperties[] }) {
+export function AccessMap({ state, lit, view = SAMPLE_VIEW.access }: { state: MapState; lit: CSSProperties[]; view?: InviteView['access'] }) {
+  const REPO_ACCESS = view.repos
   const [sel, setSel] = useState(0)
   const items = useRef<(HTMLLIElement | null)[]>([])
-  const r = REPO_ACCESS[sel]!
+  const r = REPO_ACCESS[sel] ?? { n: '', on: false, d: '' }
 
   const keys = (e: KeyboardEvent<HTMLUListElement>) => {
     const i = items.current.findIndex((el) => el === document.activeElement)
@@ -33,7 +34,7 @@ export function AccessMap({ state, lit }: { state: MapState; lit: CSSProperties[
         {state === 'joining' ? (
           <>
             <span className="spin dk" />
-            Adding you to Payments
+            Adding you to {view.group}
           </>
         ) : state === 'in' ? (
           <>
@@ -47,8 +48,8 @@ export function AccessMap({ state, lit }: { state: MapState; lit: CSSProperties[
       <div className="win">
         <div className="wt">
           <span className="mark" aria-hidden="true" />
-          <b>Kirana Labs</b>
-          <span className="tag">Team · 48 members</span>
+          <b>{view.workspace}</b>
+          <span className="tag">{view.tag}</span>
         </div>
         <div className={state === 'in' ? 'crew on' : 'crew'}>
           {TEAM.map((a, i) => (
@@ -59,8 +60,8 @@ export function AccessMap({ state, lit }: { state: MapState; lit: CSSProperties[
           <small>{state === 'in' ? 'Your four agents are ready' : 'Your four agents, once you join'}</small>
         </div>
         <div className="lab">
-          <span>Repositories in Kirana Labs</span>
-          <span>2 of 6 through Payments</span>
+          <span>Repositories in {view.workspace}</span>
+          <span>{`${REPO_ACCESS.filter((x) => x.on).length} of ${REPO_ACCESS.length} through ${view.group}`}</span>
         </div>
         <ul className="repos" role="listbox" aria-label="Repositories" onKeyDown={keys}>
           {REPO_ACCESS.map((x, i) => (
@@ -99,13 +100,13 @@ export function AccessMap({ state, lit }: { state: MapState; lit: CSSProperties[
                 {CANT.map((c, k) => (
                   <div key={c} className="it n" style={{ animationDelay: `${k * 60 + 120}ms` }}>
                     <No />
-                    <span>{c}</span>
+                    <span>{c.replace('Payments', view.group)}</span>
                   </div>
                 ))}
               </div>
               <div className="full">
                 <Info />
-                <span>When you start a task here, it uses the Payments pool of hours. A person, usually you, opens the pull request.</span>
+                <span>When you start a task here, it uses the {view.group} pool of hours. A person, usually you, opens the pull request.</span>
               </div>
             </>
           ) : (

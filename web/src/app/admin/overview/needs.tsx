@@ -1,5 +1,6 @@
 // "Needs you": invites, policy warnings and sign-in problems for an admin.
-// Resend and Snooze clear an item (with a toast); nothing is sent anywhere.
+// Resend and Snooze clear an item (with a toast). Live, the invites are the
+// workspace's pending ones and Resend all sends them again.
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { cx } from '@/app/ui-kit/cx'
@@ -32,11 +33,17 @@ export function Needs({
   count,
   sk,
   onDismiss,
+  invites = NEED_INVITES,
+  onResend,
 }: {
   items: NeedId[]
   count: string
   sk: boolean
   onDismiss: (id: NeedId, msg: string) => void
+  /** Pending invites: [email, where, expires soon]. */
+  invites?: [string, string, boolean][]
+  /** Live: sends every pending invite again, giving back how many. */
+  onResend?: () => Promise<number>
 }) {
   const [gone, setGone] = useState<NeedId[]>([])
   const [sending, setSending] = useState(false)
@@ -74,10 +81,10 @@ export function Needs({
               </svg>
             </span>
             <div>
-              <b>3 invites waiting for an answer</b>
+              <b>{`${invites.length} ${invites.length === 1 ? 'invite' : 'invites'} waiting for an answer`}</b>
               <p>Seats bill only once someone accepts.</p>
               <div className="invs">
-                {NEED_INVITES.map(([e, where, soon]) => (
+                {invites.map(([e, where, soon]) => (
                   <div key={e} className="inv">
                     <span className="mono">{e}</span>
                     {soon ? <span className="tag warn">{where}</span> : <span>{where}</span>}
@@ -92,6 +99,13 @@ export function Needs({
                 disabled={sending}
                 onClick={() => {
                   setSending(true)
+                  if (onResend) {
+                    onResend().then(
+                      (n) => dismiss('inv', `Sent ${n} ${n === 1 ? 'invite' : 'invites'} again. Each link is good for 7 more days.`),
+                      () => setSending(false),
+                    )
+                    return
+                  }
                   timers.current.push(setTimeout(() => dismiss('inv', 'Sent 3 invites again. Each link is good for 7 more days.'), 900))
                 }}
               >

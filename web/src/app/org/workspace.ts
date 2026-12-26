@@ -1,43 +1,41 @@
-import { useCallback, useSyncExternalStore } from 'react'
-import { PERSONAL, WORKSPACE } from './data'
-
-export type WorkspaceId = typeof WORKSPACE.id | typeof PERSONAL.id
-
-const KEY = 'lc-workspace'
-const listeners = new Set<() => void>()
-// Used when localStorage is unavailable (private mode).
-let memory: WorkspaceId | null = null
-
-function read(): WorkspaceId {
-  try {
-    return localStorage.getItem(KEY) === PERSONAL.id ? PERSONAL.id : WORKSPACE.id
-  } catch {
-    return memory ?? WORKSPACE.id
-  }
-}
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback } from 'react'
+import { cachedWorkspaces, workspacesQuery, wsApi, type Ws } from './api'
 
 /**
- * Which workspace the sidebar shows: the team (Kirana Labs, the default the
- * designs show) or the person's own. Kept in localStorage "lc-workspace";
- * sample only until the server has workspaces.
+ * The person's workspaces and the current one (the sidebar's switcher),
+ * from the server. Switching tells the server, then reloads everything
+ * scoped to a workspace (the task list first).
  */
-export function useWorkspace() {
-  const ws = useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb)
-      return () => listeners.delete(cb)
-    },
-    read,
-    () => WORKSPACE.id as WorkspaceId,
-  )
-  const setWs = useCallback((next: WorkspaceId) => {
-    memory = next
-    try {
-      localStorage.setItem(KEY, next)
-    } catch {
-      /* private mode: the choice lasts for this page only */
-    }
-    listeners.forEach((l) => l())
-  }, [])
-  return [ws, setWs] as const
+export function useWorkspaces() {
+  const q = useQuery({ ...workspacesQuery, placeholderData: cachedWorkspaces })
+  const list = q.data?.workspaces ?? []
+  const current: Ws | undefined = list.find((w) => w.current) ?? list[0]
+  return { list, current, loading: q.isPending && !q.data }
 }
+
+export function useWorkspace() {
+  const { list, current } = useWorkspaces()
+  const qc = useQueryClient()
+  const setWs = useCallback(
+    async (id: string) => {
+      if (id === current?.id) return
+      await wsApi.switchTo(id)
+      await qc.invalidateQueries({ queryKey: workspacesQuery.queryKey })
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['conversations'] }),
+        qc.invalidateQueries({ queryKey: ['runs'] }),
+        qc.invalidateQueries({ queryKey: ['github-repos'] }),
+        qc.invalidateQueries({ queryKey: ['enterprise'] }),
+      ])
+    },
+    [current?.id, qc],
+  )
+  return [current, setWs, list] as const
+}
+
+/** The current workspace's id, once known. */
+export const useWorkspaceId = () => useWorkspaces().current?.id
+
+/** "Team", "Trial", "Free" from a plan key. */
+export const planLabel = (plan: string) => (plan ? plan[0]!.toUpperCase() + plan.slice(1) : '')
