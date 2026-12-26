@@ -464,7 +464,9 @@ pub async fn group_repos<'e, E: PgExecutor<'e>>(db: E, workspace_id: Uuid, user_
           where g.workspace_id = $1 and gm.user_id = $2
          union
          select lower(r) from service_accounts sa, unnest(sa.repos) r
-          where sa.workspace_id = $1 and sa.user_id = $2 and sa.revoked_at is null",
+          where sa.workspace_id = $1 and sa.user_id = $2 and sa.revoked_at is null
+         union
+         select lower(repo) from repo_grants where workspace_id = $1 and user_id = $2 and expires_at > now()",
     )
     .bind(workspace_id)
     .bind(user_id)

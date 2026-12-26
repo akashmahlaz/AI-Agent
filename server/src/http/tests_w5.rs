@@ -617,3 +617,71 @@ async fn integrations_permissions_gate_log_and_webhooks() {
     let Json(v) = hub::list(State(st.clone()), h(&member.token)).await.unwrap();
     assert_eq!(v["waiting"], json!(["gitlab"]));
 }
+
+#[tokio::test]
+async fn repositories_connect_access_requests_and_home() {
+    use super::repos;
+    let st = st!();
+    let owner = person(&st, "Wei").await;
+    let lead = person(&st, "Lead").await;
+    let asker = person(&st, "Rahul").await;
+    let ws = team(&st, &owner, &[(&lead, "member"), (&asker, "member")]).await;
+    let group: Uuid = sqlx::query_scalar("select id from groups where workspace_id = $1").bind(ws).fetch_one(&st.db).await.unwrap();
+    sqlx::query("update groups set lead_id = $2 where id = $1").bind(group).bind(lead.id).execute(&st.db).await.unwrap();
+    sqlx::query("insert into group_members (group_id, user_id) values ($1, $2)").bind(group).bind(lead.id).execute(&st.db).await.unwrap();
+    super::perm::changed();
+
+    let Json(v) = repos::list(State(st.clone()), h(&asker.token)).await.unwrap();
+    let names: Vec<&str> = v["repos"].as_array().unwrap().iter().map(|r| r["repo"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["kirana-labs/billing-api", "kirana-labs/dukaan-web"]);
+    let billing = &v["repos"][0];
+    assert_eq!(billing["groups"][0]["n"], "Payments");
+    assert_eq!(billing["canStart"], false);
+    assert_eq!(v["canConnect"], false);
+    // Members can't connect or disconnect.
+    assert_eq!(status(&repos::connect(State(st.clone()), h(&asker.token), body(json!({ "repo": "kirana-labs/infra" }))).await.unwrap_err()), StatusCode::FORBIDDEN);
+    repos::connect(State(st.clone()), h(&owner.token), body(json!({ "repo": "Kirana-Labs/Infra", "groups": [group] }))).await.unwrap();
+    let Json(v) = repos::list(State(st.clone()), h(&owner.token)).await.unwrap();
+    assert_eq!(v["repos"].as_array().unwrap().len(), 3);
+
+    // Asking for access goes to the group's lead; a second ask is refused.
+    let Json(a) = repos::ask(State(st.clone()), h(&asker.token), path2("kirana-labs/billing-api"), body(json!({ "why": "Fix the payout timeout" }))).await.unwrap();
+    let req: Uuid = a["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(status(&repos::ask(State(st.clone()), h(&asker.token), path2("kirana-labs/billing-api"), body(json!({}))).await.unwrap_err()), StatusCode::CONFLICT);
+    let n: i64 = sqlx::query_scalar("select count(*) from inbox_items where user_id = $1 and kind = 'approval'").bind(lead.id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 1);
+    // The asker can't answer their own; the lead sees and approves it.
+    assert_eq!(status(&repos::approve(State(st.clone()), h(&asker.token), Path(req), None).await.unwrap_err()), StatusCode::FORBIDDEN);
+    let Json(home) = repos::home(State(st.clone()), h(&lead.token), path2("kirana-labs/billing-api")).await.unwrap();
+    assert_eq!(home["requests"][0]["why"], "Fix the payout timeout");
+    assert_eq!(home["groups"][0]["lead"], "Lead");
+    assert_eq!(home["protected"][0][0], "main");
+    repos::approve(State(st.clone()), h(&lead.token), Path(req), None).await.unwrap();
+    super::perm::changed();
+    let Json(v) = repos::list(State(st.clone()), h(&asker.token)).await.unwrap();
+    assert_eq!(v["repos"].as_array().unwrap().iter().find(|r| r["repo"] == "kirana-labs/billing-api").unwrap()["canStart"], true);
+    // The grant ends on its own.
+    sqlx::query("update repo_grants set expires_at = now() - interval '1 minute' where user_id = $1").bind(asker.id).execute(&st.db).await.unwrap();
+    super::perm::changed();
+    let Json(v) = repos::list(State(st.clone()), h(&asker.token)).await.unwrap();
+    assert_eq!(v["repos"][0]["canStart"], false);
+    // Decline sends a note.
+    let Json(a) = repos::ask(State(st.clone()), h(&asker.token), path2("kirana-labs/billing-api"), body(json!({}))).await.unwrap();
+    repos::decline(State(st.clone()), h(&owner.token), Path(a["id"].as_str().unwrap().parse().unwrap())).await.unwrap();
+    let n: i64 = sqlx::query_scalar("select count(*) from inbox_items where user_id = $1 and kind = 'alert'").bind(asker.id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 2);
+
+    // The home lists the repository's own tasks and pull requests.
+    sqlx::query("insert into conversations (id, user_id, title, channel, repo, workspace_id, task_state, pr_number, pr_state) values ($1, $2, 'Invoice GST rounding', 'coding', 'kirana-labs/billing-api', $3, 'pr_open', 482, 'open')")
+        .bind(Uuid::now_v7()).bind(owner.id).bind(ws).execute(&st.db).await.unwrap();
+    let Json(home) = repos::home(State(st.clone()), h(&owner.token), path2("kirana-labs/billing-api")).await.unwrap();
+    assert_eq!(home["prs"][0]["number"], 482);
+    assert_eq!(home["done"][0]["title"], "Invoice GST rounding");
+    assert_eq!(home["month"], 1);
+    // Disconnect: gone from the list, audited.
+    repos::disconnect(State(st.clone()), h(&owner.token), path2("kirana-labs/infra")).await.unwrap();
+    let Json(v) = repos::list(State(st.clone()), h(&owner.token)).await.unwrap();
+    assert_eq!(v["repos"].as_array().unwrap().len(), 2);
+    let n: i64 = sqlx::query_scalar("select count(*) from audit_logs where workspace_id = $1 and action like 'repo.%'").bind(ws).fetch_one(&st.db).await.unwrap();
+    assert!(n >= 6);
+}

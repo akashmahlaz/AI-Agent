@@ -10,6 +10,7 @@ mod codex;
 mod conversations;
 mod environments;
 mod error;
+pub(crate) mod repos;
 pub(crate) mod hub;
 pub(crate) mod hooks;
 mod run_states;
@@ -252,6 +253,7 @@ pub fn router(state: AppState) -> Router {
         .merge(hooks::routes())
         .merge(automations::routes())
         .merge(hub::routes())
+        .merge(repos::routes())
         // API tokens: scope, workspace and call counting on every route.
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), tokens::guard))
         // The caller's address, for workspaces that list where people may sign in from.
