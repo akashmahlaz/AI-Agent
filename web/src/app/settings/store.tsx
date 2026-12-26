@@ -24,7 +24,9 @@ function useStoreValue(toast: (t: string) => void, dialog: ReturnType<typeof use
   const invitesQ = useQuery({ ...invitesQuery(wsId), enabled: team && (current?.role === 'owner' || current?.role === 'admin'), retry: 0 })
   const meRow: Member = { n: me, m: email, r: current ? ROLE_NAME[current.role] : 'Owner', a: 'Now', g: '', id: user?.id }
   const members: Member[] = team && membersQ.data ? toMembers(membersQ.data, invitesQ.data ?? [], user?.id) : [meRow]
-  const [plan, setPlan] = useState<PlanName>(team ? 'Team' : 'Pro')
+  // The workspace's own plan (switching plans waits for payments).
+  const [picked, setPlan] = useState<PlanName | null>(null)
+  const plan: PlanName = picked ?? planOf(current?.plan, team)
   const [paused, setPaused] = useState(false)
   // Your API keys in this workspace (personal tokens), with the page's own marks.
   const keysQ = useQuery({
@@ -38,7 +40,8 @@ function useStoreValue(toast: (t: string) => void, dialog: ReturnType<typeof use
   const P = PLANS[plan]
   const includedHours = P.perMember ? P.hrs * billed : P.hrs
   const monthlyCost = P.perMember ? P.m * billed : P.m
-  const used = sum(PERIODS.dec.data)
+  const usageQ = useQuery({ queryKey: ['usage', new Date().toISOString().slice(0, 7)], queryFn: () => api<{ days: number[] }>(`/me/usage?month=${new Date().toISOString().slice(0, 7)}`), retry: 0 })
+  const used = usageQ.data ? sum(usageQ.data.days) : import.meta.env.DEV ? sum(PERIODS.dec.data) : 0
   return {
     user,
     me,
@@ -66,6 +69,9 @@ function useStoreValue(toast: (t: string) => void, dialog: ReturnType<typeof use
     updateDialog: dialog.update,
   }
 }
+
+/** The page's plan name from the workspace's plan key. */
+const planOf = (p: string | undefined, team: boolean): PlanName => (p === 'free' ? 'Free' : p === 'pro' ? 'Pro' : p === 'team' || p === 'trial' || team ? 'Team' : 'Pro')
 
 const ROLE_NAME = { owner: 'Owner', admin: 'Admin', member: 'Member', viewer: 'Viewer' } as const satisfies Record<string, Role>
 const GROUPS = ['g2', 'g3', 'g4', 'g5']

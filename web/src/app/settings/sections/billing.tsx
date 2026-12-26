@@ -3,12 +3,48 @@
 import { Link } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { Check } from '../icons'
-import { COUNTRIES, INVOICES, invoiceTotal, PLAN_RANK, PLANS, type PlanName } from '../settings.data'
+import { useQuery } from '@tanstack/react-query'
+import { api } from '@/lib/api'
+import type { ApiInvoice } from '@/app/admin/billing/billing.api'
+import { COUNTRIES, INVOICES, invoiceTotal, PLAN_RANK, PLANS, type Invoice, type PlanName } from '../settings.data'
 import s from '../settings.module.css'
 import { cx, emailOk, money, n0, plural, Sec, useStore, wait } from '../store'
 
+/** "January 1, 2027": the first of next month, when the plan renews. */
+const firstOfNext = () => {
+  const d = new Date()
+  return new Date(d.getFullYear(), d.getMonth() + 1, 1).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
+}
+
+/** An invoice row: the server's drafted invoices for the workspace, or the design's sample in development. */
+type Row = Invoice & { total: number; status: string; seatPrice: number; extraRate: number }
+const fromApi = (i: ApiInvoice): Row => ({
+  date: new Date(i.issuedOn).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+  id: i.number,
+  members: i.seats,
+  extraHours: i.extraHours,
+  extraMonth: new Date(i.period).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' }),
+  total: i.totalCents / 100,
+  status: i.status,
+  seatPrice: i.seats ? i.seatCents / 100 / i.seats : 0,
+  extraRate: i.extraHours ? i.extraCents / 100 / i.extraHours : 0,
+})
+
 export function Billing() {
   const store = useStore()
+  const admin = store.current?.role === 'owner' || store.current?.role === 'admin'
+  const bq = useQuery({
+    queryKey: ['billing-summary', store.wsId],
+    queryFn: () => api<{ invoices: ApiInvoice[] }>(`/workspaces/${store.wsId}/billing`),
+    enabled: store.team && admin && !!store.wsId,
+    retry: 0,
+    staleTime: 60_000,
+  })
+  const ROWS: Row[] = bq.data
+    ? bq.data.invoices.map(fromApi)
+    : import.meta.env.DEV
+      ? INVOICES.map((i) => ({ ...i, total: invoiceTotal(i), status: 'paid', seatPrice: PLANS.Team.m, extraRate: PLANS.Team.extra ?? 0 }))
+      : []
   const { plan, billed, members } = store
   const P = PLANS[plan]
   const [picker, setPicker] = useState(false)
@@ -48,26 +84,26 @@ export function Billing() {
     if (ok) store.toast('Billing details saved')
   }
   const viewInvoice = (i: number) => {
-    const inv = INVOICES[i]!
-    const base = inv.members * PLANS.Team.m
-    const extra = inv.extraHours * (PLANS.Team.extra ?? 0)
-    const total = invoiceTotal(inv)
+    const inv = ROWS[i]!
+    const base = inv.members * inv.seatPrice
+    const extra = inv.extraHours * inv.extraRate
+    const total = inv.total
     void store
       .dialog({
         title: `Invoice ${inv.id}`,
-        text: `Issued ${inv.date} to ${billName || 'you'} · paid with Visa ending 4242`,
+        text: bq.data ? `Issued ${inv.date} to ${billName || 'you'} · ${inv.status === 'paid' ? 'paid' : 'not charged: payments aren\u2019t connected yet'}` : `Issued ${inv.date} to ${billName || 'you'} · paid with Visa ending 4242`,
         body: (
           <div className={s.inv}>
             <div className={s.ln}>
               <span>
-                Team plan, monthly · {inv.members} members × ${PLANS.Team.m}
+                Team plan, monthly · {inv.members} members × ${inv.seatPrice}
               </span>
               <span className="mono">${base.toFixed(2)}</span>
             </div>
             {extra > 0 && (
               <div className={s.ln}>
                 <span>
-                  Extra workspace hours in {inv.extraMonth} · {inv.extraHours} × ${(PLANS.Team.extra ?? 0).toFixed(2)}
+                  Extra workspace hours in {inv.extraMonth} · {inv.extraHours} × ${inv.extraRate.toFixed(2)}
                 </span>
                 <span className="mono">${extra.toFixed(2)}</span>
               </div>
@@ -77,7 +113,7 @@ export function Billing() {
               <span style={{ color: 'var(--faint)' }}>Billed by your providers</span>
             </div>
             <div className={cx(s.ln, s.tot)}>
-              <span>Total paid</span>
+              <span>{inv.status === 'paid' ? 'Total paid' : 'Total'}</span>
               <span className="mono">${total.toFixed(2)}</span>
             </div>
           </div>
@@ -94,7 +130,7 @@ export function Billing() {
     P.perMember ? `${plural(billed, 'member')} · ${money(store.monthlyCost)} a month` : `1 person · ${plan === 'Free' ? 'no charge' : money(P.m) + ' a month'}`,
     P.perMember ? `${n0(store.includedHours)} workspace hours, pooled (${P.hrs} per member)` : `${P.hrs} workspace hours a month`,
     P.perMember ? `${P.par} tasks in parallel per member, ${P.par * billed} in all` : P.par === 1 ? '1 task at a time' : `${P.par} tasks in parallel`,
-    plan === 'Free' ? 'Hours reset January 1, 2027' : 'Renews January 1, 2027',
+    plan === 'Free' ? `Hours reset ${firstOfNext()}` : `Renews ${firstOfNext()}`,
   ]
 
   return (
@@ -196,8 +232,17 @@ export function Billing() {
           <div className={s.row}>
             <span className={s.cardvis} aria-hidden />
             <div className={s.rl}>
-              <b>Visa ending 4242</b>
-              <small>Expires 08/28 · charged on the 1st of each month</small>
+              {import.meta.env.DEV ? (
+                <>
+                  <b>Visa ending 4242</b>
+                  <small>Expires 08/28 · charged on the 1st of each month</small>
+                </>
+              ) : (
+                <>
+                  <b>No card on file</b>
+                  <small>Payments aren{'\u2019'}t connected yet, so nothing is charged.</small>
+                </>
+              )}
             </div>
             <div className={s.rc}>
               <button
@@ -270,15 +315,22 @@ export function Billing() {
               </tr>
             </thead>
             <tbody>
-              {INVOICES.map((inv, i) => (
+              {!ROWS.length && (
+                <tr>
+                  <td colSpan={5} style={{ color: 'var(--faint)' }}>
+                    No invoices yet. The first one is drafted at the start of next month.
+                  </td>
+                </tr>
+              )}
+              {ROWS.map((inv, i) => (
                 <tr key={inv.id}>
                   <td>{inv.date}</td>
                   <td className={cx(s['hide-s'], 'mono')}>{inv.id}</td>
-                  <td className="mono">${invoiceTotal(inv).toFixed(2)}</td>
+                  <td className="mono">${inv.total.toFixed(2)}</td>
                   <td className={s['hide-s']}>
-                    <span className={cx(s.tag, s.ok)}>
+                    <span className={cx(s.tag, inv.status === 'paid' && s.ok)}>
                       <i />
-                      Paid
+                      {inv.status === 'paid' ? 'Paid' : 'Not charged'}
                     </span>
                   </td>
                   <td style={{ textAlign: 'right' }}>

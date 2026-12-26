@@ -9,7 +9,7 @@ import { AGENT_SHARES, PERIODS, PLANS, REPO_SHARES, sum, tasksOn, type Period, t
 import s from '../settings.module.css'
 import { cx, fmt, money, n0, Sec, useActive, useStore } from '../store'
 
-const dayName = (month: number, d: number) => new Date(2026, month, d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+const dayName = (month: number, d: number, year = new Date().getFullYear() - (month > new Date().getMonth() ? 1 : 0)) => new Date(year, month, d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 
 type LiveUsage = { days: number[]; daysInMonth: number; tasks: number; prs: number; tokens: number; byRepo: [string, number][]; byAgent: [string, number][] }
 const compact = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(n))
@@ -26,22 +26,44 @@ function useLivePeriods() {
   const get = (m: string) => () => api<LiveUsage>(`/me/usage?month=${m}`)
   const cur = useQuery({ queryKey: ['usage', month(0)], queryFn: get(month(0)), retry: 0 })
   const prev = useQuery({ queryKey: ['usage', month(1)], queryFn: get(month(1)), retry: 0 })
-  const live = (base: Period, u: LiveUsage | undefined): Period => (u ? { ...base, data: u.days, days: u.daysInMonth, tasks: u.tasks, prs: u.prs, tokens: compact(u.tokens) } : base)
-  const periods: Record<PeriodId, Period> = { dec: live(PERIODS.dec, cur.data), nov: live(PERIODS.nov, prev.data) }
-  return { periods, cur: cur.data }
+  // This month and last, named for real. The pool and price follow the
+  // workspace's plan (no closed month keeps its own); nothing is invented
+  // while they load, and the design's sample only shows in development.
+  const now = new Date()
+  const named = (back: number) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - back, 1)
+    return { name: d.toLocaleDateString('en-US', { month: 'long' }), short: d.toLocaleDateString('en-US', { month: 'short' }), month: d.getMonth(), days: new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() }
+  }
+  const nextFirst = new Date(now.getFullYear(), now.getMonth() + 1, 1).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
+  const live = (back: number, u: LiveUsage | undefined): Period => {
+    const m = named(back)
+    return {
+      name: m.name,
+      month: m.month,
+      days: u?.daysInMonth ?? m.days,
+      data: u?.days ?? (back ? new Array(m.days).fill(0) : new Array(now.getDate()).fill(0)),
+      note: back ? `${m.short} 1 to ${m.short} ${m.days} · closed` : `${m.short} 1 to today · resets ${nextFirst}`,
+      prs: u?.prs ?? 0,
+      tokens: compact(u?.tokens ?? 0),
+      tasks: u?.tasks ?? 0,
+    }
+  }
+  const sample = import.meta.env.DEV && !cur.data && !prev.data && (cur.isError || cur.isPending)
+  const periods: Record<PeriodId, Period> = sample ? PERIODS : { dec: live(0, cur.data), nov: live(1, prev.data) }
+  return { periods, cur: cur.data, sample, endLabel: `${named(0).short} ${named(0).days}`, invoiceDay: `${named(0).short} 1` }
 }
 
 export function Usage() {
   const store = useStore()
   const [period, setPeriod] = useState<PeriodId>('dec')
   const [table, setTable] = useState(false)
-  const { periods, cur } = useLivePeriods()
+  const { periods, cur, sample, endLabel, invoiceDay } = useLivePeriods()
   const Pd = periods[period]
   // Shares by agent and by repository, from the runs when known.
   const total = cur ? Math.max(1e-9, sum(cur.byAgent.map((x) => x[1]))) : 1
-  const agentShares: [string, string, string, number][] = cur ? cur.byAgent.map(([k, h]) => [...(AGENT_ROW[k] ?? [k[0]!.toUpperCase(), k, 'p2']), h / total] as [string, string, string, number]) : AGENT_SHARES
+  const agentShares: [string, string, string, number][] = cur ? cur.byAgent.map(([k, h]) => [...(AGENT_ROW[k] ?? [k[0]!.toUpperCase(), k, 'p2']), h / total] as [string, string, string, number]) : sample ? AGENT_SHARES : []
   const repoTotal = cur ? Math.max(1e-9, sum(cur.byRepo.map((x) => x[1]))) : 1
-  const repoShares: [string, number][] = cur ? cur.byRepo.map(([n, h]) => [n, h / repoTotal]) : REPO_SHARES
+  const repoShares: [string, number][] = cur ? cur.byRepo.map(([n, h]) => [n, h / repoTotal]) : sample ? REPO_SHARES : []
   const maxAgent = Math.max(1e-9, ...agentShares.map((x) => x[3]))
   const maxRepo = Math.max(1e-9, ...repoShares.map((x) => x[1]))
   const used = sum(Pd.data)
@@ -54,7 +76,7 @@ export function Usage() {
       ? 'Within your plan'
       : rate
         ? `About ${fmt(proj - incl)} extra hours, ${money(Math.round((proj - incl) * rate * 100) / 100)} at $${rate.toFixed(2)} each`
-        : `About ${fmt(proj - incl)} hours over. New tasks wait until January 1`
+        : `About ${fmt(proj - incl)} hours over. New tasks wait until the month resets`
   const extraRate = PLANS[store.plan].extra
 
   return (
@@ -63,7 +85,7 @@ export function Usage() {
         <div className={s.seg} role="group" aria-label="Billing period">
           {(['dec', 'nov'] as const).map((p) => (
             <button key={p} type="button" aria-pressed={period === p} onClick={() => setPeriod(p)}>
-              {PERIODS[p].name}
+              {periods[p].name}
             </button>
           ))}
         </div>
@@ -72,9 +94,9 @@ export function Usage() {
       <div className={s.tiles}>
         <Tile label="Workspace hours used" value={fmt(used)} sub={`of ${n0(incl)} included`} bar={Math.min(100, (used / incl) * 100)} />
         <Tile
-          label={period === 'dec' ? 'Projected by Dec 31' : 'Extra hours billed'}
+          label={period === 'dec' ? `Projected by ${sample ? 'Dec 31' : endLabel}` : 'Extra hours billed'}
           value={period === 'dec' ? fmt(proj) : fmt(over)}
-          sub={period === 'dec' ? projTxt : over ? `${money(Math.round(over * (rate ?? 0) * 100) / 100)} on the Dec 1 invoice` : 'Stayed within the plan'}
+          sub={period === 'dec' ? projTxt : over ? `${money(Math.round(over * (rate ?? 0) * 100) / 100)} on the ${sample ? 'Dec 1' : invoiceDay} invoice` : 'Stayed within the plan'}
         />
         <Tile label="Tasks run" value={n0(Pd.tasks)} sub={Pd.tasks ? `${((used / Pd.tasks) * 60).toFixed(0)} workspace minutes each` : 'No tasks yet this month'} />
         <Tile label="Pull requests opened" value={n0(Pd.prs)} sub={`${Pd.tokens} tokens on your keys`} />
