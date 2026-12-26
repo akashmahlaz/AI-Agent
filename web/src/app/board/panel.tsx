@@ -51,7 +51,8 @@ function ActivityRow({ a }: { a: Activity }) {
 }
 
 type Mentionable = ['agent' | 'person', string, string]
-const ALL: Mentionable[] = [
+// Read when typed: the live board swaps in the workspace's people.
+const all = (): Mentionable[] => [
   ...AGENT_KEYS.map((k): Mentionable => ['agent', k, AG[k].name]),
   ...Object.keys(PEOPLE).map((k): Mentionable => ['person', k, PEOPLE[k]!.name]),
 ]
@@ -66,7 +67,7 @@ function CommentBox({ onSend }: { onSend: (text: string) => void }) {
   const [closed, setClosed] = useState(false)
   const m = text.slice(0, caret).match(AT)
   const q = m ? m[1]!.toLowerCase() : null
-  const items = q === null ? [] : ALL.filter((i) => i[2].toLowerCase().startsWith(q) || i[2].toLowerCase().includes(' ' + q)).slice(0, 6)
+  const items = q === null ? [] : all().filter((i) => i[2].toLowerCase().startsWith(q) || i[2].toLowerCase().includes(' ' + q)).slice(0, 6)
   const open = !closed && items.length > 0
   const cur = Math.min(sel, Math.max(0, items.length - 1))
 
@@ -172,8 +173,14 @@ export function Panel({
   onReassign,
   onAnswer,
   onComment,
+  taskId,
+  onShare,
 }: {
   t: Task | null
+  /** The server's id for the task (the live board): links open the real task. */
+  taskId?: string
+  /** Makes a share link for the task and opens it (the live board). */
+  onShare?: () => void
   open: boolean
   comments: Comment[]
   activity: Activity[]
@@ -199,16 +206,28 @@ export function Panel({
               <h2>{t.t}</h2>
               <div className="acts">
                 {t.s === 'rev' && (
-                  <Link className="btn pri sm" to="/review/$id" params={{ id: 'sample' }}>
+                  <Link className="btn pri sm" to="/review/$id" params={{ id: taskId ?? 'sample' }}>
                     Review PR #{t.pr}
                   </Link>
                 )}
-                <Link className="btn sm" to="/chat">
-                  Open task
-                </Link>
-                <Link className="btn sm ghost" to="/share/$id" params={{ id: t.br.replace(/^lc\//, '') }}>
-                  {t.s !== 'done' ? 'Share' : 'View summary'}
-                </Link>
+                {taskId ? (
+                  <Link className="btn sm" to="/chat/$id" params={{ id: taskId }}>
+                    Open task
+                  </Link>
+                ) : (
+                  <Link className="btn sm" to="/chat">
+                    Open task
+                  </Link>
+                )}
+                {onShare ? (
+                  <button type="button" className="btn sm ghost" onClick={onShare}>
+                    {t.s !== 'done' ? 'Share' : 'View summary'}
+                  </button>
+                ) : (
+                  <Link className="btn sm ghost" to="/share/$id" params={{ id: t.br.replace(/^lc\//, '') }}>
+                    {t.s !== 'done' ? 'Share' : 'View summary'}
+                  </Link>
+                )}
               </div>
             </div>
             <button type="button" className="iconbtn" aria-label="Close details" onClick={onClose}>
@@ -290,9 +309,15 @@ export function Panel({
               <h3>
                 Thread summary
                 <span className="sp" />
-                <Link to="/chat" style={{ color: 'var(--blue)', fontWeight: 400 }}>
-                  Read the thread
-                </Link>
+                {taskId ? (
+                  <Link to="/chat/$id" params={{ id: taskId }} style={{ color: 'var(--blue)', fontWeight: 400 }}>
+                    Read the thread
+                  </Link>
+                ) : (
+                  <Link to="/chat" style={{ color: 'var(--blue)', fontWeight: 400 }}>
+                    Read the thread
+                  </Link>
+                )}
               </h3>
               <ul className="sum">
                 {t.sum.map((s) => (

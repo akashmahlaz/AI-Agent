@@ -143,6 +143,84 @@ export function ConfirmCard({
   )
 }
 
+/** The Planner's plan: done steps get the green check, the rest are grey. */
+export function PlanList({ block }: { block: Extract<Block, { kind: 'plan' }> }) {
+  return (
+    <ul className="plan">
+      {block.steps.map((st, i) => (
+        <li key={i} className={st.status === 'done' ? undefined : 'wait'}>
+          <svg className="ok" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+            <path d="M3.5 8.5l3 3 6-7" />
+          </svg>
+          {st.text}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * A question an agent asked the person (the confirm card's look): the
+ * question, the facts that help, and its answers as buttons, or a short
+ * reply box when it offered none. Once answered it says what was chosen.
+ */
+export function QuestionCard({
+  block,
+  onAnswer,
+}: {
+  block: Extract<Block, { kind: 'question' }>
+  onAnswer?: (q: { id: string; runId: string }, answer: string) => Promise<void>
+}) {
+  const [sent, setSent] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [text, setText] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const answered = block.answer ?? sent
+  const send = (a: string) => {
+    if (!onAnswer || busy || !a.trim()) return
+    setBusy(true)
+    setErr(null)
+    onAnswer(block, a.trim()).then(
+      () => setSent(a.trim()),
+      (e: unknown) => setErr(e instanceof Error ? e.message : 'Could not send your answer'),
+    ).finally(() => setBusy(false))
+  }
+  return (
+    <div className="ccard">
+      <div>
+        <b>{block.question}</b>
+        {block.context.length > 0 && <p>{block.context.join(' ')}</p>}
+        {answered && <p>You answered: {answered}</p>}
+        {err && <p role="alert">{err}</p>}
+      </div>
+      {!answered && onAnswer && (
+        <div className="acts">
+          {block.options.length > 0 ? (
+            block.options.map((label, i) => (
+              <button key={label} type="button" disabled={busy} className={'btn' + (i === 0 ? ' primary' : '')} onClick={() => send(label)}>
+                {label}
+              </button>
+            ))
+          ) : (
+            <form
+              className="acts"
+              onSubmit={(e) => {
+                e.preventDefault()
+                send(text)
+              }}
+            >
+              <input className="qin" value={text} onChange={(e) => setText(e.target.value)} placeholder="Your answer" aria-label="Your answer" maxLength={4000} />
+              <button type="submit" className="btn primary" disabled={busy || !text.trim()}>
+                Send
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** A compacted chat keeps a summary in place of its earlier messages. */
 export function SummaryCard({ text }: { text: string }) {
   const [open, setOpen] = useState(false)

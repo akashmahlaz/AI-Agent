@@ -150,6 +150,26 @@ pub async fn open_pull_request(
         return Err(AppError::Conflict("The agent is still working on this task. Open the pull request once it has finished.".into()));
     }
 
+    // The Reviewer guard (Agents page): a task the team worked opens a pull
+    // request only once the Reviewer approved it.
+    let guard_on = super::team::config_any(&state, access.workspace_id, user_id).await?.guards.reviewer_must_approve;
+    if guard_on {
+        use sqlx::Row;
+        let r = sqlx::query(
+            "select review->>'verdict' as verdict, exists(select 1 from runs where conversation_id = $1 and agent_key = 'P') as team
+               from conversations where id = $1",
+        )
+        .bind(id)
+        .fetch_one(&state.db)
+        .await?;
+        let verdict: Option<String> = r.try_get("verdict")?;
+        if r.try_get::<bool, _>("team")? && verdict.as_deref() != Some("approve") {
+            return Err(AppError::Conflict(
+                "The Reviewer hasn't approved this change yet. This workspace asks for the Reviewer's approval before a pull request opens.".into(),
+            ));
+        }
+    }
+
     let gh = super::github_app::token_for_user(&state, user_id)
         .await?
         .ok_or_else(|| AppError::BadRequest("Connect GitHub first.".into()))?;
@@ -257,10 +277,14 @@ pub async fn open_pull_request(
     .bind(&parts)
     .execute(&state.db)
     .await?;
-    sqlx::query("update conversations set updated_at = now() where id = $1")
+    sqlx::query("update conversations set updated_at = now(), pr_number = $2, pr_url = $3, pr_state = $4, pr_checked_at = null where id = $1")
         .bind(id)
+        .bind(number as i32)
+        .bind(&url)
+        .bind(if draft { "draft" } else { "open" })
         .execute(&state.db)
         .await?;
+    crate::agent::team::set_state(&state.db, id, "pr_open", None).await.map_err(super::team::internal)?;
     super::audit::write_logged(
         &state.db,
         super::audit::Audit::person(user_id, if updated_existing { "pr.updated" } else { "pr.opened" })

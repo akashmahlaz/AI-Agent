@@ -2,9 +2,9 @@
 // tag, then its blocks in order.
 import { memo } from 'react'
 import { Markdown } from '@/components/markdown'
-import type { Block } from '@/lib/stream'
+import type { AgentRef, Block } from '@/lib/stream'
 import { AGENT, type Role } from './team'
-import { ConfirmCard, DiffCard, ErrorLine, MessageActions, PullRequestCard, Reasoning, Waiting, WarnLine } from './cards'
+import { ConfirmCard, DiffCard, ErrorLine, MessageActions, PlanList, PullRequestCard, QuestionCard, Reasoning, Waiting, WarnLine } from './cards'
 import { ReadsRow, ToolRow } from './tool-row'
 import { PR_TOOLS, prLink, type Edit, type ToolBlock } from './reply'
 
@@ -20,13 +20,19 @@ export interface TurnActions {
   failed?: boolean
 }
 
-export function AgentTag({ role, className = 'tag' }: { role: Role; className?: string }) {
+export function AgentTag({ role, who, className = 'tag' }: { role: Role; who?: AgentRef; className?: string }) {
   const a = AGENT[role]
-  return <span className={`${className} ${a.tone}`}>{a.letter}</span>
+  return <span className={`${className} ${who?.tone || a.tone}`}>{who?.key.slice(0, 1) || a.letter}</span>
 }
+
+// Team tools whose work shows as its own card (the plan, the question).
+const QUIET = new Set(['update_plan', 'ask_user'])
+type Answer = (q: { id: string; runId: string }, answer: string) => Promise<void>
 
 export const Turn = memo(function Turn(props: {
   role: Role
+  /** The agent the server tagged (its own name and color). */
+  who?: AgentRef
   items: TurnItem[]
   /** Part of the reply that is streaming now. */
   live?: boolean
@@ -36,14 +42,15 @@ export const Turn = memo(function Turn(props: {
   waiting?: { label: string | null } | null
   onConfirm?: (id: string, choice: string) => void
   onReview?: (path?: string) => void
+  onAnswer?: Answer
   actions?: TurnActions
 }) {
-  const { role, items, live, streaming, waiting, onConfirm, onReview, actions } = props
+  const { role, who, items, live, streaming, waiting, onConfirm, onReview, onAnswer, actions } = props
   return (
     <div className="turn">
       <div className="who">
-        <AgentTag role={role} />
-        {AGENT[role].name}
+        <AgentTag role={role} who={who} />
+        {who?.name || AGENT[role].name}
       </div>
       {items.map((it) =>
         it.kind === 'reads' ? (
@@ -51,7 +58,7 @@ export const Turn = memo(function Turn(props: {
         ) : it.kind === 'edits' ? (
           <DiffCard key={it.key} edits={it.edits} onReview={onReview} />
         ) : (
-          <BlockView key={it.key} block={it.block} live={live} streaming={streaming === it.key} onConfirm={onConfirm} />
+          <BlockView key={it.key} block={it.block} live={live} streaming={streaming === it.key} onConfirm={onConfirm} onAnswer={onAnswer} />
         ),
       )}
       {waiting && <Waiting label={waiting.label} />}
@@ -65,11 +72,13 @@ const BlockView = memo(function BlockView({
   live,
   streaming,
   onConfirm,
+  onAnswer,
 }: {
   block: Block
   live?: boolean
   streaming?: boolean
   onConfirm?: (id: string, choice: string) => void
+  onAnswer?: Answer
 }) {
   switch (block.kind) {
     case 'text':
@@ -81,6 +90,7 @@ const BlockView = memo(function BlockView({
     case 'reasoning':
       return <Reasoning block={block} live={live} />
     case 'tool': {
+      if (QUIET.has(block.name) && block.state !== 'error') return null
       const pr = PR_TOOLS.has(block.name) ? prLink(block.result) : null
       return pr ? <PullRequestCard {...pr} /> : <ToolRow block={block} live={live} />
     }
@@ -90,5 +100,9 @@ const BlockView = memo(function BlockView({
       return <ErrorLine text={block.text} />
     case 'warning':
       return <WarnLine text={block.text} />
+    case 'plan':
+      return <PlanList block={block} />
+    case 'question':
+      return <QuestionCard block={block} onAnswer={onAnswer} />
   }
 })

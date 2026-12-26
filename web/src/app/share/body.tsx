@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { NAME } from '@/lib/brand'
 import { route } from '@/app/org/routes'
 import { WarnIc } from '@/app/board/team-base'
-import { ACTOR, FILES, LINK, TEST_LOG, type ChangedFile } from './share.data'
+import { ACTOR, FILES, LINK, TEST_LOG, VIEW, type ChangedFile } from './share.data'
 import { Replay } from './replay'
 import { Term } from './runs'
 
@@ -34,32 +34,58 @@ export function ShareBody({ owner, showDiff, autoplay, run }: { owner: boolean; 
         </span>
         <h1>{LINK.title}</h1>
         <div className="meta">
-          <span className="tag ok">
-            <i />
-            Pull request #251 open
-          </span>
-          <span className="mono">{LINK.repo}</span>
-          <span className="mono">lc/upi-checkout → main</span>
-          <span>Payments group</span>
-          <span>Worked 13m 52s</span>
+          {VIEW.pr.n != null && (
+            <span className={'tag ' + (VIEW.pr.state === 'closed' ? 'warn' : VIEW.pr.state === 'merged' ? 'pur' : 'ok')}>
+              <i />
+              Pull request #{VIEW.pr.n} {VIEW.pr.state === 'merged' ? 'merged' : VIEW.pr.state === 'closed' ? 'closed' : 'open'}
+            </span>
+          )}
+          {LINK.repo && <span className="mono">{LINK.repo}</span>}
+          {VIEW.branch && (
+            <span className="mono">
+              {VIEW.branch} → {VIEW.base}
+            </span>
+          )}
+          {VIEW.group && <span>{VIEW.group}</span>}
+          {VIEW.worked && <span>Worked {VIEW.worked}</span>}
           <span className="team" style={{ paddingLeft: 7 }}>
-            {(['P', 'C', 'T', 'R'] as const).map((a) => (
-              <span key={a} className={'ag ' + ACTOR[a].cls}>{a}</span>
+            {VIEW.team.map((a) => (
+              <span key={a} className={'ag ' + ACTOR[a].cls}>
+                {a}
+              </span>
             ))}
           </span>
         </div>
         <div className="stats">
-          <span className="stat"><b>9</b> files</span>
-          <span className="stat"><b className="a">+412</b> <b className="d">−88</b></span>
-          <span className="stat"><Ok /><b>212</b> tests passed</span>
-          <span className="stat"><b>6</b> break attempts</span>
-          <span className="stat"><b>1</b> note for a person</span>
+          <span className="stat">
+            <b>{VIEW.stats.files}</b> {VIEW.stats.files === 1 ? 'file' : 'files'}
+          </span>
+          <span className="stat">
+            <b className="a">+{VIEW.stats.add}</b> <b className="d">−{VIEW.stats.del}</b>
+          </span>
+          {VIEW.stats.tests != null && (
+            <span className="stat">
+              <Ok />
+              <b>{VIEW.stats.tests}</b> tests passed
+            </span>
+          )}
+          {VIEW.stats.breaks != null && (
+            <span className="stat">
+              <b>{VIEW.stats.breaks}</b> break attempts
+            </span>
+          )}
+          <span className="stat">
+            <b>{VIEW.stats.notes}</b> {VIEW.stats.notes === 1 ? 'note' : 'notes'} for a person
+          </span>
         </div>
       </div>
 
       <section aria-label="Replay">
         <h2 className="sh">
-          How the team got there <small>Replay the 14 minutes, step by step</small>
+          How the team got there{' '}
+          <small>
+            Replay the {VIEW.minutes} {VIEW.minutes === 1 ? 'minute' : 'minutes'}, step by step
+          </small>
         </h2>
         <Replay autoplay={autoplay} run={run} />
       </section>
@@ -70,16 +96,17 @@ export function ShareBody({ owner, showDiff, autoplay, run }: { owner: boolean; 
           <div className="sbox">
             <h3>What changed</h3>
             <ul>
-              <li>UPI is a payment method, with UPI ID checks</li>
-              <li>India sees UPI first, everyone else cards first</li>
-              <li>The order API reads methods from one provider table</li>
+              {VIEW.changed.map((x, i) => (
+                <li key={i}>{x}</li>
+              ))}
             </ul>
           </div>
           <div className="sbox">
             <h3>How it was tested</h3>
             <ul>
-              <li>212 tests pass, 14 of them new</li>
-              <li>Six attempts to break it. The one that worked is fixed and pinned by a test</li>
+              {VIEW.tested.map((x, i) => (
+                <li key={i}>{x}</li>
+              ))}
             </ul>
           </div>
           <div className="sbox watch">
@@ -88,7 +115,9 @@ export function ShareBody({ owner, showDiff, autoplay, run }: { owner: boolean; 
               Worth a person’s eye
             </h3>
             <ul>
-              <li>Should business accounts in India also see UPI first? The agents left this for Meera.</li>
+              {VIEW.watch.map((x, i) => (
+                <li key={i}>{x}</li>
+              ))}
             </ul>
           </div>
         </div>
@@ -96,7 +125,10 @@ export function ShareBody({ owner, showDiff, autoplay, run }: { owner: boolean; 
 
       <section aria-label="Changes">
         <h2 className="sh">
-          Changes <small>9 files · read only</small>
+          Changes{' '}
+          <small>
+            {VIEW.stats.files} {VIEW.stats.files === 1 ? 'file' : 'files'} · read only
+          </small>
         </h2>
         {showDiff ? (
           <Files />
@@ -122,32 +154,45 @@ export function ShareBody({ owner, showDiff, autoplay, run }: { owner: boolean; 
             </span>
             <div>
               <b>{LINK.title}</b>
-              <small>#251 · opened by Akashdeep · Dec 24, 12:16</small>
+              <small>{VIEW.pr.line}</small>
             </div>
           </div>
           <dl>
             <dt>Status</dt>
             <dd>
-              <span className="tag ok">
-                <i />
-                Open
-              </span>
-              Not merged yet
+              {VIEW.pr.n == null ? (
+                <>Not opened yet</>
+              ) : (
+                <>
+                  <span className={'tag ' + (VIEW.pr.state === 'closed' ? 'warn' : VIEW.pr.state === 'merged' ? 'pur' : 'ok')}>
+                    <i />
+                    {VIEW.pr.state === 'merged' ? 'Merged' : VIEW.pr.state === 'closed' ? 'Closed' : 'Open'}
+                  </span>
+                  {VIEW.pr.state === 'merged' ? '' : 'Not merged yet'}
+                </>
+              )}
             </dd>
             <dt>Checks</dt>
             <dd>
-              <Ok /> 3 of 3 passing
+              <Ok /> {VIEW.pr.checks}
             </dd>
             <dt>Review</dt>
             <dd>
-              <span className="av xs g2">M</span>Meera Iyer asked to review
+              {VIEW.pr.reviewer ? (
+                <>
+                  {VIEW.sample && <span className="av xs g2">M</span>}
+                  {VIEW.pr.reviewer}
+                </>
+              ) : (
+                'No review yet'
+              )}
             </dd>
             <dt>Into</dt>
             <dd className="mono" style={{ fontSize: 12 }}>
-              {LINK.repo} · main
+              {LINK.repo} · {VIEW.base}
             </dd>
           </dl>
-          <Link className="btn sm" to={route('/review/sample')} style={{ alignSelf: 'flex-start', marginTop: 'auto' }}>
+          <Link className="btn sm" to={route(VIEW.review)} style={{ alignSelf: 'flex-start', marginTop: 'auto' }}>
             Open the review
           </Link>
         </section>
@@ -172,7 +217,7 @@ function Files() {
   const [open, setOpen] = useState<Record<number, boolean>>({ 0: true })
   const navigate = useNavigate()
   const onRow = (f: ChangedFile, i: number) => {
-    if (!f.lines) return void navigate({ to: route('/review/sample') })
+    if (!f.lines) return void navigate({ to: route(VIEW.review) })
     setOpen((o) => ({ ...o, [i]: !o[i] }))
   }
   return (
@@ -182,7 +227,7 @@ function Files() {
       ))}
       <div className="dmore">
         <span>Comments and suggestions are for people working on the task.</span>
-        <Link to={route('/review/sample')}>Open the full review in {NAME}</Link>
+        <Link to={route(VIEW.review)}>Open the full review in {NAME}</Link>
       </div>
     </div>
   )
@@ -229,38 +274,85 @@ function Tests({ showLog }: { showLog: boolean }) {
         Tests
       </h2>
       <div className="tbig">
-        <b>212</b>
-        <span>passed · 0 failed · 36.2s</span>
+        <b>{VIEW.tests.passed}</b>
+        <span>
+          passed · {VIEW.tests.failed} failed
+          {VIEW.tests.dur ? ` · ${VIEW.tests.dur}` : ''}
+        </span>
       </div>
-      <div className="tbar">
-        <i style={{ flexGrow: 198, background: 'var(--add)' }} />
-        <i style={{ flexGrow: 14, background: 'var(--s1)' }} />
-      </div>
-      <div className="tl">
-        <div>
-          <Ok />
-          <span>
-            198 existing tests<small>Nothing that worked before broke</small>
-          </span>
-        </div>
-        <div>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--s1)" strokeWidth="2" aria-hidden="true">
-            <path d="M8 3v10M3 8h10" />
-          </svg>
-          <span>
-            14 new tests<small>Country order, UPI ID checks, the empty-country fallback</small>
-          </span>
-        </div>
-        <div>
-          <svg className="x" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-            <path d="M8 2l6.5 11.5h-13z" />
-            <path d="M8 6.5v3" />
-          </svg>
-          <span>
-            1 break attempt worked, then fixed<small>India with no shipping country</small>
-          </span>
-        </div>
-      </div>
+      {VIEW.tests.runs ? (
+        <>
+          <div className="tbar">
+            <i
+              style={{
+                flexGrow: Math.max(1, VIEW.tests.passed),
+                background: 'var(--add)',
+              }}
+            />
+            {VIEW.tests.failed > 0 && (
+              <i
+                style={{
+                  flexGrow: VIEW.tests.failed,
+                  background: 'var(--del)',
+                }}
+              />
+            )}
+          </div>
+          <div className="tl">
+            {VIEW.tests.runs.map((t, i) => (
+              <div key={i}>
+                {t.ok ? (
+                  <Ok />
+                ) : (
+                  <svg className="x" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                    <path d="M8 2l6.5 11.5h-13z" />
+                    <path d="M8 6.5v3" />
+                  </svg>
+                )}
+                <span>
+                  {t.title}
+                  <small>{t.detail}</small>
+                </span>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="tbar">
+            <i style={{ flexGrow: 198, background: 'var(--add)' }} />
+            <i style={{ flexGrow: 14, background: 'var(--s1)' }} />
+          </div>
+          <div className="tl">
+            <div>
+              <Ok />
+              <span>
+                198 existing tests
+                <small>Nothing that worked before broke</small>
+              </span>
+            </div>
+            <div>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--s1)" strokeWidth="2" aria-hidden="true">
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+              <span>
+                14 new tests
+                <small>Country order, UPI ID checks, the empty-country fallback</small>
+              </span>
+            </div>
+            <div>
+              <svg className="x" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <path d="M8 2l6.5 11.5h-13z" />
+                <path d="M8 6.5v3" />
+              </svg>
+              <span>
+                1 break attempt worked, then fixed
+                <small>India with no shipping country</small>
+              </span>
+            </div>
+          </div>
+        </>
+      )}
       {showLog && (
         <>
           <button type="button" className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => setLog((v) => !v)}>
@@ -272,4 +364,3 @@ function Tests({ showLog }: { showLog: boolean }) {
     </section>
   )
 }
-

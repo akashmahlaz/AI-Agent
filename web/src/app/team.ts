@@ -1,9 +1,9 @@
 // The team on every task: four agents with their own letter and color, as
-// the design draws them. The server runs one agent today, so each part of a
-// reply is credited to the role that matches what that part does. The whole
-// mapping lives here, in `roleOf`, so it can follow the server when it
-// starts running real separate agents.
-import type { Block } from '@/lib/stream'
+// the design draws them. The server runs them as separate agents and tags
+// every event with the agent that made it; a block without a tag (a reply
+// from before the team, or the single-agent setting) is credited to the
+// role that matches what it does (`roleOf`).
+import type { AgentRef, Block } from '@/lib/stream'
 
 export type Role = 'planner' | 'coder' | 'tester' | 'reviewer'
 
@@ -26,6 +26,25 @@ export const TEAM: readonly Agent[] = [
 
 export const AGENT: Record<Role, Agent> = Object.fromEntries(TEAM.map((a) => [a.role, a])) as Record<Role, Agent>
 
+const ROLES = new Set<string>(TEAM.map((a) => a.role))
+export const asRole = (r: string | undefined): Role => (r && ROLES.has(r) ? (r as Role) : 'coder')
+
+// The workspace's agents by key (custom agents too), learned from live
+// event tags and GET /agents, so a stored reply can name its agent.
+const known = new Map<string, AgentRef>(TEAM.map((a) => [a.letter, { key: a.letter, role: a.role, name: a.name, tone: a.tone }]))
+export function learnAgent(a: AgentRef) {
+  known.set(a.key, { key: a.key, role: a.role, name: a.name, tone: a.tone })
+}
+export const agentOfKey = (key: string): AgentRef => known.get(key) ?? { key, role: 'coder', name: key, tone: 'p2' }
+/** An @mention at the start of a message: the agent it names, if any. */
+export function mentionedAgent(text: string): string | undefined {
+  const m = /^@([\p{L}\p{N}_-]+)/u.exec(text.trim())
+  if (!m) return undefined
+  const w = m[1]!.toLowerCase()
+  for (const a of known.values()) if (a.name.toLowerCase().replace(/\s+/g, '') === w || a.key.toLowerCase() === w) return a.key
+  return undefined
+}
+
 /** Which agent a tool call belongs to, by what the tool does. */
 export function toolRole(name: string): Role {
   if (name === 'publish_changes' || name === 'open_pull_request' || name === 'github_create_pr') return 'reviewer'
@@ -45,6 +64,7 @@ export function toolRole(name: string): Role {
  * whoever spoke just before them (Planner if nobody has yet).
  */
 export function roleOf(block: Block, ctx: { prev: Role | null; summary: boolean }): Role {
+  if (block.who) return asRole(block.who.role)
   switch (block.kind) {
     case 'reasoning':
       return 'planner'
@@ -59,6 +79,8 @@ export function roleOf(block: Block, ctx: { prev: Role | null; summary: boolean 
 
 export interface Segment<T> {
   role: Role
+  /** The agent itself when the server tagged it (a custom agent's name and color). */
+  who?: AgentRef
   items: T[]
 }
 
@@ -83,12 +105,24 @@ export function segment<T>(items: T[], blockOf: (item: T) => Block, done: boolea
     }
   }
   const out: Segment<T>[] = []
+  const idOf: (string | undefined)[] = []
   let prev: Role | null = null
+  // Agents working at once interleave their events: a worker's block joins
+  // its own turn since the Planner last spoke, so each agent signs one turn.
+  let since = 0
   items.forEach((item, i) => {
-    const role = roleOf(blocks[i]!, { prev, summary: i === summaryAt })
+    const b = blocks[i]!
+    const role = roleOf(b, { prev, summary: !b.who && i === summaryAt })
+    const id = b.who ? (b.who.id ?? b.who.key) : role
     const last = out[out.length - 1]
-    if (last && last.role === role) last.items.push(item)
-    else out.push({ role, items: [item] })
+    let at = last && idOf[out.length - 1] === id ? out.length - 1 : -1
+    if (at < 0 && b.who && role !== 'planner') for (let j = out.length - 1; j >= since; j--) if (idOf[j] === id) at = j
+    if (at >= 0) out[at]!.items.push(item)
+    else {
+      if (role === 'planner') since = out.length + 1
+      out.push({ role, who: b.who, items: [item] })
+      idOf.push(id)
+    }
     prev = role
   })
   return out

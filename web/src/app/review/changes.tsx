@@ -262,7 +262,7 @@ function Notes({ lineId, notes = [], composing, st }: { lineId: string; notes?: 
                     key={a.act}
                     type="button"
                     className={a.primary ? s.pri : undefined}
-                    onClick={() => (a.act === 'askfix' ? void st.fixUpi() : st.setNoteState(n.id, 'resolved'))}
+                    onClick={() => (a.act === 'askfix' ? st.askFix(n.id) : st.setNoteState(n.id, 'resolved'))}
                   >
                     {a.label}
                   </button>

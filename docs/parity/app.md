@@ -14,11 +14,11 @@ The heart of the product: a sidebar of running, ready and finished tasks; a task
 | app-006 | Sidebar | ⌘K shortcut | ⌘K / Ctrl+K anywhere opens New task | differs | App's ⌘K opens the command palette (palette.html design), not New task. Decide which design wins; if both, give New task its own shortcut |
 | app-007 | Sidebar | Search tasks button | "Search tasks" row (no handler in the design) | differs | App opens the ⌘K palette, which searches tasks in memory. Server-side search for many tasks: GET /agent/conversations?q= (title + message text) |
 | app-008 | Sidebar | Group "Running" with count | Header "Running 3": tasks with a run going | real | nothing (from /admin/logs run status, polled every 4s while one runs) |
-| app-009 | Sidebar | Group "Ready for review" | Tasks whose work is done and not yet a PR | real | Heuristic today (repo task, no PR found, changes not known empty). Needs a stored task state: conversations.state ('running','ready','pr_open','merged','closed') set by the runner and by GitHub webhooks |
-| app-010 | Sidebar | Group "Earlier" | Merged and older tasks | real | Same task state as app-009 |
+| app-009 | Sidebar | Group "Ready for review" | Tasks whose work is done and not yet a PR | real | nothing (stored task state from the runner and GitHub, returned by GET /agent/conversations) |
+| app-010 | Sidebar | Group "Earlier" | Merged and older tasks | real | nothing (same stored state) |
 | app-011 | Sidebar | Running row | Spinner (staggered animation), title, "kirana-app · 4 agents", elapsed "12m" | differs | Spinner, title, repo and elapsed are real; "· 4 agents" is not shown (team is labels on one agent). Needs a real agent count per task once separate agents exist (runs.agents or a run_agents table) |
-| app-012 | Sidebar | Ready row | Green dot, title, repo, "+186 −12" in green/red | real | Counts only appear for tasks opened this visit (from cached /changes). Needs counts in the list: conversations.added/removed (updated after each run) returned by GET /agent/conversations |
-| app-013 | Sidebar | Merged row | Purple merge icon, "kirana-app · merged", age "2d" | differs | App shows the merge icon whenever a PR link exists and the line says "pull request #N"; it never knows "merged". Needs PR state from GitHub (pull_request webhook or poll GET /repos/{o}/{r}/pulls/{n}) stored on the task |
+| app-012 | Sidebar | Ready row | Green dot, title, repo, "+186 −12" in green/red | real | nothing (change totals stored on the task and returned in the list) |
+| app-013 | Sidebar | Merged row | Purple merge icon, "kirana-app · merged", age "2d" | real | nothing (the merge icon and "merged" from the stored PR state) |
 | app-014 | Sidebar | Selected row | Current task highlighted (`.task.on`) | real | nothing |
 | app-015 | Sidebar | Task click | Opens the task's thread; closes the phone drawer | real | nothing |
 | app-016 | Sidebar | Task list data | All task titles, repos, times | real | GET /agent/conversations (exists) |
@@ -30,20 +30,20 @@ The heart of the product: a sidebar of running, ready and finished tasks; a task
 | app-022 | Top bar | Sub line | "kirana-app · lc/upi-checkout · Working 12m" | real | nothing (repo, workBranch, live elapsed) |
 | app-023 | Top bar | State word | "Working 12m" ticks; becomes "Ready for review" when the run ends | real | App adds "Pull request #N" and "Updated …" states; fine |
 | app-024 | Top bar | Team avatars (team) | P C T R stacked circles, tooltips with role names | real (client only) | Labels only; real per-task team from the server once agents are separate (GET /agent/conversations/{id} → agents[]) |
-| app-025 | Top bar | Busy pulse (team) | Pulsing ring on every agent working now (Coder AND Tester at once) | differs | App pulses one role at a time (whoever the current block maps to). Two at once needs real parallel agents: runner that runs several agents per task and emits agent-start/agent-end events with an agent id |
+| app-025 | Top bar | Busy pulse (team) | Pulsing ring on every agent working now (Coder AND Tester at once) | real | nothing (every agent the stream says is busy pulses, several at once) |
 | app-026 | Top bar | Pulses stop on finish | All pulses stop when the run ends | real (client only) | nothing |
 | app-027 | Top bar | Review +412 −88 | Toggles the review panel, aria-pressed, totals in green/red | real | GET /agent/conversations/{id}/changes (exists). App shows "Files" instead when there are no changes; fine |
 | app-028 | Top bar | Open PR | Dark button, goes to the full review page | real | nothing (links to /review/$id) |
 | app-029 | Top bar | Hidden on New task | Team, Review and Open PR and the sub line hide on the empty state | real (client only) | nothing |
 | app-030 | Thread | User bubble | Right-aligned bubble, 78% max width (88% on phones) | real | nothing |
-| app-031 | Thread | Turn "who" line (team) | Colored letter tag + agent name per turn | real (client only) | Labels on one agent (team.ts roleOf). Needs agent id on every streamed part once agents are real |
+| app-031 | Thread | Turn "who" line (team) | Colored letter tag + agent name per turn | real | nothing (every streamed event and stored step carries its agent) |
 | app-032 | Thread | Thinking row | "Thought for 6s" with chevron; click expands the reasoning text with a left rule | real | Duration only known for runs watched live; a stored reply says "Thought" without seconds. Needs reasoning duration saved in parts (reasoning-end with ms) |
-| app-033 | Thread | Planner split of the work (team) | Reasoning that splits work across "one coder on UI, one on API, a tester" | missing | The planner cannot hand work to other agents. Needs a real planner → worker hand-off (runner spawns Coder/Tester agents with sub-tasks; spawn_subagent is a start) |
+| app-033 | Thread | Planner split of the work (team) | Reasoning that splits work across "one coder on UI, one on API, a tester" | real | nothing (the Planner hands parts to the Coder, Tester and Reviewer; each works in its own run) |
 | app-034 | Thread | "Read 23 files in src/checkout" | Consecutive reads collapse into one row with count, common folder, duration "2s", 2-line tail of paths "+19 more" | real | nothing (read_file runs grouped; duration only for live runs, see app-046) |
 | app-035 | Thread | Reads row expanded | Click shows the full path list, "… 13 more" | real | App lists every path (no "… N more" cut); fine |
-| app-036 | Thread | Plan checklist | List with green checks: "Order methods by shipping country", …; a `.wait` style for steps not done yet (grey) | missing | No plan block in app or server. Needs an `update_plan` tool (steps with status pending/in_progress/done) emitting plan events, stored in parts, drawn as this checklist and updated live |
+| app-036 | Thread | Plan checklist | List with green checks: "Order methods by shipping country", …; a `.wait` style for steps not done yet (grey) | real | nothing (update_plan; redrawn live, the latest kept in the stored reply) |
 | app-037 | Thread | Command row | "Ran **pnpm test checkout**" with terminal icon, "38s" | real | nothing (exec tool) |
-| app-038 | Thread | Command tail | Two-line tail; "✓" and "Tests 212 passed" in green | differs | App shows the tail in grey only; no green pass/fail colouring. Client-only: colour ✓/passed/failed lines |
+| app-038 | Thread | Command tail | Two-line tail; "✓" and "Tests 212 passed" in green | real (client only) | nothing |
 | app-039 | Thread | Command expanded | Full output in a mono box, max 240px, scrolls | real | nothing |
 | app-040 | Thread | Agent prose | Paragraphs with inline `code` | real | nothing (Markdown) |
 | app-041 | Thread | Diff card | "Edited 9 files +412 −88", first three files with counts, "+6 more files", Review button | real | Built from the tools' own inputs (apply_patch); a write_file shows "written" without counts. Exact counts per turn need a per-run diff from the workspace (GET /agent/runs/{id}/changes) |
@@ -62,23 +62,23 @@ The heart of the product: a sidebar of running, ready and finished tasks; a task
 | app-054 | Run states | Cancel | (not drawn) Send turns into Stop while running; Escape also stops | real | POST /agent/runs/{id}/cancel (exists). Cancelled reply shows no "Stopped" marker: add a "Stopped by you" line on run-cancelled |
 | app-055 | Run states | Error | (not drawn) Red error line in the turn; retry button kept in view | real | nothing (stream-error, run-failed) |
 | app-056 | Run states | Warning | (not drawn) Amber line, e.g. output token limit | real | nothing (warning event) |
-| app-057 | Run states | Question card / waiting for an answer | (not drawn) Card with title, message and buttons | differs | Only the server's "Continue working?" (max steps) card exists; Continue sends "Continue from where you stopped."; Stop does nothing more. The agent cannot ask the user a question mid-run. Needs an `ask_user` tool that pauses the run (status 'paused'), emits confirmation, and POST /agent/runs/{id}/respond that resumes it (events.rs already names this endpoint; it does not exist) |
+| app-057 | Run states | Question card / waiting for an answer | (not drawn) Card with title, message and buttons | real | nothing (ask_user pauses the agent; the card answers through POST /agent/runs/{id}/respond, also after a reload) |
 | app-058 | Run states | Compaction | (not drawn) Fold button in the top bar after 12 messages; spinner while it runs; summary card "Summary of earlier messages" | real | POST /agent/conversations/{id}/compact?mode=llm (exists). Progress events are ignored (only the end result); show progress text |
 | app-059 | Run states | Pull request opened | (not drawn here) Card "Pull request opened #N · View" | real | nothing (old tasks: publish_changes result; new: the server's data-pull-request note when the review page opens it) |
-| app-060 | Run states | Subagent | (not drawn) | missing | Server emits subagent-start/progress/result for spawn_subagent; applyParts ignores them. Draw as a nested turn |
+| app-060 | Run states | Subagent | (not drawn) | real | nothing (each agent the Planner hands work to draws as its own turn) |
 | app-061 | Run states | Reconnect | (not drawn) Stream resumes from last_seq after a dropped connection | real | nothing |
 | app-062 | Run states | Copy and retry | (not drawn) Copy reply, Retry on the last turn | real | nothing |
 | app-063 | Empty state | Headline and lead | "What should the team build today?" + lead over a blurred glow | real | App swaps the lead for "Connect a model provider to start" when none is connected; fine |
 | app-064 | Empty state | Composer centred | The composer moves into the empty state; dock hides | real (client only) | nothing |
 | app-065 | Empty state | Placeholder | "Describe a task for the team"; back in a task: "Ask for a change, or @mention an agent" | real (client only) | nothing |
-| app-066 | Empty state | Focus | Prompt focused when New task opens | differs | App doesn't focus the box on /chat. Client-only: autofocus |
+| app-066 | Empty state | Focus | Prompt focused when New task opens | real (client only) | nothing |
 | app-067 | Empty state | Idea chips | Four ideas; click fills the prompt, focuses and grows it | real (client only) | Ideas are fixed. Optional: ideas from the chosen repo (GET /repos/{name}/suggestions) |
 | app-068 | Composer | Textarea | Grows with text up to 200px | real (client only) | nothing |
 | app-069 | Composer | Enter to send | Enter sends, Shift+Enter new line | real | nothing (IME composing respected) |
 | app-070 | Composer | Send | Adds the user bubble and a Planner "Thinking…" turn; clears the box; scrolls down; empty text does nothing | real | POST /agent/runs (exists); new task navigates to /chat/$id?run= |
 | app-071 | Composer | Send press | Button scales down on press | real (client only) | nothing |
 | app-072 | Composer | Focus glow | Coloured glow fades in behind the composer on focus | real (client only) | nothing |
-| app-073 | Composer | @mention an agent (team) | Placeholder invites "@mention an agent" | missing | No mention menu, and mentions mean nothing to one agent. Needs an @ menu of agents and a run option to route the message to that agent (`agent` on POST /agent/runs) once agents are real |
+| app-073 | Composer | @mention an agent (team) | Placeholder invites "@mention an agent" | real | no @ menu yet: "@Tester …" at the start of a message reaches that agent alone (agent on POST /agent/runs) |
 | app-074 | Composer | Repo chip | GitHub icon + repo name + chevron | real | GET /integrations/github/repos (exists). App shows "Connect GitHub" chip when not connected |
 | app-075 | Composer | Repo menu search | "Find a repository" filters as you type; "No repository matches" | real | nothing (in memory, first 100) |
 | app-076 | Composer | Repo menu rows | Name, owner on the right, check on the current one | real | App adds "· private"; fine |
@@ -101,8 +101,8 @@ The heart of the product: a sidebar of running, ready and finished tasks; a task
 | app-093 | Review panel | File tree | Changed files with +/− in colour; selected file highlighted; click selects | real | GET /agent/conversations/{id}/changes (exists) |
 | app-094 | Review panel | "+4 more files" | Collapsed rest of the files with their totals | real | nothing (click shows all) |
 | app-095 | Review panel | Diff | Mono diff with line numbers, add/del backgrounds, +/− signs | real | nothing |
-| app-096 | Review panel | Reviewer note (team) | Inline note under a changed line: "Reviewer · Looks right. I checked …" | differs | App puts the last reply's first paragraph under the first changed block of the first file. A real reviewer note needs a Reviewer agent that reads the diff and saves line comments (table review_comments: conversation_id, path, line, side, body, author_agent) |
-| app-097 | Review panel | Footer checks | "✓ 212 tests passed · reviewed" | differs | App reads the last `exec` output for "N passed"; "reviewed" appears when there's a summary, not a real review. Needs a check result per run (tests command, pass/fail counts) and a review status |
+| app-096 | Review panel | Reviewer note (team) | Inline note under a changed line: "Reviewer · Looks right. I checked …" | real | nothing (the Reviewer's line notes from review_comments; tasks from before the team keep the summary) |
+| app-097 | Review panel | Footer checks | "✓ 212 tests passed · reviewed" | real | nothing (the Tester's latest recorded check, "reviewed" when the Reviewer approved) |
 | app-098 | Review panel | Review and open PR | Goes to the review page | real | nothing |
 | app-099 | Keyboard | Escape | Closes menus, the panel and the phone drawer | real | App: Escape also stops a running reply when nothing else uses it; fine |
 | app-100 | Responsive | ≤760px main | Team avatars and Team chip hide; effort label shortens | real (client only) | nothing |
@@ -135,4 +135,4 @@ The heart of the product: a sidebar of running, ready and finished tasks; a task
 - Web only: draw subagent-* events; green/red test tails; "Stopped by you" on cancel; compaction progress text; autofocus on New task; resolve ⌘K (palette vs New task)
 
 ## Counts
-real: 65 · real (client only): 26 · sample: 3 · simulated: 0 · missing: 4 · differs: 14 · total: 112
+real: 75 · real (client only): 27 · sample: 3 · simulated: 0 · missing: 0 · differs: 7 · total: 112

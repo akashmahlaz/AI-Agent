@@ -2,10 +2,16 @@ import '@/app/ui-kit/kit.css'
 import { SetupFrame, SetupTop } from '@/app/setup-nav/setup-nav'
 import './agents.css'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { WORKSPACE } from '@/app/org/data'
+import { useWorkspaces } from '@/app/org/workspace'
+import { groupsQuery } from '@/app/org/api'
+import { githubReposQuery } from '@/lib/queries'
+import { getUser } from '@/lib/api'
+import { agentsApi, agentsQuery, proposeRules, readRules, toCustoms, toTeam } from './live'
 import { useToast } from '@/app/ui-kit/toast'
 import { reducedMotion } from '@/app/ui-kit/cx'
-import { CUSTOMS, MD, SKILLS, TEAM, handle, type BuiltIn, type Custom, type Skill } from './agents.data'
+import { CUSTOMS, MD, SKILLS, TEAM, handle, setWorkspaceFacts, type BuiltIn, type Custom, type Skill } from './agents.data'
 import { Config, Relay, type CfgSave } from './team'
 import { Rules } from './rules'
 import { Customs, Skills } from './extras'
@@ -13,8 +19,9 @@ import { NewAgentDialog, NewSkillDialog, RemoveDialog } from './dialogs'
 import type { Mark } from './marks'
 
 // /agents: who is on the team, how hard each one thinks, the rules they read
-// in each repository (AGENTS.md), custom agents and skills. Sample data;
-// nothing is sent anywhere.
+// in each repository (AGENTS.md), custom agents and skills. Signed in to a
+// workspace, the team, custom agents and AGENTS.md rules are the server's
+// and every change is saved there; skills keep the design's sample.
 
 const PLUS = (s: number, w: number) => (
   <svg width={s} height={s} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={w} aria-hidden>
@@ -39,6 +46,47 @@ export function AgentsPage() {
   const [toastNode, toast] = useToast()
   const body = useRef<HTMLDivElement>(null)
   const cfgRef = useRef<HTMLDivElement>(null)
+
+  // The workspace's own agents and rules.
+  const qc = useQueryClient()
+  const { current: wsNow } = useWorkspaces()
+  const ws = wsNow?.id ?? ''
+  const aq = useQuery({ ...agentsQuery(ws), enabled: !!ws })
+  const live = !!ws && !!aq.data
+  const gq = useQuery({ ...groupsQuery(ws), enabled: !!ws && wsNow?.kind === 'team' })
+  const rq = useQuery({ ...githubReposQuery, enabled: !!ws && wsNow?.kind === 'personal' })
+  const fullRepos = useMemo(
+    () => (wsNow?.kind === 'team' ? (gq.data?.repos ?? []) : (rq.data?.repos ?? []).slice(0, 6).map((r) => r.full_name)),
+    [wsNow?.kind, gq.data, rq.data],
+  )
+  const repoOf = useMemo(() => Object.fromEntries(fullRepos.map((f) => [f.split('/')[1] ?? f, f])), [fullRepos])
+  const mdQ = useQuery({ queryKey: ['agents-md', ws, fullRepos], queryFn: () => readRules(fullRepos), enabled: live && fullRepos.length > 0, staleTime: 5 * 60_000 })
+  useEffect(() => {
+    if (!aq.data) return
+    setTeam(toTeam(aq.data))
+    setCustoms(toCustoms(aq.data))
+    setWorkspaceFacts(Object.keys(repoOf), aq.data.policy)
+    setCfgKey((n) => n + 1)
+  }, [aq.data, repoOf])
+  useEffect(() => {
+    if (live) setMd(mdQ.data ?? {})
+  }, [live, mdQ.data])
+  useEffect(() => (live ? () => setWorkspaceFacts() : undefined), [live])
+  /** Saves on the server; a refusal reloads the server's version and says why. */
+  const save = useCallback(
+    (p: Promise<unknown>, ok: string) =>
+      p.then(
+        () => {
+          toast(ok)
+          void qc.invalidateQueries({ queryKey: ['agents', ws] })
+        },
+        (e: unknown) => {
+          void qc.invalidateQueries({ queryKey: ['agents', ws] })
+          toast(e instanceof Error ? e.message : 'Couldn’t save that')
+        },
+      ),
+    [qc, ws, toast],
+  )
 
   const agents: Mark[] = useMemo(() => [...team, ...customs], [team, customs])
   const of = useCallback((k: string) => agents.find((a) => a.k === k), [agents])
@@ -75,7 +123,9 @@ export function AgentsPage() {
         ),
       )
     setCfgKey((n) => n + 1)
-    toast(`${selected.n} saved. New tasks use it from now on.`)
+    const said = `${selected.n} saved. New tasks use it from now on.`
+    if (live) return void save(isCustom ? agentsApi.saveCustom(selected.k, v) : agentsApi.saveBuiltIn(selected.k, v), said)
+    toast(said)
   }
 
   return (
@@ -83,7 +133,7 @@ export function AgentsPage() {
       page="agents"
       bodyRef={body}
       top={
-        <SetupTop title="Agents" sub={`${WORKSPACE.name} · Setup · ${agents.length} agents`}>
+        <SetupTop title="Agents" sub={`${live ? (wsNow?.name ?? '') : WORKSPACE.name} · Setup · ${agents.length} agents`}>
           <button type="button" className="btn pri" onClick={() => setAgOpen(true)}>
             {PLUS(14, 1.8)}
             <span className="lbl">New agent</span>
@@ -123,7 +173,9 @@ export function AgentsPage() {
               onToggle={(on) => {
                 setCustoms((l) => l.map((c) => (c.k === selected.k ? { ...c, on } : c)))
                 setCfgKey((n) => n + 1)
-                toast(on ? `${selected.n} is on.` : `${selected.n} is paused. It won't join new tasks.`)
+                const said = on ? `${selected.n} is on.` : `${selected.n} is paused. It won't join new tasks.`
+                if (live) return void save(agentsApi.saveCustom(selected.k, { on }), said)
+                toast(said)
               }}
               onRemove={() => setRm(selected as Custom)}
             />
@@ -135,7 +187,17 @@ export function AgentsPage() {
         <h2 id="ag-h-rules">
           Rules for each repository<small>From the repository's AGENTS.md file</small>
         </h2>
+        {live && Object.keys(md).length === 0 ? (
+          <div className="card">
+            <div className="emptybox">
+              <b>No repositories yet</b>
+              <p>Connect GitHub and add a repository to this workspace to write the rules agents follow in it.</p>
+            </div>
+          </div>
+        ) : (
         <Rules
+          key={live ? 'live:' + Object.keys(md).join() : 'sample'}
+          propose={live ? (short, text) => proposeRules(repoOf[short] ?? short, text) : undefined}
           md={md}
           customs={customs}
           agents={agents}
@@ -150,6 +212,7 @@ export function AgentsPage() {
           onSaved={(repo, t) => setMd((m) => ({ ...m, [repo]: { st: 'draft', t } }))}
           onToast={toast}
         />
+        )}
       </section>
 
       <section className="blk" aria-labelledby="ag-h-custom">
@@ -188,6 +251,17 @@ export function AgentsPage() {
         agents={agents}
         onClose={() => setAgOpen(false)}
         onAdd={(a) => {
+          if (live) {
+            return void agentsApi.add(a, repoOf).then(
+              (r) => {
+                setCustoms((l) => [...l, { ...a, k: r.key, on: true, by: getUser()?.display_name ?? getUser()?.name ?? '', tasks: 0 }])
+                select(r.key)
+                toast(`${a.n} joined the team. ${a.when === 'mention' ? `Mention ${r.handle} in a task to bring it in.` : 'It joins the next matching task.'}`)
+                void qc.invalidateQueries({ queryKey: ['agents', ws] })
+              },
+              (e: unknown) => toast(e instanceof Error ? e.message : 'Couldn’t add the agent'),
+            )
+          }
           const used = new Set(agents.map((x) => x.k))
           const k = [...a.n.toUpperCase().replace(/[^A-Z]/g, '')].find((c) => !used.has(c)) || 'X'
           setCustoms((l) => [...l, { ...a, k, on: true, by: 'Akashdeep', tasks: 0 }])
@@ -212,6 +286,7 @@ export function AgentsPage() {
           if (!rm) return
           setCustoms((l) => l.filter((c) => c.k !== rm.k))
           select(null)
+          if (live) return void save(agentsApi.remove(rm.k), `${rm.n} was removed.`)
           toast(`${rm.n} was removed.`)
         }}
       />

@@ -5,6 +5,8 @@
 //   - thousands of open keep-alive connections, and the memory each costs
 //   - thousands of long-lived SSE streams on one live agent run, and the
 //     server memory each open stream costs
+//   - thousands of viewers on one workspace's live channel (the board, the
+//     inbox badge): memory per viewer, and how fast one event reaches all
 //   - throughput and p50/p95/p99 latency of /healthz and real API routes
 //   - a burst of thousands of concurrent connections, and memory after it
 // Usage: SERVER_PID=<pid> node scripts/perf/load.mjs
@@ -156,6 +158,65 @@ if (!isMainThread) {
   idleAgent.destroy()
   await api('POST', `/agent/runs/${runRes.run_id}/cancel`, {}, token).catch(() => {})
   await sleep(1000)
+
+  // The workspace's live channel: thousands of viewers on one workspace
+  // (every open board, inbox and sidebar badge), then one event (a comment
+  // on a task) that must reach every one of them.
+  {
+    const ws = (await api('GET', '/workspaces', null, token)).workspaces[0].id
+    const task = (await api('GET', '/agent/conversations', null, token))[0]._id
+    const wsAgent = new http.Agent({ keepAlive: false, maxSockets: Infinity })
+    const beforeWs = rss(pid)
+    let wsOpen = 0, wsHello = 0, wsFailed = 0, got = 0
+    let sentAt = 0, lastAt = 0
+    const wsReqs = []
+    const wsOpened = Date.now()
+    let allGot
+    const reached = new Promise((r) => (allGot = r))
+    await new Promise((resolve) => {
+      let settled = 0
+      const timer = setTimeout(resolve, 20000)
+      const done = () => { if (++settled === STREAMS) { clearTimeout(timer); resolve() } }
+      for (let i = 0; i < STREAMS; i++) {
+        const req = http.get({ host: url.hostname, port: url.port, path: `/workspaces/${ws}/events`, agent: wsAgent, headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' } }, (res) => {
+          if (res.statusCode !== 200) { wsFailed++; res.resume(); return done() }
+          wsOpen++
+          let hello = false, heard = false
+          res.setEncoding('utf8')
+          res.on('data', (c) => {
+            if (!hello && c.includes('"hello"')) { hello = true; wsHello++; done() }
+            if (!heard && sentAt && c.includes('comment.created')) {
+              heard = true
+              lastAt = Date.now()
+              if (++got === wsOpen) allGot()
+            }
+          })
+          res.on('error', () => {})
+        })
+        req.on('error', () => { wsFailed++; done() })
+        wsReqs.push(req)
+      }
+    })
+    const wsConnectMs = Date.now() - wsOpened
+    await sleep(2000)
+    const withWs = rss(pid)
+    const perWs = (withWs - beforeWs) / Math.max(1, wsOpen)
+    sentAt = Date.now()
+    await api('POST', `/workspaces/${ws}/tasks/${task}/comments`, { body: 'Fan-out check' }, token)
+    await Promise.race([reached, sleep(15000)])
+    const fanout = got ? lastAt - sentAt : NaN
+    console.log(`workspace live ${wsOpen} viewers, ${wsHello} said hello, ${wsFailed} failed in ${wsConnectMs} ms; RSS ${mb(beforeWs)} -> ${mb(withWs)}, ${(perWs / 1024).toFixed(1)} KB per viewer; one event reached ${got} in ${fanout} ms`)
+    Object.assign(measured, {
+      ws_viewers_open: wsOpen,
+      ws_viewers_failed: wsFailed + (STREAMS - wsHello - wsFailed),
+      rss_per_ws_viewer_bytes: Math.max(0, perWs),
+      ws_event_reached: got,
+      ws_fanout_ms: fanout,
+    })
+    for (const r of wsReqs) r.destroy()
+    wsAgent.destroy()
+    await sleep(1000)
+  }
 
   const routes = [
     ['healthz', '/healthz', null],

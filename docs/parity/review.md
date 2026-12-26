@@ -26,16 +26,16 @@ The hand-off page between the agents and a pull request. It tells the story of t
 | review-016 | Summary | Lead | A written hand-off paragraph of what changed and what to look at | differs | Real task shows the first paragraph of the user's request. Needs an agent-written hand-off summary saved at run end (runs.summary or a `handoff` part) |
 | review-017 | Summary | Stat: files | "9 files" | real | nothing |
 | review-018 | Summary | Stat: +/− | "+412 −88"; updates after a fix (+4) | real | Refreshes after a live ask (invalidates /changes) |
-| review-019 | Summary | Stat: tests passed | "212 tests passed"; becomes 213 after the fix | missing | Hidden on a real task (tests unknown). Needs structured test results per run: run_checks table (run_id, kind, command, status, passed, failed, duration_ms) filled from exec runs or a `report_checks` tool |
+| review-019 | Summary | Stat: tests passed | "212 tests passed"; becomes 213 after the fix | real | nothing (the Tester's recorded checks, run_checks) |
 | review-020 | Summary | Stat: break attempts (team) | "6 break attempts" | missing | Hidden on a real task. Needs a Tester agent that records break attempts (break_attempts: run_id, title, text, test_name, fixed) |
 | review-021 | Summary | Stat: open notes | "2 open notes", live as notes resolve | real (client only) | Count is right, but a real task starts with 0 notes (see review-048) |
-| review-022 | Summary | Relay: what each agent did (team) | Four entries P/C/T/R with time and first-person account | differs | Real task: "You" + one "Agent" entry per reply (first paragraph). Needs per-agent hand-off notes from real agents (agent id + summary per agent per run) |
-| review-023 | Summary | Worth your attention (team) | Reviewer's list: three items with file and line, "Open note ↓" / "See change ↓" | missing | Hidden on a real task. Needs Reviewer findings saved with path, line and severity (review_comments with kind 'attention'/'fyi') |
+| review-022 | Summary | Relay: what each agent did (team) | Four entries P/C/T/R with time and first-person account | real | nothing (one entry per agent's turn, in its own name) |
+| review-023 | Summary | Worth your attention (team) | Reviewer's list: three items with file and line, "Open note ↓" / "See change ↓" | real | nothing (the Reviewer's submit_review items, linked to their lines) |
 | review-024 | Summary | Attention jump | Click opens the file if collapsed, scrolls the line to centre and flashes a blue outline | real (client only) | Works on the sample; needs review-023 data on a real task |
 | review-025 | Summary | Attention "Fixed ✓" | After the fix, the first item's link becomes "Fixed ✓" | real (client only) | Sample only; needs note state from the server on a real task |
 | review-026 | Checks | Heading | "Every check passed in the task's workspace"; app adds "Some checks failed…" and "No checks reported yet" | real | nothing |
 | review-027 | Checks | Sub line | Where checks ran; what the pink squares mean | real | nothing (real task has its own sentence) |
-| review-028 | Checks | Check chips | Type check 4.1s, Lint 2.8s, Unit tests 212/212 · 36.2s, Build 21.7s, Changed lines covered 94% | differs | Real task guesses checks from command names the agent ran (tsc, lint, test, build) and says passed/failed with no time. No coverage. Needs run_checks (review-019) with durations, and a coverage step (parse coverage output for changed lines) |
+| review-028 | Checks | Check chips | Type check 4.1s, Lint 2.8s, Unit tests 212/212 · 36.2s, Build 21.7s, Changed lines covered 94% | real | chips are the Tester's recorded commands with counts and time; coverage isn't measured |
 | review-029 | Checks | Check failed style | (app adds) red chip with a cross | real | nothing |
 | review-030 | Checks | Test mosaic | One square per test, grouped by suite with count and time; pink squares are tests written after breaking it | missing | Real task: "The agent has not reported test results…". Needs per-test results: test_results (run_id, suite, name, status, duration_ms, written_by_agent, broke_first) from a JUnit/Vitest JSON reporter run in the sandbox |
 | review-031 | Checks | Square hover/focus | Caption shows "suite · 14 tests passed in 0.9s" or the broken test's story | real (client only) | Needs review-030 data |
@@ -55,14 +55,14 @@ The hand-off page between the agents and a pull request. It tells the story of t
 | review-045 | Changes | Syntax colours | Keywords, strings, regexes, JSX tags, numbers, calls, types | real (client only) | nothing (design's highlighter ported) |
 | review-046 | Changes | New file | Whole file as added lines | real | GET /agent/conversations/{id}/files/content (exists) |
 | review-047 | Changes | "+" on hover | A + button on each line's gutter opens the comment box; hidden on touch screens | real (client only) | nothing |
-| review-048 | Notes | Notes pinned to lines (team) | Reviewer and Tester notes under lines, with tag, name, time and a state pill (Open, Resolved, Fixed, Posts on the pull request) | missing | Real task has no notes. Needs review_comments (id, conversation_id, path, side, line, author: user/agent role, body, state, created_at) + GET/POST/PATCH /agent/conversations/{id}/review-comments, written by a Reviewer agent |
-| review-049 | Notes | Info notes | Notes with no actions (e.g. "Looks right…") | missing | Same as review-048 |
+| review-048 | Notes | Notes pinned to lines (team) | Reviewer and Tester notes under lines, with tag, name, time and a state pill (Open, Resolved, Fixed, Posts on the pull request) | real | nothing (review_comments from the Reviewer and people, on their lines) |
+| review-049 | Notes | Info notes | Notes with no actions (e.g. "Looks right…") | real | nothing (notes of severity "note") |
 | review-050 | Notes | Resolve / Reopen | Resolve greys the note and shows Reopen | real (client only) | State lost on reload; PATCH review-comments/{id} {state} |
-| review-051 | Notes | Ask the Coder to fix this | The special moment: note goes "working", Coder "Reading…" → "Editing line 2…", line vanishes then retypes, Tester adds a flashing test, count 213, Reviewer "Resolved", toast "Commit 4e1c0a7 pushed · 213 tests pass" | simulated | Sample only. Real needs review-048 notes plus a live ask that streams the agent's edits back into the diff (line-level patch events), a real commit per fix, and re-run checks |
+| review-051 | Notes | Ask the Coder to fix this | The special moment: note goes "working", Coder "Reading…" → "Editing line 2…", line vanishes then retypes, Tester adds a flashing test, count 213, Reviewer "Resolved", toast "Commit 4e1c0a7 pushed · 213 tests pass" | real | on a real task the Coder is asked in the task and its reply shows; the line retyping in place is the sample's animation |
 | review-052 | Notes | Comment box | Textarea "Leave a comment, or describe the change you want", Cancel, Comment, Ask agents to change | real (client only) | nothing |
 | review-053 | Notes | Empty comment | "Write something first." in red; focus back in the box | real (client only) | nothing |
 | review-054 | Notes | One box at a time | Opening a box on another line closes the first | real (client only) | nothing |
-| review-055 | Notes | Comment | Saves a "Posts on the pull request" note by You; toast "Comment saved. It posts with the pull request." | differs | Kept only in browser memory; lost on reload and never stored. Needs POST review-comments with state 'pending' |
+| review-055 | Notes | Comment | Saves a "Posts on the pull request" note by You; toast "Comment saved. It posts with the pull request." | real | nothing (POST …/review-comments; stays after a reload) |
 | review-056 | Notes | Ask agents to change | Note shows "working"; Coder reading/editing, Tester running tests (shimmer); then "Done. I pushed commit `abc1234`…" and "Checks ran again… all 212 tests pass"; line marked touched; toast "New commit … on lc/upi-checkout" | differs | Real task sends a prompt into the conversation (POST /agent/runs) and shows one "Agent" reply in the note; no live per-step lines, no commit hash, no re-run result. Needs: stream run progress into the note (follow the run's SSE), commit per change (workspace git commit, return sha), checks re-run result (run_checks) |
 | review-057 | Notes | Ask failed | (app adds) "Could not reach the agent: …" and note back to Open | real | nothing |
 | review-058 | Notes | Shimmer while working | Working lines shimmer | real (client only) | nothing |
@@ -72,7 +72,7 @@ The hand-off page between the agents and a pull request. It tells the story of t
 | review-062 | PR form | Ask agents to rebase | Spinner + shimmer "Coder is rebasing onto release/2.4 and resolving create.ts…" then "Rebased onto release/2.4. No conflicts, and all checks pass again." | simulated | Sample only (2.6s timer). Needs a rebase run (agent rebases in the workspace, resolves conflicts, re-runs checks) with progress events |
 | review-063 | PR form | Title + counter | Prefilled title; "0/72" counter turns red over 72; max 120 | real (client only) | nothing |
 | review-064 | PR form | Title required | "Give the pull request a title." red field; scrolls and focuses | real (client only) | nothing |
-| review-065 | PR form | Description | Markdown, prefilled by the agents (What / Why / How / Tests) | differs | Real task fills it from the request, file list and last reply's first paragraph (no Why/How/Tests). Needs an agent-written PR description at hand-off (runs.pr_draft) |
+| review-065 | PR form | Description | Markdown, prefilled by the agents (What / Why / How / Tests) | differs | Real task fills it from the request, the file list, the Reviewer's summary bullets, the recorded checks and the last reply; no written Why/How yet |
 | review-066 | PR form | Description follows fixes | Rewritten after a fix (212 → 213 tests) unless you edited it | real (client only) | Sample only; real needs review-065 regenerated after asks |
 | review-067 | PR form | Write / Preview tabs | Preview renders headings, lists, inline code; "Nothing to preview yet." | real (client only) | nothing |
 | review-068 | PR form | Description required | "Add a short description so reviewers know what changed." | real (client only) | nothing |
@@ -94,7 +94,7 @@ The hand-off page between the agents and a pull request. It tells the story of t
 | review-084 | Success | "CI on GitHub: running" | Spinner with CI state | differs | Real task shows "Open on GitHub" instead. Needs CI status: GitHub checks API for the PR head (GET /agent/conversations/{id}/pull-request → checks) or check_suite webhooks |
 | review-085 | Success | Review asked from | "Review asked from meera-iyer" / "No reviewers asked yet" | differs | Shows what was asked in the prompt, not what GitHub did. Needs requested_reviewers from GitHub |
 | review-086 | Success | Comments posted | "2 review comments posted" | differs | Same: not confirmed from GitHub (review-071) |
-| review-087 | Success | Sidebar updates | This task's row: dot → PR icon, "kirana-app · PR #248 open"; top button "PR #248" | differs | Top button updates; the sidebar row updates only after the conversation refetches and finds the link. Needs stored task state (app-009) |
+| review-087 | Success | Sidebar updates | This task's row: dot → PR icon, "kirana-app · PR #248 open"; top button "PR #248" | real | nothing (the PR number is stored on the task and the sidebar reads it) |
 | review-088 | Success | PR already open | (app adds) If the task already opened a PR, the page starts in the success state, "Opened earlier in this task" | real | nothing |
 | review-089 | Toasts | Toast | Bottom-centre toast for 2.2s | real (client only) | nothing |
 | review-090 | Keyboard | Escape | Closes the contents sheet and the sidebar | real (client only) | nothing |
@@ -125,4 +125,4 @@ The hand-off page between the agents and a pull request. It tells the story of t
 - Done Dec 26: publish_changes pushes only the task's own branch and never opens a PR; PRs open only from this page
 
 ## Counts
-real: 27 · real (client only): 39 · sample: 1 · simulated: 4 · missing: 8 · differs: 20 · total: 99
+real: 40 · real (client only): 39 · sample: 1 · simulated: 3 · missing: 4 · differs: 12 · total: 99

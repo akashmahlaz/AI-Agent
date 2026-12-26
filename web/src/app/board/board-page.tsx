@@ -4,10 +4,15 @@ import './board.css'
 // columns (Running, Needs you, Ready for review, Merged) that the agents
 // move themselves, with filters, a list view and a side panel for one task.
 // Preview states (the ⋯ menu): Live board, Loading, No tasks yet, Filters
-// match nothing, Live updates lost. Sample data until the server has team
-// tasks; nothing is sent anywhere.
-import { Link } from '@tanstack/react-router'
+// match nothing, Live updates lost. The live board reads the workspace's
+// tasks from the server and moves cards as the live channel reports what
+// the agents do; the other states show the design's sample.
+import { Link, useNavigate } from '@tanstack/react-router'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useWorkspaces } from '@/app/org/workspace'
+import { listen, reconnect } from '@/lib/live'
+import { boardApi, boardQuery, commentsOf, toComment, toTask, uuidOf, type LiveTask } from './live'
 import { usePreview } from '@/app/ui-kit/preview'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { route } from '@/app/org/routes'
@@ -15,7 +20,7 @@ import { MenuButton, StateMenu, Svg, WarnIc, useRichToast } from './team-base'
 import { Columns, ListView, SkeletonColumns } from './columns'
 import { FilterBar, NO_FILTERS, filterCount, passes, type Filters } from './filters'
 import { Panel } from './panel'
-import { ACTIVITY, AG, COLS, COMMENTS, PEOPLE, SCRIPT, TASKS, ME, type Activity, type Col, type Comment, type Task } from './board.data'
+import { ACTIVITY, AG, COLS, COMMENTS, PEOPLE, SCRIPT, TASKS, ME, first, setDirectory, type Activity, type Col, type Comment, type Task } from './board.data'
 
 const STATES = [
   ['live', 'Live board'],
@@ -56,6 +61,21 @@ export function BoardPage() {
   const later = useCallback((fn: () => void, ms: number) => void timers.current.push(setTimeout(fn, ms)), [])
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
 
+  // The real board: the current workspace's tasks, when the Live board
+  // state is showing.
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const { current: wsNow } = useWorkspaces()
+  const ws = wsNow?.id ?? ''
+  const real = state === 'live' && !!ws
+  const realRef = useRef(real)
+  realRef.current = real
+  const bq = useQuery({ ...boardQuery(ws), enabled: real })
+  const bqData = useRef(bq.data)
+  bqData.current = bq.data
+  const wsName = real ? (wsNow?.name ?? '') : 'Kirana Labs'
+  const groupCount = real ? (bq.data?.groups.length ?? 0) : 6
+
   const live = mode === 'live' && !stale
   const liveRef = useRef(live)
   liveRef.current = live
@@ -65,13 +85,29 @@ export function BoardPage() {
   selRef.current = selId
 
   const closePanel = useCallback(() => setSelId(null), [])
+  const loadComments = useCallback(
+    (id: number, fresh: boolean) => {
+      const uuid = uuidOf(id)
+      if (!uuid || !ws) return
+      commentsOf(ws, uuid).then(
+        (r) => {
+          setComments((c) => ({ ...c, [id]: r.comments }))
+          setActivity((a) => ({ ...a, [id]: r.activity }))
+          if (!fresh) setFreshFrom(r.comments.length)
+        },
+        () => {},
+      )
+    },
+    [ws],
+  )
   const openPanel = useCallback(
     (id: number) => {
       setSelId(id)
       setShownId(id)
       setFreshFrom((comments[id] ?? []).length)
+      if (realRef.current) loadComments(id, false)
     },
-    [comments],
+    [comments, loadComments],
   )
 
   // A state picked from the ⋯ menu (or from ?state= on the first visit).
@@ -81,6 +117,10 @@ export function BoardPage() {
     setReconnecting(false)
     if (state === 'live') {
       setFilters(NO_FILTERS)
+      if (ws) {
+        const d = bqData.current
+        return setMode(d ? (d.tasks.length ? 'live' : 'empty') : 'loading')
+      }
       if (pick > 0) return setMode('live')
       // First visit: a short skeleton, then the board.
       setMode('loading')
@@ -92,7 +132,87 @@ export function BoardPage() {
     if (state === 'nomatch') return setFilters({ ...NO_FILTERS, q: 'kubernetes' })
     setFilters(NO_FILTERS)
     setStale(true)
-  }, [state, pick, closePanel])
+  }, [state, pick, closePanel, ws])
+
+  // The server's tasks arrive (and again after each change the live
+  // channel reports): cards glide to their new columns, and a card that
+  // reached Ready for review or Needs you says so.
+  const seen = useRef<Map<number, Col> | null>(null)
+  useEffect(() => {
+    if (!real) {
+      seen.current = null
+      return
+    }
+    const d = bq.data
+    if (!d) {
+      if (bq.isError) setMode('empty')
+      return
+    }
+    setDirectory({ me: d.me, people: d.people, groups: d.groups, repos: d.repos })
+    const next = d.tasks.map(toTask)
+    const before = seen.current
+    seen.current = new Map(next.map((t) => [t.id, t.s]))
+    const moved = before ? next.filter((t) => before.has(t.id) && before.get(t.id) !== t.s) : []
+    const apply = () => setTasks(next)
+    if (moved.length) flip(apply, moved[0]!.id)
+    else apply()
+    setMode(next.length ? 'live' : 'empty')
+    const m = moved[0]
+    if (m?.s === 'rev')
+      toast(
+        <>
+          <span className="dotg" />
+          <span>
+            Tester finished <b>{m.t}</b>. It moved to Ready for review.
+          </span>
+        </>,
+        3600,
+      )
+    else if (m?.s === 'need' && m.q)
+      toast(
+        <>
+          <span className="sdot" />
+          <span>
+            {AG[m.q[0]].name} on <b>{m.t}</b> has a question for {first(m.own)}.
+          </span>
+        </>,
+        3600,
+      )
+    // flip and toast are stable; the data drives this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [real, bq.data, bq.isError])
+  // The sample's people come back when the live board closes.
+  useEffect(() => (real ? () => setDirectory() : undefined), [real])
+
+  // The live channel: any change to a task reloads the board (one request
+  // for a burst of events); a new comment on the open task reloads its
+  // comments; a dropped channel shows the banner until it is back.
+  useEffect(() => {
+    if (!real) return
+    let t: ReturnType<typeof setTimeout> | undefined
+    const reload = () => {
+      clearTimeout(t)
+      t = setTimeout(() => void qc.invalidateQueries({ queryKey: ['board', ws] }), 250)
+    }
+    const stop = listen(ws, (e) => {
+      if (e.type === 'lost') return setStale(true)
+      if (e.type === 'open') {
+        setStale(false)
+        setReconnecting(false)
+        return
+      }
+      if (e.type === 'resync' || e.type.startsWith('task.')) return reload()
+      if (e.type === 'comment.created') {
+        const open = selRef.current
+        const uuid = open != null ? uuidOf(open) : undefined
+        if (uuid && e.data?.task === uuid) loadComments(open!, true)
+      }
+    })
+    return () => {
+      clearTimeout(t)
+      stop()
+    }
+  }, [real, ws, qc, loadComments])
 
   // FLIP: cards glide from where they were to where they land.
   const flipRef = useRef<{ before: Map<string, DOMRect>; arrive: number } | null>(null)
@@ -128,7 +248,7 @@ export function BoardPage() {
   // The live part: steps tick, minutes pass, and the agents move cards.
   useEffect(() => {
     const steps = setInterval(() => {
-      if (!liveRef.current) return
+      if (!liveRef.current || realRef.current) return
       setTasks((ts) => ts.map((t) => (t.s === 'run' && t.steps && t.steps.length > 1 && Math.random() < 0.45 ? { ...t, si: ((t.si ?? 0) + 1) % t.steps.length } : t)))
     }, 2200)
     const mins = setInterval(() => {
@@ -137,7 +257,7 @@ export function BoardPage() {
     const script = SCRIPT.map(({ ms, id, move, say }) =>
       setTimeout(
         () => {
-          if (!liveRef.current) return
+          if (!liveRef.current || realRef.current) return
           const t = tasksRef.current.find((x) => x.id === id)
           if (!t || t.s !== 'run') return
           flip(() => setTasks((ts) => ts.map((x) => (x.id === id ? move(x) : x))), id)
@@ -178,6 +298,15 @@ export function BoardPage() {
     const t = shown
     if (!t) return
     const was = t.own
+    const uuid = uuidOf(t.id)
+    if (real && uuid)
+      boardApi.reassign(ws, uuid, who).then(
+        () => loadComments(t.id, true),
+        (e: unknown) => {
+          setTasks((ts) => ts.map((x) => (x.id === t.id ? { ...x, own: was } : x)))
+          toast(e instanceof Error ? e.message : 'Could not reassign it')
+        },
+      )
     setTasks((ts) => ts.map((x) => (x.id === t.id ? { ...x, own: who } : x)))
     setActivity((a) => ({ ...a, [t.id]: [...(a[t.id] ?? []), ['reassign', `You reassigned it from ${PEOPLE[was]!.name} to ${PEOPLE[who]!.name}`, 'now']] }))
     setFreshFrom((comments[t.id] ?? []).length)
@@ -187,6 +316,26 @@ export function BoardPage() {
     const t = shown
     if (!t?.q) return
     const who = t.q[0]
+    const lt = t as LiveTask
+    if (real) {
+      if (!lt.qrun) return
+      boardApi.answer(lt.qrun, a, lt.qid).then(
+        () => void qc.invalidateQueries({ queryKey: ['board', ws] }),
+        (e: unknown) => {
+          void qc.invalidateQueries({ queryKey: ['board', ws] })
+          toast(e instanceof Error ? e.message : 'Could not send your answer')
+        },
+      )
+      flip(
+        () =>
+          setTasks((ts) =>
+            ts.map((x) => (x.id === t.id ? { ...x, s: 'run', q: undefined, ag: { ...x.ag, [who]: 'busy' }, steps: [AG[who].name + ' · picking the task back up'], si: 0 } : x)),
+          ),
+        t.id,
+      )
+      toast(`${AG[who].name} got your answer and is working again`)
+      return
+    }
     const next = [...(comments[t.id] ?? []), [ME, a, 'now'] as Comment, [who, 'Thanks. Carrying on with that.', 'now'] as Comment]
     setComments((c) => ({ ...c, [t.id]: next }))
     setFreshFrom(next.length)
@@ -203,6 +352,21 @@ export function BoardPage() {
     const t = shown
     if (!t) return
     setComments((c) => ({ ...c, [t.id]: [...(c[t.id] ?? []), [ME, v, 'now']] }))
+    const uuid = uuidOf(t.id)
+    if (real && uuid) {
+      boardApi.comment(ws, uuid, v).then(
+        (r) => {
+          setComments((c) => ({ ...c, [t.id]: [...(c[t.id] ?? []).slice(0, -1), toComment(r.comment)] }))
+          if (r.mentioned.length) toast(`${PEOPLE[r.mentioned[0]!]?.name ?? 'They'} will see this in their inbox`)
+          else if (r.agentAsked) toast(`${AG[r.agentAsked.agent as keyof typeof AG]?.name ?? 'The agent'} will reply here`)
+        },
+        (e: unknown) => {
+          setComments((c) => ({ ...c, [t.id]: (c[t.id] ?? []).slice(0, -1) }))
+          toast(e instanceof Error ? e.message : 'Could not post the comment')
+        },
+      )
+      return
+    }
     const ag = v.match(/@(Planner|Coder|Tester|Reviewer)/)
     const ppl = v.match(/@([A-Z][a-zá]+(?: [A-Z][a-z]+)?)/g)
     if (ag) {
@@ -237,10 +401,10 @@ export function BoardPage() {
     mode === 'loading'
       ? 'Loading everyone\u2019s tasks…'
       : mode === 'empty'
-        ? 'Kirana Labs · no tasks yet'
+        ? `${wsName} · no tasks yet`
         : any
           ? `Showing ${vis.length} of ${tasks.length} tasks`
-          : `Kirana Labs · ${tasks.length} tasks this week across 6 groups`
+          : `${wsName} · ${tasks.length} tasks this week across ${groupCount} groups`
 
   return (
     <div className="kit kpage tbase pg-board">
@@ -294,6 +458,7 @@ export function BoardPage() {
               className="btn sm"
               onClick={() => {
                 setReconnecting(true)
+                if (real) return reconnect(ws)
                 later(() => {
                   setStale(false)
                   setReconnecting(false)
@@ -336,7 +501,7 @@ export function BoardPage() {
             </div>
             <h2>Your team's work will show up here</h2>
             <p>
-              When anyone in Kirana Labs starts a task, its card appears and moves on its own: from Running, to Needs you when an agent has a question, to Ready for review, to Merged.
+              When anyone in {wsName} starts a task, its card appears and moves on its own: from Running, to Needs you when an agent has a question, to Ready for review, to Merged.
             </p>
             <div className="acts">
               <Link className="btn pri" to="/chat">
@@ -359,6 +524,19 @@ export function BoardPage() {
         onReassign={reassign}
         onAnswer={answer}
         onComment={comment}
+        taskId={real && shown ? uuidOf(shown.id) : undefined}
+        onShare={
+          real && shown
+            ? () => {
+                const uuid = uuidOf(shown.id)
+                if (!uuid) return
+                boardApi.share(ws, uuid).then(
+                  (sh) => void navigate({ to: '/share/$id', params: { id: sh.id } }),
+                  (e: unknown) => toast(e instanceof Error ? e.message : 'Could not make a share link'),
+                )
+              }
+            : undefined
+        }
       />
       {toastNode}
     </div>
