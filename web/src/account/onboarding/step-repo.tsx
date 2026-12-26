@@ -2,6 +2,7 @@ import { useRef, type KeyboardEvent, type Ref } from 'react'
 import { Link } from '@tanstack/react-router'
 import type { GithubRepo } from '@/lib/queries'
 import { Check, Lock, RepoBook, Search } from '../icons'
+import { langColor, updatedAgo } from './onboarding.data'
 import { Radio, Step } from './parts'
 
 export type BranchMode = 'new' | 'existing'
@@ -16,7 +17,7 @@ interface Props {
   onFind: (v: string) => void
   repo: GithubRepo | null
   onPick: (r: GithubRepo) => void
-  look: { tags: string[]; shown: number; done: boolean; count?: number }
+  look: { tags: string[]; shown: number; done: boolean; count?: number; files?: number }
   mode: BranchMode
   onMode: (m: BranchMode) => void
   newBranch: string
@@ -88,7 +89,8 @@ export function StepRepo(p: Props) {
                     {repoName(r)} {r.private && <Lock className="lk" size={12} stroke={1.7} label="Private" />}
                   </b>
                   <small>
-                    {r.full_name.split('/')[0]} · default branch {r.default_branch}
+                    <i style={{ background: langColor(r.language, i) }} />
+                    {[r.language ?? r.full_name.split('/')[0], updatedAgo(r.pushed_at ?? r.updated_at)].filter(Boolean).join(' · ')}
                   </small>
                 </span>
                 <Check className="ck" stroke={2.2} />
@@ -102,7 +104,7 @@ export function StepRepo(p: Props) {
               <div className="who">
                 <span className="tg">P</span>
                 <span>
-                  <b>Planner</b> {p.look.done ? `read ${name} · ${p.look.count ?? 0} branches` : `is reading ${name}`}
+                  <b>Planner</b> {p.look.done ? (p.look.files !== undefined ? `read ${name} · ${p.look.files.toLocaleString('en-US')} files` : `read ${name} · ${p.look.count ?? 0} branches`) : `is reading ${name}`}
                 </span>
                 {!p.look.done && <span className="spin" aria-hidden="true" />}
               </div>
