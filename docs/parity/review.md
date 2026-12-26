@@ -79,7 +79,7 @@ The hand-off page between the agents and a pull request. It tells the story of t
 | review-069 | PR form | Ask for review on GitHub | Toggle chips of people with avatars (meera-iyer on) | differs | Real task starts empty with a "Add a GitHub username" box. Needs suggested reviewers: GET /integrations/github/collaborators?repo= (repo collaborators / CODEOWNERS / recent reviewers) |
 | review-070 | PR form | Open as a draft | Checkbox; success says "Draft pull request #248" and "· draft" | real | nothing (draft goes to POST /agent/conversations/{id}/pull-request) |
 | review-071 | PR form | Post notes as review comments | Checkbox; success says "2 review comments posted" or "Notes kept in this task" | real | nothing (your comments go to GitHub as one comment-only review with path, line and side; the success line counts what GitHub accepted). Reviewer/Tester notes still need review_comments (review-048) |
-| review-072 | PR form | Keep the agents on this PR | Checkbox (on) | missing | Nothing watches the PR (the page no longer sends it to the agent either). Needs GitHub webhooks (check_suite/check_run failed, pull_request_review changes_requested, review comments) that start a run in this task and push to the same branch |
+| review-072 | PR form | Keep the agents on this PR | Checkbox (on) | real | nothing (with Keep agents on open pull requests on, a failed check suite or a review asking for changes from the GitHub webhook gives the task's agents a follow-up turn on the same branch) |
 | review-073 | PR form | Footer summary | "+412 −88 · 212 tests passed · 2 open notes · 1 comment to post" | real | Tests part hidden on a real task (review-019) |
 | review-074 | PR form | Open pull request button | Validates, then spinner "Opening on GitHub…" | real | nothing ("Opening on GitHub…" while the server pushes the task branch and opens the PR) |
 | review-075 | PR form | Base used | PR opens into the chosen base | real | nothing (base sent to the endpoint; refused if it is the task branch itself) |
@@ -88,7 +88,7 @@ The hand-off page between the agents and a pull request. It tells the story of t
 | review-078 | PR form | No repository | (app adds) "This task has no repository…" | real | nothing |
 | review-079 | Success | Branch graph | main line, branch curve drawn with a gradient, four commit dots pop in one by one, merge ring, "#248", base label | real (client only) | nothing (animation); commit dots are decorative (4 always). Optional: one dot per real commit |
 | review-080 | Success | Heading | "Pull request #248 is open" / "Draft pull request #248 is open" | real | PR number from the endpoint's answer |
-| review-081 | Success | Team stays on it text | "If a check fails on GitHub or a reviewer asks for changes there, the agents pick it up…" | differs | Promise not kept today (review-072) |
+| review-081 | Success | Team stays on it text | "If a check fails on GitHub or a reviewer asks for changes there, the agents pick it up…" | real | nothing (as review-072) |
 | review-082 | Success | Meta | "akash/kirana-app · lc/upi-checkout → main · draft" | real | nothing |
 | review-083 | Success | Back to the task / Copy link | Link back; copy PR URL with toast "Link copied" (falls back to showing the URL) | real | nothing |
 | review-084 | Success | "CI on GitHub: running" | Spinner with CI state | differs | Real task shows "Open on GitHub" instead. Needs CI status: GitHub checks API for the PR head (GET /agent/conversations/{id}/pull-request → checks) or check_suite webhooks |
@@ -125,4 +125,4 @@ The hand-off page between the agents and a pull request. It tells the story of t
 - Done Dec 26: publish_changes pushes only the task's own branch and never opens a PR; PRs open only from this page
 
 ## Counts
-real: 43 · real (client only): 39 · sample: 1 · simulated: 1 · missing: 4 · differs: 11 · total: 99
+real: 45 · real (client only): 39 · sample: 1 · simulated: 1 · missing: 3 · differs: 10 · total: 99

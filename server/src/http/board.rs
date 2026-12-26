@@ -1052,7 +1052,7 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
     let now = Utc::now();
     let start = now - chrono::Duration::days(days as i64);
     let prev_start = start - chrono::Duration::days(days as i64);
-    #[derive(Default, Clone, Copy)]
+    #[derive(Default, Clone)]
     struct Tot {
         o: i64,
         m: i64,
@@ -1061,9 +1061,9 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
         fixed: i64,
         failed: i64,
         /// Minutes from request to merged, and from the agents' last step to
-        /// merged (waiting for a person), summed over merged tasks.
-        to_merge: f64,
-        wait: f64,
+        /// merged (waiting for a person), one per merged task (for medians).
+        to_merge: Vec<f64>,
+        wait: Vec<f64>,
     }
     let (mut cur, mut prev) = (Tot::default(), Tot::default());
     let mut flow = [0i64; 4];
@@ -1106,8 +1106,8 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
             }
             if was_merged {
                 t.m += 1;
-                t.to_merge += to_merge;
-                t.wait += wait;
+                t.to_merge.push(to_merge);
+                t.wait.push(wait);
             }
         };
         let in_cur = created > start;
@@ -1155,10 +1155,19 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
     .iter()
     .map(|a| Ok((a.try_get::<String, _>("agent_key")?, json!({ "ms": a.try_get::<i64, _>("ms")?, "runs": a.try_get::<i64, _>("n")? }))))
     .collect::<AppResult<serde_json::Map<String, Value>>>()?;
-    let avg = |sum: f64, n: i64| if n > 0 { (sum / n as f64).round() } else { 0.0 };
+    // The middle value: half of the merged tasks took less, half more.
+    let median = |xs: &[f64]| {
+        if xs.is_empty() {
+            return 0.0;
+        }
+        let mut v = xs.to_vec();
+        v.sort_by(|a, b| a.total_cmp(b));
+        let n = v.len();
+        (if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }).round()
+    };
     let tot = |t: &Tot| {
         json!({ "o": t.o, "m": t.m, "h": (t.h * 10.0).round() / 10.0, "pass": [t.first, t.fixed, t.failed],
-                "toMerge": avg(t.to_merge, t.m), "wait": avg(t.wait, t.m) })
+                "toMerge": median(&t.to_merge), "wait": median(&t.wait) })
     };
     let people_names = people(&state, ws).await?;
     let mut people: Vec<Value> = if m.is_admin() || m.can(Perm::BillingUsage) {
@@ -1179,7 +1188,7 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
         .map(|(r, t)| {
             let judged = t.first + t.fixed + t.failed;
             let pass = if judged > 0 { (t.first * 100 / judged) as i64 } else { 0 };
-            json!([r, t.m, (t.h * 10.0).round() / 10.0, t.o, pass, avg(t.to_merge, t.m)])
+            json!([r, t.m, (t.h * 10.0).round() / 10.0, t.o, pass, median(&t.to_merge)])
         })
         .collect();
     repos.sort_by_key(|r| std::cmp::Reverse(r[1].as_i64().unwrap_or(0)));

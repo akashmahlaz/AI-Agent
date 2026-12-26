@@ -20,7 +20,7 @@ What the agents shipped with the team, for the whole workspace or one group, ove
 | analytics-014 | Tiles | "Pull requests opened" | Number, delta "+18%" vs the period before (tooltip "Compared with the period before"), "by the agents" | real | counts tasks the agents worked in the range (their pull requests when they have one), with the change against the period before |
 | analytics-015 | Tiles | "Merged" | Number, "+22%", "81% of opened" | real | nothing |
 | analytics-016 | Tiles | "Review pass rate" | "81%", "+3 pts", "merged with no changes asked"; "—" "nothing reviewed yet" when nothing merged | real | from the Tester's checks (first time, after a fix, failed), not GitHub review states |
-| analytics-017 | Tiles | "Task to merged" | Median "3h 10m", "−14%" shown green (lower is better), "median, start to merge"; "—" when nothing merged | real | average, not median |
+| analytics-017 | Tiles | "Task to merged" | Median "3h 10m", "−14%" shown green (lower is better), "median, start to merge"; "—" when nothing merged | real | nothing (median of request to merged over the merged tasks) |
 | analytics-018 | Tiles | Delta colours | Up is green, down is red, except Task to merged where down is good | real (client only) | nothing |
 | analytics-019 | Where the time goes | Stacked bar | Planning, Coding, Testing, Agent review (agent colours, letter shown when the segment is wide enough) and a long "Waiting for a person to review" segment with a clock icon and its time; screen-reader label "Agents take 41m, then the pull request waits 2h 30m for a person" | real | each agent's average step time from its runs, and the wait from the agents' last step to merged |
 | analytics-020 | Where the time goes | Segment tooltips | Hover shows phase, agent and minutes | real (client only) | nothing |
@@ -67,4 +67,4 @@ What the agents shipped with the team, for the whole workspace or one group, ove
 - PR reviews given per member (GitHub reviews)
 
 ## Counts
-real: 27 · real (client only): 22 · sample: 0 · simulated: 2 · missing: 0 · differs: 1 · total: 52
+real: 26 · real (client only): 22 · sample: 0 · simulated: 2 · missing: 0 · differs: 1 · total: 52
