@@ -53,6 +53,7 @@ export function Connect({
   toast: (msg: string) => void
 }) {
   const live = useLiveSso()
+  const si = live?.data.signIns
   const lc = live?.data.connection
   const [prov, setProv] = useState<ProvId>(() => (lc && PROV_IDS.includes(lc.provider as ProvId) ? (lc.provider as ProvId) : 'okta'))
   const [configured, setConfigured] = useState(!!conn)
@@ -170,22 +171,23 @@ export function Connect({
             </button>
           </span>
         </div>
+        {/* Live: this week's company sign-ins, from the audit log; the session length from Security. */}
         <div className="cstats">
           <div>
             <small>Signed in this week</small>
-            <b>44 people</b>
+            <b>{si ? `${si.people ?? 0} ${si.people === 1 ? 'person' : 'people'}` : '44 people'}</b>
           </div>
           <div>
             <small>Last sign-in</small>
-            <b>3 min ago</b>
+            <b>{si ? (si.last ? agoShort(si.last) : 'Not yet') : '3 min ago'}</b>
           </div>
           <div>
             <small>Failed this week</small>
-            <b>2 · wrong group</b>
+            <b>{si ? (si.failed ? `${si.failed}${si.why ? ` · ${si.why.length > 28 ? si.why.slice(0, 27) + '\u2026' : si.why}` : ''}` : 'None') : '2 · wrong group'}</b>
           </div>
           <div>
             <small>Session length</small>
-            <b>12 hours</b>
+            <b>{si ? (si.maxHours ? (si.maxHours >= 24 ? `${Math.round(si.maxHours / 24)} days` : `${si.maxHours} hours`) : 'No limit') : '12 hours'}</b>
           </div>
         </div>
       </div>
@@ -619,4 +621,10 @@ function Trip({
       </div>
     </div>
   )
+}
+
+/** "3 min ago", "2 h ago", "Dec 20". */
+function agoShort(iso: string) {
+  const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000))
+  return m < 1 ? 'Just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }

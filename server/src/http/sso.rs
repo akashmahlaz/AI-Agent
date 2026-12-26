@@ -358,7 +358,15 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap, Path(ws
         .bind(ws)
         .fetch_optional(&state.db)
         .await?;
-    let signins = sqlx::query("select count(*) filter (where outcome = 'success') as ok, count(*) filter (where outcome = 'failure') as bad from audit_logs where workspace_id = $1 and action in ('auth.signed_in', 'sso.sign_in_failed') and created_at > now() - interval '7 days' and (action = 'sso.sign_in_failed' or after->>'method' = 'oidc')")
+    let signins = sqlx::query(
+        "select count(*) filter (where outcome = 'success') as ok, count(*) filter (where outcome = 'failure') as bad,
+                count(distinct user_id) filter (where outcome = 'success') as people,
+                max(created_at) filter (where outcome = 'success') as last,
+                (array_agg(after->>'why' order by created_at desc) filter (where outcome = 'failure'))[1] as why,
+                (select session_max_hours from workspaces where id = $1) as max_hours
+           from audit_logs where workspace_id = $1 and action in ('auth.signed_in', 'sso.sign_in_failed') and created_at > now() - interval '7 days'
+            and (action = 'sso.sign_in_failed' or after->>'method' = 'oidc')",
+    )
         .bind(ws)
         .fetch_one(&state.db)
         .await?;
@@ -383,7 +391,11 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap, Path(ws
                 "updatedAt": c.try_get::<DateTime<Utc>, _>("updated_at")?,
             }),
         },
-        "signIns": { "ok": signins.try_get::<i64, _>("ok")?, "failed": signins.try_get::<i64, _>("bad")? },
+        "signIns": {
+            "ok": signins.try_get::<i64, _>("ok")?, "failed": signins.try_get::<i64, _>("bad")?,
+            "people": signins.try_get::<i64, _>("people")?, "last": signins.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("last")?,
+            "why": signins.try_get::<Option<String>, _>("why")?, "maxHours": signins.try_get::<Option<i32>, _>("max_hours")?,
+        },
         "left": { "saml": "not built: no maintained Rust SAML crate without native XML-signing libraries", "scim": "not built yet" },
     })))
 }
