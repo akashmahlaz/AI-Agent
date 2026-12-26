@@ -9,6 +9,7 @@ import './providers.css'
 // run engine and the drill is the server's dry run); the other states
 // keep the design's sample and send nothing.
 import { Link } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
@@ -18,6 +19,8 @@ import { GROUPS, REPOS, fmt, money } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import { NAME } from '@/lib/brand'
 import { useWorkspaceId } from '@/app/org/workspace'
+import { membersQuery } from '@/app/org/api'
+import { intsQuery } from '@/app/integrations/live'
 import { ALL_FAIL, AT_ID, applyLive, applySample, providersApi, useLiveProviders } from './providers.api'
 import { AdminTop, useAdminScroller } from '../shell'
 import { AddKeyDialog, type NewKey } from './add-key-dialog'
@@ -76,6 +79,14 @@ export function ProvidersPage() {
   const q = useLiveProviders(wsId, isLive)
   const live = isLive ? q.data : undefined
   const ws = wsId ?? ''
+  // Who a real outage reaches: the workspace's owners and admins by email,
+  // and its connected Slack. The sample states keep the design's words.
+  const mq = useQuery({ ...membersQuery(ws), enabled: isLive })
+  const iq = useQuery({ ...intsQuery(ws), enabled: isLive })
+  const admins = isLive && mq.data ? mq.data.filter((m) => m.status === 'active' && (m.role === 'owner' || m.role === 'admin')).length : 5
+  const slack = isLive ? iq.data?.integrations.find((i) => i.id === 'slack' && i.status === 'on') : undefined
+  const slackName = !isLive ? '#platform-alerts' : slack ? (slack.account ?? 'your Slack') : null
+  const people = `${admins} ${admins === 1 ? 'admin' : 'admins'}`
   const fail = (e: unknown) => toast(e instanceof Error ? e.message : 'That didn’t go through. Try again.')
 
   const relay = useRelay()
@@ -185,7 +196,7 @@ export function ProvidersPage() {
       ),
     ])
     const on = TASKS.filter((t) => at[t.i] === who)
-    const end = () => add(4200, 'In a real outage we would now alert #platform-alerts in Slack and email 5 admins. This drill sent nothing.')
+    const end = () => add(4200, `In a real outage we would now ${slackName ? `alert ${slackName} in Slack and email ` : 'email '}${people}. This drill sent nothing.`)
     later(500, () => {
       if (!on.length) {
         add(420, `Nothing was running on ${keyName(k)}. The relay skips it until it answers again.`)
@@ -532,7 +543,7 @@ export function ProvidersPage() {
           <div className="row">
             <div className="rl">
               <b>Warn admins when a key reaches</b>
-              <small>Sent to the 5 owners and admins, and to #platform-alerts in Slack.</small>
+              <small>Sent to the {admins} {admins === 1 ? 'owner or admin' : 'owners and admins'}{slackName ? <>, and to {slackName} in Slack</> : null}.</small>
             </div>
             <div className="rc">
               <select className="sel" style={{ width: 'auto' }} aria-label="Warn at" value={warnAt}
