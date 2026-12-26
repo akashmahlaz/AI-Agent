@@ -276,7 +276,17 @@ pub async fn login(
         .password_hash
         .as_deref()
         .ok_or(AppError::Unauthorized)?;
-    verify_password(password_hash, &payload.password)?;
+    if let Err(e) = verify_password(password_hash, &payload.password) {
+        // Counted for the "10 failed sign-ins in 10 minutes" alert.
+        audit::write(&state.db, Audit::person(user.id, "auth.sign_in_failed").failed().after(serde_json::json!({ "why": "wrong password" })).req(&req_headers)).await?;
+        return Err(e);
+    }
+    // Two-step sign-in: a short ticket now, the session after the code.
+    if super::security::is_on(&state.db, user.id).await? {
+        let exp = Utc::now().timestamp() + 300;
+        let ticket = format!("{}.{exp}.{}", user.id, ticket_sig(&state, user.id, exp));
+        return Err(AppError::Detail(axum::http::StatusCode::UNAUTHORIZED, "two_step", "Enter the code from your authenticator app.".into(), serde_json::json!({ "ticket": ticket })));
+    }
 
     let id = user.id;
     let out = issue_auth_response(&state, user, &req_headers, "password").await?;
@@ -1197,4 +1207,38 @@ pub fn spawn_jobs(db: sqlx::PgPool) {
             }
         }
     });
+}
+
+
+fn ticket_sig(state: &AppState, user: Uuid, exp: i64) -> String {
+    let mut mac = HmacSha256::new_from_slice(state.config.jwt_secret.as_bytes()).expect("any key length");
+    mac.update(format!("two-step:{user}:{exp}").as_bytes());
+    Base64UrlUnpadded::encode_string(&mac.finalize().into_bytes())
+}
+
+#[derive(Deserialize)]
+pub struct TwoStepLogin {
+    ticket: String,
+    code: String,
+}
+
+/// POST /auth/login/two-step {ticket, code}: the second step of a password
+/// sign-in, with a code from the app or a recovery code.
+pub async fn login_two_step(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<TwoStepLogin>) -> AppResult<(HeaderMap, Json<AuthResponse>)> {
+    let mut parts = b.ticket.splitn(3, '.');
+    let (Some(uid), Some(exp), Some(sig)) = (parts.next(), parts.next(), parts.next()) else { return Err(AppError::Unauthorized) };
+    let (Ok(uid), Ok(exp)) = (uid.parse::<Uuid>(), exp.parse::<i64>()) else { return Err(AppError::Unauthorized) };
+    let want = ticket_sig(&state, uid, exp);
+    let same = want.len() == sig.len() && want.bytes().zip(sig.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0;
+    if !same || exp < Utc::now().timestamp() {
+        return Err(said(axum::http::StatusCode::UNAUTHORIZED, "expired", "That took too long. Sign in again."));
+    }
+    if !super::security::check_code(&state.db, uid, &b.code).await? {
+        audit::write(&state.db, Audit::person(uid, "auth.sign_in_failed").failed().after(serde_json::json!({ "why": "wrong two-step code" })).req(&headers)).await?;
+        return Err(said(axum::http::StatusCode::UNAUTHORIZED, "wrong_code", "That code doesn't match. Try the newest one."));
+    }
+    let row = sqlx::query("select id, email, display_name, avatar_url, password_hash from users where id = $1").bind(uid).fetch_one(&state.db).await?;
+    let out = issue_auth_response(&state, user_from_row(row)?, &headers, "password").await?;
+    audit::write(&state.db, Audit::person(uid, "auth.signed_in").after(serde_json::json!({ "method": "password", "twoStep": true })).req(&headers)).await?;
+    Ok(out)
 }

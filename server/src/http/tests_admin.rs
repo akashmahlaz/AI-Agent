@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-use super::{audit_dest, audit_read, auth, error::AppError, invites, perm, tokens, workspaces};
+use super::{audit_dest, audit_read, auth, error::AppError, invites, perm, security, tokens, workspaces};
 use crate::{agent::AgentRegistry, codex::CodexBridge, config::Config, email::Mailer, state::AppState};
 
 async fn state() -> Option<AppState> {
@@ -667,4 +667,137 @@ async fn a_sign_in_from_a_new_device_sends_an_alert() {
     assert_eq!(n, 1);
     let subject: String = sqlx::query_scalar("select subject from sent_emails where to_address = lower($1) and kind = 'new_device'").bind(&p.email).fetch_one(&st.db).await.unwrap();
     assert!(subject.starts_with("New sign-in from Firefox"), "{subject}");
+}
+
+
+// ---------------------------------------------------------------------------
+// Security settings
+// ---------------------------------------------------------------------------
+
+fn from_ip(token: &str, ip: &'static str) -> HeaderMap {
+    let mut m = h(token);
+    m.insert("x-forwarded-for", HeaderValue::from_static(ip));
+    m
+}
+
+#[tokio::test]
+async fn the_address_list_never_locks_out_its_admin_and_blocks_others() {
+    let st = st!();
+    let (ws, _group, owner, admin, member) = crew(&st).await;
+    let base = serve(&st).await;
+    // Turning it on with no ranges, or without the admin's own address, is refused.
+    let e = security::set_allowlist(State(st.clone()), h(&admin.token), Path(ws), body(json!({ "enabled": true }))).await.unwrap_err();
+    assert_eq!(status(&e), StatusCode::BAD_REQUEST);
+    security::add_range(State(st.clone()), h(&admin.token), Path(ws), body(json!({ "cidr": "198.51.100.0/27", "label": "Office VPN" }))).await.unwrap();
+    let e = security::set_allowlist(State(st.clone()), h(&admin.token), Path(ws), body(json!({ "enabled": true }))).await.unwrap_err();
+    assert!(matches!(e, AppError::Detail(_, "lockout", _, _)));
+    assert!(security::add_range(State(st.clone()), h(&admin.token), Path(ws), body(json!({ "cidr": "300.1.2.3" }))).await.is_err());
+    // A member can't change it.
+    assert_eq!(status(&security::add_range(State(st.clone()), h(&member.token), Path(ws), body(json!({ "cidr": "203.0.113.0/24" }))).await.unwrap_err()), StatusCode::FORBIDDEN);
+    let Json(r) = security::add_range(State(st.clone()), h(&admin.token), Path(ws), body(json!({ "cidr": "203.0.113.9/24", "label": "Bengaluru office" }))).await.unwrap();
+    assert_eq!(r["cidr"], "203.0.113.0/24");
+    security::set_allowlist(State(st.clone()), h(&admin.token), Path(ws), body(json!({ "enabled": true }))).await.unwrap();
+    // Removing the range that covers the admin is refused.
+    let rid: Uuid = r["id"].as_str().unwrap().parse().unwrap();
+    let e = security::remove_range(State(st.clone()), h(&admin.token), Path((ws, rid))).await.unwrap_err();
+    assert!(matches!(e, AppError::Detail(_, "lockout", _, _)));
+
+    // Through the router: inside the list works, outside is refused and logged.
+    workspaces::switch(State(st.clone()), h(&member.token), Path(ws)).await.unwrap();
+    perm::changed();
+    let c = reqwest::Client::new();
+    let get = |ip: &'static str| c.get(format!("{base}/workspaces/{ws}/me")).bearer_auth(&member.token).header("x-forwarded-for", ip).send();
+    assert_eq!(get("203.0.113.40").await.unwrap().status(), 200);
+    let res = get("192.0.2.77").await.unwrap();
+    assert_eq!(res.status(), 403);
+    assert_eq!(res.json::<Value>().await.unwrap()["error"], "ip_blocked");
+    let tasks = c.get(format!("{base}/agent/conversations")).bearer_auth(&member.token).header("x-forwarded-for", "192.0.2.77").send().await.unwrap();
+    assert_eq!(tasks.status(), 403);
+    let Json(o) = security::overview(State(st.clone()), from_ip(&owner.token, "203.0.113.5"), Path(ws)).await.unwrap();
+    assert_eq!(o["allowlist"]["enabled"], true);
+    assert_eq!(o["allowlist"]["yourIp"], "203.0.113.5");
+    assert!(o["allowlist"]["blockedThisWeek"].as_i64().unwrap() >= 1);
+    // Off again: everyone gets in.
+    security::set_allowlist(State(st.clone()), h(&admin.token), Path(ws), body(json!({ "enabled": false }))).await.unwrap();
+    assert_eq!(get("192.0.2.77").await.unwrap().status(), 200);
+}
+
+#[tokio::test]
+async fn sessions_list_and_sign_out_one_or_everyone() {
+    let st = st!();
+    let (ws, _group, owner, admin, member) = crew(&st).await;
+    let Json(l) = security::sessions(State(st.clone()), h(&admin.token), Path(ws)).await.unwrap();
+    let list = l["sessions"].as_array().unwrap();
+    assert!(list.iter().any(|s| s["user"]["id"] == json!(member.id)));
+    assert!(list.iter().any(|s| s["me"] == true));
+    assert_eq!(list[0]["device"], "Chrome on Mac");
+    let sid: Uuid = list.iter().find(|s| s["user"]["id"] == json!(member.id)).unwrap()["id"].as_str().unwrap().parse().unwrap();
+    security::revoke_one(State(st.clone()), h(&admin.token), Path((ws, sid))).await.unwrap();
+    assert!(perm::authed(&st, &h(&member.token)).await.is_err());
+    // An admin can't sign the owner out one by one; everywhere skips the owner too.
+    let osid: Uuid = list.iter().find(|s| s["user"]["id"] == json!(owner.id)).unwrap()["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(status(&security::revoke_one(State(st.clone()), h(&admin.token), Path((ws, osid))).await.unwrap_err()), StatusCode::FORBIDDEN);
+    security::set_alert(State(st.clone()), h(&owner.token), Path((ws, "revoke_all".to_owned())), body(json!({ "enabled": true }))).await.unwrap();
+    let Json(r) = security::revoke_all(State(st.clone()), h(&admin.token), Path(ws), None).await.unwrap();
+    assert!(r["ended"].as_u64().is_some());
+    assert!(perm::authed(&st, &h(&owner.token)).await.is_ok());
+    assert!(perm::authed(&st, &h(&admin.token)).await.is_ok(), "the admin's own session stays unless asked");
+    assert_eq!(audit_count(&st, Some(ws), "security.signed_out_everyone").await, 1);
+    // The alert scan turns that into a recent alert and an email to admins.
+    security::scan(&st, chrono::Utc::now() - chrono::Duration::minutes(5)).await.unwrap();
+    let Json(o) = security::overview(State(st.clone()), h(&owner.token), Path(ws)).await.unwrap();
+    assert!(o["alerts"]["recent"].as_array().unwrap().iter().any(|a| a["rule"] == "revoke_all"), "{}", o["alerts"]);
+    let mails: i64 = sqlx::query_scalar("select count(*) from sent_emails where workspace_id = $1 and kind = 'security_alert'").bind(ws).fetch_one(&st.db).await.unwrap();
+    assert!(mails >= 2);
+    // Device rules: the ones that need a managed-device signal can't be on yet.
+    assert!(security::set_devices(State(st.clone()), h(&owner.token), Path(ws), body(json!({ "managedOnly": true }))).await.is_err());
+    let Json(d) = security::set_devices(State(st.clone()), h(&owner.token), Path(ws), body(json!({ "phoneLock": true }))).await.unwrap();
+    assert_eq!(d["phoneLock"], true);
+    // Alert rules can be switched and given channels.
+    let Json(a) = security::set_alert(State(st.clone()), h(&owner.token), Path((ws, "audit_export".to_owned())), body(json!({ "enabled": true, "channels": ["email"] }))).await.unwrap();
+    assert_eq!(a["enabled"], true);
+}
+
+#[tokio::test]
+async fn two_step_sign_in_with_an_app_and_recovery_codes() {
+    let st = st!();
+    let p = person(&st, "Esha").await;
+    let Json(s) = security::setup(State(st.clone()), h(&p.token)).await.unwrap();
+    let b32 = s["secret"].as_str().unwrap();
+    assert!(s["uri"].as_str().unwrap().starts_with("otpauth://totp/lovecode:"));
+    // Decode the app's secret the way an authenticator does.
+    let mut bits = 0u64;
+    let mut n = 0;
+    let mut secret = vec![];
+    for c in b32.chars() {
+        bits = (bits << 5) | "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".find(c).unwrap() as u64;
+        n += 5;
+        if n >= 8 {
+            secret.push((bits >> (n - 8)) as u8);
+            n -= 8;
+        }
+    }
+    let step = chrono::Utc::now().timestamp() as u64 / 30;
+    assert!(security::enable(State(st.clone()), h(&p.token), body(json!({ "code": "000000" }))).await.is_err() || security::totp(&secret, step) == "000000");
+    let Json(on) = security::enable(State(st.clone()), h(&p.token), body(json!({ "code": security::totp(&secret, step) }))).await.unwrap();
+    let codes: Vec<String> = on["recoveryCodes"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_owned()).collect();
+    assert_eq!(codes.len(), 10);
+
+    // A password alone now gets a ticket, not a session.
+    let Err(e) = auth::login(State(st.clone()), h("x"), body(json!({ "email": p.email, "password": "a long enough password" }))).await else { panic!("a password alone signed in") };
+    let AppError::Detail(_, "two_step", _, d) = e else { panic!("expected the two-step answer") };
+    let ticket = d["ticket"].as_str().unwrap().to_owned();
+    // The same step can't be used twice; the next one can.
+    assert!(auth::login_two_step(State(st.clone()), h("x"), body(json!({ "ticket": ticket, "code": security::totp(&secret, step) }))).await.is_err());
+    auth::login_two_step(State(st.clone()), h("x"), body(json!({ "ticket": ticket, "code": security::totp(&secret, step + 1) }))).await.unwrap();
+    // A recovery code works once.
+    auth::login_two_step(State(st.clone()), h("x"), body(json!({ "ticket": ticket, "code": codes[0] }))).await.unwrap();
+    assert!(auth::login_two_step(State(st.clone()), h("x"), body(json!({ "ticket": ticket, "code": codes[0] }))).await.is_err());
+    // A forged ticket is refused.
+    let forged = format!("{}.{}.x", p.id, chrono::Utc::now().timestamp() + 100);
+    assert!(auth::login_two_step(State(st.clone()), h("x"), body(json!({ "ticket": forged, "code": codes[1] }))).await.is_err());
+    // Turning it off needs a code too.
+    assert!(security::disable(State(st.clone()), h(&p.token), body(json!({ "code": "12345" }))).await.is_err());
+    security::disable(State(st.clone()), h(&p.token), body(json!({ "code": codes[2] }))).await.unwrap();
+    auth::login(State(st.clone()), h("x"), body(json!({ "email": p.email, "password": "a long enough password" }))).await.unwrap();
 }
