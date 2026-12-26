@@ -27,23 +27,23 @@ Which cookies and browser storage the site and app use, and the visitor's choice
 | cookies-021 | Body | Section 05 Your choices | Choices panel, browser controls, Global Privacy Control | real | nothing (text); its promises are the lines below |
 | cookies-022 | Body | Section 06 Changes to this policy | Update page and ask again where needed | real | nothing (text); its promises are the lines below |
 | cookies-023 | Body | Section 07 Contact | Contact page or privacy policy | real | nothing (text); its promises are the lines below |
-| cookies-024 | Cookie table | Row "session" | Essential, keeps you signed in, until sign-out or 30 days | differs (the real cookie is named operon_access_token, HttpOnly, SameSite=Lax, 30 days; the app also keeps the token in localStorage) | Rename the row to the real cookie or rename the cookie; disclose the token copy in localStorage (or move to cookie-only sessions) |
-| cookies-025 | Cookie table | Row "csrf_token" | Essential, protects forms from cross-site request forgery | missing (no CSRF token exists; auth is by bearer header, cookie is SameSite=Lax) | Either add CSRF tokens for cookie-authenticated POSTs, or remove the row |
-| cookies-026 | Cookie table | Row "cookie_consent" | Essential, remembers your choices, 6 months | differs (choices are kept in localStorage key lc-cookie-consent, no expiry) | Store as a 6-month first-party cookie, or describe it as local storage |
-| cookies-027 | Cookie table | Row "prefs" | Preferences: theme, layout, last-used repository, 1 year | missing (no such cookie; any such data is in localStorage) | Make the table match what the app stores, or add the cookie |
-| cookies-028 | Cookie table | Row "analytics_id" | Analytics: random first-party ID, 13 months | missing (no analytics exists) | Only if analytics is added: a consent-gated first-party ID |
-| cookies-029 | Cookie table | Unlisted cookie | (not in the design) | differs (server sets a 30-minute GitHub sign-in/link cookie on /auth/oauth/github that the table doesn't list) | Add it to the table as Essential |
+| cookies-024 | Cookie table | Row "session" | Essential, keeps you signed in, until sign-out or 30 days | real | nothing (the row names the real cookie, operon_access_token, and says a copy is kept in local storage) |
+| cookies-025 | Cookie table | Row "csrf_token" | Essential, protects forms from cross-site request forgery | real | nothing (no CSRF cookie exists: requests are signed in with a bearer header and the cookie is SameSite=Lax, so the row is gone) |
+| cookies-026 | Cookie table | Row "cookie_consent" | Essential, remembers your choices, 6 months | real | nothing (described as local storage, kept until changed) |
+| cookies-027 | Cookie table | Row "prefs" | Preferences: theme, layout, last-used repository, 1 year | real | nothing (the row lists what the app keeps: theme, effort choice and agent routes, in local storage) |
+| cookies-028 | Cookie table | Row "analytics_id" | Analytics: random first-party ID, 13 months | real | nothing (no analytics exists, so the row is gone) |
+| cookies-029 | Cookie table | Unlisted cookie | (not in the design) | real | nothing (operon_gh_link and operon_google_state are listed as essential) |
 | cookies-030 | Promise | "We set all of these cookies ourselves. No advertising or social cookies." | First-party only | real | nothing |
-| cookies-031 | Promise | Signing out clears local storage (04) | Sign-out wipes drafts, panel sizes, seen tasks | differs (sign-out clears only the token and user keys) | clearSession removes every app key (operon:*, lc-*) from localStorage and sessionStorage |
+| cookies-031 | Promise | Signing out clears local storage (04) | Sign-out wipes drafts, panel sizes, seen tasks | real | nothing (sign-out removes every operon* and lc-* key from local and session storage, except the theme and the cookie choices) |
 | cookies-032 | Choices | Essential switch | Shown on, disabled, "Always on" | real (client only) | nothing |
 | cookies-033 | Choices | Preferences switch | role=switch, on by default, toggles aria-checked | real (client only) | nothing |
 | cookies-034 | Choices | Analytics switch | role=switch, off by default | real (client only) | nothing |
 | cookies-035 | Choices | Toggling hides the saved message | Any toggle clears "Saved…" | real (client only) | nothing |
 | cookies-036 | Choices | Save choices | Shows "Saved. Essential, preferences and analytics cookies are on in this browser." (lists the ones on) | real (client only) | nothing (built also stores the choice in localStorage and restores it on load, which the design implies) |
 | cookies-037 | Choices | Essential only | Turns both switches off and shows "Saved. Only essential cookies are on in this browser." | real (client only) | nothing |
-| cookies-038 | Choices | Choices take effect | Preferences off stops theme/layout/last-repo being remembered | missing (the switch changes nothing in the app) | App reads the consent before writing preference storage |
+| cookies-038 | Choices | Choices take effect | Preferences off stops theme/layout/last-repo being remembered | real | nothing (with preferences off the theme, effort and routes aren't kept, and ones already kept are removed) |
 | cookies-039 | Promise | In short: change choices "below or in your settings" | Cookie choices also in Settings | missing (Settings has no cookie choices) | A privacy row in Settings reusing the same panel |
-| cookies-040 | Promise | Global Privacy Control turns analytics off (05) | Honour navigator.globalPrivacyControl | missing | Client check of navigator.globalPrivacyControl before any analytics |
+| cookies-040 | Promise | Global Privacy Control turns analytics off (05) | Honour navigator.globalPrivacyControl | real | nothing (navigator.globalPrivacyControl forces analytics off; there is no analytics yet) |
 | cookies-041 | Promise | Ask for consent again when a cookie changes (06) | Re-consent | missing | Version the consent value; show a consent prompt when the version changes |
 | cookies-042 | End | Questions card | "Questions about this policy?" with Contact us → contact #support | real | nothing |
 | cookies-043 | End | Previous / Next | Previous: Privacy Policy; Next: Data Processing Agreement (the five documents wrap) | real | nothing |
@@ -61,4 +61,4 @@ Which cookies and browser storage the site and app use, and the visitor's choice
 - GET /status
 
 ## Counts
-real: 20 · real (client only): 15 · sample: 0 · simulated: 0 · missing: 7 · differs: 5 · total: 47
+real: 29 · real (client only): 15 · sample: 0 · simulated: 0 · missing: 2 · differs: 1 · total: 47

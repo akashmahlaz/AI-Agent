@@ -19,6 +19,7 @@ import { usePreview } from '@/app/ui-kit/preview'
 import { StateMenu, usePop, useRichToast } from '@/app/board/team-base'
 import { LINK, VIEW, setShare } from './share.data'
 import { ShareBody } from './body'
+import { savePref } from '@/lib/prefs'
 
 const STATES = [
   ['viewer', 'Viewing a shared link'],
@@ -59,7 +60,7 @@ const LockIc = ({ s }: { s: number }) => (
 function toggleTheme() {
   const d = document.documentElement.classList.toggle('dark')
   try {
-    localStorage.setItem('lc-theme', d ? 'dark' : 'light')
+    savePref('lc-theme', d ? 'dark' : 'light')
   } catch {
     /* private mode */
   }

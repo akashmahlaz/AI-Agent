@@ -1,3 +1,4 @@
+mod account;
 mod admin;
 mod agent;
 mod agent_skills;
@@ -69,6 +70,7 @@ pub fn spawn_jobs(state: &AppState) {
     status::spawn_jobs(state.clone());
     forms::spawn_jobs(state.db.clone());
     limit::spawn_jobs();
+    account::spawn_jobs(state.db.clone());
 }
 
 pub fn router(state: AppState) -> Router {
@@ -80,7 +82,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/signup", post(auth::signup))
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
-        .route("/auth/me", get(auth::me))
+        .route("/auth/me", get(auth::me).patch(account::patch_me))
         .route("/auth/login/two-step", post(auth::login_two_step))
         .route("/auth/verify-email", post(auth::verify_email))
         .route("/auth/verify-email/resend", post(auth::resend_code))
@@ -165,7 +167,7 @@ pub fn router(state: AppState) -> Router {
         .route("/shares/{id}/request-new", post(board::request_share))
         .route("/integrations/github/webhook", post(board::github_webhook))
         .route("/repos/{owner}/{name}/agents-md", get(agents_md::get).post(agents_md::save))
-        .route("/agent/conversations", get(conversations::list_conversations).post(conversations::create_conversation))
+        .route("/agent/conversations", get(conversations::list_conversations).post(conversations::create_conversation).delete(account::delete_all_chats))
         .route("/agent/conversations/{id}", get(conversations::get_conversation).patch(conversations::update_conversation).delete(conversations::delete_conversation))
         .route("/agent/conversations/{id}/messages", post(conversations::append_message))
         .route("/agent/conversations/{id}/compact", post(conversations::compact_conversation))
@@ -219,6 +221,7 @@ pub fn router(state: AppState) -> Router {
         .merge(status::routes())
         .merge(subscribe::routes())
         .merge(forms::routes())
+        .merge(account::routes())
         // API tokens: scope, workspace and call counting on every route.
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), tokens::guard))
         // The caller's address, for workspaces that list where people may sign in from.

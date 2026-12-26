@@ -9,6 +9,7 @@ import { Device, GitHub, Passkey } from '../icons'
 import { AVATAR_GRADIENTS, SESSIONS, TIME_ZONES } from '../settings.data'
 import s from '../settings.module.css'
 import { cx, emailOk, Sec, useStore, wait } from '../store'
+import { savePref } from '@/lib/prefs'
 
 type Theme = 'light' | 'dark' | 'system'
 
@@ -40,7 +41,7 @@ function useTheme() {
   }, [theme])
   const choose = (t: Theme) => {
     try {
-      localStorage.setItem('lc-theme', t)
+      savePref('lc-theme', t)
     } catch {
       /* private mode: the choice lasts for this page only */
     }

@@ -18,6 +18,7 @@ import { ORG_ROLE } from './org/api'
 import { TeamNav, WorkspaceSwitcher } from './org/team-sidebar'
 import { useWorkspace } from './org/workspace'
 import { usePalette } from './palette/host'
+import { savePref } from '@/lib/prefs'
 
 const ACTIVE = new Set(['queued', 'running'])
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -249,7 +250,7 @@ function Me({ line }: { line: string }) {
   const toggleTheme = () => {
     const d = document.documentElement.classList.toggle('dark')
     try {
-      localStorage.setItem('lc-theme', d ? 'dark' : 'light')
+      savePref('lc-theme', d ? 'dark' : 'light')
     } catch {
       /* private mode: the choice lasts for this page only */
     }
