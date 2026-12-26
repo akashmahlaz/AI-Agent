@@ -1,0 +1,73 @@
+// The live workspace's single sign-on from the server: verified domains
+// with the live DNS check, and the OpenID Connect setup, test and switch.
+// The page puts what it loaded in a context; the steps use it when it's
+// there and the design's sample when it isn't (the other preview states).
+import { createContext, useContext } from 'react'
+import { api, post } from '@/lib/api'
+import type { Domain } from './sso.data'
+
+export interface ApiDomain {
+  id: string
+  domain: string
+  token: string
+  verifiedAt: string | null
+  createdAt: string
+  lastCheckedAt: string | null
+  people: number
+}
+export interface ApiResolver {
+  resolver: string
+  ip: string
+  state: 'ok' | 'miss' | 'bad'
+  values: string[]
+}
+export interface ApiSso {
+  slug: string
+  redirectUri: string
+  signOutUri: string
+  challenge: string
+  domains: ApiDomain[]
+  connection: null | {
+    provider: string
+    protocol: 'oidc'
+    issuer: string
+    clientId: string
+    secretSet: boolean
+    mapping: Record<string, string>
+    enabled: boolean
+    testedAt: string | null
+    testClaims: Record<string, unknown> | null
+    testError: string | null
+    updatedAt: string
+  }
+  signIns: { ok: number; failed: number }
+}
+
+export const ssoQuery = (ws: string) => ({
+  queryKey: ['workspace', ws, 'sso'] as const,
+  queryFn: () => api<ApiSso>(`/workspaces/${ws}/sso`),
+})
+
+const send = <T>(method: string, path: string, body?: unknown) => api<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) })
+
+export const ssoApi = {
+  addDomain: (ws: string, domain: string) => post<{ id: string; domain: string; token: string }>(`/workspaces/${ws}/domains`, { domain }),
+  removeDomain: (ws: string, id: string) => send('DELETE', `/workspaces/${ws}/domains/${id}`),
+  check: (ws: string, id: string) => post<{ verified: boolean; seen: number; of: number; resolvers: ApiResolver[] }>(`/workspaces/${ws}/domains/${id}/check`, {}),
+  save: (ws: string, body: { provider: string; issuer: string; clientId: string; clientSecret?: string }) => send('PUT', `/workspaces/${ws}/sso`, { ...body, protocol: 'oidc' }),
+  test: (ws: string) => post<{ url: string }>(`/workspaces/${ws}/sso/test`, {}),
+  enable: (ws: string, enabled: boolean) => post<{ enabled: boolean }>(`/workspaces/${ws}/sso/enable`, { enabled }),
+}
+
+export interface Live {
+  ws: string
+  data: ApiSso
+  refresh: () => void
+}
+export const LiveSso = createContext<Live | null>(null)
+export const useLiveSso = () => useContext(LiveSso)
+
+const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
+export function toDomain(d: ApiDomain): Domain {
+  return { n: d.domain, ok: !!d.verifiedAt, when: day.format(new Date(d.verifiedAt ?? d.createdAt)), people: d.people, id: d.id, token: d.token }
+}

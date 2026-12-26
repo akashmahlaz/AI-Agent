@@ -5,8 +5,8 @@
 //! workspace's value. We ask eight public resolvers directly over DNS
 //! (RFC 1035, UDP port 53), the eight the design names; if none of them
 //! can be reached from the server we ask Google's and Cloudflare's DNS
-//! over HTTPS instead. A job re-checks unverified domains every 10 minutes
-//! for a week.
+//! over HTTPS instead. A job re-checks unverified domains every 5 minutes
+//! for a week, and the admin who added one gets an email once it's verified.
 //!
 //! OpenID Connect: the issuer's discovery document gives the endpoints;
 //! sign-in uses the authorization code flow with PKCE and a single-use
@@ -295,6 +295,15 @@ async fn run_check(state: &AppState, did: Uuid) -> AppResult<Value> {
     };
     if verified_now {
         audit::write(&state.db, Audit::system("sso.domain_verified").workspace(ws).target("domain", did, Some(&domain))).await?;
+        // The admin who added it hears when it's done (the page promises it).
+        let to: Option<String> = sqlx::query_scalar("select u.email from workspace_domains d join users u on u.id = d.created_by where d.id = $1").bind(did).fetch_optional(&state.db).await?;
+        if let Some(to) = to {
+            let link = format!("{}/admin/sso#domains", state.config.web_origin.trim_end_matches('/'));
+            let mail = crate::email::simple("sso_domain", &to, format!("{domain} is verified"), &[format!("Every resolver we ask now sees your TXT record, so {domain} belongs to your workspace."), "Next, connect your identity provider.".into()], ("Open single sign-on", &link), Some(ws));
+            if let Err(err) = state.mailer.send(&state.db, mail).await {
+                tracing::warn!("could not send the domain email: {err}");
+            }
+        }
     }
     Ok(json!({ "verified": verified.is_some(), "verifiedAt": verified, "seen": ok, "of": results.len(), "resolvers": results }))
 }
@@ -673,10 +682,10 @@ pub async fn enable(State(state): State<AppState>, headers: HeaderMap, Path(ws):
     Ok(Json(json!({ "enabled": on })))
 }
 
-/// Re-checks domains still waiting (added in the last week) every 10 minutes.
+/// Re-checks domains still waiting (added in the last week) every 5 minutes.
 pub fn spawn_jobs(state: AppState) {
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(600));
+        let mut tick = tokio::time::interval(Duration::from_secs(300));
         loop {
             tick.tick().await;
             let ids: Vec<Uuid> = sqlx::query_scalar("select id from workspace_domains where verified_at is null and created_at > now() - interval '7 days' order by created_at limit 200")

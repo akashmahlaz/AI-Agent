@@ -10,6 +10,8 @@ import { Seg } from '@/app/ui-kit/controls'
 import { cx } from '@/app/ui-kit/cx'
 import { CLIENT_ID, PROV, PROV_IDS, spValues, type ProvId, type Proto } from './sso.data'
 import { CopyField, useTimers } from './parts'
+import { errText } from '@/app/org/api'
+import { ssoApi, useLiveSso } from './sso.api'
 import { Arrow, Ok, Person, ProvLogo, Rich, Tick, Warn } from './icons'
 
 /** The provider in use, once connected. */
@@ -50,9 +52,12 @@ export function Connect({
   wizard0: boolean
   toast: (msg: string) => void
 }) {
-  const [prov, setProv] = useState<ProvId>('okta')
+  const live = useLiveSso()
+  const lc = live?.data.connection
+  const [prov, setProv] = useState<ProvId>(() => (lc && PROV_IDS.includes(lc.provider as ProvId) ? (lc.provider as ProvId) : 'okta'))
   const [configured, setConfigured] = useState(!!conn)
-  const [fields, setFields] = useState<Fields>(() => fieldsFor('okta', !!conn))
+  // Live: the saved setup (the secret is never sent back; empty keeps it).
+  const [fields, setFields] = useState<Fields>(() => (live ? { meta: '', cid: lc?.clientId ?? '', sec: '', iss: lc?.issuer ?? '' } : fieldsFor('okta', !!conn)))
   const [metaRead, setMetaRead] = useState(false)
   const [bad, setBad] = useState<keyof Fields | null>(null)
   const [wizard, setWizard] = useState(wizard0)
@@ -67,7 +72,7 @@ export function Connect({
   const p = PROV[prov]
   const pn = prov === 'other' ? 'your provider' : p.n
   const hopName = prov === 'other' ? 'Your provider' : p.n.replace('Microsoft ', '')
-  const filled = isFilled(proto, fields)
+  const filled = isFilled(proto, fields) || (!!lc?.secretSet && proto === 'oidc' && !!fields.cid.trim() && /^https:\/\/\S+/.test(fields.iss))
   const user = getUser()
 
   /** The design's drawWizard after a provider or protocol change: start the setup over. */
@@ -92,6 +97,19 @@ export function Connect({
   }
 
   const turnOn = () => {
+    if (live) {
+      ssoApi.enable(live.ws, true).then(
+        () => {
+          live.refresh()
+          setConfigured(true)
+          setConn({ prov, meta: 'OpenID Connect · ' + fields.iss })
+          setWizard(false)
+          toast(p.n + ' sign-in is on. Password and GitHub still work until you enforce it.')
+        },
+        (e) => toast(errText(e)),
+      )
+      return
+    }
     setConfigured(true)
     setConn({ prov, meta: (proto === 'saml' ? 'SAML 2.0' : 'OpenID Connect') + ' · connected just now by ' + (user?.name || 'you') })
     setWizard(false)
@@ -218,7 +236,7 @@ export function Connect({
               ))}
             </ol>
             <div className="kv">
-              {spValues(proto).map(([k, v]) => (
+              {(live && proto === 'oidc' ? ([['Sign-in redirect URI', live.data.redirectUri], ['Sign-out redirect URI', live.data.signOutUri]] as [string, string][]) : spValues(proto)).map(([k, v]) => (
                 <Kv key={k} k={k} v={v} />
               ))}
             </div>
@@ -320,6 +338,16 @@ export function Connect({
               onStart={() => setBad(null)}
               onReread={() => setFailNext(false)}
               onTurnOn={turnOn}
+              live={
+                live
+                  ? async () => {
+                      if (proto !== 'oidc') throw new Error('SAML isn’t available yet. Use OpenID Connect.')
+                      await ssoApi.save(live.ws, { provider: prov, issuer: fields.iss.trim(), clientId: fields.cid.trim(), clientSecret: fields.sec.trim() || undefined })
+                      return (await ssoApi.test(live.ws)).url
+                    }
+                  : undefined
+              }
+              liveTested={!!lc?.testedAt && !lc.testError}
             />
           </div>
         </div>
@@ -364,6 +392,8 @@ function Trip({
   onStart,
   onReread,
   onTurnOn,
+  live,
+  liveTested,
 }: {
   prov: ProvId
   hopName: string
@@ -376,6 +406,10 @@ function Trip({
   onStart: () => void
   onReread: () => void
   onTurnOn: () => void
+  /** Live: saves the setup and gives back the provider's sign-in page for a real test. */
+  live?: () => Promise<string>
+  /** Live: the last real test brought claims back. */
+  liveTested?: boolean
 }) {
   const [hops, setHops] = useState<{ you: Hop; idp: Hop; us: Hop }>({ you: '', idp: '', us: '' })
   const [wires, setWires] = useState<{ a: Wire; b: Wire }>({ a: '', b: '' })
@@ -383,6 +417,16 @@ function Trip({
   const [running, setRunning] = useState(false)
   const [label, setLabel] = useState<'run' | 'again' | 'reread'>('run')
   const [showOn, setShowOn] = useState(false)
+  // Live: back from a real test that worked, it can be turned on.
+  useEffect(() => {
+    if (live && liveTested) {
+      setHops({ you: 'ok', idp: 'ok', us: 'ok' })
+      setOut({ kind: 'text', text: 'The last test sign-in worked. ' + (canTurnOn ? 'You can turn it on.' : 'It’s on.') })
+      setLabel('again')
+      if (canTurnOn) setShowOn(true)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const { wait, clear } = useTimers()
   const user = getUser()
   const pn = hopName
@@ -410,6 +454,20 @@ function Trip({
     setHops({ you: 'on', idp: '', us: '' })
     setOut({ kind: 'text', text: 'Sending you to ' + pn + '\u2026' })
     setWires({ a: 'go', b: '' })
+    if (live) {
+      // A real round trip: off to the provider, back to this page with the result.
+      try {
+        const url = await live()
+        await wait(600)
+        location.assign(url)
+      } catch (e) {
+        setHops({ you: '', idp: '', us: 'bad' })
+        setOut({ kind: 'text', text: e instanceof Error ? errText(e) || e.message : 'Something went wrong.' })
+        setRunning(false)
+        setLabel('again')
+      }
+      return
+    }
     await wait(1000)
     setHops({ you: '', idp: 'on', us: '' })
     setOut({ kind: 'text', text: pn + ' checks your password and second factor\u2026' })
