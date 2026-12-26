@@ -19,6 +19,44 @@ pub struct ProviderRequest {
     api_key: Option<String>,
     #[serde(default)]
     model: Option<String>,
+    /// Custom providers: "openai" or "anthropic".
+    #[serde(default, rename = "apiStyle")]
+    api_style: Option<String>,
+    /// Custom providers: the header the key goes in (Authorization: Bearer).
+    #[serde(default, rename = "authHeader")]
+    auth_header: Option<String>,
+    /// Custom providers: the model for each effort tier.
+    #[serde(default, rename = "fastModel")]
+    fast_model: Option<String>,
+    #[serde(default, rename = "deepModel")]
+    deep_model: Option<String>,
+}
+
+/// A header name: letters, digits and dashes, up to 64.
+fn valid_header(h: &str) -> bool {
+    !h.is_empty() && h.len() <= 64 && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && !["host", "content-type", "content-length", "cookie", "anthropic-version"].contains(&h.to_ascii_lowercase().as_str())
+}
+
+/// A custom endpoint's models, asked the way it speaks.
+async fn fetch_custom_models(style: &str, header: Option<&str>, api_key: &str, base_url: &str) -> AppResult<Vec<String>> {
+    let client = crate::agent::net_guard::client();
+    let root = crate::agent::net_guard::check_url(base_url).map_err(|e| AppError::BadRequest(format!("base URL: {e}")))?.to_string();
+    let url = format!("{}/models", root.trim_end_matches('/'));
+    let mut req = crate::agent::openai::with_key(client.get(url), api_key, header.or(if style == "anthropic" { Some("x-api-key") } else { None }));
+    if style == "anthropic" {
+        req = req.header("anthropic-version", "2023-06-01");
+    }
+    let value: serde_json::Value = req
+        .send()
+        .await
+        .map_err(|err| AppError::ServiceUnavailable(format!("model fetch: {err}")))?
+        .error_for_status()
+        .map_err(|err| AppError::ServiceUnavailable(format!("The endpoint answered {}", err.status().map(|s| s.to_string()).unwrap_or_else(|| err.to_string()))))?
+        .json()
+        .await
+        .map_err(|err| AppError::ServiceUnavailable(format!("model parse: {err}")))?;
+    Ok(value.get("data").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|m| m.get("id").and_then(|v| v.as_str()).map(str::to_owned)).collect())
 }
 
 #[derive(Deserialize)]
@@ -146,7 +184,36 @@ pub async fn update_provider(
         check_custom_endpoint(url).await?;
     }
 
-    let model_ids = fetch_models(&provider, &api_key, base_url.as_deref()).await?;
+    // A custom provider: its API style, the header its key goes in and a
+    // model per effort tier.
+    let custom = provider.starts_with("custom-");
+    let style = payload.api_style.as_deref().unwrap_or("openai");
+    if !["openai", "anthropic"].contains(&style) {
+        return Err(AppError::BadRequest("Pick OpenAI-compatible or Anthropic-compatible.".into()));
+    }
+    let header = payload.auth_header.as_deref().map(str::trim).filter(|h| !h.is_empty());
+    if let Some(h) = header {
+        if !valid_header(h) {
+            return Err(AppError::BadRequest("Use a header name of letters, numbers and dashes.".into()));
+        }
+    }
+    let tiers = json!({
+        "fast": payload.fast_model.as_deref().map(str::trim).filter(|m| !m.is_empty()),
+        "deep": payload.deep_model.as_deref().map(str::trim).filter(|m| !m.is_empty()),
+    });
+    let model_ids = match (custom, base_url.as_deref()) {
+        (true, Some(u)) => {
+            let mut ids = fetch_custom_models(style, header, &api_key, u).await?;
+            // The tier models are the ones it runs with, listed or not.
+            for m in [&tiers["deep"], &tiers["fast"]].into_iter().filter_map(|v| v.as_str()) {
+                if !ids.iter().any(|x| x == m) {
+                    ids.insert(0, m.to_owned());
+                }
+            }
+            ids
+        }
+        _ => fetch_models(&provider, &api_key, base_url.as_deref()).await?,
+    };
     let default_model = payload
         .model
         .unwrap_or_else(|| model_ids.first().map(|model| format!("{provider}/{model}")).unwrap_or_else(|| format!("{provider}/manual")));
@@ -172,6 +239,16 @@ pub async fn update_provider(
     .bind(&base_url)
     .fetch_one(&state.db)
     .await?;
+    if custom {
+        sqlx::query("update provider_profiles set api_style = $3, auth_header = $4, tier_models = $5 where user_id = $1 and provider = $2")
+            .bind(user_id)
+            .bind(&provider)
+            .bind(style)
+            .bind(header)
+            .bind(&tiers)
+            .execute(&state.db)
+            .await?;
+    }
 
     let profile_id: Uuid = row.try_get("id")?;
     let persisted_models: serde_json::Value = row.try_get("models")?;
@@ -252,6 +329,11 @@ pub async fn delete_provider_profile(
     Path((provider, _profile_id)): Path<(String, String)>,
 ) -> AppResult<Json<serde_json::Value>> {
     let user_id = require_user(&state, &headers).await?;
+    // The agents need one provider to think with.
+    let others: i64 = sqlx::query_scalar("select count(*) from provider_profiles where user_id = $1 and provider <> $2").bind(user_id).bind(&provider).fetch_one(&state.db).await?;
+    if others == 0 {
+        return Err(AppError::Conflict("Keep at least one provider connected".into()));
+    }
     sqlx::query("delete from provider_profiles where user_id = $1 and provider = $2")
         .bind(user_id)
         .bind(&provider)

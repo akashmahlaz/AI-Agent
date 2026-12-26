@@ -243,6 +243,19 @@ pub(crate) async fn start_run(
         }
     };
     let team = team.map(std::sync::Arc::new);
+    // A provider with a model per effort tier: low effort runs on its Fast model.
+    let model_id = match reasoning_level.as_deref() {
+        Some("low" | "minimal" | "fast") => {
+            let fast: Option<String> = sqlx::query_scalar("select tier_models->>'fast' from provider_profiles where user_id = $1 and provider = $2")
+                .bind(user_id)
+                .bind(&provider)
+                .fetch_optional(&state.db)
+                .await?
+                .flatten();
+            fast.filter(|m| !m.is_empty()).unwrap_or(model_id)
+        }
+        _ => model_id,
+    };
 
     // Policies, the company relay and the group's budget: which key it
     // thinks with, and whether it starts now or waits in line.

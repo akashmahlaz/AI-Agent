@@ -1,6 +1,7 @@
 // Model providers: the routing map from each agent to a provider, the
 // provider list where real keys are connected, tested and removed, and a
-// custom OpenAI-compatible endpoint. Uses the same /providers API as before.
+// custom endpoint (OpenAI- or Anthropic-compatible, any key header, a model
+// per effort tier). Uses the same /providers API as before.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type FormEvent } from 'react'
 import { apiFetch } from '@/lib/api'
@@ -71,12 +72,13 @@ export function Providers() {
     client.setQueryData<ProviderState>(providersQuery.queryKey, (old) => fn(old ?? { profiles: [], defaultModel: '' }))
   const refresh = () => client.invalidateQueries({ queryKey: providersQuery.queryKey })
 
-  const connect = async (row: Row, apiKey: string, baseUrl: string, model?: string) => {
+  const connect = async (row: Row, apiKey: string, baseUrl: string, model?: string, extra?: CustomExtra) => {
     const res = await providerPost<{ profile: Profile; models?: { id?: string }[]; defaultModel?: string }>({
       provider: row.id,
       apiKey,
       baseUrl: baseUrl || undefined,
       model,
+      ...extra,
     })
     const models = (res.models ?? []).map((m) => m.id).filter((x): x is string => Boolean(x))
     setCache((old) => ({
@@ -88,6 +90,7 @@ export function Providers() {
   }
 
   const disconnect = async (row: Row) => {
+    if (connected.length <= 1) return store.toast('Keep at least one provider connected')
     const r = await store.dialog({
       title: `Disconnect ${row.name}?`,
       text: 'Its key is deleted. Agents routed to it move to your first connected provider.',
@@ -283,7 +286,15 @@ function ConnectForm({ row, onConnect }: { row: Row; onConnect: (key: string, ur
 }
 
 /** Any OpenAI-compatible endpoint, saved as its own provider. */
-function CustomProvider({ onAdd }: { onAdd: (row: Row, key: string, url: string, model?: string) => Promise<void> }) {
+/** What a custom provider adds: its API style, its key's header and a model per tier. */
+interface CustomExtra {
+  apiStyle: 'openai' | 'anthropic'
+  authHeader: string
+  fastModel?: string
+  deepModel?: string
+}
+
+function CustomProvider({ onAdd }: { onAdd: (row: Row, key: string, url: string, model?: string, extra?: CustomExtra) => Promise<void> }) {
   const store = useStore()
   const empty = { name: '', style: 'OpenAI-compatible chat', url: '', header: 'Authorization', key: '', fast: '', deep: '' }
   const [f, setF] = useState(empty)
@@ -294,9 +305,9 @@ function CustomProvider({ onAdd }: { onAdd: (row: Row, key: string, url: string,
     e.preventDefault()
     const b = {
       name: !f.name.trim(),
-      style: f.style !== 'OpenAI-compatible chat',
+      style: false,
       url: !/^https:\/\/[^\s/]+\.[^\s]+$/.test(f.url.trim()),
-      header: f.header.trim().toLowerCase() !== 'authorization',
+      header: !/^[A-Za-z0-9-]{1,64}$/.test(f.header.trim()),
       key: f.key.trim().length < 16,
       deep: !f.fast.trim() && !f.deep.trim(),
     }
@@ -308,7 +319,12 @@ function CustomProvider({ onAdd }: { onAdd: (row: Row, key: string, url: string,
     setState('Calling ' + host + '…')
     const t0 = performance.now()
     try {
-      await onAdd({ id, name: f.name.trim(), desc: host }, f.key.trim(), f.url.trim(), `${id}/${f.deep.trim() || f.fast.trim()}`)
+      await onAdd({ id, name: f.name.trim(), desc: host }, f.key.trim(), f.url.trim(), `${id}/${f.deep.trim() || f.fast.trim()}`, {
+        apiStyle: f.style === 'Anthropic-compatible messages' ? 'anthropic' : 'openai',
+        authHeader: f.header.trim(),
+        fastModel: f.fast.trim() || undefined,
+        deepModel: f.deep.trim() || undefined,
+      })
       setF(empty)
       setState(`Added. It answered in ${Math.round(performance.now() - t0)} ms.`)
       store.toast('Custom provider added')
@@ -347,7 +363,7 @@ function CustomProvider({ onAdd }: { onAdd: (row: Row, key: string, url: string,
           <div className={s.fld}>
             <label htmlFor="cHeader">Auth header</label>
             <input className={cx(s.inp, 'mono', bad.header && s.bad)} id="cHeader" {...field('header')} />
-            {bad.header && <span className={s.err}>The key is sent as a Bearer token in Authorization.</span>}
+            {bad.header && <span className={s.err}>Use a header name of letters, numbers and dashes.</span>}
           </div>
           <div className={s.fld}>
             <label htmlFor="cKey">API key</label>

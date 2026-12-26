@@ -140,6 +140,23 @@ pub async fn stream_chat(
     tools: &[Value],
     reasoning_level: Option<&str>,
 ) -> Result<impl Stream<Item = Result<OpenAiEvent>> + use<>> {
+    stream_chat_at(client, None, None, api_key, model, messages, tools, reasoning_level).await
+}
+
+/// The same against an Anthropic-compatible endpoint: `base` is its base
+/// URL (…/v1), `auth_header` the header its key goes in (x-api-key when
+/// None; Authorization sends a Bearer token).
+#[allow(clippy::too_many_arguments)]
+pub async fn stream_chat_at(
+    client: &Client,
+    base: Option<&str>,
+    auth_header: Option<&str>,
+    api_key: &str,
+    model: &str,
+    messages: &[ChatMessage],
+    tools: &[Value],
+    reasoning_level: Option<&str>,
+) -> Result<impl Stream<Item = Result<OpenAiEvent>> + use<>> {
     let system_text = messages
         .iter()
         .find(|message| message.role == "system")
@@ -169,7 +186,11 @@ pub async fn stream_chat(
         body["thinking"] = json!({ "type": "enabled", "budget_tokens": budget });
     }
 
-    let (response, retries) = send_anthropic_stream_request(client, api_key, &body).await?;
+    let url = match base {
+        Some(b) => format!("{}/messages", b.trim_end_matches('/')),
+        None => "https://api.anthropic.com/v1/messages".to_owned(),
+    };
+    let (response, retries) = send_anthropic_stream_request(client, &url, api_key, auth_header, &body).await?;
 
     let request_id = response
         .headers()
@@ -197,16 +218,21 @@ pub async fn stream_chat(
 
 async fn send_anthropic_stream_request(
     client: &Client,
+    url: &str,
     api_key: &str,
+    auth_header: Option<&str>,
     body: &Value,
 ) -> Result<(Response, Vec<AnthropicRetryInfo>)> {
     const MAX_ATTEMPTS: usize = 4;
     let mut retries = Vec::new();
 
     for attempt in 1..=MAX_ATTEMPTS {
-        let response = client
-            .post("https://api.anthropic.com/v1/messages")
-            .header("x-api-key", api_key)
+        let req = match auth_header.map(str::trim).filter(|h| !h.is_empty()) {
+            Some(h) if h.eq_ignore_ascii_case("authorization") => client.post(url).bearer_auth(api_key),
+            Some(h) => client.post(url).header(h, api_key),
+            None => client.post(url).header("x-api-key", api_key),
+        };
+        let response = req
             .header("anthropic-version", "2023-06-01")
             .header("content-type", "application/json")
             .json(body)
