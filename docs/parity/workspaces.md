@@ -4,26 +4,26 @@ The company layer above the workspaces: Kirana Group with four workspaces (Kiran
 
 | ID | Area | Item | What the design does | Today | Needs |
 |---|---|---|---|---|---|
-| workspaces-001 | Top bar | Title "Enterprise account" and breadcrumb "Kirana Group · 4 workspaces" (1 workspace in the One-workspace state) | Names the enterprise account and how many workspaces it holds | sample | `enterprises` table (id, name) + workspaces.enterprise_id; GET /enterprise (name, workspace count) |
+| workspaces-001 | Top bar | Title "Enterprise account" and breadcrumb "Kirana Group · 4 workspaces" (1 workspace in the One-workspace state) | Names the enterprise account and how many workspaces it holds | real | enterprise roles of their own (today: owners and admins of the current workspace) |
 | workspaces-002 | Top bar | "New workspace" button | Opens the create-workspace flow | real (link to /workspace/new) | POST /workspaces with enterprise_id (new workspace inherits company rules) |
 | workspaces-003 | Enterprise tabs | Section tabs: Workspaces (count 4), Drift, Company policies, Move people and repos, Combined bill | Clicking scrolls smoothly to the section (top for Workspaces); the tab of the section in view is marked as you scroll; at the very bottom Combined bill is marked | real (client only) | nothing |
 | workspaces-004 | Enterprise tabs | Replaces the admin tab bar | In the design this page's tab bar is the enterprise bar (body tab "enterprise"); the 14 admin tabs are not shown | differs (built shows the 14 admin tabs and then the enterprise tabs below them as a second sticky bar) | decide: hide the admin tabs on this page or keep both |
-| workspaces-005 | Enterprise tabs | "Kirana Labs admin" link at the right | Goes back to the current workspace's admin console | real (link to /admin; name sample) | workspace name from GET /workspaces/{id} |
-| workspaces-006 | Header | Enterprise mark, "Kirana Group" title, subtitle | Four coloured squares; "Four workspaces, one set of company rules, one bill…"; One-workspace state has its own subtitle | sample | GET /enterprise |
+| workspaces-005 | Enterprise tabs | "Kirana Labs admin" link at the right | Goes back to the current workspace's admin console | real | nothing |
+| workspaces-006 | Header | Enterprise mark, "Kirana Group" title, subtitle | Four coloured squares; "Four workspaces, one set of company rules, one bill…"; One-workspace state has its own subtitle | real | subtitle text is the design’s |
 | workspaces-007 | Header | "Company audit log" | Opens the audit log (company-wide) | differs (opens the workspace audit log /admin/audit; no company scope) | GET /enterprise/audit (events from every workspace) or ?scope=enterprise on the audit page |
 | workspaces-008 | Tiles | People tile | "101 in 4 workspaces", split bar coloured by workspace sized by members, "Kirana Labs has 48, the largest"; links to the top | sample | GET /enterprise/workspaces (members per workspace) |
 | workspaces-009 | Tiles | Hours tile | "18,486 of 25,250" hours this month, split bar per workspace plus unused grey; note "Kirana Payments is 380 hours over its pool", or "Shared across workspaces · no extra hours" when sharing is on; links to the bill | sample | hours used per workspace this month (run durations) + pool (members × 250) |
 | workspaces-010 | Tiles | Spend tile | Total this month, split bar per workspace spend, "One invoice on January 1"; links to the bill | sample | combined bill totals — BLOCKED: real invoicing needs the payment provider the user hasn't chosen |
 | workspaces-011 | Tiles | Drift tile | "N rules looser than baseline", mini dot strip of the 10 rules (orange up, grey small up, blue down), "In 2 of 4 workspaces · see the map"; green "0 every workspace on baseline / Stricter rules are fine and stay" when none; click scrolls to the map | sample | GET /enterprise/drift (per workspace per rule: dir up/sd/down + text) |
 | workspaces-012 | Tiles | Counts follow changes | After a fix, mode change, move or sharing toggle the tiles redraw (a fix updates 0.65 s after the dot lands) | real (client only) | refetch after each mutation |
-| workspaces-013 | Workspaces list | Heading count "4 workspaces · 101 people" | Count of workspaces and people | sample | GET /enterprise/workspaces |
-| workspaces-014 | Workspaces list | Row: name and details | Square avatar, name, "You are here" badge on the current one, "country/city · N groups · N repositories" | sample | workspaces (name, region/location text, group count, repo count) + current workspace |
-| workspaces-015 | Workspaces list | Row: owner | Owner avatar and name | sample | workspace owner from workspace_members role Owner |
-| workspaces-016 | Workspaces list | Row: members | Member count | sample | count from workspace_members |
-| workspaces-017 | Workspaces list | Row: hours bar | "8,254 of 12,000", bar; over-pool rows show "· 380 over" in orange and an orange bar (no "over" text when sharing is on) | sample | hours per workspace (workspaces-009) |
+| workspaces-013 | Workspaces list | Heading count "4 workspaces · 101 people" | Count of workspaces and people | real | nothing |
+| workspaces-014 | Workspaces list | Row: name and details | Square avatar, name, "You are here" badge on the current one, "country/city · N groups · N repositories" | real | nothing (location shows the plan when none is set) |
+| workspaces-015 | Workspaces list | Row: owner | Owner avatar and name | real | nothing |
+| workspaces-016 | Workspaces list | Row: members | Member count | real | nothing |
+| workspaces-017 | Workspaces list | Row: hours bar | "8,254 of 12,000", bar; over-pool rows show "· 380 over" in orange and an orange bar (no "over" text when sharing is on) | real | pool and over-pool marks need plan hours (billing) |
 | workspaces-018 | Workspaces list | Row: spend | Seats × $40 plus extra hours × $0.25 (extra not charged when sharing is on) | sample | billing per workspace — BLOCKED: payment provider |
 | workspaces-019 | Workspaces list | Row: drift summary | Mini dot strip and "1 looser · 1 changed · 3 stricter" or green "Matches" | sample | GET /enterprise/drift |
-| workspaces-020 | Workspaces list | Open a workspace | Current workspace row opens its admin console; other rows toast "Opening the X admin console" | simulated (current row links to /admin; others only toast) | switch into that workspace (POST /workspaces/{id}/switch) and open its /admin, if the user is an admin there |
+| workspaces-020 | Workspaces list | Open a workspace | Current workspace row opens its admin console; other rows toast "Opening the X admin console" | real | nothing (switches into that workspace and opens its console, if you’re an admin there) |
 | workspaces-021 | Workspaces list | Row hover | Background highlight; chevron at the end | real (client only) | nothing |
 | workspaces-022 | Drift map | Title | "3 rules have drifted from the company baseline" or "Every workspace is on the company baseline"; explainer and colour key (Looser / Changed, allowed / Stricter) | sample | GET /enterprise/drift |
 | workspaces-023 | Drift map | Column headers | Ten rule names (lock icon on locked rules); on narrow maps (< 520 px) numbers replace names and a numbered legend appears below | real (client only) | rule list from GET /enterprise/policies |
@@ -86,6 +86,7 @@ The company layer above the workspaces: Kirana Group with four workspaces (Kiran
 - Combined bill: per-workspace seats/extra hours/subtotal, cost centers, PO number, billing contact, invoice PDF — BLOCKED until a payment/invoicing provider is chosen
 - Company-wide audit (events from all workspaces) and audit rows written on every enterprise action
 - Workspace switch to open another workspace's admin console
+- Done Dec 26: `enterprises` + workspaces.enterprise_id, GET /enterprise (workspaces with members, groups, repos, owner, hours, whether you can open it), POST /enterprise, POST /workspaces with enterpriseId. Left: drift, company policies, moves, combined bill.
 
 ## Counts
-real: 5 · real (client only): 18 · sample: 33 · simulated: 11 · missing: 2 · differs: 2 · total: 71
+real: 13 · real (client only): 18 · sample: 26 · simulated: 10 · missing: 2 · differs: 2 · total: 71

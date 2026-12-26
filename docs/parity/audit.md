@@ -93,6 +93,7 @@ The admin page that answers "who did what, and when" for everything in the works
 - GET /admin/audit/export.csv (server-built, chosen columns, secrets redacted) and email export for older ranges
 - Streaming destinations: `audit_destinations` table (Datadog key encrypted, S3 bucket + role ARN, HTTPS URL + signing secret), POST/PUT/DELETE /admin/audit/destinations, POST …/test, delivery worker with batching, 72 h retries, status and queue count
 - Shared: workspace model, role guard, GET /admin/groups
+- Done Dec 26: audit_logs extended (workspace, actor kind person/agent/system/service account, actor label, target label, before/after, IP, device, request id) and written by every endpoint that changes something (http/audit.rs); GET /workspaces/{id}/audit?actor=&limit= gives the latest. Left: the filtered, paged reads, histogram, stream, export and destinations.
 
 ## Counts
 real: 2 · real (client only): 31 · sample: 30 · simulated: 11 · missing: 4 · differs: 0 · total: 78
