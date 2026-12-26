@@ -953,6 +953,17 @@ mod tests {
         assert!(!role_prompt(&team.agents[3], Some(&team), false).contains("publish_changes"));
     }
 
+    #[test]
+    fn each_agent_reads_its_own_agents_md_sections() {
+        let md = "# billing-api\n\n## All agents\n- Use pnpm\n\n## Coder\n- Prefer small modules\n\n## Tester\n- Run pnpm test\n";
+        let coder = crate::agent::runner::agents_md_for(md, Some("Coder"));
+        assert!(coder.contains("Use pnpm") && coder.contains("small modules") && !coder.contains("pnpm test"));
+        let tester = crate::agent::runner::agents_md_for(md, Some("Tester"));
+        assert!(tester.contains("pnpm test") && !tester.contains("small modules"));
+        // A file without per-agent sections is read whole.
+        assert_eq!(crate::agent::runner::agents_md_for("Keep it simple.", Some("Coder")), "Keep it simple.");
+    }
+
     #[tokio::test]
     async fn an_answer_reaches_the_waiting_run_once() {
         let q = Uuid::now_v7();
