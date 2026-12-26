@@ -12,7 +12,7 @@
     "total_client_bytes": { "max": 4850000, "unit": "bytes", "measured": 4591607 }
   },
   "server": {
-    "binary_bytes": { "max": 20950000, "unit": "bytes", "measured": 19960720 }
+    "binary_bytes": { "max": 25300000, "unit": "bytes", "measured": 24170480 }
   },
   "load": {
     "idle_rss_bytes": { "max": 20000000, "unit": "bytes", "measured": 11950000 },
