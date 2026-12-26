@@ -60,7 +60,7 @@ export const STEPS: Step[] = [
   { t: 740, a: 'R', ch: 'Review', h: 'read every line of all 9 files', p: ['One note fixed by the Coder: the UPI ID pattern accepted a leading dot. One note left for a person: whether to show UPI to business accounts.'] },
   { t: 832, a: 'U', ch: 'Pull request', h: 'opened pull request #251', p: ['Reviewed the changes and opened the pull request on kirana-app. Meera Iyer is asked to review.'] },
 ]
-export const END = 832
+export let END = 832
 
 /** The step on screen at a replay position. */
 export function stepAt(t: number) {
@@ -71,8 +71,12 @@ export function stepAt(t: number) {
   return k
 }
 
-/** The wall clock at a replay position (the task started at 12:02). */
-export const clock = (s: number) => `${String(12 + Math.floor((2 * 60 + s) / 3600)).padStart(2, '0')}:${String(Math.floor((2 * 60 + s) / 60) % 60).padStart(2, '0')}`
+/** The wall clock at a replay position (the sample task started at 12:02; a real one at its request). */
+let START: number | null = null
+export const clock = (s: number) => {
+  if (START !== null) return new Date(START + s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+  return `${String(12 + Math.floor((2 * 60 + s) / 3600)).padStart(2, '0')}:${String(Math.floor((2 * 60 + s) / 60) % 60).padStart(2, '0')}`
+}
 
 /** A diff line: [line number, ' ' | '+' | '-', text], or a reviewer's note on the line above. */
 export type DiffLine = { n: number; k: ' ' | '+' | '-'; text: string } | { note: Actor; text: string }
@@ -126,7 +130,16 @@ export const TEST_LOG: Run[][] = [
 ]
 
 /** How the link is shared (sample: shared by Akashdeep on Dec 24 for 7 days). */
-export const LINK = {
+export const LINK: {
+  by: string
+  on: string
+  workspace: string
+  repo: string
+  title: string
+  expiries: readonly (readonly [number, string])[]
+  days: number
+  outsider: string
+} = {
   by: 'Akashdeep',
   on: 'Dec 24',
   workspace: 'Kirana Labs',
@@ -140,4 +153,52 @@ export const LINK = {
   days: 6,
   /** The account shown on the "not in the workspace" state. */
   outsider: 'sam@northwind.example',
+}
+
+/** The page's other facts: the sample's, or a real shared task's (see live.ts). */
+export const VIEW = {
+  initial: 'A',
+  branch: 'lc/upi-checkout',
+  base: 'main',
+  group: 'Payments group',
+  worked: '13m 52s',
+  minutes: 14,
+  team: ['P', 'C', 'T', 'R'] as Actor[],
+  stats: { files: 9, add: 412, del: 88, tests: 212 as number | null, breaks: 6 as number | null, notes: 1 },
+  changed: ['UPI is a payment method, with UPI ID checks', 'India sees UPI first, everyone else cards first', 'The order API reads methods from one provider table'],
+  tested: ['212 tests pass, 14 of them new', 'Six attempts to break it. The one that worked is fixed and pinned by a test'],
+  watch: ['Should business accounts in India also see UPI first? The agents left this for Meera.'],
+  pr: { n: 251 as number | null, state: 'open' as string | null, line: '#251 · opened by Akashdeep · Dec 24, 12:16', checks: '3 of 3 passing', reviewer: 'Meera Iyer asked to review' as string | null },
+  review: '/review/sample',
+  task: '/chat',
+  tests: {
+    passed: 212,
+    failed: 0,
+    dur: '36.2s',
+    /** Real check runs (the sample draws its own three rows). */
+    runs: null as { ok: boolean; title: string; detail: string }[] | null,
+  },
+  sample: true,
+}
+
+const SNAP = {
+  steps: [...STEPS],
+  end: END,
+  files: [...FILES],
+  log: [...TEST_LOG],
+  link: { ...LINK },
+  view: JSON.parse(JSON.stringify(VIEW)) as typeof VIEW,
+  user: ACTOR.U.name,
+}
+
+/** Puts a real shared task on the page (or the sample back, with no argument). */
+export function setShare(d?: { steps: Step[]; start: number; files: ChangedFile[]; log: Run[][]; link: Partial<typeof LINK>; view: typeof VIEW; user: string }) {
+  STEPS.splice(0, STEPS.length, ...(d?.steps ?? SNAP.steps))
+  END = d ? Math.max(1, d.steps[d.steps.length - 1]?.t ?? 1) : SNAP.end
+  START = d ? d.start : null
+  FILES.splice(0, FILES.length, ...(d?.files ?? SNAP.files))
+  TEST_LOG.splice(0, TEST_LOG.length, ...(d?.log ?? SNAP.log))
+  Object.assign(LINK, SNAP.link, d?.link ?? {})
+  Object.assign(VIEW, JSON.parse(JSON.stringify(d?.view ?? SNAP.view)))
+  ACTOR.U.name = d?.user ?? SNAP.user
 }
