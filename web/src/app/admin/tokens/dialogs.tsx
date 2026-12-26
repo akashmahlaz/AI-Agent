@@ -1,10 +1,12 @@
 // The three dialogs of the API tokens page: rotate a token (pick an overlap,
 // see who would notice, then the shown-once token), revoke an account (type
 // its name to confirm) and make a new service account (then its shown-once
-// token). Everything happens in the page; nothing is sent anywhere.
+// token). In the live workspace each one calls the server (the page passes
+// the calls in); the sample states keep everything in the page.
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import { GROUPS, G, REPOS, type GroupId } from '@/app/org/data'
+import { GROUPS, G, REPOS } from '@/app/org/data'
+import { errText } from '@/app/org/api'
 import { route } from '@/app/org/routes'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
@@ -25,9 +27,9 @@ const OVERLAPS = [
 type Overlap = (typeof OVERLAPS)[number][0]
 const OLD_WIDTH: Record<Overlap, number> = { 0: 1, 1: 12, 24: 42, 168: 92 }
 
-function untilLabel(h: number) {
+function untilLabel(h: number, now: () => Date) {
   if (!h) return 'Old token stops · now'
-  const d = NOW()
+  const d = now()
   d.setHours(d.getHours() + h)
   return 'Old token stops · ' + d.toLocaleString('en-US', { month: 'short', day: 'numeric' }) + ', ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
 }
@@ -42,12 +44,17 @@ export function RotateDialog({
   onClose,
   onRotated,
   toast,
+  make,
+  now = NOW,
 }: {
   account: ServiceAccount | undefined
   open: boolean
   onClose: () => void
   onRotated: (id: string, h: number, tail: string) => void
   toast: Toast
+  /** Live: the server makes the token (shown once). */
+  make?: (h: number) => Promise<{ token: string; fp: string }>
+  now?: () => Date
 }) {
   const [h, setH] = useState<Overlap>(24)
   const [phase, setPhase] = useState<Phase>('pick')
@@ -74,6 +81,19 @@ export function RotateDialog({
     if (phase === 'busy') return false
     setPhase('busy')
     const hh = h
+    if (make) {
+      make(hh).then(
+        (r) => {
+          setPhase('once')
+          seal.start((tail) => onRotated(id, hh, tail), r)
+        },
+        (e) => {
+          setPhase('pick')
+          toast(errText(e))
+        },
+      )
+      return false
+    }
     timer.current = setTimeout(() => {
       setPhase('once')
       seal.start((tail) => onRotated(id, hh, tail))
@@ -96,7 +116,7 @@ export function RotateDialog({
         </>
       }
       sub="You get a new token now. The old one keeps working for the overlap you pick, so nothing breaks while you swap it in."
-      left={phase === 'once' ? (h ? untilLabel(h).replace('Old token stops · ', 'Old token works until ') : 'Old token has stopped') : 'Logged as a rotation in the audit log'}
+      left={phase === 'once' ? (h ? untilLabel(h, now).replace('Old token stops · ', 'Old token works until ') : 'Old token has stopped') : 'Logged as a rotation in the audit log'}
       actions={
         <>
           {phase !== 'once' && (
@@ -172,7 +192,7 @@ export function RotateDialog({
                 Now
               </span>
               <span className="lab" style={{ right: 0 }}>
-                {untilLabel(h)}
+                {untilLabel(h, now)}
               </span>
             </div>
           </div>
@@ -183,7 +203,22 @@ export function RotateDialog({
 }
 
 /** Revoke: every token on the account stops; type its name to confirm. */
-export function RevokeDialog({ account, open, onClose, onRevoked }: { account: ServiceAccount | undefined; open: boolean; onClose: () => void; onRevoked: (id: string) => void }) {
+export function RevokeDialog({
+  account,
+  open,
+  onClose,
+  onRevoked,
+  remove,
+  toast,
+}: {
+  account: ServiceAccount | undefined
+  open: boolean
+  onClose: () => void
+  onRevoked: (id: string) => void
+  /** Live: the server revokes it (it checks the typed name too). */
+  remove?: (typed: string) => Promise<unknown>
+  toast?: Toast
+}) {
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
@@ -205,6 +240,19 @@ export function RevokeDialog({ account, open, onClose, onRevoked }: { account: S
       onSubmit={(v) => {
         if (v !== 'go' || typed.trim() !== id || busy) return false
         setBusy(true)
+        if (remove) {
+          remove(typed.trim()).then(
+            () => {
+              onClose()
+              onRevoked(id)
+            },
+            (e) => {
+              setBusy(false)
+              toast?.(errText(e))
+            },
+          )
+          return false
+        }
         timer.current = setTimeout(() => {
           onClose()
           onRevoked(id)
@@ -257,7 +305,7 @@ export function RevokeDialog({ account, open, onClose, onRevoked }: { account: S
               </span>
               <span>
                 <b>Nothing we can see</b>
-                <small>No pipeline, automation or schedule used it in 41 days. Safe to revoke.</small>
+                <small>No pipeline, automation or schedule used it in {Math.max(account?.quiet ?? 41, 7)} days. Safe to revoke.</small>
               </span>
               <span className="when" />
             </div>
@@ -277,10 +325,25 @@ export function RevokeDialog({ account, open, onClose, onRevoked }: { account: S
 const EXPIRY = [30, 90, 180, 365] as const
 const EXP_LABEL: Record<(typeof EXPIRY)[number], string> = { 30: '30 days', 90: '90 days', 180: '180 days', 365: '1 year' }
 const NAME_HINT = 'Lowercase letters, numbers and dashes. It shows in the audit log next to everything it does.'
-const endDate = (days: number) => {
-  const d = new Date(2026, 11, 25)
+const endDate = (days: number, now: () => Date) => {
+  const d = now()
+  d.setHours(0, 0, 0, 0)
   d.setDate(d.getDate() + days)
   return d
+}
+const endHint = (days: number, now: () => Date) => 'Ends ' + endDate(days, now).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) + '. Never isn’t allowed by your policy.'
+
+/** What the new-account dialog offers in the live workspace. */
+export interface NewChoices {
+  groups: { id: string; n: string; repos: string[] }[]
+  roles: { id: string; n: string }[]
+  repos: string[]
+}
+/** The design's sample choices. */
+const SAMPLE: NewChoices = {
+  groups: GROUPS.map((g) => ({ id: g.id, n: g.n, repos: g.repos })),
+  roles: ['Member', 'Viewer', 'Release manager', 'Contractor'].map((n) => ({ id: n, n })),
+  repos: [...REPOS],
 }
 
 /** A new service account, then its shown-once token. */
@@ -290,6 +353,9 @@ export function NewDialog({
   existing,
   onCreated,
   toast,
+  choices = SAMPLE,
+  create,
+  now = NOW,
 }: {
   open: boolean
   onClose: () => void
@@ -297,17 +363,22 @@ export function NewDialog({
   existing: string[]
   onCreated: (s: ServiceAccount) => void
   toast: Toast
+  choices?: NewChoices
+  /** Live: the server makes the account and its first token. */
+  create?: (b: { name: string; groupId: string; role: string; repos: string[]; scopes: Scope[]; expiresInDays: number }) => Promise<{ token: string; fp: string; account: ServiceAccount }>
+  now?: () => Date
 }) {
   const [name, setName] = useState('')
   const [hint, setHint] = useState<{ text: string; err: boolean }>({ text: NAME_HINT, err: false })
-  const [group, setGroup] = useState<GroupId>('payments')
-  const [role, setRole] = useState('Member')
+  const first = choices.groups.find((g) => g.id === 'payments') ?? choices.groups[0]
+  const [group, setGroup] = useState<string>(first?.id ?? '')
+  const [role, setRole] = useState(choices.roles[0]?.id ?? '')
   const [repos, setRepos] = useState<string[]>([])
   const [repoErr, setRepoErr] = useState(false)
   // As in the design, the scopes and the end date stay as you left them.
   const [scopes, setScopes] = useState<Scope[]>(['start', 'read'])
   const [exp, setExp] = useState<(typeof EXPIRY)[number]>(90)
-  const [expHint, setExpHint] = useState("Ends March 25, 2027. Never isn't allowed by your policy.")
+  const [expHint, setExpHint] = useState(() => endHint(90, now))
   const [phase, setPhase] = useState<Phase>('pick')
   const [made, setMade] = useState('')
   const seal = useSeal(() => toast('Copied. It seals when you press Done.'))
@@ -319,8 +390,10 @@ export function NewDialog({
     setName('')
     setHint({ text: NAME_HINT, err: false })
     setRepoErr(false)
-    setGroup('payments')
-    setRepos([G.payments.repos[0]!])
+    setGroup(first?.id ?? '')
+    setRepos(first?.repos[0] ? [first.repos[0]] : [])
+    setRole((r) => (choices.roles.some((x) => x.id === r) ? r : (choices.roles[0]?.id ?? '')))
+    setExpHint(endHint(exp, now))
     setPhase('pick')
     seal.clear()
     const t = setTimeout(() => nameRef.current?.focus(), 50)
@@ -328,9 +401,10 @@ export function NewDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
-  const pickGroup = (g: GroupId) => {
-    setGroup(g)
-    setRepos([G[g].repos[0]!])
+  const pickGroup = (id: string) => {
+    setGroup(id)
+    const r = choices.groups.find((g) => g.id === id)?.repos[0]
+    setRepos(r ? [r] : [])
   }
 
   const submit = (v: string) => {
@@ -354,8 +428,27 @@ export function NewDialog({
     if (!repos.length) bad = true
     if (bad) return false
     setPhase('busy')
+    if (create) {
+      create({ name: nm, groupId: group, role, repos, scopes: SCOPE_KEYS.filter((k) => scopes.includes(k)), expiresInDays: exp }).then(
+        (r) => {
+          setMade(nm)
+          setPhase('once')
+          seal.start(() => {
+            onCreated(r.account)
+            toast(`${nm} is ready. Its token is sealed.`)
+          }, r)
+        },
+        (e) => {
+          setPhase('pick')
+          const m = errText(e)
+          if (/name|already|lowercase/i.test(m)) setHint({ text: m, err: true })
+          else toast(m)
+        },
+      )
+      return false
+    }
     timer.current = setTimeout(() => {
-      const end = endDate(exp)
+      const end = endDate(exp, now)
       const s: ServiceAccount = {
         id: nm,
         ab: nm.replace(/[^a-z0-9]/g, '').slice(0, 2),
@@ -363,7 +456,7 @@ export function NewDialog({
         g: group,
         owner: 'Akashdeep',
         created: 'Dec 25',
-        role,
+        role: choices.roles.find((r) => r.id === role)?.n ?? role,
         repos: REPOS.filter((r) => repos.includes(r)),
         scopes: SCOPE_KEYS.filter((k) => scopes.includes(k)),
         ends: end.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
@@ -388,7 +481,7 @@ export function NewDialog({
     return false
   }
 
-  const g = G[group]
+  const g = choices.groups.find((x) => x.id === group) ?? { id: group, n: G.payments.n, repos: [] as string[] }
   return (
     <Dialog
       open={open}
@@ -436,8 +529,8 @@ export function NewDialog({
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }} className="two">
             <div className="fld">
               <label htmlFor="nGroup">Owned by</label>
-              <select className="sel" id="nGroup" value={group} onChange={(e) => pickGroup(e.target.value as GroupId)}>
-                {GROUPS.map((x) => (
+              <select className="sel" id="nGroup" value={group} onChange={(e) => pickGroup(e.target.value)}>
+                {choices.groups.map((x) => (
                   <option key={x.id} value={x.id}>
                     {x.n}
                   </option>
@@ -448,10 +541,11 @@ export function NewDialog({
             <div className="fld">
               <label htmlFor="nRole">Role</label>
               <select className="sel" id="nRole" value={role} onChange={(e) => setRole(e.target.value)}>
-                <option>Member</option>
-                <option>Viewer</option>
-                <option>Release manager</option>
-                <option>Contractor</option>
+                {choices.roles.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.n}
+                  </option>
+                ))}
               </select>
               <span className="hint">
                 <Link to={route('/admin/roles')} style={{ textDecoration: 'underline' }}>
@@ -463,7 +557,7 @@ export function NewDialog({
           <div className="fld">
             <span className="lb">Repositories</span>
             <div className="chk">
-              {REPOS.map((r) => {
+              {choices.repos.map((r) => {
                 const ok = g.repos.includes(r)
                 return (
                   <label key={r} className={ok ? undefined : 'dis'} title={ok ? '' : 'Not in ' + g.n + '’s repositories'}>
@@ -508,7 +602,7 @@ export function NewDialog({
                   aria-pressed={exp === d}
                   onClick={() => {
                     setExp(d)
-                    setExpHint('Ends ' + endDate(d).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) + '. Never isn’t allowed by your policy.')
+                    setExpHint(endHint(d, now))
                   }}
                 >
                   {EXP_LABEL[d]}

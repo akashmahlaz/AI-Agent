@@ -5,22 +5,37 @@ import { AccountPage, AuBar } from './au-bar'
 import { CodeBoxes } from './code-boxes'
 import { useCountdown, useToast } from './toast'
 import { reducedMotion } from './util'
+import { api, ApiError, getToken, post } from '@/lib/api'
 import './verify.css'
 
 /**
- * Check your email. The server sends no codes yet, so this is the designed
- * screen on its own: the boxes behave as designed, 000000 shows the wrong
- * code state and any other code shows the verified state and moves on to setup.
+ * Check your email. Sign-up mails a 6-digit code (10 minutes, five tries);
+ * the server checks it here and marks the email verified, then setup
+ * begins. Only the new account reaches this screen: signed out goes to log
+ * in, already verified goes on to setup.
  */
 export function VerifyPage() {
   const navigate = useNavigate()
-  const [who] = useState(() => {
+  const [who, setWho] = useState(() => {
     try {
       return sessionStorage.getItem('lc-email') ?? ''
     } catch {
       return ''
     }
   })
+  useEffect(() => {
+    if (!getToken()) {
+      void navigate({ to: '/login', replace: true })
+      return
+    }
+    api<{ email: string; email_verified?: boolean }>('/auth/me').then(
+      (me) => {
+        if (me.email_verified) void navigate({ to: '/onboarding', replace: true })
+        else setWho(me.email)
+      },
+      () => {},
+    )
+  }, [navigate])
   const [msg, setMsg] = useState<{ text: string; bad?: boolean }>({ text: '' })
   const [state, setState] = useState<'bad' | 'ok' | undefined>()
   const [reset, setReset] = useState(0)
@@ -38,31 +53,39 @@ export function VerifyPage() {
     busy.current = true
     setMsg({ text: 'Checking…' })
     const reduce = reducedMotion()
-    later(
-      () => {
-        if (code === '000000') {
+    const started = Date.now()
+    const after = (fn: () => void) => later(fn, reduce ? 0 : Math.max(0, 450 - (Date.now() - started)))
+    post<{ verified: boolean }>('/auth/verify-email', { code }).then(
+      () =>
+        after(() => {
+          setState('ok')
+          setMsg({ text: 'Setting up your workspace…' })
+          later(() => void navigate({ to: '/onboarding' }), reduce ? 400 : 1700)
+        }),
+      (e: unknown) =>
+        after(() => {
           busy.current = false
           setState('bad')
-          setMsg({ text: "That code doesn't match. Check the latest email, or resend.", bad: true })
+          // Wrong, expired or too many tries: the server's words.
+          setMsg({ text: e instanceof ApiError && e.message ? e.message : "We couldn't check the code. Try again.", bad: true })
           later(() => {
             setState(undefined)
             setReset((r) => r + 1)
           }, 700)
-          return
-        }
-        setState('ok')
-        setMsg({ text: 'Setting up your workspace…' })
-        later(() => void navigate({ to: '/onboarding' }), reduce ? 400 : 1700)
-      },
-      reduce ? 0 : 450,
+        }),
     )
   }
 
   const resend = () => {
-    showToast('A new code is on its way' + (who ? ' to ' + who : ''))
-    setMsg({ text: '' })
-    setReset((r) => r + 1)
-    restart()
+    post('/auth/verify-email/resend', {}).then(
+      () => {
+        showToast('A new code is on its way' + (who ? ' to ' + who : ''))
+        setMsg({ text: '' })
+        setReset((r) => r + 1)
+        restart()
+      },
+      (e: unknown) => setMsg({ text: e instanceof ApiError && e.message ? e.message : "We couldn't send a new code. Try again.", bad: true }),
+    )
   }
 
   return (

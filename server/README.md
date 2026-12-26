@@ -47,6 +47,9 @@ The API listens on `127.0.0.1:8080` by default. In development, if that port is 
 | `OPERON_GIT_REMOTE_BASE` | `https://github.com` | Where coding chats clone from and push to. Only for tests with a local remote. |
 | `OPERON_MIGRATE` | off | `1` applies `migrations/` at startup. Off by default so a database set up by hand isn't touched. |
 | `OPERON_<PROVIDER>_BASE_URL` | built-in | Overrides a provider's API base URL, for example `OPERON_DEEPSEEK_BASE_URL`. Useful for a gateway or a local mock model. |
+| `RESEND_API_KEY` | unset | Sends email through Resend. Without it (or without `EMAIL_FROM`) every email is only written to the log and `sent_emails`. |
+| `EMAIL_FROM` | unset | The sender, on a domain verified in Resend, e.g. `lovecode <hello@mail.example.com>`. |
+| `RESEND_WEBHOOK_SECRET` | unset | The `whsec_…` signing secret of the Resend webhook pointed at `POST /webhooks/resend` (bounces and complaints). Without it that endpoint answers 404. |
 
 Security rules the agent now follows: file tools stay inside the run's
 workspace (`OPERON_WORKSPACE_ROOT/<user>/<run>`), there are no server-wide
