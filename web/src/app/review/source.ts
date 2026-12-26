@@ -26,7 +26,7 @@ export interface ReviewModel {
   worked: string | null
   lead: string
   relay: (RelayEntry & { name?: string })[]
-  attention: (Attention & { lineId?: string })[]
+  attention: (Omit<Attention, 'key'> & { key: string; lineId?: string })[]
   checks: Check[]
   /** Unknown on a real task until the agents report test results. */
   tests: number | null
@@ -81,6 +81,37 @@ export function buildSample(): ReviewModel {
     merge: (base) => sampleMerge[base] ?? { ok: true, text: `Able to merge. No conflicts with ${base}.` },
     opened: null,
   }
+}
+
+/** The task's team state (GET /agent/conversations/{id}/team), the parts the review shows. */
+export interface TeamView {
+  checkRuns: { command: string; status: string; passed: number; failed: number; durationMs: number | null; summary: string }[]
+  review: { verdict?: string; summary?: string; attention?: { title: string; detail?: string; path?: string; line?: number }[]; by?: string } | null
+  summary: string[] | null
+}
+
+/** A line note from the Reviewer or a person (GET …/review-comments). */
+export interface ApiNote {
+  id: string
+  path: string
+  line: number
+  side: 'LEFT' | 'RIGHT'
+  body: string
+  state: string
+  severity: string
+  author: 'agent' | 'person'
+  agent: string | null
+  name: string | null
+}
+
+const AGENT_NAMES: Record<string, string> = { P: 'Planner', C: 'Coder', T: 'Tester', R: 'Reviewer' }
+const whoOf = (key: string | null | undefined): Who => (key && key in AGENT_NAMES ? (key as Who) : 'G')
+
+/** The diff line a note sits on: the new line, or the removed one on the left. */
+function lineFor(files: DiffFile[], path: string, line: number, side: string) {
+  const f = files.find((x) => x.path === path)
+  for (const h of f?.hunks ?? []) for (const l of h.lines) if (side === 'LEFT' ? l.t === '-' && l.o === line : l.t !== '-' && l.n === line) return l
+  return undefined
 }
 
 export interface Changes {
@@ -142,15 +173,26 @@ export function buildReal(
   changes: Changes | undefined,
   untracked: Record<string, string | undefined>,
   branches: { default: string; branches: string[] } | undefined,
+  team?: TeamView,
+  apiNotes: ApiNote[] = [],
 ): ReviewModel {
   const msgs = conv.messages ?? []
   const ask = msgs.find((m) => m.role === 'user')
   const replies = msgs.filter((m) => m.role === 'assistant')
   const relay: ReviewModel['relay'] = []
   if (ask) relay.push({ who: 'A', time: clock(ask.createdAt), text: firstParagraph(ask.content) })
+  // Each agent's turn says what it did (its steps in a row are one entry);
+  // replies from before the team read as the agent.
   for (const m of replies) {
     const text = firstParagraph(replyText(m))
-    if (text) relay.push({ who: 'G' as Who, name: 'Agent', time: clock(m.createdAt), text })
+    if (!text) continue
+    const who = whoOf(m.agentKey)
+    const prev = relay[relay.length - 1]
+    if (prev && prev.who === who && who !== 'G') {
+      prev.text = text
+      continue
+    }
+    relay.push({ who, name: who === 'G' ? (m.agentKey ? m.agentKey : 'Agent') : AGENT_NAMES[who], time: clock(m.createdAt), text })
   }
   const files = changes?.repo ? parseGitDiff(changes.diff) : []
   for (const p of changes?.untracked ?? []) {
@@ -164,6 +206,42 @@ export function buildReal(
   for (const m of replies) opened = findPullUrl(replyText(m)) ?? opened
   const base = conv.branch ?? branches?.default ?? 'main'
   const last = replies.at(-1)
+  // What the Tester recorded, newest first per command.
+  const runs = team?.checkRuns ?? []
+  const byCommand = new Map<string, TeamView['checkRuns'][number]>()
+  for (const c of runs) if (!byCommand.has(c.command)) byCommand.set(c.command, c)
+  const recorded: Check[] = [...byCommand.values()].map((c) => ({
+    label: c.command,
+    detail: c.passed || c.failed ? `${c.passed} passed${c.failed ? `, ${c.failed} failed` : ''}${c.durationMs ? ` · ${(c.durationMs / 1000).toFixed(1)}s` : ''}` : c.summary || c.status,
+    ok: c.status === 'passed',
+  }))
+  const tests = recorded.length ? [...byCommand.values()].reduce((n, c) => n + c.passed, 0) : null
+  // The Reviewer's verdict: what deserves a person's eyes, linked to its line.
+  const attention: ReviewModel['attention'] = (team?.review?.attention ?? []).map((a, i) => {
+    const l = a.path && a.line ? lineFor(files, a.path, a.line, 'RIGHT') : undefined
+    return { key: 'r' + i, text: a.title, where: a.detail ?? (a.path ? `${a.path}${a.line ? ':' + a.line : ''}` : ''), go: l ? 'Go to line' : '', lineId: l?.id }
+  })
+  // Line notes from the Reviewer and from people, on the lines they name.
+  const notes: Note[] = []
+  for (const n of apiNotes) {
+    const l = lineFor(files, n.path, n.line, n.side)
+    if (!l) continue
+    const who: Who = n.author === 'person' ? 'A' : whoOf(n.agent ?? 'R')
+    const state: Note['state'] = n.state === 'resolved' ? 'resolved' : n.state === 'fixed' ? 'fixed' : n.author === 'person' ? 'pending' : n.severity === 'note' ? 'info' : 'open'
+    notes.push({
+      id: n.id,
+      lineId: l.id,
+      state,
+      msgs: [{ who, text: n.body }],
+      actions:
+        n.author === 'agent' && state !== 'resolved' && state !== 'fixed'
+          ? [
+              { act: 'askfix', label: 'Ask the Coder to fix it', primary: true },
+              { act: 'resolve', label: 'Resolve' },
+            ]
+          : undefined,
+    })
+  }
   return {
     id: conv._id,
     sample: false,
@@ -175,15 +253,15 @@ export function buildReal(
     worked: duration(Date.parse(conv.updatedAt) - Date.parse(conv.createdAt)),
     lead: ask ? firstParagraph(ask.content, 300) : 'Here is what the agent changed in this task.',
     relay,
-    attention: [],
-    checks: checksFrom(msgs),
-    tests: null,
+    attention,
+    checks: recorded.length ? recorded : checksFrom(msgs),
+    tests,
     breakAttempts: null,
     suites: null,
     broke: {},
     brokenList: [],
     files,
-    notes: [],
+    notes,
     filesNote: !conv.repo
       ? 'This task has no repository, so there is nothing to compare.'
       : changes && files.length === 0
@@ -197,6 +275,8 @@ export function buildReal(
       '',
       '## Changes',
       ...files.map((f) => `- \`${f.path}\`${f.isNew ? ' (new)' : ''}`),
+      ...(team?.summary?.length ? ['', '## Summary', ...team.summary.map((b) => `- ${b}`)] : []),
+      ...(recorded.length ? ['', '## Checks', ...recorded.map((c) => `- ${c.ok ? '✓' : '✗'} \`${c.label}\`: ${c.detail}`)] : []),
       ...(last ? ['', '## Notes', firstParagraph(replyText(last), 800)] : []),
       '',
       `Changed ${files.length} file${files.length === 1 ? '' : 's'}, +${add} −${del}. Written with ${NAME}.`,
