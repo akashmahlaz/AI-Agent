@@ -52,8 +52,8 @@ The agreement between users and the company. It is a reading page: a sticky numb
 | terms-046 | Promise | 30 days' notice before price changes; notice before limiting on failed payment (09) | Price-change and dunning emails | missing | Email provider + billing events (BLOCKED with terms-045) |
 | terms-047 | Promise | Told before a trial converts, and how to cancel (10) | Trial conversion reminder | missing | Trial tracking + reminder email job (BLOCKED with terms-045) |
 | terms-048 | Promise | Encryption at rest and strict internal access controls (12) | As described on the security page | differs (only model keys encrypted at rest) | security-046 to security-048 |
-| terms-049 | Promise | Close your account at any time (13) | Self-serve account closing | missing | DELETE /account + 30-day purge job + UI in Settings |
-| terms-050 | Promise | Export your task history before closing (13) | Self-serve export | missing | GET /account/export (chats, messages, files as a zip) |
+| terms-049 | Promise | Close your account at any time (13) | Self-serve account closing | real | nothing (Settings > Danger zone in your personal workspace closes the account: POST /account/delete, 30 days to restore from the emailed link, then a job deletes it) |
+| terms-050 | Promise | Export your task history before closing (13) | Self-serve export | real | nothing (GET /account/export: chats, messages, runs, files list and settings as JSON; Settings > Export) |
 | terms-051 | Promise | Material changes announced by email or in the app 30 days ahead (14, 19) | Notice to every user | missing (no email sending, no in-app notice) | Email provider + broadcast job; in-app notice banner fed by GET /notices |
 | terms-052 | Promise | Accepting the terms at sign-up | "By creating an account you agree to the Terms" on sign-up | real | nothing (users.terms_version and terms_accepted_at set by POST /auth/signup and by GitHub and Google sign-up) |
 | terms-053 | Promise | Age 16+ (02) | Minimum age | missing (no check at sign-up) | Decide: an age confirmation on sign-up, or rely on the terms alone |
@@ -76,4 +76,4 @@ The agreement between users and the company. It is a reading page: a sticky numb
 - BLOCKED: counsel review of the text
 
 ## Counts
-real: 36 · real (client only): 9 · sample: 0 · simulated: 0 · missing: 9 · differs: 5 · total: 59
+real: 38 · real (client only): 9 · sample: 0 · simulated: 0 · missing: 7 · differs: 5 · total: 59

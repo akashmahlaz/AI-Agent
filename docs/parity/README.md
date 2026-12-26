@@ -5,7 +5,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | Page | Real | Client only | Sample | Simulated | Missing | Differs | Total |
 |---|---|---|---|---|---|---|---|
 | [404](404.md) | 8 | 21 | 0 | 0 | 1 | 0 | 30 |
-| [about](about.md) | 13 | 19 | 0 | 0 | 1 | 9 | 42 |
+| [about](about.md) | 14 | 19 | 0 | 0 | 0 | 9 | 42 |
 | [acceptable-use](acceptable-use.md) | 24 | 9 | 0 | 0 | 6 | 1 | 40 |
 | [agents](agents.md) | 36 | 35 | 4 | 3 | 2 | 0 | 80 |
 | [analytics](analytics.md) | 27 | 22 | 0 | 2 | 0 | 1 | 52 |
@@ -43,26 +43,26 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [palette](palette.md) | 8 | 41 | 24 | 4 | 1 | 6 | 84 |
 | [policies](policies.md) | 4 | 34 | 43 | 16 | 3 | 0 | 100 |
 | [pricing](pricing.md) | 19 | 24 | 1 | 0 | 8 | 8 | 60 |
-| [privacy](privacy.md) | 34 | 9 | 0 | 0 | 16 | 2 | 61 |
+| [privacy](privacy.md) | 38 | 9 | 0 | 0 | 12 | 2 | 61 |
 | [product](product.md) | 33 | 17 | 0 | 0 | 2 | 14 | 66 |
 | [repos](repos.md) | 11 | 21 | 36 | 16 | 2 | 0 | 86 |
 | [review](review.md) | 40 | 39 | 1 | 3 | 4 | 12 | 99 |
 | [roles](roles.md) | 24 | 28 | 5 | 2 | 1 | 0 | 60 |
 | [runners](runners.md) | 9 | 19 | 18 | 25 | 3 | 0 | 74 |
-| [security](security.md) | 15 | 19 | 0 | 1 | 18 | 25 | 78 |
-| [settings](settings.md) | 19 | 25 | 18 | 33 | 11 | 11 | 117 |
+| [security](security.md) | 16 | 19 | 0 | 1 | 18 | 24 | 78 |
+| [settings](settings.md) | 57 | 25 | 6 | 8 | 11 | 10 | 117 |
 | [share](share.md) | 42 | 17 | 0 | 1 | 0 | 0 | 60 |
 | [signup](signup.md) | 16 | 18 | 0 | 0 | 0 | 5 | 39 |
 | [sso](sso.md) | 29 | 27 | 19 | 11 | 2 | 0 | 88 |
 | [states](states.md) | 7 | 15 | 13 | 37 | 13 | 4 | 89 |
 | [status](status.md) | 27 | 12 | 0 | 0 | 1 | 0 | 40 |
 | [support](support.md) | 2 | 15 | 26 | 8 | 2 | 0 | 53 |
-| [terms](terms.md) | 36 | 9 | 0 | 0 | 9 | 5 | 59 |
+| [terms](terms.md) | 38 | 9 | 0 | 0 | 7 | 5 | 59 |
 | [tokens](tokens.md) | 52 | 16 | 0 | 0 | 0 | 0 | 68 |
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 13 | 18 | 26 | 10 | 2 | 2 | 71 |
-| **All** | 1345 | 1248 | 531 | 331 | 216 | 176 | 3847 |
+| **All** | 1391 | 1248 | 519 | 306 | 209 | 174 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 

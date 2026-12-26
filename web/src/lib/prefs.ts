@@ -4,7 +4,7 @@
 
 export const CONSENT_KEY = 'lc-cookie-consent'
 /** Keys that only remember preferences; dropped when preferences are turned off. */
-export const PREF_KEYS = ['lc-theme', 'lc-effort', 'lc-agent-routes'] as const
+export const PREF_KEYS = ['lc-theme', 'lc-effort', 'lc-agent-routes', 'lc-send-enter'] as const
 
 export type Consent = { prefs: boolean; analytics: boolean }
 export const DEFAULT_CONSENT: Consent = { prefs: true, analytics: false }

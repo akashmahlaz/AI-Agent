@@ -1,28 +1,33 @@
-// API keys: the workspace's keys, revoking with a confirm, and creating a
-// key that is shown once. Sample data; the key is made in the browser and
-// never sent anywhere.
+// API keys: your keys in this workspace (personal API tokens), revoking with
+// a confirm, and creating a key the server makes and shows once.
 import { useEffect, useRef, useState } from 'react'
+import { api } from '@/lib/api'
 import { Link } from '@tanstack/react-router'
 import { Plus } from '../icons'
 import { SCOPES, type Scope } from '../settings.data'
 import s from '../settings.module.css'
-import { cx, Sec, useStore, wait } from '../store'
+import { cx, SCOPE_GRANTS, Sec, useStore, wait } from '../store'
 
 const B62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
-const randKey = () => 'lc_live_' + Array.from(crypto.getRandomValues(new Uint8Array(36)), (b) => B62[b % 62]).join('')
+const DAYS: Record<string, number> = { 'In 30 days': 30, 'In 90 days': 90, 'In one year': 365 }
 
 export function Keys() {
   const store = useStore()
-  const { keys, setKeys } = store
+  const { keys } = store
   const [creating, setCreating] = useState(false)
 
-  const revoke = async (n: string) => {
-    setKeys((ks) => ks.map((k) => (k.n === n ? { ...k, confirm: false, gone: true } : k)))
-    await wait(700)
-    setKeys((ks) => ks.filter((k) => k.n !== n))
-    store.toast(`${n} revoked`)
+  const revoke = async (id: string, n: string) => {
+    store.markKey(id, { gone: true })
+    try {
+      await Promise.all([api(`/me/tokens/${id}`, { method: 'DELETE' }), wait(700)])
+      store.toast(`${n} revoked`)
+    } catch (e) {
+      store.markKey(id, {})
+      store.toast(e instanceof Error ? e.message : 'Could not revoke the key')
+    }
+    await store.refetchKeys()
   }
-  const setConfirm = (n: string, on: boolean) => setKeys((ks) => ks.map((k) => (k.n === n ? { ...k, confirm: on } : k)))
+  const setConfirm = (id: string, on: boolean) => store.markKey(id, { confirm: on })
 
   return (
     <Sec id="keys" desc="Start tasks from CI, scripts or chat tools. A key acts as the workspace, so give each one the smallest scope it needs.">
@@ -54,7 +59,7 @@ export function Keys() {
                 </tr>
               )}
               {keys.map((k) => (
-                <tr key={k.n} className={k.gone ? s.revoking : undefined}>
+                <tr key={k.id} className={k.gone ? s.revoking : undefined}>
                   <td>
                     <b style={{ fontWeight: 500 }}>{k.n}</b>
                     <div className={s.keyline}>{k.p}</div>
@@ -72,15 +77,15 @@ export function Keys() {
                     {k.confirm ? (
                       <span className={s.confirm}>
                         Scripts using it stop working.
-                        <button type="button" className={cx(s.btn, s.sm, s.redfill)} onClick={() => void revoke(k.n)}>
+                        <button type="button" className={cx(s.btn, s.sm, s.redfill)} onClick={() => void revoke(k.id, k.n)}>
                           Revoke
                         </button>
-                        <button type="button" className={cx(s.btn, s.sm)} onClick={() => setConfirm(k.n, false)}>
+                        <button type="button" className={cx(s.btn, s.sm)} onClick={() => setConfirm(k.id, false)}>
                           Keep
                         </button>
                       </span>
                     ) : (
-                      <button type="button" className={cx(s.btn, s.sm, s.red)} onClick={() => setConfirm(k.n, true)}>
+                      <button type="button" className={cx(s.btn, s.sm, s.red)} onClick={() => setConfirm(k.id, true)}>
                         Revoke
                       </button>
                     )}
@@ -124,6 +129,9 @@ function CreateKey({ onClose }: { onClose: () => void }) {
   const [key, setKey] = useState<string | null>(null)
   const [shown, setShown] = useState('')
   const [copied, setCopied] = useState<string | null>(null)
+  const [expires, setExpires] = useState('In 90 days')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
   useEffect(() => ref.current?.showModal(), [])
 
   useEffect(() => {
@@ -142,11 +150,24 @@ function CreateKey({ onClose }: { onClose: () => void }) {
     return () => clearInterval(t)
   }, [key])
 
-  const create = () => {
+  // The server makes the key and keeps only its hash; this is the one time it's seen.
+  const create = async () => {
     if (!name.trim()) return setBad(true)
-    const k = randKey()
-    setKey(k)
-    store.setKeys((ks) => [{ n: name.trim(), s: scope, p: 'lc_live_…' + k.slice(-4), c: 'Today', u: 'Never' }, ...ks])
+    if (busy) return
+    setBusy(true)
+    setErr('')
+    try {
+      const r = await api<{ token: string }>('/me/tokens', {
+        method: 'POST',
+        body: JSON.stringify({ workspaceId: store.wsId, name: name.trim(), scopes: SCOPE_GRANTS[scope], expiresInDays: DAYS[expires] ?? 90 }),
+      })
+      setKey(r.token)
+      void store.refetchKeys()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not create the key')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -156,7 +177,7 @@ function CreateKey({ onClose }: { onClose: () => void }) {
         onSubmit={(e) => {
           if (!key && ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === 'ok') {
             e.preventDefault()
-            create()
+            void create()
           }
         }}
       >
@@ -220,13 +241,13 @@ function CreateKey({ onClose }: { onClose: () => void }) {
               </div>
               <div className={s.fld}>
                 <label htmlFor="kExp">Expires</label>
-                <select className={s.sel} id="kExp" defaultValue="In 90 days">
+                <select className={s.sel} id="kExp" value={expires} onChange={(e) => setExpires(e.target.value)}>
                   <option>In 30 days</option>
                   <option>In 90 days</option>
                   <option>In one year</option>
-                  <option>Never</option>
                 </select>
               </div>
+              {err && <span className={s.err}>{err}</span>}
             </>
           )}
         </div>
@@ -240,7 +261,7 @@ function CreateKey({ onClose }: { onClose: () => void }) {
               <button className={s.btn} value="cancel">
                 Cancel
               </button>
-              <button className={cx(s.btn, s.pri)} value="ok">
+              <button className={cx(s.btn, s.pri)} value="ok" disabled={busy}>
                 Create key
               </button>
             </>
