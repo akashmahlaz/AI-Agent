@@ -2336,6 +2336,20 @@ mod workspace_tests {
 mod github_write_tests {
     use super::*;
 
+    #[test]
+    fn team_tasks_only_reach_their_groups_repositories() {
+        let allowed = vec!["kirana-labs/billing-api".to_owned()];
+        let ok = json!({ "owner": "Kirana-Labs", "repo": "billing-api", "path": "README.md" });
+        assert!(team_repo_guard(&allowed, "github_read_file", &ok).unwrap().is_none());
+        let other = json!({ "owner": "kirana-labs", "repo": "dukaan-web" });
+        assert!(team_repo_guard(&allowed, "github_list_branches", &other).is_err());
+        assert!(team_repo_guard(&allowed, "github_search_code", &json!({ "query": "x" })).is_err());
+        assert!(team_repo_guard(&allowed, "github_search_code", &json!({ "query": "x", "repo": "kirana-labs/billing-api" })).unwrap().is_none());
+        assert!(team_repo_guard(&allowed, "github_create_repo", &json!({ "name": "new" })).is_err());
+        let list = team_repo_guard(&allowed, "github_list_repos", &json!({})).unwrap().unwrap();
+        assert_eq!(list["repos"], json!(["kirana-labs/billing-api"]));
+    }
+
     const WRITES: [&str; 4] = ["github_create_branch", "github_write_file", "github_delete_file", "github_create_pr"];
 
     #[test]

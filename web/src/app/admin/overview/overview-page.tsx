@@ -2,18 +2,23 @@ import './overview.css'
 // The admin console's overview (design: org.html): the workspace at a
 // glance, the live sandbox board, what needs an admin, recent activity and
 // links into the other admin pages. Four preview states: Filled, Loading,
-// New workspace and Error. Sample data until the server has workspaces.
+// New workspace and Error. Filled is the live workspace for what the server
+// knows today (its name, seats, invites and audit events); the live board,
+// hours, spend and the other warnings are still the design's sample.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { GROUPS, MEMBERS, WORKSPACE } from '@/app/org/data'
 import { route } from '@/app/org/routes'
+import { ago, describe, overviewQuery, wsApi, type ApiEvent } from '@/app/org/api'
+import { planLabel, useWorkspaceId } from '@/app/org/workspace'
 import { AdminTop } from '../shell'
 import { Events } from './events'
 import { LiveBoard } from './live-board'
 import { ALL_NEEDS, Needs, type NeedId } from './needs'
-import { EVENTS, FIRST_EVENT, LINKS } from './overview.data'
+import { EVENTS, FIRST_EVENT, LINKS, type AuditEvent } from './overview.data'
 import { Tiles, type TileCounts } from './tiles'
 import { useLiveBoard } from './use-live-board'
 
@@ -37,18 +42,22 @@ export function OverviewPage() {
   const [needCount, setNeedCount] = useState('4')
   const [counts, setCounts] = useState<TileCounts>({ run: 17, ready: 9, bar: 0 })
   const board = useLiveBoard()
+  const qc = useQueryClient()
+  const wsId = useWorkspaceId()
+  const live = state === 'filled' && !!wsId
+  const oQ = useQuery({ ...overviewQuery(wsId ?? ''), enabled: live })
+  const o = live ? oQ.data : undefined
   const [toastNode, toast] = useToast()
   const { start, stop, say } = board
 
   useEffect(() => {
-    if (state === 'filled' && !loaded.current) {
+    if (state === 'filled') {
       loaded.current = true
-      setView('loading')
-      const t = setTimeout(() => setView('filled'), 700)
-      return () => clearTimeout(t)
+      if (live && oQ.isError) return setView('error')
+      return setView(live && oQ.data ? 'filled' : 'loading')
     }
     setView(state)
-  }, [state])
+  }, [state, live, oQ.isError, oQ.data])
 
   // Draw a state, as the design's setState does.
   useEffect(() => {
@@ -89,6 +98,18 @@ export function OverviewPage() {
 
   const empty = view === 'empty'
   const loading = view === 'loading'
+  // Live numbers where the server has them.
+  const wsName = o ? o.workspace.name : WORKSPACE.name
+  const plan = o ? planLabel(o.workspace.plan) : WORKSPACE.plan
+  const memberCount = o ? o.workspace.members : MEMBERS.length
+  const groupCount = o ? o.workspace.groups : GROUPS.length
+  const liveInvites = o?.pendingInvites.map((i): [string, string, boolean] => {
+    const days = Math.ceil((Date.parse(i.expiresAt) - Date.now()) / 86_400_000)
+    return [i.email, days <= 1 ? 'Expires tomorrow' : `${days} days left`, days <= 1]
+  })
+  const liveNeeds = o && o.pendingInvites.length === 0 ? needs.filter((n) => n !== 'inv') : needs
+  const events: AuditEvent[] | null = loading ? null : o ? o.events.map(toEvent) : empty ? [FIRST_EVENT] : EVENTS
+  const links = LINKS.map((l) => (o && l.to === '/admin/members' ? { ...l, status: `${memberCount} ${memberCount === 1 ? 'person' : 'people'} · ${groupCount} ${groupCount === 1 ? 'group' : 'groups'}` } : l))
   return (
     <div className="wrap pg-org">
       <AdminTop>
@@ -101,28 +122,44 @@ export function OverviewPage() {
       </AdminTop>
       <div className="phead">
         <div className="tx">
-          <h1>{WORKSPACE.name}</h1>
+          <h1>{wsName}</h1>
           <p>
-            {empty
-              ? `${WORKSPACE.plan} plan · just you for now. Invite your engineers and every task they hand the agents shows up here.`
-              : `${WORKSPACE.plan} plan · ${MEMBERS.length} members in ${GROUPS.length} groups · renews ${WORKSPACE.renews}. Everything your teams hand to the agents, on one page.`}
+            {empty || (o && memberCount === 1)
+              ? `${plan} plan · just you for now. Invite your engineers and every task they hand the agents shows up here.`
+              : `${plan} plan · ${memberCount} members in ${groupCount} groups · renews ${WORKSPACE.renews}. Everything your teams hand to the agents, on one page.`}
           </p>
         </div>
       </div>
 
-      <Tiles empty={empty} sk={loading} counts={counts} />
+      <Tiles empty={empty} sk={loading} counts={counts} seats={o ? { members: memberCount, invites: o.pendingInvites.length } : undefined} />
 
       <LiveBoard view={view} board={board} run={counts.run} onRetry={() => setState('filled')} />
 
       <div className="cols mt">
-        <Needs key={draw} items={needs} count={needCount} sk={loading} onDismiss={dismiss} />
-        <Events events={loading ? null : empty ? [FIRST_EVENT] : EVENTS} />
+        <Needs
+          key={draw}
+          items={liveNeeds}
+          count={o ? (liveNeeds.length ? String(liveNeeds.length) : '') : needCount}
+          sk={loading}
+          onDismiss={dismiss}
+          invites={liveInvites}
+          onResend={
+            o && wsId
+              ? () =>
+                  wsApi.resendAll(wsId).then((r) => {
+                    void qc.invalidateQueries({ queryKey: ['workspace', wsId] })
+                    return r.resent
+                  })
+              : undefined
+          }
+        />
+        <Events events={events} />
       </div>
 
       <div className="blk mt">
         <h2>Manage</h2>
         <div className="links">
-          {LINKS.map((l) => (
+          {links.map((l) => (
             <Link key={l.to} className="ql" to={route(l.to)}>
               <span className="qi">
                 <LinkIcon icon={l.icon} />
@@ -141,6 +178,18 @@ export function OverviewPage() {
       {toastNode}
     </div>
   )
+}
+
+/** An audit event as the Recent activity list draws one. */
+const KIND: Record<string, string> = {
+  member: 'Members', group: 'Members', role: 'Roles', invite: 'Invites', workspace: 'Workspace', enterprise: 'Workspace',
+  task: 'Tasks', run: 'Tasks', pr: 'Pull requests', agent: 'Agents', auth: 'Sign-in', session: 'Sign-in', provider: 'Providers',
+  integration: 'Integrations', file: 'Files', settings: 'Settings', memory: 'Settings',
+}
+function toEvent(e: ApiEvent): AuditEvent {
+  const text = describe(e)
+  const who = e.actorKind === 'system' ? 'System' : (e.actorName ?? 'Someone')
+  return { who, what: [text[0]!.toLowerCase() + text.slice(1)], kind: KIND[e.kind.split('.')[0]!] ?? 'Workspace', t: ago(e.createdAt) }
 }
 
 function LinkIcon({ icon }: { icon: (typeof LINKS)[number]['icon'] }) {

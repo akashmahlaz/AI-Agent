@@ -4,11 +4,11 @@ import './admin.css'
 // ("Admin console", the breadcrumb, the page's buttons on the right) and the
 // sticky 14-tab bar, above a scrolling page area. Each page renders only its
 // own content, and fills the top bar with <AdminTop>.
-import { Link, Outlet, useLocation } from '@tanstack/react-router'
+import { Link, Outlet, useLocation, useNavigate } from '@tanstack/react-router'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useSidebar } from '@/lib/sidebar'
-import { WORKSPACE } from '@/app/org/data'
+import { useWorkspaces } from '@/app/org/workspace'
 import { route } from '@/app/org/routes'
 import { ADMIN_TABS, tabForPath } from './tabs'
 
@@ -55,6 +55,14 @@ export function AdminShell() {
   const [head, setHead] = useState<Head | null>(null)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
+  const { current: ws, loading } = useWorkspaces()
+  const navigate = useNavigate()
+  // Only owners and admins reach the console (the server refuses its data
+  // to anyone else too).
+  const allowed = !ws || ws.role === 'owner' || ws.role === 'admin'
+  useEffect(() => {
+    if (!loading && ws && !allowed) void navigate({ to: '/chat', replace: true })
+  }, [loading, ws, allowed, navigate])
   // A new admin page opens at its top, as a new page does in the design.
   useEffect(() => scroller?.scrollTo({ top: 0, behavior: 'instant' }), [pathname, scroller])
   return (
@@ -75,13 +83,13 @@ export function AdminShell() {
               </span>
               {head?.title ?? 'Admin console'}
             </b>
-            <small>{head?.sub ?? `${WORKSPACE.name} · ${tab.label}`}</small>
+            <small>{head?.sub ?? `${ws?.name ?? ''} · ${tab.label}`}</small>
           </div>
           <div ref={setSlot} style={{ display: 'contents' }} />
         </div>
         <div className="sbody" ref={setScroller}>
-          <AdminTabs active={tab.id} />
-          <Outlet />
+          <AdminTabs active={tab.id} members={ws?.members} />
+          {allowed && <Outlet />}
         </div>
       </div>
     </AdminContext.Provider>
@@ -89,7 +97,7 @@ export function AdminShell() {
 }
 
 /** The 14 tabs. The active one comes from the route; on a phone the bar scrolls sideways. */
-function AdminTabs({ active }: { active: string }) {
+function AdminTabs({ active, members }: { active: string; members?: number }) {
   const bar = useRef<HTMLElement>(null)
   // Centre the active tab when the bar scrolls sideways (a phone), as the
   // designs do; on a wide screen nothing moves.
@@ -109,7 +117,7 @@ function AdminTabs({ active }: { active: string }) {
             {t.icon}
           </svg>
           {t.label}
-          {t.count !== undefined && <span className="ct">{t.count}</span>}
+          {t.count !== undefined && <span className="ct">{t.id === 'members' && members !== undefined ? members : t.count}</span>}
         </Link>
       ))}
     </nav>

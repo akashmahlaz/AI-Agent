@@ -1,9 +1,23 @@
 // Sample data for the admin Roles page (design: roles.html): the plain
 // permissions a role is built from, grouped by area, the built-in roles and
 // the custom Contractor role, and the starting draft ("Release manager").
-// People come from the shared workspace sample (@/app/org/data). Nothing is
-// sent anywhere; when the server has roles, these become queries.
+// People come from the shared workspace sample (@/app/org/data) until the
+// page has the live workspace's (setPeople).
 import { MEMBERS } from '@/app/org/data'
+
+/** A person as this page needs them: name, current role (built-in or custom) and status. */
+export interface RPerson {
+  n: string
+  role: string
+  status: string
+}
+export const MEMBERS_SAMPLE: RPerson[] = MEMBERS
+let PEOPLE: RPerson[] = MEMBERS
+/** The people the page works with: the sample's, or the live workspace's. */
+export const people = () => PEOPLE
+export const setPeople = (list: RPerson[]) => {
+  PEOPLE = list
+}
 
 /** How far a permission reaches: 0 plain, 1 notable, 2 "Wide reach", 3 Owner only. */
 export type Risk = 0 | 1 | 2 | 3
@@ -141,9 +155,9 @@ export const DRAFT_COLOR = '#ff5c8a'
 export const cloneDraft = (d: Draft): Draft => ({ ...d, p: [...d.p], people: [...d.people] })
 
 /** A person's current built-in role. */
-export const roleOf = (n: string) => MEMBERS.find((x) => x.n === n)?.role ?? 'Member'
-export const countRole = (n: string) => MEMBERS.filter((m) => m.role === n).length
-export const peopleIn = (r: Role) => (r.custom ? (r.people ?? []) : MEMBERS.filter((m) => m.role === r.n).map((m) => m.n))
+export const roleOf = (n: string) => PEOPLE.find((x) => x.n === n)?.role ?? 'Member'
+export const countRole = (n: string) => PEOPLE.filter((m) => m.role === n).length
+export const peopleIn = (r: Role) => (r.custom ? (r.people ?? []) : PEOPLE.filter((m) => m.role === r.n).map((m) => m.n))
 
 /** Short labels for the gain/loss chips. */
 export const shortLabel = (k: string) =>

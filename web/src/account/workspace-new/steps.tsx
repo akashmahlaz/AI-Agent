@@ -1,6 +1,6 @@
 import type { KeyboardEvent, ReactNode } from 'react'
 import { cx } from '@/app/ui-kit/cx'
-import { GH_REPOS, GROUP_COLOR, GROUP_NAME, HOST, PARALLEL, PRICE, ROUTES, emails, n0, validE, type GroupOpt, type Rules } from './workspace-new.data'
+import { GROUP_COLOR, GROUP_NAME, HOST, ghOrg, ghRepos, PARALLEL, PRICE, ROUTES, emails, n0, validE, type GroupOpt, type Rules } from './workspace-new.data'
 import { allGroups, groupCount, people, seatsOf, type Pay, type Period, type WsState } from './state'
 import { Check, GitHub, Lock, Plus, Warn } from './icons'
 
@@ -332,15 +332,15 @@ export function StepGitHub(p: { s: WsState; onConnect: () => void; onRepo: (name
               <span>
                 Repositories in{' '}
                 <span className="mono" style={{ fontSize: 13.5 }}>
-                  kirana-labs
+                  {ghOrg()}
                 </span>
               </span>
               <small>
-                {s.repos.length} of {GH_REPOS.length} picked
+                {s.repos.length} of {ghRepos(allGroups(s)).length} picked
               </small>
             </div>
             <div className="repos">
-              {GH_REPOS.map(([n, d, g]) => (
+              {ghRepos(allGroups(s)).map(([n, d, g]) => (
                 <label key={n} className="repo">
                   <input type="checkbox" value={n} checked={s.repos.includes(n)} onChange={(e) => p.onRepo(n, e.target.checked)} />
                   <span>
@@ -351,7 +351,7 @@ export function StepGitHub(p: { s: WsState; onConnect: () => void; onRepo: (name
                     {g
                       .filter((x) => s.groups[x])
                       .map((x) => (
-                        <i key={x} style={{ background: GROUP_COLOR[x] }} title={GROUP_NAME[x]} />
+                        <i key={x} style={{ background: GROUP_COLOR[x] ?? allGroups(s).find((y) => y.id === x)?.c }} title={GROUP_NAME[x] ?? allGroups(s).find((y) => y.id === x)?.n} />
                       ))}
                   </span>
                 </label>

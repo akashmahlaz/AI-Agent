@@ -16,9 +16,9 @@ export interface TileCounts {
  * `empty` is a brand-new workspace (just the owner); `sk` shows the loading
  * skeleton over the numbers, as the design does (its units stay visible).
  */
-export function Tiles({ empty, sk, counts }: { empty: boolean; sk: boolean; counts: TileCounts }) {
-  const n = empty ? 1 : MEMBERS.length
-  const inv = empty ? 0 : 3
+export function Tiles({ empty, sk, counts, seats }: { empty: boolean; sk: boolean; counts: TileCounts; seats?: { members: number; invites: number } }) {
+  const n = seats ? seats.members : empty ? 1 : MEMBERS.length
+  const inv = seats ? seats.invites : empty ? 0 : 3
   const used = empty ? 6 : HOURS_USED
   const pool = n * POOL
   const pace = Math.round((used / 25) * 31)
@@ -46,7 +46,7 @@ export function Tiles({ empty, sk, counts }: { empty: boolean; sk: boolean; coun
             <i key={'i' + i} className="inv" />
           ))}
         </div>
-        <span className={k()}>{empty ? 'Just you · $40 a month' : `+${inv} invited · ${money(n * PRICE)} a month`}</span>
+        <span className={k()}>{n === 1 && !inv ? `Just you · ${money(PRICE)} a month` : `+${inv} invited · ${money(n * PRICE)} a month`}</span>
       </Link>
       <Link className="tile" to={route('/admin/billing')}>
         <small>Workspace hours · December</small>

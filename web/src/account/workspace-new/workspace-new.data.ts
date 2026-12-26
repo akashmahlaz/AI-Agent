@@ -2,8 +2,8 @@ import { GROUPS as ORG_GROUPS, type GroupId } from '@/app/org/data'
 import { NAME } from '@/lib/brand'
 
 // Sample content for creating a company workspace (workspace-new.html).
-// Nothing here comes from the server yet: when it does, the slug check, the
-// GitHub organization's repositories and the create call replace these.
+// The live page (no ?state) checks the address with the server, lists the
+// person's GitHub repositories (setGh) and creates the workspace for real.
 
 /** The workspace address prefix: name.app/ */
 export const HOST = `${NAME}.app/`
@@ -43,6 +43,28 @@ export const GH_REPOS: [name: string, d: string, groups: GroupId[]][] = [
   ['kirana-infra', 'HCL · Terraform for the shared AWS account', ['platform']],
   ['marketing-site', 'TypeScript · The public website', ['storefront']],
 ]
+type GhRepo = [name: string, d: string, groups: string[]]
+let LIVE_REPOS: { name: string; d: string }[] | null = null
+let LIVE_ORG: string | null = null
+/** The live repositories (from the person's GitHub) and the account they're under. */
+export const setGh = (repos: { name: string; d: string }[], org: string) => {
+  LIVE_REPOS = repos
+  LIVE_ORG = org
+}
+/**
+ * The repositories to pick from, each with the groups that will use it,
+ * matched by name. Live, a repository no group's name matches goes to every
+ * group, so nobody's agents are left without code.
+ */
+export const ghRepos = (groups: GroupOpt[]): GhRepo[] =>
+  LIVE_REPOS
+    ? LIVE_REPOS.map(({ name, d }) => {
+        const hit = groups.filter((g) => name.toLowerCase().includes(g.n.toLowerCase())).map((g) => g.id)
+        return [name, d, hit.length ? hit : groups.map((g) => g.id)]
+      })
+    : GH_REPOS
+export const ghOrg = () => LIVE_ORG ?? 'kirana-labs'
+
 /** Picked for you the first time GitHub connects. */
 export const FIRST_PICK = ['kirana-app', 'dukaan-web', 'billing-api', 'ride-share-server']
 
