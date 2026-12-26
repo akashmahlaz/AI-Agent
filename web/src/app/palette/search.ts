@@ -1,10 +1,20 @@
 // How the palette finds things and turns a sentence into a task, as the
 // design does it: every word must match somewhere; a title match counts
 // most; a prefix picks the scope (> commands, @ people, # pull requests).
-import { HINTS, REPOS, SECN, TASKS, cmdById, type Entry, type Scope, type TaskEntry, type WsEntry } from './palette.data'
+import { HINTS, REPOS, SECN, type CmdEntry, type Entry, type Scope, type TaskEntry, type WsEntry } from './palette.data'
 
 /** A row of the result list: a section title, a result, or "start a task". */
-export type NewRow = { type: 'new'; id: 'new'; text: string; repo: string; why?: string; forced?: boolean }
+export type NewRow = {
+  type: 'new'
+  id: 'new'
+  text: string
+  repo: string
+  why?: string
+  forced?: boolean
+  /** owner/name for the run, and the branch the work starts from (live only). */
+  full?: string
+  from?: string
+}
 export type Row = Entry | WsEntry | NewRow
 export type Sec = { sec: string; more?: number; k?: Scope }
 export type Line = Row | Sec | { type: 'none' }
@@ -40,7 +50,10 @@ export function parse(raw: string, scope: Scope) {
   return { s, text, words: text.toLowerCase().split(/\s+/).filter(Boolean) }
 }
 
-export function guessRepo(text: string): { repo: string; why: string } {
+export type Guess = { repo: string; why: string; full?: string; from?: string }
+
+/** The sample workspace's guess, from fixed keyword lists (the design's). */
+export function guessRepo(text: string): Guess {
   const words = text.toLowerCase().match(/[a-z0-9]+/g) || []
   for (const [repo, keys] of Object.entries(HINTS)) {
     const w = words.find((x) => keys.includes(x))
@@ -71,32 +84,63 @@ export function marks(text: string, words: string[]): { t: string; m: boolean }[
     .map((t) => ({ t, m: ws.some((w) => w.toLowerCase() === t.toLowerCase()) }))
 }
 
-type Ctx = { q: string; scope: Scope; page: Page | null; offline: boolean; loadingOnly: boolean; all: Entry[]; ws: 'team' | 'personal' }
+/**
+ * What the palette searches and suggests: the design's sample workspace
+ * (preview states) or the person's real one (live.ts).
+ */
+export type Pack = {
+  all: Entry[]
+  /** "Jump back in", "Suggested" and "Go to" for an empty box. */
+  jump: Entry[]
+  suggest: Entry[]
+  goto: Entry[]
+  /** The switch-workspace page's rows. */
+  ws: (WsEntry | CmdEntry)[]
+  /** The task open on this page, when its agents can be stopped. */
+  stop: { title: string; agents: string[] } | null
+  /** The workspace's name, for "Similar work already in …". */
+  home: string
+  guess: (text: string) => Guess
+}
+
+type Ctx = { q: string; scope: Scope; page: Page | null; offline: boolean; loadingOnly: boolean; pack: Pack }
+
+const and = (xs: string[]) => (xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1])
 
 /** The palette's result list for what's typed, as the design builds it. */
-export function build({ q, scope, page, offline, loadingOnly, all, ws }: Ctx): Line[] {
+export function build({ q, scope, page, offline, loadingOnly, pack }: Ctx): Line[] {
+  const { all } = pack
   const { s, text, words } = parse(q, scope)
   const tasks = all.filter((e): e is TaskEntry => e.type === 'task')
   let rows: Line[] = []
   if (page?.kind === 'ws') {
-    return [
-      { sec: 'Your workspaces' },
-      { type: 'wsrow', id: 'w1', title: 'Kirana Labs', sub: 'Team · 48 members · you are the owner', kw: '', cur: ws === 'team', ws: 'team' },
-      { type: 'wsrow', id: 'w2', title: 'Personal', sub: 'Pro · just you', kw: '', cur: ws === 'personal', ws: 'personal' },
-      { sec: 'More' },
-      { type: 'cmd', id: 'w3', title: 'Create a workspace', sub: 'For another company or a side project', kw: '', href: '/workspace/new', ic: 'plus' },
-    ]
+    const words = text.toLowerCase()
+    const list = pack.ws.filter((r) => r.type !== 'wsrow' || !words || r.title.toLowerCase().includes(words))
+    const more = list.findIndex((r) => r.type === 'cmd')
+    const mine = more < 0 ? list : list.slice(0, more)
+    return tidy([{ sec: 'Your workspaces' }, ...mine, ...(more < 0 ? [] : [{ sec: 'More' }, ...list.slice(more)])])
   }
   if (page?.kind === 'stop') {
+    const stop = pack.stop ?? { title: 'this task', agents: [] }
+    const n = stop.agents.length
     return [
-      { sec: 'Stop the agents on “Add UPI payments at checkout”?' },
-      { type: 'cmd', id: 'x1', title: 'Stop 2 working agents', sub: 'Coder and Tester stop now. Files and the thread are kept, and you can resume later', kw: '', act: 'dostop', ic: 'stop', danger: true },
+      { sec: `Stop the agents on “${stop.title}”?` },
+      {
+        type: 'cmd',
+        id: 'x1',
+        title: n ? `Stop ${n} working agent${n > 1 ? 's' : ''}` : 'Stop the task',
+        sub: `${n ? and(stop.agents) + (n > 1 ? ' stop' : ' stops') : 'It stops'} now. Files and the thread are kept, and you can resume later`,
+        kw: '',
+        act: 'dostop',
+        ic: 'stop',
+        danger: true,
+      },
       { type: 'cmd', id: 'x2', title: 'Keep them working', sub: 'Go back', kw: '', act: 'pop', ic: 'back' },
     ]
   }
   if (page?.kind === 'compose') {
     const repo = page.repo!
-    rows.push({ sec: 'Start a task in ' + repo }, { type: 'new', id: 'new', text: text || '', repo, forced: true })
+    rows.push({ sec: 'Start a task in ' + repo }, { type: 'new', id: 'new', ...pack.guess(repo), text: text || '', repo, forced: true })
     const recent = tasks.filter((t) => t.r === repo).slice(0, 4)
     if (recent.length) rows.push({ sec: 'Recent in ' + repo }, ...recent)
     return tidy(rows)
@@ -104,22 +148,7 @@ export function build({ q, scope, page, offline, loadingOnly, all, ws }: Ctx): L
   if (loadingOnly) return []
   if (!text) {
     if (s === 'all') {
-      rows.push(
-        { sec: 'Jump back in' },
-        TASKS[0]!,
-        TASKS[1]!,
-        TASKS[2]!,
-        { sec: 'Suggested' },
-        cmdById('c-start-billing-api'),
-        cmdById('c-rev248'),
-        cmdById('c-ws'),
-        cmdById('c-invite'),
-        { sec: 'Go to' },
-        cmdById('c-inbox'),
-        cmdById('c-board'),
-        cmdById('c-analytics'),
-        cmdById('c-admin'),
-      )
+      rows.push({ sec: 'Jump back in' }, ...pack.jump, { sec: 'Suggested' }, ...pack.suggest, { sec: 'Go to' }, ...pack.goto)
       if (offline) rows = rows.filter((r) => isSec(r) || (isRow(r) && (r.type === 'cmd' || r.type === 'setting')))
       return tidy(rows)
     }
@@ -133,7 +162,7 @@ export function build({ q, scope, page, offline, loadingOnly, all, ws }: Ctx): L
   if (offline) found = found.filter((x) => x.e.type === 'cmd' || x.e.type === 'setting')
   found.sort((a, b) => b.sc - a.sc)
   const best = found[0]?.sc ?? 0
-  const taskRow: NewRow = { type: 'new', id: 'new', text, ...guessRepo(text) }
+  const taskRow: NewRow = { type: 'new', id: 'new', text, ...pack.guess(text) }
   const showTask = s === 'all' || s === 'task'
   const first = showTask && looksLikeTask(text) && best < 40
   if (first) rows.push({ sec: 'Start a task' }, taskRow)
@@ -150,7 +179,7 @@ export function build({ q, scope, page, offline, loadingOnly, all, ws }: Ctx): L
   if (showTask && !found.length && looksLikeTask(text)) {
     const long = words.filter((w) => w.length > 3).map((w) => w.replace(/s$/, ''))
     const near = tasks.filter((t) => long.some((w) => (t.title + ' ' + t.kw).toLowerCase().includes(w))).slice(0, 4)
-    if (near.length) rows.push({ sec: 'Similar work already in Kirana Labs' }, ...near)
+    if (near.length) rows.push({ sec: 'Similar work already in ' + pack.home }, ...near)
   }
   if (!found.length && !showTask) rows.push({ type: 'none' })
   return tidy(rows)

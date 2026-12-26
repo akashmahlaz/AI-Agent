@@ -7,11 +7,13 @@ import './palette.css'
 // @ people, # pull requests), nested pages (switch workspace, stop agents,
 // start a task in a repository), arrows and Enter, ⌘↵ to start a task.
 //
-// Sample data for the team (palette.data.ts) plus the user's own tasks from
-// the server, which open in the chat. "Start task" opens the new-task page
-// with the words in the message box; nothing else is sent anywhere.
+// The person's real workspace from the server (live.ts): its tasks,
+// repositories, people, inbox count and the task open on this page. "Start
+// task" starts it on the server. The design's sample workspace
+// (palette.data.ts) shows only in the preview states of the footer's menu
+// and ?palette=, until the palette closes.
 import { useNavigate, useRouterState } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { conversationsQuery } from '@/lib/queries'
 import { getUser } from '@/lib/api'
@@ -22,12 +24,15 @@ import { KitLayer } from '@/app/ui-kit/layer'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { StateMenu, WarnIc, useRichToast } from '@/app/board/team-base'
 import { I, MagIc } from './icons'
-import { CMDS, PEOPLE, REPOS, SCOPES, SETTINGS, TASKS, type Entry, type Scope, type TaskEntry } from './palette.data'
+import { SCOPES, TASKS, type Scope, type TaskEntry } from './palette.data'
+import { asTitle, samplePack, useLivePack } from './live'
 import { Preview } from './preview'
 import { ResultRow } from './rows'
-import { build, isRow, isSec, parse, scopeCount, type Page, type Row } from './search'
+import { branchFor, build, isRow, isSec, parse, scopeCount, type Page, type Row } from './search'
 import { PALETTE_STATES, type PaletteState } from './states'
 import { savePref } from '@/lib/prefs'
+import { cancelRun, createRun } from '@/lib/stream'
+import { boardApi } from '@/app/board/live'
 
 const PLACEHOLDER = 'Search tasks, repositories, people and settings, or describe a task'
 const DRAFT_KEY = 'operon:draft'
@@ -53,6 +58,10 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
   const [retrying, setRetrying] = useState(false)
   const [loadingOnly, setLoadingOnly] = useState(false)
   const [busy, setBusy] = useState(false)
+  // A preview state is showing the design's sample workspace.
+  const [sample, setSample] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const qc = useQueryClient()
   const [toastNode, toast] = useRichToast()
   const input = useRef<HTMLInputElement>(null)
   const selEl = useRef<HTMLDivElement | null>(null)
@@ -69,12 +78,15 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
     [],
   )
 
-  // The user's own tasks join the sample ones. A sample task with the same
-  // title as one of theirs opens theirs.
-  const { data: convs = [] } = useQuery(conversationsQuery)
-  const all = useMemo<Entry[]>(() => {
+  const taskId = /^\/chat\/([^/]+)/.exec(pathname)?.[1] ?? null
+  const live = useLivePack(ws, wsList, taskId, open && !sample)
+
+  // In a preview state the user's own tasks join the sample ones. A sample
+  // task with the same title as one of theirs opens theirs.
+  const { data: convs = [] } = useQuery({ ...conversationsQuery, enabled: sample })
+  const sampleOwn = useMemo<TaskEntry[]>(() => {
     const byTitle = new Map(convs.map((c) => [c.title, c._id]))
-    const sample = TASKS.map((t) => (byTitle.has(t.title) ? { ...t, mine: byTitle.get(t.title) } : t))
+    const tasks = TASKS.map((t) => (byTitle.has(t.title) ? { ...t, mine: byTitle.get(t.title) } : t))
     const titles = new Set(TASKS.map((t) => t.title))
     const name = getUser()?.display_name ?? getUser()?.name ?? 'You'
     const own: TaskEntry[] = convs
@@ -101,11 +113,18 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
           kw: `${c.repo ?? ''} mine`,
         }
       })
-    return [...sample, ...own, ...REPOS, ...PEOPLE, ...SETTINGS, ...CMDS]
+    return [...tasks, ...own]
   }, [convs])
 
   const teamWs = ws?.kind === 'team' ? 'team' : 'personal'
-  const lines = useMemo(() => build({ q, scope, page, offline, loadingOnly, all, ws: teamWs }), [q, scope, page, offline, loadingOnly, all, teamWs])
+  const pack = useMemo(() => (sample ? samplePack(teamWs, sampleOwn) : live.pack), [sample, teamWs, sampleOwn, live.pack])
+  const all = pack.all
+  const isOffline = sample ? offline : live.offline
+  const isLoading = sample ? loadingOnly : live.loading && !!q.trim() && !page
+  const lines = useMemo(
+    () => build({ q, scope, page, offline: isOffline, loadingOnly: isLoading, pack }),
+    [q, scope, page, isOffline, isLoading, pack],
+  )
   const items = useMemo(() => lines.filter(isRow), [lines])
   const cur = Math.max(0, Math.min(sel, items.length - 1))
   const current: Row | undefined = items[cur]
@@ -134,6 +153,7 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
       return () => clearTimeout(t)
     }
     document.body.classList.remove('pal-open')
+    setSample(false)
     input.current?.blur()
     if (before.current && document.contains(before.current)) before.current.focus?.()
     before.current = null
@@ -162,11 +182,42 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
     void navigate({ to: route(to) })
   }
 
-  // "Start task": the new-task page opens with the words in its message box.
-  const startTask = (t: string) => {
+  // "Start task": the task starts on the server, in the repository guessed
+  // (or picked), on a new branch named from the words. The palette closes,
+  // the new task joins the sidebar and a toast says where it runs.
+  const startTask = async (t: string, row?: Row) => {
     if (!t.trim()) {
       input.current?.focus()
       toast('Describe the task first')
+      return
+    }
+    if (!sample) {
+      if (starting) return
+      const g = row?.type === 'new' ? row : { ...pack.guess(t), text: t }
+      const branch = branchFor(t)
+      setStarting(true)
+      try {
+        await createRun({ prompt: asTitle(t.trim()), repo: g.full, branch: g.full ? g.from : undefined, work_branch: g.full ? branch : undefined })
+        onClose()
+        setQ('')
+        setPage(null)
+        void qc.invalidateQueries({ queryKey: ['conversations'] })
+        void qc.invalidateQueries({ queryKey: ['palette'] })
+        toast(
+          g.full ? (
+            <span>
+              Started in <b>{g.repo}</b> on <span className="mono">{branch}</span>. The Planner is reading the code.
+            </span>
+          ) : (
+            'Started. The Planner is reading your words.'
+          ),
+          4200,
+        )
+      } catch (e) {
+        toast(e instanceof Error && e.message ? e.message : 'Couldn’t start the task. Try again.')
+      } finally {
+        setStarting(false)
+      }
       return
     }
     onClose()
@@ -184,13 +235,26 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
     void navigate({ to: route('/chat') })
   }
 
+  // "Share": a read-only link for the workspace, then the share page.
+  const shareTask = (id: string | null | undefined) => {
+    if (!id || !ws) return
+    onClose()
+    void boardApi
+      .share(ws.id, id)
+      .then((s) => navigate({ to: '/share/$id', params: { id: s.id } }))
+      .catch((e) => toast(e instanceof Error && e.message ? e.message : 'Couldn’t make a share link.'))
+  }
+
   const activate = (r: Row | undefined, mod = false) => {
     if (!r) return
-    if (mod || r.type === 'new') return startTask(r.type === 'new' ? r.text : text)
-    if (r.type === 'task') return r.mine ? (onClose(), void navigate({ to: '/chat/$id', params: { id: r.mine } })) : go(r.href)
+    if (mod || r.type === 'new') return void startTask(r.type === 'new' ? r.text : text, r.type === 'new' ? r : undefined)
+    if (r.type === 'task') {
+      if (r.uid && r.s === 'rev') return onClose(), void navigate({ to: '/review/$id', params: { id: r.uid } })
+      return r.mine ? (onClose(), void navigate({ to: '/chat/$id', params: { id: r.mine } })) : go(r.href)
+    }
     if (r.type === 'wsrow') {
       if (r.cur) return onClose()
-      const to = wsList.find((w) => w.kind === r.ws)
+      const to = r.wid ? wsList.find((w) => w.id === r.wid) : wsList.find((w) => w.kind === r.ws)
       if (to) void setWs(to.id).catch(() => {})
       return go(r.ws === 'team' ? '/board' : '/chat')
     }
@@ -201,11 +265,23 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
       if (r.act === 'pop') return popPage()
       if (r.act === 'new') return go('/chat')
       if (r.act === 'dostop') {
-        // The sample task's agents: nothing is running to stop yet.
+        const who = pack.stop?.agents.length ? pack.stop.agents.join(' and ').replace(/ and (?=.* and )/g, ', ') : 'agents'
         onClose()
-        toast('Stopped the Coder and Tester. Work so far is kept.')
+        setPage(null)
+        if (sample || !live.stopRun) return toast(`Stopped the ${who}. Work so far is kept.`)
+        const id = live.taskId
+        void cancelRun(live.stopRun)
+          .then(() => {
+            toast(`Stopped the ${who}. Work so far is kept.`)
+            if (id) {
+              void qc.invalidateQueries({ queryKey: ['team', id] })
+              void qc.invalidateQueries({ queryKey: ['conversation', id] })
+            }
+          })
+          .catch(() => toast('Couldn’t stop the agents. Try again.'))
         return
       }
+      if (r.act === 'share') return shareTask(live.taskId)
       if (r.act === 'theme') {
         const d = document.documentElement.classList.toggle('dark')
         try {
@@ -249,6 +325,7 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
   useEffect(() => {
     if (!preview) return
     clearInterval(typer.current)
+    setSample(preview.state !== 'closed')
     setOffline(false)
     setRetrying(false)
     setLoadingOnly(false)
@@ -334,7 +411,7 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
             {!page && (
               <div className="kscopes" role="tablist" aria-label="Search in">
                 {SCOPES.map(([k, l]) => {
-                  const n = words.length && !offline && k !== 'all' ? scopeCount(all, k, words) : 0
+                  const n = words.length && !isOffline && k !== 'all' ? scopeCount(all, k, words) : 0
                   return (
                     <button
                       key={k}
@@ -355,7 +432,7 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
             )}
             <div className={'kbody' + (split ? ' split' : '')}>
               <div className="kres" id="kres" role="listbox" aria-label="Results">
-                {offline && (
+                {isOffline && (
                   <div className="kerr">
                     <WarnIc s={15} />
                     <span>Search is offline, so tasks, repositories and people won’t show. Commands and settings still work.</span>
@@ -363,6 +440,7 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
                       type="button"
                       onClick={() => {
                         setRetrying(true)
+                        if (!sample) return void live.retry().finally(() => setRetrying(false))
                         later(() => {
                           setOffline(false)
                           setRetrying(false)
@@ -373,7 +451,7 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
                     </button>
                   </div>
                 )}
-                {loadingOnly && [0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="skel ksk" style={{ opacity: 1 - i * 0.13 }} />)}
+                {isLoading && [0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="skel ksk" style={{ opacity: 1 - i * 0.13 }} />)}
                 <Lines
                   lines={lines}
                   sel={cur}
@@ -383,10 +461,10 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
                   onPick={(i) => activate(items[i])}
                   onScope={pickScope}
                 />
-                {!loadingOnly && !items.length && (
+                {!isLoading && !items.length && (
                   <div className="kempty">
                     <b>Nothing matches “{text}”</b>
-                    <span>Try fewer words, or search all of Kirana Labs.</span>
+                    <span>Try fewer words, or search all of {pack.home}.</span>
                     <button
                       type="button"
                       className="btn sm"
@@ -405,7 +483,9 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
               <aside className={'kprev' + (split ? ' mshow' : '')} aria-live="polite">
                 <Preview
                   r={current}
-                  loading={loadingOnly}
+                  loading={isLoading}
+                  tasks={all}
+                  onShare={(id) => shareTask(id)}
                   onRun={() => activate(current)}
                   onCompose={compose}
                   onNavigate={onClose}
