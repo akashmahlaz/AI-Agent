@@ -7,7 +7,8 @@
 //! - `GET|POST /email/answer?t=` — an answer chosen in "an agent needs
 //!   you". GET asks first; POST hands it to the agent, once.
 //! - `GET /push/key`, `GET|POST /push/subscriptions`,
-//!   `DELETE /push/subscriptions/{id}`, `POST /push/test` — web push.
+//!   `DELETE /push/subscriptions/{id}`, `POST /push/unsubscribe`,
+//!   `POST /push/test` — web push.
 //! - `GET /emails/preview/{kind}` — a notice as the server renders it, with
 //!   sample words, for the gallery.
 
@@ -41,6 +42,7 @@ pub fn routes() -> Router<AppState> {
         .route("/push/key", get(push_key))
         .route("/push/subscriptions", get(push_list).post(push_add))
         .route("/push/subscriptions/{id}", delete(push_remove))
+        .route("/push/unsubscribe", post(push_unsubscribe))
         .route("/push/test", post(push_test))
         .route("/emails/preview/{kind}", get(preview))
 }
@@ -238,6 +240,18 @@ pub async fn push_remove(State(state): State<AppState>, headers: HeaderMap, Path
         return Err(AppError::NotFound("no such device".into()));
     }
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct EndpointBody {
+    pub endpoint: String,
+}
+
+/// POST /push/unsubscribe: this browser turned notifications off.
+pub async fn push_unsubscribe(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<EndpointBody>) -> AppResult<Json<Value>> {
+    let auth = perm::authed(&state, &headers).await?;
+    let n = sqlx::query("delete from push_subscriptions where endpoint = $1 and user_id = $2").bind(&b.endpoint).bind(auth.user_id).execute(&state.db).await?.rows_affected();
+    Ok(Json(json!({ "removed": n })))
 }
 
 /// Sends a test notification to each of the person's browsers.

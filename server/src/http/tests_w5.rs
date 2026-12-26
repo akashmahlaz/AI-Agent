@@ -839,6 +839,12 @@ async fn notices_review_ask_answer_unsubscribe_weekly_and_budget() {
     let id: Uuid = a["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(status(&notices::push_remove(State(st.clone()), h(&other.token), Path(id)).await.unwrap_err()), StatusCode::NOT_FOUND);
     notices::push_remove(State(st.clone()), h(&owner.token), Path(id)).await.unwrap();
+    // Turning it off in the browser forgets it by its endpoint, only one's own.
+    notices::push_add(State(st.clone()), h(&owner.token), body(json!({ "endpoint": endpoint, "keys": { "p256dh": p256, "auth": "BTBZMqHH6r4Tts7J_aSIgg" } }))).await.unwrap();
+    let Json(r) = notices::push_unsubscribe(State(st.clone()), h(&other.token), body(json!({ "endpoint": endpoint }))).await.unwrap();
+    assert_eq!(r["removed"], 0);
+    let Json(r) = notices::push_unsubscribe(State(st.clone()), h(&owner.token), body(json!({ "endpoint": endpoint }))).await.unwrap();
+    assert_eq!(r["removed"], 1);
 
     // The gallery's server renders need a sign-in.
     assert!(notices::preview(State(st.clone()), HeaderMap::new(), Path("review".into())).await.is_err());
