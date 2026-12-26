@@ -733,7 +733,7 @@ pub async fn edit_plan(State(state): State<AppState>, headers: HeaderMap, Path(i
     .bind(auth.user_id.to_string())
     .fetch_one(&state.db)
     .await?;
-    crate::live::publish(task.workspace_id, "task.plan", json!({ "id": id, "plan": plan }));
+    crate::live::publish_task(&state.db, task.workspace_id, id, "task.plan", json!({ "id": id, "plan": plan })).await;
     audit::write(&state.db, Audit::person(auth.user_id, "task.plan_edited").workspace(task.workspace_id).target("task", id, None).req(&headers)).await?;
     Ok(Json(json!({ "ok": true, "plan": plan })))
 }
@@ -751,7 +751,7 @@ pub async fn approve_plan(State(state): State<AppState>, headers: HeaderMap, Pat
     .bind(auth.user_id.to_string())
     .fetch_optional(&state.db)
     .await?;
-    crate::live::publish(task.workspace_id, "task.plan", json!({ "id": id, "plan": plan }));
+    crate::live::publish_task(&state.db, task.workspace_id, id, "task.plan", json!({ "id": id, "plan": plan })).await;
     // A waiting approval question gets the answer.
     let waiting: Option<Uuid> = sqlx::query_scalar(
         "select id from run_questions where conversation_id = $1 and answered_at is null and agent_key = 'P' order by created_at desc limit 1",
