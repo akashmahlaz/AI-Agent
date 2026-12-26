@@ -104,6 +104,7 @@ Who can get into the workspace and how, as four steps on one page with a progres
 - Break-glass owner account: password + WebAuthn security key, 10 hashed recovery codes, test endpoint, audit + email to all admins on use
 - Email service (domain verified, reminders, break-glass alerts)
 - Permission check ("Change single sign-on and SCIM") and audit rows for every change
+- Done Dec 26: server-side sessions (auth_sessions rows, sid in the token, cached check) with sign out one/everywhere and per-workspace idle and longest-session limits (workspaces.session_idle_minutes / session_max_hours via PATCH /workspaces/{id}); enforcement can now revoke sessions.
 
 ## Counts
 real: 7 · real (client only): 28 · sample: 27 · simulated: 22 · missing: 4 · differs: 0 · total: 88
