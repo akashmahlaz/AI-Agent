@@ -100,3 +100,20 @@ const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
 export function toDomain(d: ApiDomain): Domain {
   return { n: d.domain, ok: !!d.verifiedAt, when: day.format(new Date(d.verifiedAt ?? d.createdAt)), people: d.people, id: d.id, token: d.token }
 }
+
+/** The SCIM section (GET /workspaces/{id}/scim). */
+export interface ApiScim {
+  enabled: boolean
+  baseUrl: string | null
+  token: { last4: string; createdAt: string; lastUsedAt: string | null; by: string | null } | null
+  log: { id: string; kind: 'ok' | 'problem' | 'info'; text: string; detail: string; request: string; at: string }[]
+  groups: { id: string; name: string; colour: string; idpGroup: string | null; members: number }[]
+}
+export const scimQuery = (ws: string) => ({
+  queryKey: ['workspace', ws, 'scim'] as const,
+  queryFn: () => api<ApiScim>(`/workspaces/${ws}/scim`),
+})
+export const scimApi = {
+  enable: (ws: string, enabled: boolean) => send<{ enabled: boolean }>('PUT', `/workspaces/${ws}/scim`, { enabled }),
+  token: (ws: string) => post<{ token: string; last4: string }>(`/workspaces/${ws}/scim/token`, {}),
+}
