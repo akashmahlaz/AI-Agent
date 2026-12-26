@@ -187,7 +187,8 @@ pub fn role_prompt(slot: &AgentSlot, team: Option<&TeamConfig>, has_repo: bool) 
             format!(
                 "You are the Tester on a team of agents. Prove the change works and try to break it. {scope} Commands run \
                  with exec in a sandbox with no network. Write a missing test when the change has none. After each check \
-                 call report_checks with the command, passed and failed counts and a one-line summary. When something \
+                 call report_checks with the command, passed and failed counts and a one-line summary. For each way you \
+                 try to break the change (edge cases, bad input, failure paths), call record_break_attempt. When something \
                  fails because of the change, set hand_back so the Planner sends it back to the Coder, and say exactly \
                  what fails. End with a short reply: what you ran and the result."
             )
@@ -247,11 +248,11 @@ pub fn allowed(role: &str, tool: &str) -> bool {
         "coder" => matches!(tool, "write_file" | "apply_patch" | "exec" | "create_file" | "web_search" | "web_fetch"),
         "tester" => matches!(
             tool,
-            "exec" | "write_file" | "apply_patch" | "report_checks" | "spawn_background_task" | "list_background_tasks" | "get_background_task_output" | "kill_background_task"
+            "exec" | "write_file" | "apply_patch" | "report_checks" | "record_break_attempt" | "spawn_background_task" | "list_background_tasks" | "get_background_task_output" | "kill_background_task"
         ),
         "reviewer" => matches!(tool, "read_diff" | "exec" | "add_review_note" | "submit_review" | "publish_changes"),
         // One agent alone: everything, plus a plan and questions.
-        _ => !matches!(tool, "hand_off" | "report_checks" | "read_diff" | "add_review_note" | "submit_review"),
+        _ => !matches!(tool, "hand_off" | "report_checks" | "record_break_attempt" | "read_diff" | "add_review_note" | "submit_review"),
     }
 }
 
@@ -323,6 +324,21 @@ pub fn tool_definitions() -> Vec<Value> {
             }),
         ),
         def(
+            "record_break_attempt",
+            "Record one way you tried to break the change (an edge case, bad input, a race, a failure path): what you tried, how, the test that covers it, and whether it broke the change.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "What you tried, in a few words, e.g. \"An empty cart at checkout\"" },
+                    "how": { "type": "string", "description": "One or two sentences: how you tried it and what happened" },
+                    "test_name": { "type": "string", "description": "The test that now covers it, if you wrote or ran one" },
+                    "broke": { "type": "boolean", "description": "True when it broke the change" },
+                    "fixed": { "type": "boolean", "description": "True when it broke the change and the fix is in" }
+                },
+                "required": ["title", "how", "broke"]
+            }),
+        ),
+        def(
             "read_diff",
             "Read the task's change: the unified diff against where the work started, and the list of changed files with line counts.",
             json!({ "type": "object", "properties": {} }),
@@ -365,7 +381,7 @@ pub fn tool_definitions() -> Vec<Value> {
 /// The tools the runner handles itself (they need the run, not only the
 /// workspace).
 pub fn is_team_tool(name: &str) -> bool {
-    matches!(name, "update_plan" | "report_checks" | "read_diff" | "add_review_note" | "submit_review")
+    matches!(name, "update_plan" | "report_checks" | "record_break_attempt" | "read_diff" | "add_review_note" | "submit_review")
 }
 
 // ── Task state ─────────────────────────────────────────────────────────
@@ -856,6 +872,33 @@ pub async fn dispatch(c: &Caller<'_>, tool: &str, input: &Value) -> Result<(Valu
                 crate::live::publish_task(c.db, ws, c.conversation, "task.updated", json!({ "id": c.conversation, "checks": checks })).await;
             }
             Ok((json!({ "recorded": true, "id": id, "handBack": hand_back }), Some(json!({ "type": "checks", "data": checks }))))
+        }
+        "record_break_attempt" => {
+            let title: String = str_of(input, "title").chars().take(160).collect();
+            if title.trim().is_empty() {
+                bail!("a break attempt needs a title");
+            }
+            let how: String = str_of(input, "how").chars().take(600).collect();
+            let test: Option<String> = input.get("test_name").and_then(Value::as_str).map(|t| t.chars().take(200).collect()).filter(|t: &String| !t.is_empty());
+            let broke = input.get("broke").and_then(Value::as_bool).unwrap_or(false);
+            let fixed = broke && input.get("fixed").and_then(Value::as_bool).unwrap_or(false);
+            let id = Uuid::now_v7();
+            sqlx::query("insert into break_attempts (id, conversation_id, run_id, title, how, test_name, broke, fixed) values ($1, $2, $3, $4, $5, $6, $7, $8)")
+                .bind(id)
+                .bind(c.conversation)
+                .bind(c.run_id)
+                .bind(title.trim())
+                .bind(how.trim())
+                .bind(&test)
+                .bind(broke)
+                .bind(fixed)
+                .execute(c.db)
+                .await?;
+            let data = json!({ "id": id, "title": title.trim(), "how": how.trim(), "test": test, "broke": broke, "fixed": fixed });
+            if let Some(ws) = c.workspace {
+                crate::live::publish_task(c.db, ws, c.conversation, "task.updated", json!({ "id": c.conversation, "breakAttempt": data })).await;
+            }
+            Ok((json!({ "recorded": true, "id": id }), Some(json!({ "type": "break", "data": data }))))
         }
         "read_diff" => {
             let (diff, numstat, untracked) = read_change(c.root).await?;

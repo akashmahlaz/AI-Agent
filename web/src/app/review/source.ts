@@ -88,6 +88,10 @@ export interface TeamView {
   checkRuns: { command: string; status: string; passed: number; failed: number; durationMs: number | null; summary: string }[]
   review: { verdict?: string; summary?: string; attention?: { title: string; detail?: string; path?: string; line?: number }[]; by?: string } | null
   summary: string[] | null
+  /** The Tester's attempts to break the change. */
+  breaks?: { title: string; how: string; test: string | null; broke: boolean; fixed: boolean }[]
+  /** The task's runs: the top-level ones' time is how long the agents worked. */
+  runs?: { parentRunId: string | null; ms: number | null }[]
 }
 
 /** A line note from the Reviewer or a person (GET …/review-comments). */
@@ -250,16 +254,22 @@ export function buildReal(
     branch: conv.workBranch ?? conv.branch ?? 'main',
     defaultBase: base,
     bases: branches ? [...new Set([base, ...branches.branches])] : [base],
-    worked: duration(Date.parse(conv.updatedAt) - Date.parse(conv.createdAt)),
+    // How long the agents worked: their runs' time (each top-level run once), else the task's age.
+    worked: team?.runs?.some((x) => !x.parentRunId && x.ms)
+      ? duration(team.runs.filter((x) => !x.parentRunId).reduce((a, x) => a + (x.ms ?? 0), 0))
+      : duration(Date.parse(conv.updatedAt) - Date.parse(conv.createdAt)),
     lead: ask ? firstParagraph(ask.content, 300) : 'Here is what the agent changed in this task.',
     relay,
     attention,
     checks: recorded.length ? recorded : checksFrom(msgs),
     tests,
-    breakAttempts: null,
+    breakAttempts: team?.breaks?.length ? team.breaks.length : null,
     suites: null,
     broke: {},
-    brokenList: [],
+    // What broke the change first (then fixed, or still open).
+    brokenList: (team?.breaks ?? [])
+      .filter((b) => b.broke)
+      .map((b) => ({ title: b.title + (b.fixed ? '' : ' (not fixed yet)'), text: b.how + (b.test ? ` Covered by ${b.test}.` : '') })),
     files,
     notes,
     filesNote: !conv.repo

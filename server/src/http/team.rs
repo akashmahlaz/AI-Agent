@@ -652,6 +652,18 @@ pub(crate) async fn team_view(state: &AppState, conversation: Uuid) -> AppResult
         }))
     })
     .collect::<AppResult<Vec<Value>>>()?;
+    let breaks = sqlx::query("select title, how, test_name, broke, fixed from break_attempts where conversation_id = $1 order by created_at limit 50")
+        .bind(conversation)
+        .fetch_all(&state.db)
+        .await?
+        .iter()
+        .map(|b| {
+            Ok(json!({
+                "title": b.try_get::<String, _>("title")?, "how": b.try_get::<String, _>("how")?, "test": b.try_get::<Option<String>, _>("test_name")?,
+                "broke": b.try_get::<bool, _>("broke")?, "fixed": b.try_get::<bool, _>("fixed")?,
+            }))
+        })
+        .collect::<AppResult<Vec<Value>>>()?;
     let runs = sqlx::query(
         "select id, agent_key, agent_role, status, started_at, completed_at, parent_run_id from runs
           where conversation_id = $1 order by created_at desc limit 40",
@@ -680,6 +692,7 @@ pub(crate) async fn team_view(state: &AppState, conversation: Uuid) -> AppResult
         "diff": { "added": r.try_get::<i32, _>("diff_added")?, "removed": r.try_get::<i32, _>("diff_removed")?, "files": r.try_get::<i32, _>("diff_files")?, "top": r.try_get::<Value, _>("changed_files")? },
         "checks": r.try_get::<Option<Value>, _>("checks")?,
         "checkRuns": checks,
+        "breaks": breaks,
         "review": r.try_get::<Option<Value>, _>("review")?,
         "summary": r.try_get::<Value, _>("summary")?,
         "pr": { "number": r.try_get::<Option<i32>, _>("pr_number")?, "url": r.try_get::<Option<String>, _>("pr_url")?, "state": r.try_get::<Option<String>, _>("pr_state")?, "checks": r.try_get::<Option<Value>, _>("pr_checks")?, "mergedAt": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("merged_at")? },
