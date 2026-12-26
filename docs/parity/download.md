@@ -23,7 +23,7 @@ Tells people the Mac and phone apps are coming, without inventing a date, and co
 | download-017 | Mac | Copy and 4 bullets | ⌥ Space hand-off, drop screenshot/log, quiet notifications, review and open PR without a tab | missing | The Mac app doesn't exist. Needs the native Mac app (menu bar, global shortcut, notifications) on the existing API; quiet notifications need a "task ready / has a question" event feed (new GET /events/stream or push) |
 | download-018 | Phone | Lock screen picture | 7:58 "Wednesday, on the train", notification "Tester has a question" with Show it last / Hide it actions, second notification "Upgrade to React 19 is ready" | real | nothing (illustration) |
 | download-019 | Phone | Copy and 4 bullets | Follow live, reply with a tap or a sentence, read summaries/tests/diffs, start a task by voice | missing | Phone apps don't exist. Needs iOS and Android apps, push notifications (APNs/FCM, new device_tokens table + POST /devices), actionable answers (agent questions with choices, see product checklist), voice input |
-| download-020 | Today | "No app needed" band | Copy says the browser app does everything incl. open PRs; "Add it to your home screen" | differs | Opening a PR is done by the agent, not a button (see product checklist). "Add to home screen" has no web app manifest or icons in web/public. Needs manifest.webmanifest + apple-touch-icon |
+| download-020 | Today | "No app needed" band | Copy says the browser app does everything incl. open PRs; "Add it to your home screen" | real | nothing (pull requests open from the review page; manifest.webmanifest, app icons and apple-touch-icon make "Add to home screen" work) |
 | download-021 | Today | Open in the browser, Create an account | To /chat and /signup | real | nothing |
 | download-022 | Waitlist | Copy and 3 facts | One email at launch, no date made up, apps included with Pro / Team / Enterprise | real | nothing (content); "one email at launch" needs the launch email (download-033) |
 | download-023 | Waitlist | Email field | Label, placeholder you@example.com, autocomplete email | real (client only) | nothing |
@@ -34,7 +34,7 @@ Tells people the Mac and phone apps are coming, without inventing a date, and co
 | download-028 | Waitlist | Apps validation | "Choose at least one app." and focus on the first checkbox | real (client only) | nothing |
 | download-029 | Waitlist | How do you work? select | Optional: On my own / In a small team / In a larger engineering organization | real (client only) | nothing (sent with the form once download-031 exists) |
 | download-030 | Waitlist | Early versions checkbox | "I'd like to try early versions and share feedback." | real (client only) | nothing (sent with the form once download-031 exists) |
-| download-031 | Waitlist | Join the waitlist submit | On success hides the form and shows the done card; nothing is sent | simulated | New POST /waitlist {email, platforms[], how, early} (public, rate-limited, dedupe by email) into a new waitlist table |
+| download-031 | Waitlist | Join the waitlist submit | On success hides the form and shows the done card; nothing is sent | real | nothing (POST /waitlist, one row per email, rate limited) |
 | download-032 | Waitlist | Privacy line | Link to /privacy | real | nothing |
 | download-033 | Waitlist | Done card | Tick, "You're on the list", "We'll email you@… the day these apps are / this app is ready", chips for each app + "Early versions"; card takes focus | real (client only) | nothing; the launch email itself needs an email service and a one-off send job from the waitlist table |
 | download-034 | Waitlist | Done: Open in the browser | To /chat | real | nothing |
@@ -47,7 +47,7 @@ Tells people the Mac and phone apps are coming, without inventing a date, and co
 | download-041 | Page | Responsive | Desk scene scales; menu bar hides Finder/File/Edit and clock on phones | real (client only) | nothing |
 | download-042 | Footer | Shared footer | Columns and copyright | real | nothing |
 | download-043 | Footer | "Screen map" link | screens.html | missing | Design index only; decide whether it ships |
-| download-044 | Footer | "All systems working" | Fixed text | sample | GET /status/summary (new, public) |
+| download-044 | Footer | "All systems working" | Fixed text | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 
 ## Server work this page needs
 - POST /waitlist (public, rate-limited, upsert by email) + waitlist table (email, platforms, how, early, created_at).
@@ -57,4 +57,4 @@ Tells people the Mac and phone apps are coming, without inventing a date, and co
 - GET /status/summary for the footer.
 
 ## Counts
-real: 16 · real (client only): 21 · sample: 1 · simulated: 1 · missing: 3 · differs: 2 · total: 44
+real: 19 · real (client only): 21 · sample: 0 · simulated: 0 · missing: 3 · differs: 1 · total: 44

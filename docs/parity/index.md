@@ -59,7 +59,7 @@ The front door of lovecode. It has to sell the idea "your engineering team, in t
 | index-053 | Footer | Company column | About, Careers, Contact, Security | real | nothing |
 | index-054 | Footer | Legal column | Terms, Privacy, Cookies, Data processing, Acceptable use | real | nothing |
 | index-055 | Footer | Copyright | "© 2026 lovecode" | real | nothing |
-| index-056 | Footer | "All systems working" status link | Green dot and fixed text, links to /status | sample | New GET /status/summary (public) built from health checks, so the dot and text turn amber/red when something is down |
+| index-056 | Footer | "All systems working" status link | Green dot and fixed text, links to /status | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | index-057 | Footer | Responsive | Footer columns become 2 under 900px | real (client only) | nothing |
 | index-058 | Page | Name in one place | NAME constant drives every name on the page | real | nothing |
 | index-059 | Page | Focus ring | Blue focus-visible outline on links and buttons | real (client only) | nothing |
@@ -73,4 +73,4 @@ The front door of lovecode. It has to sell the idea "your engineering team, in t
 - Per-run review output: plain summary, check results and reviewer notes stored with the run.
 
 ## Counts
-real: 32 · real (client only): 22 · sample: 1 · simulated: 0 · missing: 0 · differs: 6 · total: 61
+real: 33 · real (client only): 22 · sample: 0 · simulated: 0 · missing: 0 · differs: 6 · total: 61

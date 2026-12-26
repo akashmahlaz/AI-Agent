@@ -1,5 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { forwardRef, useRef, useState, type FormEvent } from 'react'
+import { formError, sendForm, useFormTicket } from '@/site/live'
+import { Trap, trapValue } from '@/site/trap'
 import { ROLES } from './careers.data'
 
 type Field = 'name' | 'email' | 'role' | 'link' | 'note'
@@ -21,8 +23,8 @@ function validate(v: Values): Partial<Record<Field, string>> {
 const roleName = (id: string) => (id === 'general' ? 'General application' : (ROLES.find((r) => r.id === id)?.title ?? ''))
 
 /**
- * The application form. It checks everything in the page and shows the
- * thank-you state; sending it anywhere is not wired yet.
+ * The application form. It checks everything in the page, then sends it to the hiring inbox
+ * (POST /careers/applications), which repeats the checks, and shows the thank-you state.
  */
 export const ApplyForm = forwardRef<HTMLInputElement, { role: string; onRole: (id: string) => void }>(function ApplyForm({ role, onRole }, nameRef) {
   const [v, setV] = useState<Values>(EMPTY)
@@ -30,6 +32,8 @@ export const ApplyForm = forwardRef<HTMLInputElement, { role: string; onRole: (i
   const [done, setDone] = useState<{ name: string; role: string } | null>(null)
   const refs = useRef<Partial<Record<Field, HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null>>>({})
   const okRef = useRef<HTMLDivElement>(null)
+  const [busy, setBusy] = useState(false)
+  const ticket = useFormTicket()
   const values = { ...v, role }
 
   const set = (k: Field, value: string) => {
@@ -51,14 +55,28 @@ export const ApplyForm = forwardRef<HTMLInputElement, { role: string; onRole: (i
     </span>
   )
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (busy) return
+    const form = e.currentTarget
     const found = validate(values)
     setErrs(found)
     const first = ORDER.find((k) => found[k])
     if (first) return refs.current[first]?.focus()
-    setDone({ name: values.name.trim().split(' ')[0] ?? '', role: roleName(role) })
-    requestAnimationFrame(() => okRef.current?.focus())
+    setBusy(true)
+    try {
+      const t = (k: Field) => values[k].trim()
+      await sendForm('/careers/applications', { name: t('name'), email: t('email'), role, link: t('link') || undefined, note: t('note') }, await ticket(), trapValue(form))
+      setDone({ name: values.name.trim().split(' ')[0] ?? '', role: roleName(role) })
+      requestAnimationFrame(() => okRef.current?.focus())
+    } catch (err) {
+      const fe = formError(err)
+      const k = (ORDER as string[]).includes(fe.field ?? '') ? (fe.field as Field) : 'note'
+      setErrs({ [k]: fe.message })
+      refs.current[k]?.focus()
+    } finally {
+      setBusy(false)
+    }
   }
 
   const again = () => {
@@ -129,7 +147,8 @@ export const ApplyForm = forwardRef<HTMLInputElement, { role: string; onRole: (i
           We use what you send only to consider you for roles, and delete it after 12 months unless you ask us to keep it. See our{' '}
           <Link to="/privacy">privacy policy</Link>.
         </p>
-        <button className="btn" type="submit">
+        <Trap />
+        <button className="btn" type="submit" disabled={busy} aria-busy={busy || undefined}>
           Send application
         </button>
       </div>

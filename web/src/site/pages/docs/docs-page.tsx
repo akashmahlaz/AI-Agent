@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
+import { api } from '@/lib/api'
 import { CodeBlock, CodeTabs } from './code-block'
 import { DocsNav } from './docs-nav'
 import {
@@ -43,17 +44,22 @@ function useSectionInView() {
   return id
 }
 
-function Feedback() {
+function Feedback({ page }: { page: string }) {
   const [answer, setAnswer] = useState<'yes' | 'no' | null>(null)
+  // The vote is recorded with the section it was given on; the thanks shows either way.
+  const vote = (a: 'yes' | 'no') => {
+    setAnswer(a)
+    void api('/docs/feedback', { method: 'POST', body: JSON.stringify({ page, helpful: a === 'yes' }) }).catch(() => {})
+  }
   return (
     <div className="helpful">
       <b>Was this page helpful?</b>
       {!answer && (
         <>
-          <button className="btn ghost sm" type="button" onClick={() => setAnswer('yes')}>
+          <button className="btn ghost sm" type="button" onClick={() => vote('yes')}>
             Yes
           </button>
-          <button className="btn ghost sm" type="button" onClick={() => setAnswer('no')}>
+          <button className="btn ghost sm" type="button" onClick={() => vote('no')}>
             Not yet
           </button>
         </>
@@ -105,7 +111,7 @@ export function DocsPage() {
           <ProvidersSection />
           <ApiSection />
 
-          <Feedback />
+          <Feedback page="get-started" />
           <div className="next">
             <Link to="/changelog">
               <small>See what changed</small>

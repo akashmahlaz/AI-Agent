@@ -48,11 +48,11 @@ export const cookies: LegalDoc = {
           table: {
             head: ['Name', 'Type', 'What it does', 'Lasts'],
             rows: [
-              [[{ code: 'session' }], ['Essential'], ['Keeps you signed in securely'], ['Until you sign out, or 30 days']],
-              [[{ code: 'csrf_token' }], ['Essential'], ['Protects forms from cross-site request forgery'], ['Session']],
-              [[{ code: 'cookie_consent' }], ['Essential'], ['Remembers your cookie choices'], ['6 months']],
-              [[{ code: 'prefs' }], ['Preferences'], ['Remembers theme, layout and last-used repository'], ['1 year']],
-              [[{ code: 'analytics_id' }], ['Analytics'], ['A random ID to count visits and feature use, first-party only'], ['13 months']],
+              [[{ code: 'operon_access_token' }], ['Essential'], ['Keeps you signed in securely (a copy is kept in local storage for the app)'], ['Until you sign out, or 30 days']],
+              [[{ code: 'operon_gh_link' }], ['Essential'], ['Connects your GitHub account safely while you sign in or install the app'], ['30 minutes']],
+              [[{ code: 'operon_google_state' }], ['Essential'], ['Protects signing in with Google'], ['10 minutes']],
+              [[{ code: 'lc-cookie-consent' }], ['Essential'], ['Remembers your cookie choices (local storage)'], ['Until you change them']],
+              [[{ code: 'lc-theme' }], ['Preferences'], ['Remembers your theme, effort choice and agent routes (local storage)'], ['Until you sign out or turn preferences off']],
             ],
           },
         },

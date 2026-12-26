@@ -34,14 +34,14 @@ What people and their agents may and may not do with the service. Shared legal r
 | acceptable-use-028 | Promise | CSAM reported to the authorities (04) | Detection and reporting | missing | BLOCKED: legal process and a reporting channel (e.g. NCMEC) decided with counsel; abuse review tooling |
 | acceptable-use-029 | Promise | Plan limits on concurrent tasks, run time and storage, shown on pricing (07) | Enforced per-plan limits | missing (no plans, no per-user limits) | Plan limits table + enforcement in POST /agent/runs (concurrency, run time) and storage quota; BLOCKED with billing |
 | acceptable-use-030 | Promise | "We'll contact you before taking any other step" on heavy use (07) | Usage outreach | missing | Usage report per account (GET /admin/usage exists for the operator) + email |
-| acceptable-use-031 | Promise | Reporting misuse through Support → "Security report" (09) | Report path | simulated (the contact form sends nothing) | contact-033 delivery to the security inbox |
+| acceptable-use-031 | Promise | Reporting misuse through Support → "Security report" (09) | Report path | real | nothing (security reports reach the security inbox) |
 | acceptable-use-032 | Promise | Enforcement: pause tasks, restrict features, suspend or close accounts (10) | Operator actions | missing | users.status (active/suspended), run blocking for suspended users, operator endpoints to pause runs and suspend accounts, audit log |
 | acceptable-use-033 | Promise | Notice and appeal by replying (10) | Enforcement notice email | missing | Email provider + notice templates |
 | acceptable-use-034 | Promise | Told before material changes (11) | Change notices | missing | Email broadcast + GET /notices |
 | acceptable-use-035 | End | Questions card | "Questions about this policy?" with Contact us → contact #support | real | nothing |
 | acceptable-use-036 | End | Previous / Next | Previous: Data Processing Agreement; Next: Terms of Service (the five documents wrap) | real | nothing |
 | acceptable-use-037 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop |
-| acceptable-use-038 | Footer | Status pill | "All systems working" | sample | GET /status |
+| acceptable-use-038 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | acceptable-use-039 | Layout | Responsive | ≤680 px tighter padding; tables scroll inside .tbl | real (client only) | nothing |
 | acceptable-use-040 | Meta | Title | "Acceptable Use Policy · lovecode" | real | nothing |
 
@@ -53,4 +53,4 @@ What people and their agents may and may not do with the service. Shared legal r
 - BLOCKED: CSAM reporting process with counsel
 
 ## Counts
-real: 22 · real (client only): 9 · sample: 1 · simulated: 1 · missing: 6 · differs: 1 · total: 40
+real: 24 · real (client only): 9 · sample: 0 · simulated: 0 · missing: 6 · differs: 1 · total: 40

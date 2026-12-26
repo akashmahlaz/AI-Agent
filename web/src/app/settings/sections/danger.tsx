@@ -1,9 +1,11 @@
-// Danger zone. Disconnect GitHub is real; pausing agents, the export,
-// transferring ownership and deleting the workspace are built as designed
-// and stay on this page.
+// Danger zone, all real: pause every agent (POST /workspaces/{id}/pause),
+// export (the workspace, or your account in a personal workspace), hand
+// ownership to an admin (confirmed by email), disconnect GitHub, and delete
+// a team workspace with 14 days to undo.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api } from '@/lib/api'
+import { api, apiFetch, clearSession } from '@/lib/api'
+import { errText, wsApi } from '@/app/org/api'
 import { githubQuery } from '@/lib/queries'
 import { Trash } from '../icons'
 import s from '../settings.module.css'
@@ -16,8 +18,18 @@ export function Danger() {
   const [exportState, setExportState] = useState<'idle' | 'busy' | 'ready'>('idle')
   const [to, setTo] = useState('')
   const [confirm, setConfirm] = useState('')
-  const [deleted, setDeleted] = useState(false)
-  const phrase = `delete ${store.workspace}`
+  const dangerQ = useQuery({
+    queryKey: ['ws-danger', store.wsId],
+    queryFn: () => api<{ pausedAt: string | null; deleteOn: string | null }>(`/workspaces/${store.wsId}/danger`),
+    enabled: !!store.wsId,
+  })
+  const paused = !!dangerQ.data?.pausedAt
+  const deleteOn = dangerQ.data?.deleteOn ?? null
+  const deleted = !!deleteOn
+  const wsName = (store.current?.slug ?? store.current?.name ?? store.workspace).toLowerCase()
+  const phrase = `delete ${wsName}`
+  const exportUrl = store.team ? `/workspaces/${store.wsId}/export` : '/account/export'
+  const [file, setFile] = useState<Blob | null>(null)
   const disconnect = useMutation({
     mutationFn: () => api('/integrations/github/disconnect', { method: 'POST' }),
     onSuccess: () => {
@@ -28,7 +40,7 @@ export function Danger() {
   })
 
   const pause = async () => {
-    if (!store.paused) {
+    if (!paused) {
       const r = await store.dialog({
         title: 'Pause every agent?',
         text: 'Running tasks will stop at their next safe step and keep their work. You can resume any time.',
@@ -39,29 +51,36 @@ export function Danger() {
       })
       if (r !== 'ok') return
     }
-    store.setPaused(!store.paused)
-    store.toast(store.paused ? 'Agents resumed' : 'All agents paused')
+    try {
+      const r = await api<{ stopped?: number }>(`/workspaces/${store.wsId}/${paused ? 'resume' : 'pause'}`, { method: 'POST' })
+      store.setPaused(!paused)
+      store.toast(paused ? 'Agents resumed' : r.stopped ? `All agents paused · ${r.stopped} running task${r.stopped === 1 ? '' : 's'} stopped` : 'All agents paused')
+    } catch (e) {
+      store.toast(errText(e))
+    }
+    void dangerQ.refetch()
   }
 
   const doExport = async () => {
-    if (exportState === 'ready') {
-      const data = {
-        workspace: store.workspace,
-        exported: new Date().toISOString(),
-        members: store.members.map(({ n, m, r }) => ({ name: n, email: m, role: r })),
-        note: 'Sample export. Keys and secrets are never included.',
-      }
+    if (exportState === 'ready' && file) {
       const a = document.createElement('a')
-      a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
-      a.download = 'workspace-export.json'
+      a.href = URL.createObjectURL(file)
+      a.download = store.team ? 'workspace-export.json' : 'account-export.json'
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 1000)
       return
     }
     setExportState('busy')
-    await wait(1800)
-    setExportState('ready')
-    store.toast('Your export is ready')
+    try {
+      const [res] = await Promise.all([apiFetch(exportUrl), wait(600)])
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message ?? 'Could not prepare the export')
+      setFile(await res.blob())
+      setExportState('ready')
+      store.toast('Your export is ready')
+    } catch (e) {
+      setExportState('idle')
+      store.toast(e instanceof Error ? e.message : 'Could not prepare the export')
+    }
   }
 
   const transfer = async () => {
@@ -74,9 +93,49 @@ export function Danger() {
       ],
     })
     if (r !== 'ok') return
-    store.setMembers(store.members.map((u, i) => (u.n === to ? { ...u, r: 'Owner' } : i === 0 ? { ...u, r: 'Admin' } : u)))
-    store.toast(`${to} now owns the workspace`)
-    setTo('')
+    const who = store.members.find((u) => u.n === to)
+    try {
+      if (!who?.id) throw new Error('Choose a member')
+      await wsApi.transfer(store.wsId, who.id)
+      // The handover finishes when you confirm from the email we just sent.
+      store.toast(`Check your email to confirm ${to} as the owner`)
+      setTo('')
+    } catch (e) {
+      store.toast(errText(e))
+    }
+  }
+
+  // In a personal workspace, deleting it closes the account: 30 days to restore from the email.
+  const closeAccount = async () => {
+    const me = await api<{ hasPassword?: boolean; email?: string }>('/auth/me').catch(() => null)
+    const needsPassword = me?.hasPassword !== false
+    let typed = ''
+    const r = await store.dialog({
+      title: 'Close your account?',
+      text: 'You are signed out everywhere. Everything stays for 30 days and comes back from the link we email you; after that it is deleted for good.',
+      body: (
+        <input
+          className={s.inp}
+          type={needsPassword ? 'password' : 'email'}
+          autoComplete={needsPassword ? 'current-password' : 'email'}
+          placeholder={needsPassword ? 'Your password' : 'Your email address'}
+          aria-label={needsPassword ? 'Your password' : 'Your email address'}
+          onChange={(e) => (typed = e.target.value)}
+        />
+      ),
+      actions: [
+        ['Cancel', 'cancel'],
+        ['Close account', 'ok', 'redfill'],
+      ],
+    })
+    if (r !== 'ok') return
+    try {
+      await api('/account/delete', { method: 'POST', body: JSON.stringify(needsPassword ? { password: typed } : { email: typed }) })
+      clearSession()
+      location.assign('/')
+    } catch (e) {
+      store.toast(errText(e))
+    }
   }
 
   const disconnectGitHub = async () => {
@@ -101,7 +160,7 @@ export function Danger() {
           </div>
           <div className={s.rc}>
             <button type="button" className={s.btn} onClick={() => void pause()}>
-              {store.paused ? 'Resume agents' : 'Pause all agents'}
+              {paused ? 'Resume agents' : 'Pause all agents'}
             </button>
           </div>
         </div>
@@ -134,7 +193,7 @@ export function Danger() {
             <select className={s.sel} style={{ width: 170 }} aria-label="New owner" value={to} onChange={(e) => setTo(e.target.value)}>
               <option value="">Choose a member</option>
               {store.members
-                .filter((u, i) => i > 0 && !u.pending)
+                .filter((u, i) => i > 0 && !u.pending && u.r === 'Admin')
                 .map((u) => (
                   <option key={u.m}>{u.n}</option>
                 ))}
@@ -158,15 +217,19 @@ export function Danger() {
         {deleted ? (
           <div className={s.deleted}>
             <Trash />
-            <span>Deletion scheduled for January 7, 2027. Everyone has been told. Nothing is gone yet.</span>
+            <span>Deletion scheduled for {new Date(deleteOn!).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}. Everyone has been told. Nothing is gone yet.</span>
             <span className={s.sp} />
             <button
               type="button"
               className={cx(s.btn, s.sm)}
-              onClick={() => {
-                setDeleted(false)
-                setConfirm('')
-              }}
+              onClick={() =>
+                void api(`/workspaces/${store.wsId}/restore`, { method: 'POST' })
+                  .then(() => store.toast('Deletion cancelled'), (e: unknown) => store.toast(errText(e)))
+                  .finally(() => {
+                    setConfirm('')
+                    void dangerQ.refetch()
+                  })
+              }
             >
               Undo
             </button>
@@ -185,7 +248,15 @@ export function Danger() {
             </div>
             <div className={s.rc}>
               <input className={cx(s.inp, 'mono')} placeholder={phrase} style={{ width: 170 }} aria-label={`Type ${phrase} to confirm`} autoComplete="off" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-              <button type="button" className={cx(s.btn, s.redfill)} disabled={confirm.trim().toLowerCase() !== phrase} onClick={() => setDeleted(true)}>
+              <button type="button" className={cx(s.btn, s.redfill)} disabled={confirm.trim().toLowerCase() !== phrase}
+                onClick={() =>
+                  !store.team
+                    ? void closeAccount()
+                    : void api(`/workspaces/${store.wsId}/delete`, { method: 'POST', body: JSON.stringify({ confirm: confirm.trim() }) })
+                    .then(() => store.toast('Deletion scheduled'), (e: unknown) => store.toast(errText(e)))
+                    .finally(() => void dangerQ.refetch())
+                }
+              >
                 Delete workspace
               </button>
             </div>

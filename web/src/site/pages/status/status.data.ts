@@ -1,12 +1,15 @@
 /**
- * Sample data for the status page preview. The incidents below match the incident history,
- * and the uptime bars are built from them.
+ * The status page's data: the shapes the server answers with (GET /status/*), helpers that turn
+ * them into what the page draws, and the design's sample data, shown only while the live data
+ * can't be reached.
  */
 
 export type Level = 'ok' | 'deg' | 'part' | 'maj' | 'mnt'
 
-export const LEVEL_LABEL: Record<Level, string> = { ok: 'No incidents', deg: 'Degraded', part: 'Partial outage', maj: 'Major outage', mnt: 'Maintenance' }
-export const LEVEL_COLOR: Record<Level, string> = { ok: 'var(--ok)', deg: 'var(--deg)', part: 'var(--part)', maj: 'var(--maj)', mnt: 'var(--mnt)' }
+/** A day can also have no data, before the checker started counting. */
+export type DayLevel = Level | 'none'
+export const LEVEL_LABEL: Record<DayLevel, string> = { ok: 'No incidents', deg: 'Degraded', part: 'Partial outage', maj: 'Major outage', mnt: 'Maintenance', none: 'Not checked yet' }
+export const LEVEL_COLOR: Record<DayLevel, string> = { ok: 'var(--ok)', deg: 'var(--deg)', part: 'var(--part)', maj: 'var(--maj)', mnt: 'var(--mnt)', none: 'var(--line)' }
 export const LEGEND: { level: Level; label: string }[] = [
   { level: 'ok', label: 'Working' },
   { level: 'deg', label: 'Degraded' },
@@ -17,7 +20,16 @@ export const LEGEND: { level: Level; label: string }[] = [
 
 /** An incident on one day: level, minutes, title. */
 type DayEvent = [Level, number, string]
-export type Component = { name: string; about: string; events: Record<string, DayEvent> }
+export type Component = {
+  name: string
+  about: string
+  events: Record<string, DayEvent>
+  /** Live only: the state now, the first day with data, the server's uptime and the last day (UTC ms). */
+  state?: Level
+  since?: string | null
+  uptime?: string | null
+  end?: number
+}
 
 export const GROUPS: { title: string; components: Component[] }[] = [
   {
@@ -53,23 +65,26 @@ export const GROUPS: { title: string; components: Component[] }[] = [
 /** 90 days ending 24 Dec 2026. */
 export const DAYS = 90
 const END = Date.UTC(2026, 11, 24)
-export const dayDate = (i: number) => new Date(END - (DAYS - 1 - i) * 864e5)
-export const dayLabel = (i: number) => dayDate(i).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
-const dayIndex = (iso: string) => Math.round((new Date(`${iso}T00:00:00Z`).getTime() - dayDate(0).getTime()) / 864e5)
+export const dayDate = (i: number, end = END) => new Date(end - (DAYS - 1 - i) * 864e5)
+export const dayLabel = (i: number, end = END) => dayDate(i, end).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+const dayIndex = (iso: string, end = END) => Math.round((new Date(`${iso}T00:00:00Z`).getTime() - dayDate(0, end).getTime()) / 864e5)
 
-export type Day = { level: Level; minutes: number; title: string }
+export type Day = { level: DayLevel; minutes: number; title: string }
 
 /** One entry per day, oldest first, and the uptime over the 90 days (maintenance does not count). */
 export function history(c: Component) {
-  const days: Day[] = Array.from({ length: DAYS }, () => ({ level: 'ok', minutes: 0, title: '' }))
+  const end = c.end ?? END
+  const first = c.since === undefined ? 0 : c.since === null ? DAYS : Math.max(0, dayIndex(c.since, end))
+  const days: Day[] = Array.from({ length: DAYS }, (_, i) => ({ level: i < first ? 'none' : 'ok', minutes: 0, title: '' }))
   for (const [iso, [level, minutes, title]] of Object.entries(c.events)) {
-    const i = dayIndex(iso)
+    const i = dayIndex(iso, end)
     if (days[i]) days[i] = { level, minutes, title }
   }
   const down = Object.values(c.events)
     .filter((e) => e[0] !== 'mnt')
     .reduce((a, e) => a + e[1], 0)
-  return { days, uptime: (100 - (down / (DAYS * 1440)) * 100).toFixed(2) }
+  const uptime = c.uptime !== undefined ? c.uptime : (100 - (down / (DAYS * 1440)) * 100).toFixed(2)
+  return { days, uptime }
 }
 
 /** `text` may hold `code` in backticks. */
@@ -175,4 +190,128 @@ export function sparkPaths(rnd: () => number) {
   }
   const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ')
   return { line, area: line + ' L400 90 L0 90 Z' }
+}
+
+// ---------------------------------------------------------------------------
+// Live data (GET /status/components, /latency, /incidents, /maintenance, /heartbeat)
+// ---------------------------------------------------------------------------
+
+export type LiveComponents = {
+  end: string
+  days: number
+  groups: { title: string; components: { key: string; name: string; about: string; state: Level; since: string | null; uptime: string | null; events: Record<string, DayEvent> }[] }[]
+}
+export type LiveLatency = { p50: number | null; p95: number | null; samples: number; points: (number | null)[] }
+export type LiveIncident = {
+  id: string
+  kind: 'incident' | 'maintenance'
+  title: string
+  level: Exclude<Level, 'ok'>
+  components: string[]
+  startsAt: string
+  plannedEnd: string | null
+  endsAt: string | null
+  impact: string | null
+  updates: { label: string; text: string; at: string }[]
+}
+export type LiveHeartbeat = { now: number; window: number; steps: number[] }
+
+/** The server's components as the page's groups. */
+export function liveGroups(c: LiveComponents): typeof GROUPS {
+  const end = new Date(`${c.end}T00:00:00Z`).getTime()
+  return c.groups.map((g) => ({ title: g.title, components: g.components.map((x) => ({ name: x.name, about: x.about, events: x.events, state: x.state, since: x.since, uptime: x.uptime, end })) }))
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const hm = (d: Date) => d.toISOString().slice(11, 16)
+const dmy = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+
+/** "1 hour 52 minutes". */
+export function duration(mins: number) {
+  const h = Math.floor(mins / 60)
+  const m = Math.round(mins % 60)
+  const p = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
+  return h ? (m ? `${p(h, 'hour')} ${p(m, 'minute')}` : p(h, 'hour')) : p(Math.max(1, m), 'minute')
+}
+
+/** Incidents grouped by month, newest first, with a line for each month in the window that had none. */
+export function liveMonths(list: LiveIncident[], now: Date, days = 90): typeof INCIDENTS {
+  const from = new Date(now.getTime() - (days - 1) * 864e5)
+  const out: typeof INCIDENTS = []
+  let y = now.getUTCFullYear()
+  let mo = now.getUTCMonth()
+  while (y > from.getUTCFullYear() || (y === from.getUTCFullYear() && mo >= from.getUTCMonth())) {
+    const inMonth = list.filter((i) => {
+      const d = new Date(i.startsAt)
+      return d.getUTCFullYear() === y && d.getUTCMonth() === mo
+    })
+    const month = `${MONTHS[mo]} ${y}`
+    if (inMonth.length) {
+      out.push({ month, incidents: inMonth.map((i, n) => toIncident(i, now, out.length === 0 && n === 0)) })
+    } else {
+      const first = y === from.getUTCFullYear() && mo === from.getUTCMonth() ? from.getUTCDate() : 1
+      const last = y === now.getUTCFullYear() && mo === now.getUTCMonth() ? now.getUTCDate() : new Date(Date.UTC(y, mo + 1, 0)).getUTCDate()
+      out.push({ month, none: first === last ? `No incidents on ${first} ${MONTHS[mo]}.` : `No incidents from ${first} to ${last} ${MONTHS[mo]}.`, incidents: [] })
+    }
+    mo -= 1
+    if (mo < 0) {
+      mo = 11
+      y -= 1
+    }
+  }
+  return out
+}
+
+function toIncident(i: LiveIncident, now: Date, newest: boolean): Incident {
+  const start = new Date(i.startsAt)
+  const end = i.endsAt ? new Date(i.endsAt) : null
+  const mins = ((end ?? now).getTime() - start.getTime()) / 60000
+  const when = end ? `${dmy(start)} · ${hm(start)} to ${hm(end)} · ${duration(mins)}` : `${dmy(start)} · since ${hm(start)} · ${duration(mins)} so far`
+  return {
+    title: i.title,
+    when,
+    level: i.kind === 'maintenance' ? 'mnt' : i.level,
+    open: newest || !end,
+    updates: i.updates.map((u) => ({ label: u.label, time: hm(new Date(u.at)), text: u.text })),
+  }
+}
+
+/** The maintenance card's words for the next planned window. */
+export function maintenanceCard(m: LiveIncident) {
+  const s = new Date(m.startsAt)
+  const e = m.plannedEnd ? new Date(m.plannedEnd) : null
+  const day = s.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+  const window = e ? `${day}, ${hm(s)} to ${hm(e)} UTC.` : `${day}, from ${hm(s)} UTC.`
+  return { mon: s.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }), day: s.getUTCDate(), title: m.title, text: [window, m.impact ?? m.updates.at(-1)?.text ?? ''].filter(Boolean).join(' ') }
+}
+
+/** The sparkline from the live half-hour medians; quiet half hours are skipped. */
+export function liveSpark(points: (number | null)[]) {
+  const vals = points.filter((v): v is number => v !== null)
+  if (!vals.length) return { line: 'M0 90 L400 90', area: 'M0 90 L400 90 Z', lo: 0, hi: 0 }
+  const lo = Math.min(...vals)
+  const hi = Math.max(...vals)
+  const span = Math.max(1, hi - lo)
+  const pts = points.flatMap((v, i) => (v === null ? [] : [[(i / 47) * 400, 82 - ((v - lo) / span) * 70] as const]))
+  const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ')
+  const first = pts[0]![0].toFixed(1)
+  const last = pts[pts.length - 1]![0].toFixed(1)
+  return { line, area: `${line} L${last} 90 L${first} 90 Z`, lo: Math.round(lo), hi: Math.round(hi) }
+}
+
+/** One beat for each agent step that finished in the window, at its time; the second half repeats the first so it loops. */
+export function liveHeartbeatPath(h: LiveHeartbeat, rnd: () => number) {
+  const start = h.now - h.window
+  const xs = h.steps.map((t) => ((t - start) / h.window) * 940 + 20).filter((x) => x >= 0 && x <= 980)
+  let d = 'M0 60'
+  let last = 0
+  for (const x0 of xs) {
+    const x = Math.max(x0, last + 2)
+    if (x > 975) break
+    const a = 26 + rnd() * 18
+    d += ` L${x.toFixed(1)} 60 L${(x + 4).toFixed(1)} ${(60 - a).toFixed(1)} L${(x + 10).toFixed(1)} 74 L${(x + 15).toFixed(1)} 60`
+    last = x + 15
+  }
+  const shifted = d.replace(/L([\d.]+) /g, (_m, n: string) => `L${(+n + 1000).toFixed(1)} `)
+  return d + ' L1000 60 ' + shifted.replace(/^M0 60/, '') + ' L2000 60'
 }

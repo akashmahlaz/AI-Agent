@@ -3,8 +3,9 @@
 import { Link } from '@tanstack/react-router'
 import { route } from '@/app/org/routes'
 import { AG } from '@/app/board/board.data'
+import { useStatusSummary, type Level } from '@/site/live'
 import { I } from './icons'
-import { ST, TASKS, type TaskEntry } from './palette.data'
+import { ST, type Entry, type TaskEntry } from './palette.data'
 import { branchFor, type Row } from './search'
 
 type Props = {
@@ -14,20 +15,51 @@ type Props = {
   onRun: () => void
   onCompose: (repo: string) => void
   onNavigate: () => void
+  /** Every task searched, for a person's "Working on". */
+  tasks: Entry[]
+  /** Makes a share link for a workspace task and opens it. */
+  onShare: (id: string) => void
 }
 
 const Kbd = ({ k }: { k: string }) => <kbd>{k}</kbd>
 
+const Tag = ({ cls, t }: { cls: string; t: string }) => (
+  <span className={cls} style={{ height: 20 }}>
+    <i />
+    {t}
+  </span>
+)
+const SANDBOX: Record<Level, [string, string]> = {
+  ok: ['tag ok', 'Ready'],
+  deg: ['tag warn', 'Slow to start'],
+  part: ['tag warn', 'Some don’t start'],
+  maj: ['tag warn', 'Not starting'],
+  mnt: ['tag', 'Under maintenance'],
+}
+/** Sandboxes as the status checker last found them. */
+function SandboxTag() {
+  const { data } = useStatusSummary()
+  const lvl = data?.components.find((c) => c.key === 'sandbox')?.state
+  return lvl ? <Tag cls={SANDBOX[lvl][0]} t={SANDBOX[lvl][1]} /> : <Tag cls="tag" t="Checking…" />
+}
+
 /** The agents on a task and what each is doing, from the design's rule. */
 function Agents({ t }: { t: TaskEntry }) {
-  const lastStarted = [...t.ag].reverse().find((x) => x === x.toUpperCase())
+  const lastStarted = t.wait ?? [...t.ag].reverse().find((x) => x === x.toUpperCase())
   return (
     <div className="pv-team">
       {[...t.ag].map((c) => {
         const k = c.toUpperCase() as keyof typeof AG
         const on = c === k
+        const run = t.live?.[k]
         const state = !on
           ? 'Not started'
+          : t.s === 'need' && k === lastStarted
+            ? 'Waiting for an answer'
+            : run
+              ? run === 'busy'
+                ? 'Working'
+                : 'Done'
           : t.s === 'done'
             ? 'Done'
             : t.s === 'run' && 'CT'.includes(k) && (k === 'C' ? true : t.ag.includes('T'))
@@ -51,7 +83,7 @@ function Agents({ t }: { t: TaskEntry }) {
   )
 }
 
-export function Preview({ r, loading, onRun, onCompose, onNavigate }: Props) {
+export function Preview({ r, loading, onRun, onCompose, onNavigate, tasks, onShare }: Props) {
   if (loading)
     return (
       <>
@@ -91,7 +123,7 @@ export function Preview({ r, loading, onRun, onCompose, onNavigate }: Props) {
             </>
           )}
           <dt>From</dt>
-          <dd className="mono">main</dd>
+          <dd className="mono">{r.from ?? 'main'}</dd>
           <dt>Branch</dt>
           <dd>
             <span className="brn">
@@ -205,15 +237,21 @@ export function Preview({ r, loading, onRun, onCompose, onNavigate }: Props) {
           <button type="button" className="btn sm pri" onClick={onRun}>
             {r.s === 'rev' ? 'Open the review' : 'Open task'} <Kbd k="↵" />
           </button>
-          <Link className="btn sm" to="/share/$id" params={{ id: r.b.replace(/^lc\//, '') }} onClick={onNavigate}>
-            Share
-          </Link>
+          {r.uid ? (
+            <button type="button" className="btn sm" onClick={() => onShare(r.uid!)}>
+              Share
+            </button>
+          ) : (
+            <Link className="btn sm" to="/share/$id" params={{ id: r.b.replace(/^lc\//, '') }} onClick={onNavigate}>
+              Share
+            </Link>
+          )}
         </div>
       </>
     )
   }
   if (r.type === 'repo') {
-    const mx = Math.max(...r.wk)
+    const mx = Math.max(1, ...r.wk)
     return (
       <>
         <div className="pv-h">
@@ -233,16 +271,11 @@ export function Preview({ r, loading, onRun, onCompose, onNavigate }: Props) {
             {r.setup}
           </dd>
           <dt>Sandbox</dt>
-          <dd>
-            <span className="tag ok" style={{ height: 20 }}>
-              <i />
-              Ready
-            </span>
-          </dd>
+          <dd>{r.full ? <SandboxTag /> : <Tag cls="tag ok" t="Ready" />}</dd>
         </dl>
         <div className="pv-box">
           <span>
-            Merged by agents, last 6 weeks <span style={{ color: 'var(--faint)' }}>(sample)</span>
+            Merged by agents, last 6 weeks{!r.full && <span style={{ color: 'var(--faint)' }}> (sample)</span>}
           </span>
           <div className="spark">
             {r.wk.map((v, i) => (
@@ -262,7 +295,7 @@ export function Preview({ r, loading, onRun, onCompose, onNavigate }: Props) {
     )
   }
   if (r.type === 'person') {
-    const mine = TASKS.filter((t) => t.o === r.title && t.s !== 'done')
+    const mine = tasks.filter((t): t is TaskEntry => t.type === 'task' && t.o === r.title && t.s !== 'done' && t.s !== 'mine')
     return (
       <>
         <div className="pv-h">
@@ -271,10 +304,16 @@ export function Preview({ r, loading, onRun, onCompose, onNavigate }: Props) {
           </span>
           <h3>{r.title}</h3>
           <p>
-            {r.role} in {r.grp} ·{' '}
-            <span className="mono" style={{ fontSize: 12 }}>
-              {r.mail}
-            </span>
+            {[r.role, r.grp].filter(Boolean).join(' in ')}
+            {r.mail && (
+              <>
+                {' '}
+                ·{' '}
+                <span className="mono" style={{ fontSize: 12 }}>
+                  {r.mail}
+                </span>
+              </>
+            )}
           </p>
         </div>
         <div className="pv-box">
@@ -327,7 +366,15 @@ export function Preview({ r, loading, onRun, onCompose, onNavigate }: Props) {
           <h3>{r.title}</h3>
           <p>{r.sub}.</p>
         </div>
-        {r.ws === 'team' ? (
+        {r.box ? (
+          <div className="pv-box">
+            {r.box.map((l) => (
+              <span key={l} className="l">
+                {l}
+              </span>
+            ))}
+          </div>
+        ) : r.ws === 'team' ? (
           <div className="pv-box">
             <span className="l">6 groups · 6 repositories</span>
             <span className="l">1,180 of 12,000 hours used this month</span>

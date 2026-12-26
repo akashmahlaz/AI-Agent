@@ -75,11 +75,16 @@ export interface GithubRepo {
   full_name: string
   private: boolean
   default_branch: string
+  language?: string | null
+  pushed_at?: string | null
+  updated_at?: string | null
+  description?: string | null
 }
 
 export const githubReposQuery = {
   queryKey: ['github-repos'] as const,
-  queryFn: () => api<{ repos: GithubRepo[] }>('/integrations/github/repos'),
+  // repositorySelection: what was chosen on GitHub's install page ("all" or "selected").
+  queryFn: () => api<{ repos: GithubRepo[]; repositorySelection?: 'all' | 'selected' | null }>('/integrations/github/repos'),
   staleTime: 5 * 60_000,
 }
 

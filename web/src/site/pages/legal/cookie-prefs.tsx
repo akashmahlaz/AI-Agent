@@ -1,26 +1,11 @@
 import { useEffect, useState } from 'react'
+import { DEFAULT_CONSENT, readConsent, writeConsent, type Consent } from '@/lib/prefs'
 
-type Choice = { prefs: boolean; analytics: boolean }
-const KEY = 'lc-cookie-consent'
-const DEFAULT: Choice = { prefs: true, analytics: false }
-
-function load(): Choice {
-  try {
-    const raw = localStorage.getItem(KEY)
-    if (raw) return { ...DEFAULT, ...(JSON.parse(raw) as Partial<Choice>) }
-  } catch {
-    // Storage blocked or unreadable: fall back to the defaults.
-  }
-  return DEFAULT
-}
-
-function save(c: Choice) {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(c))
-  } catch {
-    // Storage blocked: the choice still shows on the page.
-  }
-}
+type Choice = Consent
+const DEFAULT = DEFAULT_CONSENT
+// Turning preferences off also forgets the theme, effort and routes already kept (prefs.ts).
+const load = readConsent
+const save = writeConsent
 
 const ROWS: { k: keyof Choice | 'essential'; title: string; text: string; label: string }[] = [
   { k: 'essential', title: 'Essential', text: 'Sign-in, security and remembering these choices. Always on.', label: 'Essential cookies, always on' },

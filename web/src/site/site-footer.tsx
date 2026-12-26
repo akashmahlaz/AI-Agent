@@ -1,12 +1,16 @@
 import { Link } from '@tanstack/react-router'
 import { NAME } from '@/lib/brand'
+import { usePill, useSeen } from './live'
 import { FOOTER } from './nav'
 import { SiteLogo } from './site-header'
 
 /** The public site's footer, with every page of the site. */
 export function SiteFooter() {
+  // The pill asks the status checker only once the footer is near the screen.
+  const [ref, seen] = useSeen<HTMLElement>()
+  const pill = usePill(seen)
   return (
-    <footer className="site-footer">
+    <footer className="site-footer" ref={ref}>
       <div className="wrap">
         <div className="cols">
           <div>
@@ -28,9 +32,9 @@ export function SiteFooter() {
         </div>
         <div className="base">
           <span>© 2026 {NAME}</span>
-          <Link className="ok" to="/status">
+          <Link className="ok" to="/status" data-level={pill.level}>
             <i />
-            All systems working
+            {pill.text}
           </Link>
         </div>
       </div>

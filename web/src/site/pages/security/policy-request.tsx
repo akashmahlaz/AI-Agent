@@ -1,10 +1,12 @@
 import { useRef, useState, type FormEvent } from 'react'
+import { formError, sendForm, useFormTicket } from '@/site/live'
+import { Trap, trapValue } from '@/site/trap'
 import { POLICY_DOCS } from './security.data'
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const plural = (n: number) => `${n} document${n > 1 ? 's' : ''}`
 
-/** Choose security documents and leave a work email. Checked in the page only. */
+/** Choose security documents and leave a work email; the request reaches the security team (POST /trust/document-requests). */
 export function PolicyRequest() {
   const [picked, setPicked] = useState<Set<number>>(new Set())
   const [selError, setSelError] = useState(false)
@@ -14,6 +16,8 @@ export function PolicyRequest() {
   const firstBox = useRef<HTMLInputElement>(null)
   const emailRef = useRef<HTMLInputElement>(null)
   const sentRef = useRef<HTMLDivElement>(null)
+  const [busy, setBusy] = useState(false)
+  const ticket = useFormTicket()
 
   const toggle = (i: number) => {
     setPicked((p) => {
@@ -26,16 +30,28 @@ export function PolicyRequest() {
     setSent(null)
   }
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (busy) return
+    const form = e.currentTarget
     const n = picked.size
     const ok = EMAIL.test(email.trim())
     setSelError(!n)
     if (!ok) setEmailError('Enter a work email like name@company.com.')
     if (!n) return firstBox.current?.focus()
     if (!ok) return emailRef.current?.focus()
-    setSent({ n, to: email.trim() })
-    requestAnimationFrame(() => sentRef.current?.focus())
+    setBusy(true)
+    try {
+      const documents = POLICY_DOCS.filter((_, i) => picked.has(i)).map((d) => d.title)
+      await sendForm('/trust/document-requests', { email: email.trim(), documents }, await ticket(), trapValue(form))
+      setSent({ n, to: email.trim() })
+      requestAnimationFrame(() => sentRef.current?.focus())
+    } catch (err) {
+      setEmailError(formError(err).message)
+      emailRef.current?.focus()
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -84,7 +100,8 @@ export function PolicyRequest() {
             {emailError}
           </span>
         </div>
-        <button className="btn" type="submit">
+        <Trap />
+        <button className="btn" type="submit" disabled={busy} aria-busy={busy || undefined}>
           Request documents
         </button>
       </div>

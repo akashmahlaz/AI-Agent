@@ -31,11 +31,11 @@ The blog index: "Notes from the workbench". The special moment is the lamp: on a
 | blog-025 | Newsletter | Copy | "New posts in your inbox", about twice a month | real | nothing |
 | blog-026 | Newsletter | Email + validation | "Please enter a valid email address." and focus | real (client only) | nothing |
 | blog-027 | Newsletter | Only engineering posts checkbox | Chosen before subscribing; hidden after | real (client only) | nothing (sent with the form once blog-028 exists) |
-| blog-028 | Newsletter | Subscribe submit | Shows "✓ Subscribed. You will only get engineering posts." or "The next post arrives in about two weeks." Nothing is sent | simulated | New POST /subscriptions/blog {email, topics: ['engineering'] or all} (public, double opt-in), unsubscribe link, email job when a post is published |
+| blog-028 | Newsletter | Subscribe submit | Shows "✓ Subscribed. You will only get engineering posts." or "The next post arrives in about two weeks." Nothing is sent | real | nothing (POST /subscriptions/blog, double opt-in, one-click unsubscribe; a new post goes out with POST /admin/lists/blog/send) |
 | blog-029 | Page | Fade-in, reduced motion | | real (client only) | nothing |
 | blog-030 | Footer | Shared footer | Columns and copyright | real | nothing |
 | blog-031 | Footer | "Screen map" link | screens.html | missing | Design index only; decide whether it ships |
-| blog-032 | Footer | "All systems working" | Fixed text | sample | GET /status/summary (new, public) |
+| blog-032 | Footer | "All systems working" | Fixed text | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 
 ## Server work this page needs
 - Blog subscription: POST /subscriptions/blog (double opt-in, engineering-only option), unsubscribe link, email service, send job on publish (can share one subscriptions table with the changelog list).
@@ -43,4 +43,4 @@ The blog index: "Notes from the workbench". The special moment is the lamp: on a
 - GET /status/summary for the footer.
 
 ## Counts
-real: 10 · real (client only): 15 · sample: 3 · simulated: 1 · missing: 1 · differs: 2 · total: 32
+real: 12 · real (client only): 15 · sample: 2 · simulated: 0 · missing: 1 · differs: 2 · total: 32

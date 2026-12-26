@@ -1,5 +1,6 @@
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { usePill } from '@/site/live'
 import { ContactCard } from './contact-card'
 import { BEFORE, HOURS, isPath, PATH_KEYS, PATHS, type PathKey } from './contact.data'
 import './contact.css'
@@ -127,12 +128,7 @@ export function ContactPage() {
         <div className="row">
           {BEFORE.map((b) => (
             <Link key={b.to} to={b.to}>
-              {b.status && (
-                <span className="st">
-                  <i />
-                  All systems working
-                </span>
-              )}
+              {b.status && <StatusChip />}
               <b>{b.title}</b>
               <span>{b.text}</span>
             </Link>
@@ -174,5 +170,16 @@ export function ContactPage() {
         </table>
       </section>
     </main>
+  )
+}
+
+/** The live status chip on the "Status" card. */
+function StatusChip() {
+  const pill = usePill(true)
+  return (
+    <span className="st" data-level={pill.level}>
+      <i />
+      {pill.text}
+    </span>
   )
 }

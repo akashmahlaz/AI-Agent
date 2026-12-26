@@ -6,9 +6,9 @@ Every release in the order it shipped, each with what changed, why, and a small 
 |---|---|---|---|---|---|
 | changelog-001 | Header | Shared site header | Logo, menu, Log in, Start building | real | nothing |
 | changelog-002 | Header | Phone burger menu | Drop-down menu | real (client only) | nothing |
-| changelog-003 | Page head | Pill "Latest: 2.4, 18 December 2026" | Newest release version and date | sample | Should come from the newest entry of the releases content (one source), not typed separately |
+| changelog-003 | Page head | Pill "Latest: 2.4, 18 December 2026" | Newest release version and date | real | nothing (newest entry of the releases content) |
 | changelog-004 | Page head | Headline and lead | "Every release, in the order we shipped it" | real | nothing |
-| changelog-005 | River | Year header | "2026 · 8 releases" | sample | Count should be computed from the releases content |
+| changelog-005 | River | Year header | "2026 · 8 releases" | real | nothing (counted from the releases content) |
 | changelog-006 | River | Month ruler | Jan … Dec | real (client only) | nothing |
 | changelog-007 | River | One drop per release | Placed by day of year, coloured by area, version label, larger for "Major"; each is a link to its entry with an aria-label "v2.4, 18 Dec 2026: title" | real (client only) | nothing |
 | changelog-008 | River | Current drop + "Reading v2.4 · 18 Dec 2026" | The drop of the entry last passed is "on"; text otherwise "Jump to a release" | real (client only) | nothing |
@@ -47,14 +47,14 @@ Every release in the order it shipped, each with what changed, why, and a small 
 | changelog-041 | Older | "Before August 2026" box with Open the docs link | Mentions a "docs archive" | differs | No docs archive exists; link goes to /docs. Needs either an archive section or different copy |
 | changelog-042 | Subscribe | Copy | "Release notes, once a fortnight" | real | nothing |
 | changelog-043 | Subscribe | Email field + validation | "Please enter a valid email address." and focus | real (client only) | nothing |
-| changelog-044 | Subscribe | Subscribe submit | Shows "✓ You're on the list. The next notes arrive with 2.5." Nothing is sent | simulated | New POST /subscriptions/release-notes {email} (public, double opt-in) + table; release email job; one-click unsubscribe GET /unsubscribe/{token} |
-| changelog-045 | Subscribe | "Next notes arrive with 2.5" | Fixed next version | sample | Should be computed (latest version + 1) or worded without a version |
+| changelog-044 | Subscribe | Subscribe submit | Shows "✓ You're on the list. The next notes arrive with 2.5." Nothing is sent | real | nothing (POST /subscriptions/release-notes, double opt-in, one-click unsubscribe; notes go out with POST /admin/lists/release_notes/send) |
+| changelog-045 | Subscribe | "Next notes arrive with 2.5" | Fixed next version | real | nothing (latest version + 1, from the releases content) |
 | changelog-046 | Data | Releases content | 8 entries with id, version, date, area, tags, title, body, picture, New/Better/Fixed | sample | Releases should be one content file written when real releases ship (and later an RSS feed); today's entries describe features that don't exist |
 | changelog-047 | Page | Fade-in, reduced motion | | real (client only) | nothing |
 | changelog-048 | Page | Responsive | Timeline goes single column; river stays scrollable | real (client only) | nothing |
 | changelog-049 | Footer | Shared footer | Columns and copyright | real | nothing |
 | changelog-050 | Footer | "Screen map" link | screens.html | missing | Design index only; decide whether it ships |
-| changelog-051 | Footer | "All systems working" | Fixed text | sample | GET /status/summary (new, public) |
+| changelog-051 | Footer | "All systems working" | Fixed text | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 
 ## Server work this page needs
 - Release-notes subscription: POST /subscriptions/release-notes (double opt-in), unsubscribe link, email service, a send job when a release is published.
@@ -63,4 +63,4 @@ Every release in the order it shipped, each with what changed, why, and a small 
 - GET /status/summary for the footer.
 
 ## Counts
-real: 11 · real (client only): 16 · sample: 18 · simulated: 1 · missing: 1 · differs: 4 · total: 51
+real: 16 · real (client only): 16 · sample: 14 · simulated: 0 · missing: 1 · differs: 4 · total: 51

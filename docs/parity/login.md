@@ -12,7 +12,7 @@ What the server's auth does today: POST /auth/login checks email + argon2 passwo
 | login-004 | Form | GitHub sign-in notes (not in design) | Built shows a notice for ?github=exists ("That email already has an account here. Log in with your password, then connect GitHub from the chat.") and ?github=error | real | nothing |
 | login-005 | OAuth | Continue with GitHub | Click disables both buttons, label "Opening GitHub…", the night jumps to morning, "Opening your workspace…", then the app | differs (shown only when GET /auth/methods says it's set up; real sign-in via GET /auth/oauth/github/login → /auth/callback → /chat) | nothing for sign-in; see signup.md for new-account routing |
 | login-006 | OAuth | Continue with Google | Same as GitHub | real (shown only when configured; signed state value in a cookie, checked on /auth/oauth/google/callback; Google accounts link by `sub`, and join an existing account only when its email_verified_at is set, otherwise /login?google=exists; lands on /chat) | nothing |
-| login-007 | OAuth | Buttons disabled while opening | Both disabled after one is pressed | differs (aria-disabled only; a second click still navigates) | Client: ignore clicks while opening |
+| login-007 | OAuth | Buttons disabled while opening | Both disabled after one is pressed | real (client only) | nothing (a second press does nothing while one opens) |
 | login-008 | OAuth | "or with email" divider | Divider | real (client only) | nothing (hidden with the buttons when no provider is set up) |
 | login-009 | Form | Email field | Label "Email", autocomplete username | real | nothing |
 | login-010 | Form | Email errors | Empty: "Enter the email you signed up with."; bad: "That email looks incomplete…" | real (client only) | nothing |
@@ -26,7 +26,7 @@ What the server's auth does today: POST /auth/login checks email + argon2 passwo
 | login-018 | Form | Log in | Spinner "Logging in", the night finishes, "Opening your workspace…", app opens after 1 s (0.2 s reduced motion) | real (POST /auth/login, then /chat or the safe ?next= path) | nothing |
 | login-019 | Form | Wrong email or password (not in design) | Built shows "That email and password don't match. Check them, or reset your password." on 401 | real | nothing |
 | login-020 | Form | Other errors (not in design) | Server message shown under the password | real | nothing |
-| login-021 | Security | Brute-force protection | (implied by a password form) | missing (no rate limit or lockout on /auth/login) | Rate limit per IP and per account on /auth/login; optional temporary lockout + email |
+| login-021 | Security | Brute-force protection | (implied by a password form) | real | nothing (30 tries in 10 minutes per address; ten wrong passwords in 15 minutes lock the account for 15 minutes and email its owner; a right password resets the count) |
 | login-022 | Security | Unverified accounts | (implied by verify step) | missing (login works for accounts whose email was never verified) | Decide whether unverified accounts may log in, or are sent to /verify |
 | login-023 | Session | Session length | (not shown) | real (30-day signed token, stored in localStorage and an HttpOnly cookie) | Revocable sessions using the unused auth_sessions table, so sign-out and password reset end other sessions |
 | login-024 | Route | ?next= return | (not in design) | real (only same-site paths) | nothing |
@@ -50,4 +50,4 @@ What the server's auth does today: POST /auth/login checks email + argon2 passwo
 - Optional: GET /activity/since for a real after-sign-in overnight summary
 
 ## Counts
-real: 15 · real (client only): 12 · sample: 3 · simulated: 0 · missing: 2 · differs: 3 · total: 35
+real: 17 · real (client only): 13 · sample: 3 · simulated: 0 · missing: 1 · differs: 1 · total: 35

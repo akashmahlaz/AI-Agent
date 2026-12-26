@@ -28,13 +28,24 @@ export type TaskEntry = Base & {
   href: string
   /** A task of the user's own, from the server: opens /chat/$id. */
   mine?: string
+  /** A workspace task from the server: its id, each agent's state, and who a question waits on. */
+  uid?: string
+  live?: Record<string, 'busy' | 'done' | 'off'>
+  wait?: string
 }
-export type RepoEntry = Base & { type: 'repo'; l: string; open: number; setup: string; wk: number[]; href: string }
+export type RepoEntry = Base & { type: 'repo'; l: string; open: number; setup: string; wk: number[]; href: string; full?: string }
 export type PersonEntry = Base & { type: 'person'; i: string; g: string; role: string; grp: string; mail: string; href: string }
 export type SettingEntry = Base & { type: 'setting'; d: string; who: string; href: string }
-export type CmdAct = 'compose' | 'ws' | 'stop' | 'pop' | 'dostop' | 'theme' | 'new'
+export type CmdAct = 'compose' | 'ws' | 'stop' | 'pop' | 'dostop' | 'theme' | 'new' | 'share'
 export type CmdEntry = Base & { type: 'cmd'; act?: CmdAct; repo?: string; href?: string; ic?: IconKey; key?: string; danger?: boolean }
-export type WsEntry = Base & { type: 'wsrow'; cur: boolean; ws: 'team' | 'personal' }
+export type WsEntry = Base & {
+  type: 'wsrow'
+  cur: boolean
+  ws: 'team' | 'personal'
+  /** A real workspace's id and its preview lines. */
+  wid?: string
+  box?: string[]
+}
 export type Entry = TaskEntry | RepoEntry | PersonEntry | SettingEntry | CmdEntry
 
 export const ST: Record<TaskState, [label: string, tag: string, icon: IconKey]> = {
@@ -165,6 +176,14 @@ export const CMDS: CmdEntry[] = [
   cmd({ id: 'c-stop', title: 'Stop the agents on this task', sub: 'Add UPI payments at checkout · work so far is kept', kw: 'cancel halt pause', act: 'stop', ic: 'stop', danger: true }),
 ]
 export const cmdById = (id: string) => CMDS.find((c) => c.id === id)!
+
+/** The sample workspace's two rows on the switch-workspace page, and Create. */
+export const sampleWs = (cur: 'team' | 'personal'): (WsEntry | CmdEntry)[] => [
+  { type: 'wsrow', id: 'w1', title: 'Kirana Labs', sub: 'Team · 48 members · you are the owner', kw: '', cur: cur === 'team', ws: 'team' },
+  { type: 'wsrow', id: 'w2', title: 'Personal', sub: 'Pro · just you', kw: '', cur: cur === 'personal', ws: 'personal' },
+  CREATE_WS,
+]
+export const CREATE_WS: CmdEntry = { type: 'cmd', id: 'w3', title: 'Create a workspace', sub: 'For another company or a side project', kw: '', href: '/workspace/new', ic: 'plus' }
 
 export type Scope = 'all' | Entry['type']
 export const SCOPES: [Scope, string][] = [

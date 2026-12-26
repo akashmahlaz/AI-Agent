@@ -18,7 +18,7 @@ One form with three paths (Sales, Support, Press) that routes a message to the r
 | contact-012 | Slip | To end | Team name, "Replies in N", coloured avatar letter per path | real (client only) | nothing |
 | contact-013 | Slip | Readiness meter | Four segments; counts required fields that are ready (email valid, message ≥20) | real (client only) | nothing |
 | contact-014 | Slip | Meter label | "N of 4 ready" / "Ready to send"; "Read by a person, not a bot" | real (client only) | nothing |
-| contact-015 | Slip | Delivered state | Slip label becomes "Delivered" after send | simulated (nothing is delivered) | contact-033 |
+| contact-015 | Slip | Delivered state | Slip label becomes "Delivered" after send | real | nothing (shown once POST /contact/messages answers) |
 | contact-016 | Form | Name | Required, ≥2 characters | real (client only) | nothing |
 | contact-017 | Form | Email label per path | "Work email" / "Email on your account" / "Email" | real (client only) | nothing |
 | contact-018 | Form | Email check | Must look like name@example.com | real (client only) | nothing |
@@ -26,7 +26,7 @@ One form with three paths (Sales, Support, Press) that routes a message to the r
 | contact-020 | Form (Sales) | Company | Required for Sales | real (client only) | nothing |
 | contact-021 | Form (Sales) | Engineering team size | Select: 1–10, 11–50, 51–200, 201–1,000, more than 1,000 | real (client only) | nothing |
 | contact-022 | Form (Support) | Topic | Required: task or agent, GitHub, model keys, billing, account and sign-in, security report | real (client only) | nothing |
-| contact-023 | Form (Support) | Task link or ID | Optional; must be "T-48213" style or an http link | differs (real task ids are chat UUIDs at /chat/<uuid>; "T-" ids don't exist) | Either short task ids (new column conversations.short_id + lookup) or accept /chat/<uuid> links in the check |
+| contact-023 | Form (Support) | Task link or ID | Optional; must be "T-48213" style or an http link | real | nothing (the page and the server accept T-48213 style ids, any link, and a task's own /chat/<id> path; short T- ids don't exist, a task link works) |
 | contact-024 | Form (Support) | Urgency | Blocking / Slowing me (default) / Question segmented radios | real (client only) | Stored with the message (contact-033) |
 | contact-025 | Form (Support) | Security note | Shown only when topic is "Security report": disclosure policy link (/security#disclosure), leave out customer data | real (client only) | nothing |
 | contact-026 | Form (Press) | Publication | Required for Press | real (client only) | nothing |
@@ -36,21 +36,21 @@ One form with three paths (Sales, Support, Press) that routes a message to the r
 | contact-030 | Form | Secret guard | Text containing sk-, ghp_, github_pat_ or -----BEGIN is refused: "This looks like it contains a key or token…" | real (client only) | Same check on the server in contact-033 (client checks can be skipped) |
 | contact-031 | Form | Focus first error | First invalid field focused; aria-invalid/aria-describedby set; errors clear while typing | real (client only) | nothing |
 | contact-032 | Form | Send button label | "Send to sales" / "Send to support" / "Send to press" | real (client only) | nothing |
-| contact-033 | Form | Send | Sends the message to the chosen team | simulated (no request; nothing stored or emailed) | New POST /contact/messages (path, name, email, company, size, topic, task, urgency, publication, deadline, message) into contact_messages; route by path (security topic → security inbox); email provider; rate limit + bot check |
-| contact-034 | Receipt | Reference number | "S-48213"-style: prefix per path + random 5 digits | simulated (random in the browser, means nothing) | Reference issued and stored by contact-033 |
+| contact-033 | Form | Send | Sends the message to the chosen team | real | nothing (POST /contact/messages into contact_messages; security topic goes to the security inbox; per-address and per-email limits, form ticket and hidden field; the key check runs on the server too). Inboxes come from OPERON_INBOX_<TEAM> or OPERON_INBOX |
+| contact-034 | Receipt | Reference number | "S-48213"-style: prefix per path + random 5 digits | real | nothing (issued and stored by the server) |
 | contact-035 | Receipt | Title | "Thanks, <first name>. It's with the sales team." | real (client only) | nothing |
-| contact-036 | Receipt | Timeline step 1 | "Received" with the time it was sent | simulated | Time from the server's created_at |
-| contact-037 | Receipt | Timeline step 2 | "Read by a person" with the reply window per path | simulated | Staffed inbox; optional status tracking on contact_messages |
-| contact-038 | Receipt | Timeline step 3 | "Reply to <email> by email" | simulated (no email will come) | Auto-acknowledgement email to the sender with the reference, plus a human reply from the inbox |
+| contact-036 | Receipt | Timeline step 1 | "Received" with the time it was sent | real | nothing (the server's created_at) |
+| contact-037 | Receipt | Timeline step 2 | "Read by a person" with the reply window per path | real (the message reaches the team's inbox; contact_messages.status tracks it) | Business: a person reading the inbox within the window |
+| contact-038 | Receipt | Timeline step 3 | "Reply to <email> by email" | real | nothing (receipt email to the sender with the reference, never repeating what they wrote; replies come from the team inbox) |
 | contact-039 | Receipt | Copy of message | Shows the message as sent | real (client only) | nothing |
 | contact-040 | Receipt | Focus | Receipt gets focus, role=status | real (client only) | nothing |
 | contact-041 | Receipt | Write another message | Resets form, warning flag, counter, slip label; focuses name | real (client only) | nothing |
 | contact-042 | Form | Privacy line | "We'll use your details only to answer this message" + privacy link | real | nothing |
-| contact-043 | Before you write | Status card | "All systems working" live chip + link to status | sample (always "working") | GET /status |
+| contact-043 | Before you write | Status card | "All systems working" live chip + link to status | real | nothing (GET /status/summary) |
 | contact-044 | Before you write | Docs, Trust center, Careers cards | Links with one-line descriptions | real | nothing |
 | contact-045 | Hours | Reply-time table | Sales, Support (Free/Pro), Support (Enterprise blocking, 1 h, all day), Security, Press | sample (no staffed support or on-call exists) | BLOCKED: staffing and an on-call rota are business decisions; plan tier lookup if Enterprise routing should be automatic |
 | contact-046 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop |
-| contact-047 | Footer | Status pill | "All systems working" | sample | GET /status |
+| contact-047 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | contact-048 | Layout | Responsive | ≤980 px layout and hours stack, cards 2×2; ≤680 px single column | real (client only) | nothing |
 | contact-049 | Meta | Title | "Contact · lovecode" | real | nothing |
 
@@ -63,4 +63,4 @@ One form with three paths (Sales, Support, Press) that routes a message to the r
 - Business: staffed support hours and on-call, as the hours table promises
 
 ## Counts
-real: 5 · real (client only): 33 · sample: 3 · simulated: 6 · missing: 0 · differs: 2 · total: 49
+real: 14 · real (client only): 33 · sample: 1 · simulated: 0 · missing: 0 · differs: 1 · total: 49

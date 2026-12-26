@@ -36,7 +36,7 @@ One long documentation page with a left nav, a right "On this page" list and a s
 | docs-030 | Quickstart | Progress dots | 4 dots, current one on | real (client only) | nothing |
 | docs-031 | Quickstart | Intro promise | "Nothing reaches your repository until the last step, and only when you press the button" | differs | Partly true: the pull request opens only from the review page (POST /agent/conversations/{id}/pull-request), but the agent's publish_changes can still push the task's own branch before you press (never the default branch, the starting branch or a branch that was on GitHub before the task) |
 | docs-032 | Connect GitHub | Text + onboarding link | Link to onboarding | real | nothing |
-| docs-033 | Connect GitHub | Note "We never ask for a personal access token… short-lived tokens per task, scoped to one repository" |  | differs | GitHub App install exists and POST /integrations/github/token is gone; tokens are not yet scoped to one repository per task. Needs per-task installation tokens limited to the task's repo |
+| docs-033 | Connect GitHub | Note "We never ask for a personal access token… short-lived tokens per task, scoped to one repository" |  | differs (the first half is now true: GitHub is connected only through the GitHub App, nobody is asked for a personal access token; "short-lived tokens … for each task, scoped to the one repository the task works on" is not: tokens are short-lived installation tokens for the whole installation) | installation tokens requested with repositories: [the task's repo] for task runs (the GitHub API's access-token body takes a repositories list) |
 | docs-034 | Pick | Text: type a new name, "Create branch"; branch exists only in the workspace until you open the PR | | differs | New branch from base exists (work_branch); "only in the workspace" fails because the agent pushes, see docs-031 |
 | docs-035 | First task | Good task advice (problem, finish line, edges) | | real | nothing |
 | docs-036 | First task | ⌘ Enter to send | | real (client only) | nothing (the app composer's own checklist confirms it) |
@@ -49,7 +49,7 @@ One long documentation page with a left nav, a right "On this page" list and a s
 | docs-043 | Workspaces | Note: dependencies installed before agents start; Planner asks before new packages | | missing | Needs a prepare step (install from lockfile with network, then cut network) |
 | docs-044 | Workspaces | Lifecycle text: work saved continuously, comes back after restart | | differs | Restart marks runs failed (recovery.rs). Needs resume |
 | docs-045 | Workspaces | Lifecycle diagram | Prepared → Running → Paused → Ready → Cleaned up (14 days after the last change) | missing | Needs workspace states and a cleanup job deleting workspaces 14 days after last change |
-| docs-046 | Workspaces | Limits table | 4 vCPU / 8 GB, 30 GB disk, no network, 6 hours active per run, parallel 3 on Pro / 10 on Team, kept 14 days | differs | None of these limits is set (no cgroups, no disk quota, no run timeout, no parallel cap). Note: pricing says Team = 6 per member, docs says 10 — content must agree |
+| docs-046 | Workspaces | Limits table | 4 vCPU / 8 GB, 30 GB disk, no network, 6 hours active per run, parallel 3 on Pro / 10 on Team, kept 14 days | differs (content now agrees with pricing: "3 on Pro, 6 per member on Team") | None of these limits is set (no cgroups, no disk quota, no run timeout, no parallel cap) |
 | docs-047 | Workspaces | Pricing link | To /pricing | real | nothing |
 | docs-048 | Providers | Intro with Settings → Providers link | Link opens /settings?section=providers | real | nothing (/providers exists) |
 | docs-049 | Providers | "Keys are encrypted at rest and never visible inside a workspace" | | differs | provider_profiles.api_key_ciphertext is written with the plain key. Needs AES-GCM on write |
@@ -64,7 +64,7 @@ One long documentation page with a left nav, a right "On this page" list and a s
 | docs-058 | API | Response 201 example + Copy | id task_…, status, workspace network none, agents, pull_request null | real (client only) | nothing; the real response shape needs docs-055 |
 | docs-059 | API | Stream events text + SSE example + Copy | agent.message, test.run, task.status events; reconnect with Last-Event-ID | differs | GET /agent/runs/{id}/sse exists but resumes with ?last_seq, not Last-Event-ID, and has no agent.message / test.run / task.status event names. Needs the /v1 event names and Last-Event-ID support |
 | docs-060 | API | Errors table | 401 invalid_token, 403 repo_not_installed, 409 branch_exists, 429 rate_limited (Retry-After), 402 spend_limit | missing | Needs these error codes in the /v1 API, rate limiting with Retry-After, spend limits |
-| docs-061 | Footer of article | Was this page helpful? Yes / Not yet | Buttons disappear and a thanks line shows (two texts) | simulated | Nothing is recorded. Needs POST /docs/feedback {page, helpful} (public) + table |
+| docs-061 | Footer of article | Was this page helpful? Yes / Not yet | Buttons disappear and a thanks line shows (two texts) | real | nothing (POST /docs/feedback into docs_feedback; one vote per visitor per page a day, no address kept) |
 | docs-062 | Footer of article | Next links | Changelog; "Why we gave our agents a reviewer" blog post | real | nothing |
 | docs-063 | TOC | On this page | Overview, Quickstart, Agents, Workspaces, Model providers, API reference; current section marked by scroll spy | real (client only) | nothing |
 | docs-064 | TOC | Stuck on something? Talk to a person | Link to /contact | real | nothing |
@@ -72,7 +72,7 @@ One long documentation page with a left nav, a right "On this page" list and a s
 | docs-066 | Page | Reduced motion | Typing is instant | real (client only) | nothing |
 | docs-067 | Footer | Shared footer | Columns and copyright | real | nothing |
 | docs-068 | Footer | "Screen map" link | screens.html | missing | Design index only; decide whether it ships |
-| docs-069 | Footer | "All systems working" | Fixed text | sample | GET /status/summary (new, public) |
+| docs-069 | Footer | "All systems working" | Fixed text | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 
 ## Server work this page needs
 - Public /v1 API: POST /v1/tasks, GET /v1/tasks/{id}, GET /v1/tasks/{id}/events (SSE with Last-Event-ID and named events agent.message / test.run / task.status), POST /v1/tasks/{id}/messages, POST /v1/tasks/{id}/pull-request, DELETE /v1/tasks/{id}; error codes incl. 402/403/409/429 with Retry-After.
@@ -88,4 +88,4 @@ One long documentation page with a left nav, a right "On this page" list and a s
 - GET /status/summary for the footer.
 
 ## Counts
-real: 20 · real (client only): 24 · sample: 2 · simulated: 1 · missing: 11 · differs: 11 · total: 69
+real: 22 · real (client only): 24 · sample: 1 · simulated: 0 · missing: 11 · differs: 11 · total: 69

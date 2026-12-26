@@ -73,7 +73,7 @@ pub(super) struct Person {
 pub(super) async fn person(st: &AppState, name: &str) -> Person {
     let email = format!("{name}.{}@kirana.example", Uuid::now_v7().simple());
     let body = serde_json::from_value(json!({ "email": email, "password": "a long enough password", "display_name": name })).unwrap();
-    let (_, Json(res)) = auth::signup(State(st.clone()), h("x"), Json(body)).await.unwrap();
+    let (_, Json(res)) = auth::signup(State(st.clone()), signup_headers(), Json(body)).await.unwrap();
     let v = serde_json::to_value(&res).unwrap();
     Person { id: v["user"]["id"].as_str().unwrap().parse().unwrap(), email, token: v["access_token"].as_str().unwrap().to_owned() }
 }
@@ -850,4 +850,13 @@ async fn notices_review_ask_answer_unsubscribe_weekly_and_budget() {
     assert!(notices::preview(State(st.clone()), HeaderMap::new(), Path("review".into())).await.is_err());
     let r = notices::preview(State(st.clone()), h(&owner.token), Path("weekly".into())).await.unwrap();
     assert_eq!(r.status(), StatusCode::OK);
+}
+
+/// Each test account signs up from its own address, so the sign-up limit
+/// (ten an hour from one address) doesn't trip across tests.
+fn signup_headers() -> HeaderMap {
+    let mut hh = h("x");
+    let n = Uuid::now_v7().as_u128();
+    hh.insert("x-real-ip", HeaderValue::from_str(&format!("203.0.{}.{}", (n >> 8) as u8, n as u8)).unwrap());
+    hh
 }

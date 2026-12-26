@@ -35,14 +35,14 @@ Why the company exists and what it believes about people and agents building sof
 | about-029 | Beliefs | Belief 01 second line | "That is why the pull request is never opened for you, and nothing merges by itself." | differs (built: "every pull request waits for your review") | Same as about-008 |
 | about-030 | Beliefs | Belief 03 | "sealed workspace with no network and no tokens inside", link to security page | differs (built: "sandbox … no keys inside"); link real | Follows security-031 |
 | about-031 | Beliefs | Belief 04 retention claim | "we don't keep your workspace once the task is closed" | differs (built: "you can delete any task whenever you like") | Job that deletes a task's workspace folder when the task closes or is deleted (today the folder stays on the server) |
-| about-032 | Beliefs | "Export everything, delete everything" | Promise in belief 04 | missing (no export, no account deletion) | New GET /account/export (zip of chats, messages, files) and DELETE /account (cascade + 30-day purge job) |
+| about-032 | Beliefs | "Export everything, delete everything" | Promise in belief 04 | real | nothing (GET /account/export and closing the account with a 30-day purge) |
 | about-033 | Won't list | Six lines we won't cross | Cards with no-entry icon: push without you, train on code, hide what an agent did, call it done before tests run, sell data, lock to one model | differs (item 1 built "Merge into your branch without you"; item 4 built "your tests ran in the sandbox, or the agent tells you plainly why they couldn't") | Item 1: about-008. Item 4: dependencies available offline in the sandbox so the project's own test suite can run (see security-036) |
 | about-034 | How we work | Copy and links | Two paragraphs; "See open roles" → careers, "Read the changelog" → changelog | real | nothing |
 | about-035 | How we work | Team facts | Five rows: where, how we decide, how we ship, who reviews, contact link | real | nothing |
 | about-036 | Letter | "To the people who will use this" | Lined note card, signed by "The lovecode team" | real | nothing |
 | about-037 | Close | Final call to action | "Give the team its first task": Start building → signup, Talk to us → contact | real | nothing |
 | about-038 | Footer | Link columns | Product, Resources, Company, Legal columns; Resources includes "Screen map" | differs (built footer has no "Screen map" link) | Add the /screens route link, or drop it from the design deliberately |
-| about-039 | Footer | Status pill | "All systems working" with green dot, links to status | sample (always says working) | New GET /status (shared with status.html) returning the current overall state |
+| about-039 | Footer | Status pill | "All systems working" with green dot, links to status | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | about-040 | Layout | Responsive | ≤900 px story, relay detail and work section stack; beliefs single column | real (client only) | nothing |
 | about-041 | Layout | Reduced motion | All animation and transitions off, reveals shown | real (client only) | nothing |
 | about-042 | Meta | Title and description | "About · lovecode", description meta | real | nothing |
@@ -55,4 +55,4 @@ Why the company exists and what it believes about people and agents building sof
 - GET /status (shared with status page and every footer)
 
 ## Counts
-real: 12 · real (client only): 19 · sample: 1 · simulated: 0 · missing: 1 · differs: 9 · total: 42
+real: 14 · real (client only): 19 · sample: 0 · simulated: 0 · missing: 0 · differs: 9 · total: 42

@@ -64,12 +64,12 @@ A mail-client style gallery of the nine emails the product sends (Task: ready fo
 | emails-058 | Device | This wasn't me | → settings security | real | a signed one-click link that signs that session out (today it opens settings, where sessions are listed) |
 | emails-059 | Device | Yes, it was me | Shows "Thanks for checking. Nothing else to do, and we won't ask about this device again." | simulated | signed link marking the device trusted (auth_sessions.trusted) |
 | emails-060 | Device | Real send | On a sign-in from a device/browser not seen before for that user (cannot be turned off) | real | OAuth callbacks too once they go through the same sign-in path (password and every method that issues a session already does) |
-| emails-061 | Deleted | Subject, preview, body | "Your account is deleted" · "Your personal tasks and keys are gone. You can still restore everything until 24 January." | real | template `notices::deleted`; w6's POST /account/delete sends a simple one today: switch it to this at merge |
+| emails-061 | Deleted | Subject, preview, body | "Your account is deleted" · "Your personal tasks and keys are gone. You can still restore everything until 24 January." | real | nothing (POST /account/delete sends `notices::deleted` with the restore day and link) |
 | emails-062 | Deleted | Deleted now / Still yours | Two boxes listing what's gone and what stays | real | must match what deletion really does |
 | emails-063 | Deleted | Countdown (special moment) | "29d 07h 20m 00s left to restore" ticking each second in the gallery; a sent email says "30 days" | real | the sent email says 30 days; the gallery's ticking countdown stays a gallery moment |
-| emails-064 | Deleted | Restore my account | → /login | missing | `POST /auth/restore` within 30 days; purge job after |
+| emails-064 | Deleted | Restore my account | → /login | differs (opens /account/restore/{token}, a signed link good until the deletion day, which restores the account; the purge job deletes it after) | nothing |
 | emails-065 | Deleted | Reply line | "We'd love to know why you left. Just reply. A person reads every answer." | missing | Reply-To a monitored inbox |
-| emails-066 | Deleted | Real send | When the user deletes their account in settings; last email to that address | missing | `DELETE /me` (soft delete, sealed backup 30 days) → email service; purge job |
+| emails-066 | Deleted | Real send | When the user deletes their account in settings; last email to that address | real | nothing (POST /account/delete schedules the deletion in 30 days and sends it; the purge job deletes the account after) |
 | emails-067 | Plain text | Each email's text part | Plain-text versions with real https://app.<domain>/… links (invite token, one-click verify, review id, analytics, admin billing invoice, settings security, restore) | real | nothing |
 | emails-068 | Sending | Rendering the templates | Templates are React components (web/src/emails) meant for renderToStaticMarkup | real | nothing (ported to server templates in server/src/email/templates.rs) |
 | emails-069 | Sending | Delivery service | — | real | a sending domain verified in Resend (SPF, DKIM) and RESEND_API_KEY, EMAIL_FROM, RESEND_WEBHOOK_SECRET on the server |
@@ -88,4 +88,4 @@ A mail-client style gallery of the nine emails the product sends (Task: ready fo
 - Account deletion with 30-day restore (`DELETE /me`, `POST /auth/restore`, purge job)
 
 ## Counts
-real: 45 · real (client only): 15 · sample: 1 · simulated: 1 · missing: 6 · differs: 1 · total: 69
+real: 46 · real (client only): 15 · sample: 1 · simulated: 1 · missing: 4 · differs: 2 · total: 69

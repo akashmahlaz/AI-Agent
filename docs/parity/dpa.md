@@ -40,8 +40,8 @@ The processor terms for business customers, with three annexes. Shared legal rea
 | dpa-034 | Promise | Accepting the DPA as a business customer (01) | "the business customer that accepts it" | missing (no way to accept or sign the DPA) | Org-level acceptance record (org_id, dpa_version, accepted_by, accepted_at) and an accept action in org settings; BLOCKED: counsel-approved text |
 | dpa-035 | Promise | Personnel can't read task content unless a task is shared with support (04) | Share-with-support control | missing | security-061 time-boxed support access |
 | dpa-036 | Promise | 30 days' notice before adding or replacing a subprocessor; objection (06) | Subprocessor change notices | missing | Subscriber list for subprocessor changes (email provider) + notice process |
-| dpa-037 | Promise | Full subprocessor names on request through the trust center (06, Annex 3) | Named list | simulated (security page request form sends nothing) | POST /trust/document-requests; written subprocessor list |
-| dpa-038 | Promise | Find, export and delete features for data subject requests (07, 10) | Self-serve export and delete | differs (per-chat delete only; no search across data, no export) | GET /account/export, org-level export, DELETE /account, search across chats |
+| dpa-037 | Promise | Full subprocessor names on request through the trust center (06, Annex 3) | Named list | real (the trust request form sends) | A written subprocessor list to send |
+| dpa-038 | Promise | Find, export and delete features for data subject requests (07, 10) | Self-serve export and delete | differs (self-serve export of the account and of a workspace, closing the account, per-chat and all-chats delete; no search across data) | Search across chats for data subject requests |
 | dpa-039 | Promise | Breach notice within 48 hours of confirming (08) | Customer notification | missing | Incident runbook + email to org admins (email provider + org admin list) |
 | dpa-040 | Promise | Delete within 30 days after the agreement ends, backups within a further 35; written confirmation on request (10) | Deletion on termination | missing | Org/account deletion job + backup expiry; confirmation template |
 | dpa-041 | Promise | Third-party audit reports and pen test summaries under confidentiality (11) | Reports available | missing | BLOCKED: SOC 2 and pen test not done |
@@ -60,7 +60,7 @@ The processor terms for business customers, with three annexes. Shared legal rea
 | dpa-054 | End | Questions card | "Questions about this agreement?" with Contact us → contact #support | real | nothing |
 | dpa-055 | End | Previous / Next | Previous: Cookie Policy; Next: Acceptable Use Policy (the five documents wrap) | real | nothing |
 | dpa-056 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop |
-| dpa-057 | Footer | Status pill | "All systems working" | sample | GET /status |
+| dpa-057 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | dpa-058 | Layout | Responsive | ≤680 px tighter padding; tables scroll inside .tbl | real (client only) | nothing |
 | dpa-059 | Meta | Title | "Data Processing Agreement · lovecode" | real | nothing |
 
@@ -73,4 +73,4 @@ The processor terms for business customers, with three annexes. Shared legal rea
 - BLOCKED: counsel review, SOC 2, pen test, region choice, vendor selection
 
 ## Counts
-real: 29 · real (client only): 9 · sample: 1 · simulated: 1 · missing: 14 · differs: 5 · total: 59
+real: 31 · real (client only): 9 · sample: 0 · simulated: 0 · missing: 14 · differs: 5 · total: 59

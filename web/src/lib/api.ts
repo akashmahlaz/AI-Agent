@@ -1,3 +1,5 @@
+import { clearAppStorage } from './prefs'
+
 // Thin client for the Rust API. Same token storage keys as the original
 // Next.js frontend, so a signed-in user stays signed in after the switch.
 
@@ -63,10 +65,12 @@ export function saveSession(auth: AuthResponse) {
   localStorage.setItem(USER_KEY, JSON.stringify(auth.user))
 }
 
+/** Signs out of this browser: the session and every draft, panel size and cache the app kept (prefs.ts). */
 export function clearSession() {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(EXPIRES_KEY)
   localStorage.removeItem(USER_KEY)
+  clearAppStorage()
 }
 
 export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
@@ -116,7 +120,8 @@ export async function login(email: string, password: string) {
 }
 
 export async function signup(displayName: string, email: string, password: string) {
-  const auth = await post<AuthResponse>('/auth/signup', { display_name: displayName, email, password })
+  // The page says "By creating an account you agree to the Terms"; the server records which version.
+  const auth = await post<AuthResponse>('/auth/signup', { display_name: displayName, email, password, acceptTerms: true })
   saveSession(auth)
   return auth
 }
