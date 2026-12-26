@@ -1424,6 +1424,10 @@ async fn publish_changes(ctx: &AgentContext, input: &Value) -> Result<Value> {
         branch: Option<String>,
     }
     let args: Args = serde_json::from_value(input.clone())?;
+    // A service account can start and follow tasks, never push.
+    if crate::http::is_service_user(&ctx.db, ctx.user_id).await.unwrap_or(true) {
+        bail!("a service account can't push or open a pull request; a person does that");
+    }
     if ctx.repo.is_none() {
         bail!("this conversation has no repository; there is nothing to push");
     }

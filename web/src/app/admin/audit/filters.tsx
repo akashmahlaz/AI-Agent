@@ -12,11 +12,14 @@ export const FilterBar = forwardRef<
   {
     F: Filters
     people: string[]
+    /** The live workspace's groups and repositories (else the sample's). */
+    groups?: { id: string; n: string }[]
+    repos?: string[]
     tz: Tz
     onChange: (patch: Partial<Filters>) => void
     onTz: (tz: Tz) => void
   }
->(function FilterBar({ F, people, tz, onChange, onTz }, qRef) {
+>(function FilterBar({ F, people, groups = GROUPS, repos = REPOS, tz, onChange, onTz }, qRef) {
   // The search waits a moment after typing, as the design does.
   const [q, setQ] = useState(F.q)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -59,7 +62,7 @@ export const FilterBar = forwardRef<
       </select>
       <select className={cx('sel', F.group && 'on')} aria-label="Group" value={F.group} onChange={(e) => onChange({ group: e.target.value as GroupId | '' })}>
         <option value="">All groups</option>
-        {GROUPS.map((g) => (
+        {groups.map((g) => (
           <option key={g.id} value={g.id}>
             {g.n}
           </option>
@@ -67,7 +70,7 @@ export const FilterBar = forwardRef<
       </select>
       <select className={cx('sel', F.repo && 'on')} aria-label="Repository" value={F.repo} onChange={(e) => onChange({ repo: e.target.value })}>
         <option value="">All repositories</option>
-        {REPOS.map((r) => (
+        {repos.map((r) => (
           <option key={r} value={r}>
             {r}
           </option>

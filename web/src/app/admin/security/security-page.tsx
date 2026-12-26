@@ -4,9 +4,14 @@ import './security.css'
 // under the session rules (the special moment), where people may sign in
 // from, signed-in sessions and devices, two-step sign-in, the customer-managed
 // encryption key and security alerts. Four preview states: Filled, Loading,
-// Defaults and Key not answering. Sample data for now; nothing is sent anywhere.
+// Defaults and Key not answering. Filled shows the live workspace's settings
+// from the server (the encryption key stays the design's sample: customer
+// keys aren't built); the other states keep the design's sample.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useWorkspaceId, useWorkspaces } from '@/app/org/workspace'
+import { getUser } from '@/lib/api'
 import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { reducedMotion } from '@/app/ui-kit/cx'
@@ -16,6 +21,7 @@ import { Alerts } from './alerts'
 import { Allowlist } from './allowlist'
 import { DayUnderRules } from './day'
 import { EncryptionKey } from './keys'
+import { LiveSecurity, securityQuery, sessionsQuery, toFeed, type Live } from './security.api'
 import { seedFeed, type FeedItem } from './security.data'
 import { Sessions } from './sessions'
 import { TwoStep } from './two-step'
@@ -44,10 +50,49 @@ export function SecurityPage() {
   const [toastNode, toast] = useToast()
   const scroller = useAdminScroller()
   const loaded = useRef(false)
+  const qc = useQueryClient()
+  const wsId = useWorkspaceId()
+  const wsName = useWorkspaces().current?.name ?? 'Kirana Labs'
+  const isLive = state === 'filled' && !!wsId
+  const ws = wsId ?? ''
+  const sQ = useQuery({ ...securityQuery(ws), enabled: isLive })
+  const nQ = useQuery({
+    ...sessionsQuery(ws),
+    enabled: isLive,
+    refetchInterval: isLive ? 60_000 : false,
+  })
+  const live = useMemo<Live | null>(
+    () =>
+      isLive && sQ.data && nQ.data
+        ? {
+            ws,
+            data: sQ.data,
+            sessions: nQ.data,
+            me: getUser()?.id ?? null,
+            refresh: () => {
+              void qc.invalidateQueries({
+                queryKey: ['workspace', ws, 'security'],
+              })
+              void qc.invalidateQueries({
+                queryKey: ['workspace', ws, 'sessions'],
+              })
+            },
+          }
+        : null,
+    [isLive, ws, sQ.data, nQ.data, qc],
+  )
+  useEffect(() => {
+    if (!isLive) return
+    if (live) {
+      setMode('filled')
+      setFeed(toFeed(live.data))
+    } else setMode('loading')
+  }, [isLive, live])
 
   // Draw a state, as the design's setState does. The first Filled view
   // shows the loading skeleton for a moment, as the design does.
   useEffect(() => {
+    if (isLive) return
     const draw = (m: Mode) => {
       setMode(m)
       setFeed(seedFeed(m))
@@ -60,7 +105,7 @@ export function SecurityPage() {
     }
     loaded.current = true
     draw(state)
-  }, [state])
+  }, [state, isLive])
 
   const jump = (e: MouseEvent<HTMLAnchorElement>, id: string) => {
     e.preventDefault()
@@ -81,7 +126,7 @@ export function SecurityPage() {
         <div className="tx">
           <h1>Security</h1>
           <p>
-            The front door to Kirana Labs: where people may sign in from, how long they stay signed in, on which devices, whose key locks your data, and who hears about it when
+            The front door to {wsName}: where people may sign in from, how long they stay signed in, on which devices, whose key locks your data, and who hears about it when
             something looks wrong.
           </p>
         </div>
@@ -112,7 +157,14 @@ export function SecurityPage() {
           </a>
         </div>
       ) : fresh ? (
-        <div className="warnbox" style={{ marginBottom: 22, background: 'var(--bluebg)', color: 'var(--blue)' }}>
+        <div
+          className="warnbox"
+          style={{
+            marginBottom: 22,
+            background: 'var(--bluebg)',
+            color: 'var(--blue)',
+          }}
+        >
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" style={{ marginTop: 1, flex: 'none' }} aria-hidden>
             <circle cx="8" cy="8" r="6" />
             <path d="M8 7v4M8 5v.1" />
@@ -122,18 +174,21 @@ export function SecurityPage() {
       ) : null}
 
       {/* Each section starts over when the preview state changes, as the design redraws them. */}
-      <DayUnderRules key={'d' + mode} loading={loading} fresh={fresh} toast={toast} />
-      <Allowlist key={'a' + mode} loading={loading} fresh={fresh} toast={toast} />
-      <Sessions
-        key={'s' + mode}
-        loading={loading}
-        fresh={fresh}
-        toast={toast}
-        onSignedOutAll={() => setFeed((f) => [['r', 'Sign out everywhere', 'Used by Akashdeep. 63 sessions ended.', 'Now'], ...f])}
-      />
-      <TwoStep key={'t' + mode} loading={loading} fresh={fresh} toast={toast} />
-      <EncryptionKey key={'k' + mode} loading={loading} fresh={fresh} error={error} toast={toast} />
-      <Alerts key={'l' + mode} loading={loading} fresh={fresh} feed={feed} toast={toast} />
+      <LiveSecurity.Provider value={live}>
+        <DayUnderRules key={'d' + mode + (live ? 'L' : '')} loading={loading} fresh={fresh} toast={toast} />
+        <Allowlist key={'a' + mode + (live ? 'L' : '')} loading={loading} fresh={fresh} toast={toast} />
+        <Sessions
+          key={'s' + mode + (live ? 'L' : '')}
+          loading={loading}
+          fresh={fresh}
+          toast={toast}
+          onSignedOutAll={(n) => setFeed((f) => [['r', 'Sign out everywhere', `Used by ${live ? 'you' : 'Akashdeep'}. ${n ?? 63} sessions ended.`, 'Now'], ...f])}
+        />
+        <TwoStep key={'t' + mode + (live ? 'L' : '')} loading={loading} fresh={fresh} toast={toast} />
+        {/* Customer-managed keys aren't built: the live workspace shows the default keys. */}
+        <EncryptionKey key={'k' + mode + (live ? 'L' : '')} loading={loading} fresh={fresh || !!live} error={error} toast={toast} />
+        <Alerts key={'l' + mode + (live ? 'L' : '')} loading={loading} fresh={fresh} feed={feed} toast={toast} />
+      </LiveSecurity.Provider>
 
       <PreviewBar states={STATES} value={state} onChange={setState} />
       {toastNode}

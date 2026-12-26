@@ -4,11 +4,16 @@ import { GNAME, H, HOURS, MIN, START, T, TYPES, groupsOfName, plain, type AuditE
 
 export type Tz = 'Asia/Kolkata' | 'UTC'
 
+/** The live workspace's group names, by id (the chips name a group). */
+let LIVE_GROUP_NAMES = new Map<string, string>()
+export const setGroupNames = (m: Map<string, string>) => void (LIVE_GROUP_NAMES = m)
+const groupName = (id: string) => LIVE_GROUP_NAMES.get(id) ?? id
+
 export interface Filters {
   q: string
   /** '' anyone, '@agents' agents and systems, or a person's name. */
   person: string
-  group: GroupId | ''
+  group: GroupId | string
   repo: string
   days: number
   types: Set<TypeId>
@@ -18,7 +23,7 @@ export interface Filters {
 
 export const bucket = (t: number) => Math.floor((t - START) / H)
 
-function inGroup(e: AuditEvent, g: GroupId) {
+function inGroup(e: AuditEvent, g: GroupId | string) {
   if (e.actor.kind === 'person') return e.actor.groups.includes(g)
   if (e.on) return groupsOfName(e.on).includes(g)
   return false
@@ -87,7 +92,7 @@ export function chipsOf(F: Filters, tz: Tz): [ChipKey, string, string][] {
   const c: [ChipKey, string, string][] = []
   if (F.q) c.push(['q', 'Search', F.q])
   if (F.person) c.push(['person', 'Person', F.person === '@agents' ? 'Agents and systems' : F.person])
-  if (F.group) c.push(['group', 'Group', GNAME[F.group]])
+  if (F.group) c.push(['group', 'Group', GNAME[F.group as GroupId] ?? groupName(F.group)])
   if (F.repo) c.push(['repo', 'Repository', F.repo])
   if (F.types.size < TYPES.length) c.push(['types', 'Types', [...F.types].map((t) => T[t].n).join(', ') || 'none'])
   if (F.range) c.push(['range', 'Time', rangeLabel(tz, F.range)])

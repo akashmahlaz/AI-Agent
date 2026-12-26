@@ -97,7 +97,8 @@ export function SignupPage() {
     }
     try {
       await signup(firstName(v), v, pw)
-      await navigate({ to: '/onboarding', replace: true })
+      // The server mailed a 6-digit code; it's entered on the next screen.
+      await navigate({ to: '/verify', replace: true })
     } catch (err) {
       setBusy(false)
       if (err instanceof ApiError && err.status === 409) {

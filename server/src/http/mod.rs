@@ -2,6 +2,8 @@ mod admin;
 mod agent;
 mod agent_skills;
 pub(crate) mod audit;
+mod audit_dest;
+mod audit_read;
 mod auth;
 mod codex;
 mod conversations;
@@ -15,7 +17,10 @@ mod logs;
 mod meta;
 mod pull_request;
 mod perm;
+mod security;
 mod session;
+mod sso;
+mod tokens;
 pub(crate) mod settings;
 mod team;
 pub(crate) mod board;
@@ -24,6 +29,8 @@ mod agents_md;
 mod tests_team;
 mod uploads;
 pub(crate) mod workspaces;
+#[cfg(test)]
+mod tests_admin;
 #[cfg(test)]
 mod tests_db;
 
@@ -41,6 +48,18 @@ use tower_http::set_header::SetResponseHeader;
 use crate::state::AppState;
 
 pub use auth::token_from_request;
+pub use tokens::is_service_user;
+
+/// Background jobs the admin pages rely on (audit retention and delivery).
+pub fn spawn_jobs(state: &AppState) {
+    audit_read::spawn_jobs(state.db.clone());
+    audit_dest::spawn_worker(state.db.clone());
+    tokens::spawn_jobs(state.clone());
+    state.mailer.spawn_worker(state.db.clone());
+    auth::spawn_jobs(state.db.clone());
+    security::spawn_jobs(state.clone());
+    sso::spawn_jobs(state.clone());
+}
 
 pub fn router(state: AppState) -> Router {
     let router = Router::new()
@@ -52,6 +71,12 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
+        .route("/auth/login/two-step", post(auth::login_two_step))
+        .route("/auth/verify-email", post(auth::verify_email))
+        .route("/auth/verify-email/resend", post(auth::resend_code))
+        .route("/auth/password-reset", post(auth::password_reset))
+        .route("/auth/password-reset/confirm", post(auth::password_reset_confirm))
+        .route("/webhooks/resend", post(crate::email::resend::webhook))
         .route("/auth/oauth/google", get(auth::google_oauth_start))
         .route("/auth/oauth/google/callback", get(auth::google_oauth_callback))
         .route("/auth/methods", get(auth::methods))
@@ -176,6 +201,15 @@ pub fn router(state: AppState) -> Router {
         .route("/memory", get(settings::memory))
         .route("/memory/{id}", delete(settings::delete_memory))
         .route("/workspace-files", get(settings::workspace_files).post(settings::save_workspace_file))
+        .merge(audit_read::routes())
+        .merge(audit_dest::routes())
+        .merge(tokens::routes())
+        .merge(security::routes())
+        .merge(sso::routes())
+        // API tokens: scope, workspace and call counting on every route.
+        .route_layer(axum::middleware::from_fn_with_state(state.clone(), tokens::guard))
+        // The caller's address, for workspaces that list where people may sign in from.
+        .route_layer(axum::middleware::from_fn_with_state(state.clone(), security::remember_ip))
         // Compress API JSON (conversations with tool output can be large).
         // The default predicate skips SSE, so streamed tokens flush at once.
         .route_layer(CompressionLayer::new())

@@ -1,0 +1,7 @@
+/* Choose a new password: the reset page's box, with the password field's Show button and a green tick when saved. */
+.site main.pg-reset .pw{position:relative}
+.site main.pg-reset .pw .input{padding-right:64px}
+.site main.pg-reset .pw .eye{position:absolute;right:6px;top:6px;height:32px;padding:0 10px;border-radius:8px;font-size:13px;color:var(--soft)}
+.site main.pg-reset .pw .eye:hover{background:#0b0b100a;color:var(--ink)}
+.site main.pg-reset .err a{text-decoration:underline;text-underline-offset:3px}
+.site main.pg-reset .glyph.ok{background:#178a4c;border-color:#178a4c;color:#fff}

@@ -15,8 +15,7 @@ pub enum Actor {
     Person,
     Agent,
     System,
-    /// API tokens, once the tokens page is wired.
-    #[allow(dead_code)]
+    /// A service account's API token.
     ServiceAccount,
 }
 
@@ -48,6 +47,14 @@ pub struct Audit {
     pub ip: Option<String>,
     pub device: Option<String>,
     pub request_id: Option<String>,
+    /// The repository (owner/name) it touched.
+    pub repo: Option<String>,
+    /// Refused or failed (sign-ins, refused API calls).
+    pub failed: bool,
+    /// The reason the person gave with the change.
+    pub reason: Option<String>,
+    /// The task (conversation) it belongs to.
+    pub thread_id: Option<Uuid>,
 }
 
 impl Audit {
@@ -66,6 +73,10 @@ impl Audit {
             ip: None,
             device: None,
             request_id: None,
+            repo: None,
+            failed: false,
+            reason: None,
+            thread_id: None,
         }
     }
 
@@ -123,6 +134,29 @@ impl Audit {
         self
     }
 
+    #[allow(dead_code)]
+    pub fn repo(mut self, repo: Option<&str>) -> Self {
+        self.repo = repo.filter(|r| !r.is_empty()).map(str::to_owned);
+        self
+    }
+
+    pub fn failed(mut self) -> Self {
+        self.failed = true;
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn reason(mut self, why: Option<&str>) -> Self {
+        self.reason = why.map(str::trim).filter(|r| !r.is_empty()).map(|r| r.chars().take(500).collect());
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn thread(mut self, id: Uuid) -> Self {
+        self.thread_id = Some(id);
+        self
+    }
+
     /// Where the request came from: address, device and request id.
     pub fn req(mut self, headers: &HeaderMap) -> Self {
         self.ip = super::session::client_ip(headers).map(|ip| ip.to_string());
@@ -145,8 +179,14 @@ pub fn write<'e, E: PgExecutor<'e> + 'e>(db: E, a: Audit) -> futures::future::Bo
 async fn write_row<'e, E: PgExecutor<'e>>(db: E, a: Audit) -> AppResult<()> {
     sqlx::query(
         "insert into audit_logs (id, user_id, action, subject_type, subject_id, metadata, workspace_id, actor_kind,
-                                 actor_label, target_label, before, after, ip_address, device, request_id)
-         values ($1, $2, $3, $4, $5, '{}'::jsonb, $6, $7, $8, $9, $10, $11, $12::inet, $13, $14)",
+                                 actor_label, target_label, before, after, ip_address, device, request_id,
+                                 repo, outcome, reason, thread_id)
+         select $1, $2, $3, $4, $5, '{}'::jsonb, $6,
+                -- A service account acts through its own user row.
+                case when $7 = 'person' and exists (select 1 from users su where su.id = $2 and su.is_service) then 'service_account' else $7 end, $8, $9, $10, $11, $12::inet, $13, $14,
+                coalesce($15, (select nullif(c.repo, '') from conversations c where c.id = t.thread)), $16, $17, t.thread
+           -- An event about a task belongs to that task's thread and repository.
+           from (select coalesce($18, case when $4 = 'task' then $5 end) as thread) t",
     )
     .bind(Uuid::now_v7())
     .bind(a.user_id)
@@ -162,6 +202,10 @@ async fn write_row<'e, E: PgExecutor<'e>>(db: E, a: Audit) -> AppResult<()> {
     .bind(a.ip.as_deref())
     .bind(a.device.as_deref())
     .bind(a.request_id.as_deref())
+    .bind(a.repo.as_deref())
+    .bind(if a.failed { "failure" } else { "success" })
+    .bind(a.reason.as_deref())
+    .bind(a.thread_id)
     .execute(db)
     .await?;
     Ok(())

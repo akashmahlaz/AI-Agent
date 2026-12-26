@@ -1,7 +1,8 @@
 // The special moment (design: tokens.html): a new token is shown once, with
 // a 60-second clock, then sealed. Sealing turns its middle characters into
-// dots one by one, closes the lock and leaves only a fingerprint. The token
-// is made in the page (sample data); nothing is sent anywhere.
+// dots one by one, closes the lock and leaves only a fingerprint. In the
+// live workspace the token and its fingerprint come from the server, which
+// keeps only its hash; the sample states make one in the page.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { NAME } from '@/lib/brand'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
@@ -33,8 +34,8 @@ export interface Seal {
 }
 
 /**
- * One shown-once token at a time. `start(onSeal)` makes a token and starts
- * the 60-second clock; `seal()` seals it now (Done, closing the dialog, or
+ * One shown-once token at a time. `start(onSeal, real?)` shows the server's
+ * token (or makes a sample one) and starts the 60-second clock; `seal()` seals it now (Done, closing the dialog, or
  * the clock running out) and then calls onSeal with its last four
  * characters. The seal runs to the end even after the dialog closes, as in
  * the design, so the page always gets the new token.
@@ -65,8 +66,11 @@ export function useSeal(onCopy: () => void) {
     timers.current.push(
       setTimeout(
         () => {
-          setS((x) => ({ ...x, sealed: true }))
+          // Only the dotted form stays in the page once sealed.
+          const shown = [...c.tok].map((ch, i) => (keep(i, c.tok.length) ? ch : '•')).join('')
+          setS((x) => ({ ...x, sealed: true, tok: shown }))
           c.onSeal(c.tok.slice(-4))
+          c.tok = shown
         },
         reduce ? 50 : n * 18 + 200,
       ),
@@ -74,10 +78,10 @@ export function useSeal(onCopy: () => void) {
   }, [])
 
   const start = useCallback(
-    (onSeal: (tail: string) => void) => {
-      const tok = mkTok()
+    (onSeal: (tail: string) => void, real?: { token: string; fp: string }) => {
+      const tok = real?.token ?? mkTok()
       cur.current = { tok, onSeal, sealing: false }
-      setS({ tok, fp: mkFp(), masked: 0, sealed: false, left: 60, copied: false, sealing: false })
+      setS({ tok, fp: real?.fp ?? mkFp(), masked: 0, sealed: false, left: 60, copied: false, sealing: false })
       clearInterval(tick.current)
       let left = 60
       tick.current = setInterval(() => {

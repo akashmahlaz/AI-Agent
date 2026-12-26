@@ -50,9 +50,10 @@ async fn main() -> Result<()> {
         agents: agents.clone(),
         config: config.clone(),
         db: pool,
-        mailer: email::Mailer::default(),
+        mailer: email::Mailer::from_env(),
     };
 
+    http::spawn_jobs(&state);
     // Probe for the sandbox now, so the log says at startup whether agents
     // can run shell commands.
     agent::sandbox::available();
