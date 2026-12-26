@@ -2,10 +2,12 @@ import { Link } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { PLATFORMS, type Platform } from './download.data'
 import { DeviceIcon } from './icons'
+import { formError, sendForm, useFormTicket } from '@/site/live'
+import { Trap, trapValue } from '@/site/trap'
 
 const valid = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)
 
-/** The waitlist form. It validates in the page and shows its success state; nothing is sent anywhere yet. */
+/** The waitlist form. It validates in the page, then joins the waitlist (POST /waitlist, one entry per email). */
 export function Waitlist() {
   const [email, setEmail] = useState('')
   const [emailErr, setEmailErr] = useState('')
@@ -17,9 +19,13 @@ export function Waitlist() {
   const emailRef = useRef<HTMLInputElement>(null)
   const firstPlat = useRef<HTMLInputElement>(null)
   const doneRef = useRef<HTMLDivElement>(null)
+  const [busy, setBusy] = useState(false)
+  const ticket = useFormTicket()
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (busy) return
+    const form = e.currentTarget
     const v = email.trim()
     const emailOk = valid(v)
     setEmailErr(emailOk ? '' : v ? 'That email doesn’t look right. Check for a typo.' : 'Enter your email so we can tell you when the apps are ready.')
@@ -28,8 +34,20 @@ export function Waitlist() {
       ;(emailOk ? firstPlat : emailRef).current?.focus()
       return
     }
-    setDone({ email: v, plats: PLATFORMS.filter((p) => plats.includes(p)), early })
-    requestAnimationFrame(() => doneRef.current?.focus())
+    setBusy(true)
+    try {
+      const chosen = PLATFORMS.filter((p) => plats.includes(p))
+      await sendForm('/waitlist', { email: v, platforms: chosen, how: how || undefined, early }, await ticket(), trapValue(form))
+      setDone({ email: v, plats: chosen, early })
+      requestAnimationFrame(() => doneRef.current?.focus())
+    } catch (err) {
+      const fe = formError(err)
+      if (fe.field === 'platforms') setPlatErr(fe.message)
+      else setEmailErr(fe.message)
+      emailRef.current?.focus()
+    } finally {
+      setBusy(false)
+    }
   }
 
   const again = () => {
@@ -102,7 +120,8 @@ export function Waitlist() {
           <input type="checkbox" name="early" style={{ marginTop: 4, accentColor: '#0b0b10' }} checked={early} onChange={(e) => setEarly(e.target.checked)} />
           I'd like to try early versions and share feedback.
         </label>
-        <button className="btn" type="submit">
+        <Trap />
+        <button className="btn" type="submit" disabled={busy} aria-busy={busy || undefined}>
           Join the waitlist
         </button>
         <p className="fine">

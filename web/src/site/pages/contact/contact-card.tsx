@@ -1,5 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { useRef, useState, type FormEvent } from 'react'
+import { formError, sendForm, useFormTicket } from '@/site/live'
+import { Trap, trapValue } from '@/site/trap'
 import { PATHS, SIZES, TOPICS, URGENCY, type Field, type PathKey } from './contact.data'
 
 type Values = Record<Field, string>
@@ -17,6 +19,8 @@ export function ContactCard({ path }: { path: PathKey }) {
   const [errs, setErrs] = useState<Partial<Record<Field, string>>>({})
   const [warned, setWarned] = useState(false)
   const [receipt, setReceipt] = useState<Receipt | null>(null)
+  const [busy, setBusy] = useState(false)
+  const ticket = useFormTicket()
   const sent = receipt !== null
   const [shownPath, setShownPath] = useState(path)
   const refs = useRef<Partial<Record<Field, HTMLElement | null>>>({})
@@ -57,8 +61,10 @@ export function ContactCard({ path }: { path: PathKey }) {
     </span>
   )
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (busy) return
+    const form = e.currentTarget
     const found: Partial<Record<Field, string>> = {}
     if (t('name').length < 2) found.name = 'Please tell us your name.'
     if (!emailOk(t('email'))) found.email = 'Enter an email address like name@example.com.'
@@ -76,6 +82,8 @@ export function ContactCard({ path }: { path: PathKey }) {
     }
     if (t('msg').length < 20) found.msg = `A little more detail, please (${20 - t('msg').length} more characters).`
     if (/(sk-|ghp_|github_pat_|-----BEGIN)/.test(t('msg'))) found.msg = 'This looks like it contains a key or token. Please remove it: we never need it.'
+    // A task's own link from the app (/chat/<id>) counts as a task link too.
+    if (found.task && /^\/chat\/[0-9a-f-]{36}$/i.test(t('task'))) delete found.task
     // The personal email check is a soft warning: it lets the message through on a second try.
     if (found.email === WORK_EMAIL) {
       if (warned) delete found.email
@@ -84,17 +92,33 @@ export function ContactCard({ path }: { path: PathKey }) {
     setErrs(found)
     const first = ORDER.find((k) => found[k])
     if (first) return refs.current[first]?.focus()
-    const team = c.team.toLowerCase()
-    setReceipt({
-      ref: `${c.prefix}-${Math.floor(10000 + Math.random() * 89999)}`,
-      title: `Thanks, ${t('name').split(' ')[0]}. It's with the ${team}.`,
-      read: `Someone from the ${team} will read it in full.`,
-      eta: c.etaLong,
-      email: t('email'),
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      msg: t('msg'),
-    })
-    requestAnimationFrame(() => receiptRef.current?.focus())
+    // The server issues the reference, routes security reports to the security team and repeats these checks.
+    setBusy(true)
+    try {
+      const body: Record<string, unknown> = { path, name: t('name'), email: t('email'), msg: t('msg') }
+      if (path === 'sales') Object.assign(body, { company: t('company'), size: t('size') || undefined })
+      if (path === 'support') Object.assign(body, { topic: t('topic'), task: t('task') || undefined, urgency: v.urgency })
+      if (path === 'press') Object.assign(body, { pub: t('pub'), deadline: t('deadline') || undefined })
+      const r = await sendForm<{ reference: string; receivedAt: string; team: string }>('/contact/messages', body, await ticket(), trapValue(form))
+      const team = r.team === 'security' ? 'security team' : c.team.toLowerCase()
+      setReceipt({
+        ref: r.reference,
+        title: `Thanks, ${t('name').split(' ')[0]}. It's with the ${team}.`,
+        read: `Someone from the ${team} will read it in full.`,
+        eta: c.etaLong,
+        email: t('email'),
+        time: new Date(r.receivedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        msg: t('msg'),
+      })
+      requestAnimationFrame(() => receiptRef.current?.focus())
+    } catch (err) {
+      const fe = formError(err)
+      const k = (ORDER as string[]).includes(fe.field ?? '') ? (fe.field as Field) : 'msg'
+      setErrs({ [k]: fe.message })
+      refs.current[k]?.focus()
+    } finally {
+      setBusy(false)
+    }
   }
 
   const reset = () => {
@@ -247,7 +271,8 @@ export function ContactCard({ path }: { path: PathKey }) {
           <p>
             We'll use your details only to answer this message. See our <Link to="/privacy">privacy policy</Link>.
           </p>
-          <button className="btn" type="submit">
+          <Trap />
+          <button className="btn" type="submit" disabled={busy} aria-busy={busy || undefined}>
             {c.btn}
           </button>
         </div>
