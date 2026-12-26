@@ -1,16 +1,9 @@
 /** Blog posts, newest first. The blog index and the post pages both read this list. */
 
-export const TOPICS = [
-  { id: 'engineering', label: 'Engineering', color: '#8fd6a8' },
-  { id: 'product', label: 'Product', color: '#c3b2ff' },
-  { id: 'field', label: 'Field notes', color: '#ff9fc0' },
-  { id: 'company', label: 'Company', color: '#ffb894' },
-] as const
-
-export type Topic = (typeof TOPICS)[number]['id']
-
-export const isTopic = (v: unknown): v is Topic => TOPICS.some((t) => t.id === v)
-export const topicOf = (id: Topic) => TOPICS.find((t) => t.id === id) ?? TOPICS[0]
+// The topics live in their own small file: the blog list's search check
+// needs them on every page load, and the posts can then load with the page.
+import type { Topic } from './topics'
+export { TOPICS, isTopic, topicOf, type Topic } from './topics'
 
 /** A painted cover; each name is a background in blog.css (.cv-*). */
 export type Cover = 'review' | 'team' | 'net' | 'task' | 'restore' | 'phone' | 'choice' | 'flaky' | 'button' | 'week' | 'api'

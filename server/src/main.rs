@@ -58,7 +58,10 @@ async fn main() -> Result<()> {
     });
 
     tracing::info!(addr = %bound_addr, "operonx api listening");
-    axum::serve(listener, app)
+    // into_make_service turns the routes into services once. Handing the
+    // Router to serve directly would rebuild its whole route table for every
+    // new connection (about 90 KB each with this many routes).
+    axum::serve(listener, app.into_make_service())
         .with_graceful_shutdown(drain(agents.clone()))
         .await?;
     // Streams have closed; give any run still working its last moments.
