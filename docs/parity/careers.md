@@ -44,10 +44,10 @@ Recruiting page: how the team works, benefits, open roles and the application fo
 | careers-038 | Apply | Errors clear on input | Each field's error clears as you type in it | real (client only) | nothing |
 | careers-039 | Apply | Focus first error | On submit, the first field with an error gets focus; aria-invalid and aria-describedby set | real (client only) | nothing |
 | careers-040 | Apply | Privacy fine print | Data used only to consider you, deleted after 12 months; link to privacy | real | nothing |
-| careers-041 | Apply | Send application | Submits the application | simulated (validates and shows success; nothing is sent or stored) | New POST /careers/applications (name, email, role, link, note) into a job_applications table, email to the hiring inbox (email provider), rate limit + spam check |
-| careers-042 | Apply | Success card | "Thanks, <first name>. It's with us." with the chosen role; "a person will reply within five working days"; focus moves to it | simulated (shown without anything sent) | careers-041; reply promise needs someone reading the hiring inbox |
+| careers-041 | Apply | Send application | Submits the application | real | nothing (POST /careers/applications into job_applications, to the hiring inbox, with a receipt; rate limits and bot checks) |
+| careers-042 | Apply | Success card | "Thanks, <first name>. It's with us." with the chosen role; "a person will reply within five working days"; focus moves to it | real | Business: someone reading the hiring inbox within five working days |
 | careers-043 | Apply | Send another | Resets the form and counter, focuses name | real (client only) | nothing |
-| careers-044 | Apply | 12-month deletion promise | "delete it after 12 months unless you ask us to keep it" | missing | Daily job deleting job_applications older than 12 months unless flagged keep |
+| careers-044 | Apply | 12-month deletion promise | "delete it after 12 months unless you ask us to keep it" | real | nothing (daily job deletes applications older than 12 months unless keep is set) |
 | careers-045 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop from design |
 | careers-046 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | careers-047 | Layout | Responsive | ≤900 px hero, perks, apply and role body stack; aside becomes a row; captions stack | real (client only) | nothing |
@@ -62,4 +62,4 @@ Recruiting page: how the team works, benefits, open roles and the application fo
 - An email delivery provider (shared with contact, security, forgot, verify)
 
 ## Counts
-real: 11 · real (client only): 29 · sample: 5 · simulated: 2 · missing: 1 · differs: 1 · total: 49
+real: 14 · real (client only): 29 · sample: 5 · simulated: 0 · missing: 0 · differs: 1 · total: 49

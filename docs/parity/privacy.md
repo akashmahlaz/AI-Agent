@@ -38,11 +38,11 @@ How the company collects, uses, shares and keeps personal data, and the rights p
 | privacy-032 | Promise | Account details include organization and role (02) | Collected at sign-up or later | missing (no organization or role fields) | Organizations and memberships (shared with org screens) |
 | privacy-033 | Promise | Model keys stored encrypted, never shown again (02) | Write-only keys | real (AES-256-GCM; GET /providers returns no key) | nothing |
 | privacy-034 | Promise | Billing details via a payment processor, last four digits only (02) | Card data never touches us | missing (no billing) | BLOCKED: payment provider not chosen |
-| privacy-035 | Promise | Messages from support, sales, press forms and job applications (02) | Those forms send to us | simulated (contact and careers forms send nothing) | POST /contact/messages and POST /careers/applications |
+| privacy-035 | Promise | Messages from support, sales, press forms and job applications (02) | Those forms send to us | real | nothing (contact, careers and trust forms all send) |
 | privacy-036 | Promise | Usage and device data incl. IP and approximate location (02) | Collected automatically | missing (no usage events or IP logging today) | Decide what to log; if kept, an events table with IP and 30-day purge |
 | privacy-037 | Promise | Product news only if you opt in, unsubscribe any time (03) | Marketing opt-in | missing | users.marketing_opt_in + unsubscribe link endpoint GET /email/unsubscribe?token= |
 | privacy-038 | Promise | "GitHub, when you ask us to open a pull request" (06) | PRs only on request | real | nothing (PRs open only from the review page) |
-| privacy-039 | Promise | Subprocessor list on request through the trust center (06) | Request form on security page | simulated (security page form sends nothing) | POST /trust/document-requests; a real subprocessor list |
+| privacy-039 | Promise | Subprocessor list on request through the trust center (06) | Request form on security page | real (the trust request form sends) | A written subprocessor list to send |
 | privacy-040 | Promise | Enterprise customers choose the region (07) | Region choice for workspaces and stored content | missing | BLOCKED: one server today; needs a second region and per-org region routing |
 | privacy-041 | Promise | Retention: workspace 7 days after close or at once on delete (08) | Auto deletion | missing (task folders stay) | Workspace cleanup job + delete on chat delete |
 | privacy-042 | Promise | Retention: task threads while account open, deletable sooner (08) | Delete per chat | real (DELETE /agent/conversations/{id}) | nothing |
@@ -51,7 +51,7 @@ How the company collects, uses, shares and keeps personal data, and the rights p
 | privacy-045 | Promise | Retention: encrypted backups 35 days rolling (08) | Backups | missing (no backup policy documented in the repo) | Database backups with encryption and 35-day expiry |
 | privacy-046 | Promise | Retention: account data deleted within 30 days of closing (08) | Account closing | missing | DELETE /account + 30-day purge job |
 | privacy-047 | Promise | Retention: billing records per tax law (08) | Billing records | missing | BLOCKED with billing |
-| privacy-048 | Promise | Retention: job applications 12 months (08) | Applications purge | missing | careers-044 job |
+| privacy-048 | Promise | Retention: job applications 12 months (08) | Applications purge | real | nothing (careers purge job) |
 | privacy-049 | Promise | Protection claims: encryption at rest, staff can't read without a share (09) | As on security page | differs (only keys encrypted; no share-with-support control) | security-046 to security-048, security-061 |
 | privacy-050 | Promise | Breach notice to you and authorities as law requires (09) | Breach notification | missing | Incident process + email provider to notify affected users |
 | privacy-051 | Promise | Rights: most of this in account settings (10) | Self-serve rights | missing (Settings has no profile edit, export or delete account) | PATCH /auth/me, GET /account/export, DELETE /account + Settings UI |
@@ -76,4 +76,4 @@ How the company collects, uses, shares and keeps personal data, and the rights p
 - BLOCKED: billing provider, second region, counsel review
 
 ## Counts
-real: 31 · real (client only): 9 · sample: 0 · simulated: 2 · missing: 17 · differs: 2 · total: 61
+real: 34 · real (client only): 9 · sample: 0 · simulated: 0 · missing: 16 · differs: 2 · total: 61

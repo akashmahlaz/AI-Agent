@@ -34,7 +34,7 @@ What people and their agents may and may not do with the service. Shared legal r
 | acceptable-use-028 | Promise | CSAM reported to the authorities (04) | Detection and reporting | missing | BLOCKED: legal process and a reporting channel (e.g. NCMEC) decided with counsel; abuse review tooling |
 | acceptable-use-029 | Promise | Plan limits on concurrent tasks, run time and storage, shown on pricing (07) | Enforced per-plan limits | missing (no plans, no per-user limits) | Plan limits table + enforcement in POST /agent/runs (concurrency, run time) and storage quota; BLOCKED with billing |
 | acceptable-use-030 | Promise | "We'll contact you before taking any other step" on heavy use (07) | Usage outreach | missing | Usage report per account (GET /admin/usage exists for the operator) + email |
-| acceptable-use-031 | Promise | Reporting misuse through Support → "Security report" (09) | Report path | simulated (the contact form sends nothing) | contact-033 delivery to the security inbox |
+| acceptable-use-031 | Promise | Reporting misuse through Support → "Security report" (09) | Report path | real | nothing (security reports reach the security inbox) |
 | acceptable-use-032 | Promise | Enforcement: pause tasks, restrict features, suspend or close accounts (10) | Operator actions | missing | users.status (active/suspended), run blocking for suspended users, operator endpoints to pause runs and suspend accounts, audit log |
 | acceptable-use-033 | Promise | Notice and appeal by replying (10) | Enforcement notice email | missing | Email provider + notice templates |
 | acceptable-use-034 | Promise | Told before material changes (11) | Change notices | missing | Email broadcast + GET /notices |
@@ -53,4 +53,4 @@ What people and their agents may and may not do with the service. Shared legal r
 - BLOCKED: CSAM reporting process with counsel
 
 ## Counts
-real: 23 · real (client only): 9 · sample: 0 · simulated: 1 · missing: 6 · differs: 1 · total: 40
+real: 24 · real (client only): 9 · sample: 0 · simulated: 0 · missing: 6 · differs: 1 · total: 40

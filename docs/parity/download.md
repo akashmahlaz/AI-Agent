@@ -34,7 +34,7 @@ Tells people the Mac and phone apps are coming, without inventing a date, and co
 | download-028 | Waitlist | Apps validation | "Choose at least one app." and focus on the first checkbox | real (client only) | nothing |
 | download-029 | Waitlist | How do you work? select | Optional: On my own / In a small team / In a larger engineering organization | real (client only) | nothing (sent with the form once download-031 exists) |
 | download-030 | Waitlist | Early versions checkbox | "I'd like to try early versions and share feedback." | real (client only) | nothing (sent with the form once download-031 exists) |
-| download-031 | Waitlist | Join the waitlist submit | On success hides the form and shows the done card; nothing is sent | simulated | New POST /waitlist {email, platforms[], how, early} (public, rate-limited, dedupe by email) into a new waitlist table |
+| download-031 | Waitlist | Join the waitlist submit | On success hides the form and shows the done card; nothing is sent | real | nothing (POST /waitlist, one row per email, rate limited) |
 | download-032 | Waitlist | Privacy line | Link to /privacy | real | nothing |
 | download-033 | Waitlist | Done card | Tick, "You're on the list", "We'll email you@… the day these apps are / this app is ready", chips for each app + "Early versions"; card takes focus | real (client only) | nothing; the launch email itself needs an email service and a one-off send job from the waitlist table |
 | download-034 | Waitlist | Done: Open in the browser | To /chat | real | nothing |
@@ -57,4 +57,4 @@ Tells people the Mac and phone apps are coming, without inventing a date, and co
 - GET /status/summary for the footer.
 
 ## Counts
-real: 17 · real (client only): 21 · sample: 0 · simulated: 1 · missing: 3 · differs: 2 · total: 44
+real: 18 · real (client only): 21 · sample: 0 · simulated: 0 · missing: 3 · differs: 2 · total: 44

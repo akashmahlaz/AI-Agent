@@ -64,7 +64,7 @@ One long documentation page with a left nav, a right "On this page" list and a s
 | docs-058 | API | Response 201 example + Copy | id task_…, status, workspace network none, agents, pull_request null | real (client only) | nothing; the real response shape needs docs-055 |
 | docs-059 | API | Stream events text + SSE example + Copy | agent.message, test.run, task.status events; reconnect with Last-Event-ID | differs | GET /agent/runs/{id}/sse exists but resumes with ?last_seq, not Last-Event-ID, and has no agent.message / test.run / task.status event names. Needs the /v1 event names and Last-Event-ID support |
 | docs-060 | API | Errors table | 401 invalid_token, 403 repo_not_installed, 409 branch_exists, 429 rate_limited (Retry-After), 402 spend_limit | missing | Needs these error codes in the /v1 API, rate limiting with Retry-After, spend limits |
-| docs-061 | Footer of article | Was this page helpful? Yes / Not yet | Buttons disappear and a thanks line shows (two texts) | simulated | Nothing is recorded. Needs POST /docs/feedback {page, helpful} (public) + table |
+| docs-061 | Footer of article | Was this page helpful? Yes / Not yet | Buttons disappear and a thanks line shows (two texts) | real | nothing (POST /docs/feedback into docs_feedback; one vote per visitor per page a day, no address kept) |
 | docs-062 | Footer of article | Next links | Changelog; "Why we gave our agents a reviewer" blog post | real | nothing |
 | docs-063 | TOC | On this page | Overview, Quickstart, Agents, Workspaces, Model providers, API reference; current section marked by scroll spy | real (client only) | nothing |
 | docs-064 | TOC | Stuck on something? Talk to a person | Link to /contact | real | nothing |
@@ -88,4 +88,4 @@ One long documentation page with a left nav, a right "On this page" list and a s
 - GET /status/summary for the footer.
 
 ## Counts
-real: 21 · real (client only): 24 · sample: 1 · simulated: 1 · missing: 11 · differs: 11 · total: 69
+real: 22 · real (client only): 24 · sample: 1 · simulated: 0 · missing: 11 · differs: 11 · total: 69

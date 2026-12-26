@@ -78,7 +78,7 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 | security-070 | 11 Policies | Checkboxes and count | Picking updates "N documents selected"; clears any sent message | real (client only) | nothing |
 | security-071 | 11 Policies | No selection error | "Choose at least one document above." in red; focus first box | real (client only) | nothing |
 | security-072 | 11 Policies | Work email | "Enter a work email like name@company.com."; clears on input | real (client only) | nothing |
-| security-073 | 11 Policies | Request documents | Sends the request | simulated (no request) | New POST /trust/document-requests (email, documents[]) + email to the security inbox; optional NDA e-sign step (BLOCKED: signing provider) |
+| security-073 | 11 Policies | Request documents | Sends the request | real | nothing for the request (POST /trust/document-requests, to OPERON_INBOX_TRUST or the security inbox, with a receipt). The NDA e-sign step stays BLOCKED on a signing provider |
 | security-074 | 11 Policies | Received message | "We'll send N documents to <email> within one business day. Some need a signed NDA first"; focus moves to it | differs (built says "as soon as it is ready") and simulated | security-073 |
 | security-075 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop |
 | security-076 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
@@ -99,4 +99,4 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 - Business/BLOCKED: SOC 2, pen test, counsel-reviewed DPA, written policy PDFs, staffed security inbox, operational access controls
 
 ## Counts
-real: 14 · real (client only): 19 · sample: 0 · simulated: 2 · missing: 18 · differs: 25 · total: 78
+real: 15 · real (client only): 19 · sample: 0 · simulated: 1 · missing: 18 · differs: 25 · total: 78

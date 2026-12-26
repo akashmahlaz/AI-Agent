@@ -1,6 +1,8 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useRef, useState, type CSSProperties, type FormEvent, type MouseEvent } from 'react'
 import { NAME } from '@/lib/brand'
+import { confirmedFromEmail, formError, sendForm, useFormTicket } from '@/site/live'
+import { Trap, trapValue } from '@/site/trap'
 import { useReveal } from '@/site/use-reveal'
 import { POSTS, TOPICS, shortDate, topicOf, type Post, type Topic } from './blog.data'
 import { Lamp } from './lamp'
@@ -207,16 +209,31 @@ function Newsletter() {
   const [email, setEmail] = useState('')
   const [onlyEng, setOnlyEng] = useState(false)
   const [error, setError] = useState('')
-  const [done, setDone] = useState(false)
+  // 'check': waiting for the confirmation link; 'yes': confirmed from the email.
+  const [done, setDone] = useState<false | 'check' | 'yes'>(() => (confirmedFromEmail() ? 'yes' : false))
+  const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
-  const submit = (e: FormEvent) => {
+  const ticket = useFormTicket()
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (busy) return
     if (!EMAIL.test(email.trim())) {
       setError('Please enter a valid email address.')
       input.current?.focus()
       return
     }
-    setDone(true)
+    const form = e.currentTarget
+    setBusy(true)
+    try {
+      await sendForm('/subscriptions/blog', { email: email.trim(), topics: onlyEng ? ['engineering'] : [] }, await ticket(), trapValue(form))
+      setError('')
+      setDone('check')
+    } catch (err) {
+      setError(formError(err).message)
+      input.current?.focus()
+    } finally {
+      setBusy(false)
+    }
   }
   // The section was faded in by useReveal before anyone can submit, so it keeps `in` when it changes class.
   return (
@@ -233,18 +250,20 @@ function Newsletter() {
             Email
           </label>
           <input ref={input} className="input" id="nEmail" type="email" placeholder="you@company.com" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <button className="btn" type="submit">
+          <Trap />
+          <button className="btn" type="submit" disabled={busy} aria-busy={busy || undefined}>
             Subscribe
           </button>
         </form>
-        <label className="chk" hidden={done}>
+        <label className="chk" hidden={!!done}>
           <input type="checkbox" checked={onlyEng} onChange={(e) => setOnlyEng(e.target.checked)} /> Only engineering posts
         </label>
         <p className="err" role="alert">
           {error}
         </p>
         <p className="ok" role="status">
-          {done && `✓ Subscribed. ${onlyEng ? 'You will only get engineering posts.' : 'The next post arrives in about two weeks.'}`}
+          {done === 'check' && `✓ Check ${email.trim()} for a link to confirm. ${onlyEng ? 'Then you will only get engineering posts.' : 'The next post arrives in about two weeks.'}`}
+          {done === 'yes' && '✓ Subscribed. The next post arrives in about two weeks.'}
         </p>
       </div>
     </section>
