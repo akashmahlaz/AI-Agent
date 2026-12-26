@@ -24,7 +24,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [docs](docs.md) | 20 | 24 | 2 | 1 | 11 | 11 | 69 |
 | [download](download.md) | 16 | 21 | 1 | 1 | 3 | 2 | 44 |
 | [dpa](dpa.md) | 29 | 9 | 1 | 1 | 14 | 5 | 59 |
-| [emails](emails.md) | 23 | 12 | 20 | 4 | 10 | 0 | 69 |
+| [emails](emails.md) | 45 | 15 | 1 | 1 | 6 | 1 | 69 |
 | [enterprise](enterprise.md) | 18 | 17 | 2 | 0 | 14 | 12 | 63 |
 | [environments](environments.md) | 62 | 41 | 4 | 0 | 1 | 7 | 115 |
 | [forgot](forgot.md) | 15 | 9 | 1 | 0 | 0 | 0 | 25 |
@@ -34,7 +34,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [invite](invite.md) | 27 | 7 | 5 | 6 | 0 | 0 | 45 |
 | [login](login.md) | 15 | 12 | 3 | 0 | 2 | 3 | 35 |
 | [members](members.md) | 61 | 32 | 10 | 2 | 3 | 0 | 108 |
-| [mobile](mobile.md) | 3 | 14 | 26 | 12 | 11 | 0 | 66 |
+| [mobile](mobile.md) | 8 | 14 | 25 | 10 | 8 | 1 | 66 |
 | [onboarding](onboarding.md) | 22 | 33 | 0 | 0 | 2 | 16 | 73 |
 | [org-billing](org-billing.md) | 3 | 26 | 32 | 17 | 4 | 0 | 82 |
 | [org-providers](org-providers.md) | 5 | 22 | 30 | 21 | 2 | 0 | 80 |
@@ -46,7 +46,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [privacy](privacy.md) | 29 | 9 | 1 | 2 | 17 | 3 | 61 |
 | [product](product.md) | 32 | 17 | 1 | 0 | 2 | 14 | 66 |
 | [repos](repos.md) | 57 | 17 | 8 | 0 | 2 | 2 | 86 |
-| [review](review.md) | 40 | 39 | 1 | 3 | 4 | 12 | 99 |
+| [review](review.md) | 43 | 39 | 1 | 1 | 4 | 11 | 99 |
 | [roles](roles.md) | 24 | 28 | 5 | 2 | 1 | 0 | 60 |
 | [runners](runners.md) | 9 | 19 | 18 | 25 | 3 | 0 | 74 |
 | [security](security.md) | 12 | 19 | 1 | 2 | 18 | 26 | 78 |
@@ -62,7 +62,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 13 | 18 | 26 | 10 | 2 | 2 | 71 |
-| **All** | 1432 | 1224 | 487 | 272 | 211 | 221 | 3847 |
+| **All** | 1462 | 1227 | 467 | 265 | 204 | 222 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 

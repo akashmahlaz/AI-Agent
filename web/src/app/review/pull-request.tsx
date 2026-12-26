@@ -1,7 +1,9 @@
 // The pull request editor: base branch, title, description with preview,
 // reviewers and options, then Open pull request and its success state.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { api, post } from '@/lib/api'
 import { NAME } from '@/lib/brand'
 import { Branch, Check, Copy, Down, GitHub, PullIc, Warn } from './icons'
 import { sample } from './review.data'
@@ -106,13 +108,47 @@ export function PullRequest({
     if (opened) doneRef.current?.focus({ preventScroll: true })
   }, [opened])
 
-  const merge = model.merge(base)
-  const conflict = model.sample && !merge.ok && !rebased[base]
+  // A real task: has its base branch moved under the same files on GitHub?
+  const qc = useQueryClient()
+  const live = !model.sample && !!model.repo && base === model.defaultBase && !opened
+  const cq = useQuery({
+    queryKey: ['conflicts', model.id],
+    queryFn: () => api<{ conflict: { files: string[]; base: string; behind: number } | null }>(`/agent/conversations/${model.id}/conflicts`),
+    enabled: live,
+    retry: false,
+    staleTime: 30_000,
+  })
+  const found = live ? cq.data?.conflict : null
+  const merge = live
+    ? cq.isPending
+      ? { ok: true, text: `Checking ${base} on GitHub for conflicts…` }
+      : cq.isError
+        ? { ok: true, text: `Couldn't check ${base} just now. The agent checks again when it opens the pull request.` }
+        : found
+          ? { ok: false, text: `${found.files.length} file${found.files.length === 1 ? '' : 's'} changed on ${base} since this task started:` }
+          : { ok: true, text: `Able to merge. No conflicts with ${base}.` }
+    : model.merge(base)
+  const conflict = (model.sample || !!found) && !merge.ok && !rebased[base]
   const mine = st.notes.filter((n) => n.state === 'pending')
   const notesLine = `${st.counts.open} open note${st.counts.open === 1 ? '' : 's'}` + (st.counts.mine ? ` · ${st.counts.mine} comment${st.counts.mine === 1 ? '' : 's'} to post` : '')
 
   const rebase = async () => {
     setRebasing(true)
+    if (!model.sample) {
+      try {
+        await post(`/agent/conversations/${model.id}/rebase`, {})
+        toast(`The agents are putting the latest ${base} under this work. Checks run again when they're done.`)
+      } catch (e) {
+        toast(e instanceof Error ? e.message : 'Couldn’t start the rebase')
+        if (alive.current) setRebasing(false)
+        return
+      }
+      if (!alive.current) return
+      setRebasing(false)
+      setRebased((r) => ({ ...r, [base]: true }))
+      void qc.invalidateQueries({ queryKey: ['conflicts', model.id] })
+      return
+    }
     await new Promise((r) => setTimeout(r, reducedMotion() ? 0 : 2600))
     if (!alive.current) return
     setRebasing(false)
@@ -225,13 +261,15 @@ export function PullRequest({
               {rebasing ? (
                 <>
                   <span className={s.spin} />
-                  <span className={s.shimmer}>Coder is rebasing onto {base} and resolving create.ts…</span>
+                  <span className={s.shimmer}>
+                    {model.sample ? `Coder is rebasing onto ${base} and resolving create.ts…` : `Putting the latest ${base} under this work…`}
+                  </span>
                 </>
               ) : conflict ? (
                 <>
                   <Warn />
                   <span>
-                    {merge.text} <span className="mono">api/orders/create.ts</span>.
+                    {merge.text} <span className="mono">{found ? found.files.slice(0, 3).join(', ') + (found.files.length > 3 ? ` and ${found.files.length - 3} more` : '') : 'api/orders/create.ts'}</span>.
                   </span>
                   <button type="button" onClick={() => void rebase()}>
                     Ask agents to rebase
@@ -240,7 +278,13 @@ export function PullRequest({
               ) : (
                 <>
                   <Check s={15} w={2} />
-                  <span>{rebased[base] ? `Rebased onto ${base}. No conflicts, and all checks pass again.` : merge.text}</span>
+                  <span>
+                    {rebased[base]
+                      ? model.sample
+                        ? `Rebased onto ${base}. No conflicts, and all checks pass again.`
+                        : `The agents are on the latest ${base}. Open the pull request once they hand back.`
+                      : merge.text}
+                  </span>
                 </>
               )}
             </div>
