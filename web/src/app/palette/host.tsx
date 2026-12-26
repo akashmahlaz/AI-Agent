@@ -62,7 +62,8 @@ export function PaletteHost({ children }: { children: ReactNode }) {
     } catch {
       /* no location: nothing to preview */
     }
-    if (!s) return
+    // A design tool: only in development.
+    if (!s || !import.meta.env.DEV) return
     setPreview({ state: s as PaletteState, n: 1 })
     setLoaded(true)
     setOpen(true)

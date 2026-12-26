@@ -55,8 +55,12 @@ export let REPO_NAMES: readonly string[] = REPOS
 // The live board swaps in the workspace's people, groups and repositories
 // (the components read these names), and puts the sample back when it closes.
 const SAMPLE_DIR = { me: ME, people: { ...PEOPLE }, groups: GROUP_NAMES, repos: REPO_NAMES }
+/** The design's sample people, for the galleries and preview states. */
+export const SAMPLE_PEOPLE: Readonly<Record<string, Person>> = SAMPLE_DIR.people
+/** Outside development nobody is invented: just you, until the workspace's people load. */
+const EMPTY_DIR = { me: 'me', people: { me: { name: 'You', initial: '', tone: '', group: '' } }, groups: [] as string[], repos: [] as readonly string[] }
 export function setDirectory(d?: { me: string; people: Record<string, Person>; groups: string[]; repos: readonly string[] }) {
-  const x = d ?? SAMPLE_DIR
+  const x = d ?? (import.meta.env.DEV ? SAMPLE_DIR : EMPTY_DIR)
   ME = x.me
   for (const k of Object.keys(PEOPLE)) delete PEOPLE[k]
   Object.assign(PEOPLE, x.people)
@@ -164,3 +168,5 @@ export const SCRIPT: { ms: number; id: number; move: (t: Task) => Task; say: 'fl
 export const ago = (m: number) => (m < 60 ? m + 'm' : m < 1440 ? Math.round(m / 60) + 'h' : Math.round(m / 1440) + 'd')
 export const n = (x: number) => x.toLocaleString('en-US')
 export const first = (k: string) => (PEOPLE[k]?.name ?? '').split(' ')[0]!
+
+if (!import.meta.env.DEV) setDirectory()

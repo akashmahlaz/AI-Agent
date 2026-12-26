@@ -13,7 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useWorkspaces } from '@/app/org/workspace'
 import { listen, reconnect } from '@/lib/live'
 import { boardApi, boardQuery, commentsOf, toComment, toTask, uuidOf, type LiveTask } from './live'
-import { usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, usePreview } from '@/app/ui-kit/preview'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { route } from '@/app/org/routes'
 import { MenuButton, StateMenu, Svg, WarnIc, useRichToast } from './team-base'
@@ -42,13 +42,19 @@ const BoardIc = ({ s }: { s: number }) => (
 export function BoardPage() {
   const [state, setState] = usePreview(STATES)
   const [pick, setPick] = useState(0)
-  const [tasks, setTasks] = useState<Task[]>(TASKS)
-  const [comments, setComments] = useState<Record<number, Comment[]>>(COMMENTS)
-  const [activity, setActivity] = useState<Record<number, Activity[]>>(ACTIVITY)
+  const [tasks, setTasks] = useState<Task[]>(DESIGN_TOOLS ? TASKS : [])
+  const [comments, setComments] = useState<Record<number, Comment[]>>(DESIGN_TOOLS ? COMMENTS : {})
+  const [activity, setActivity] = useState<Record<number, Activity[]>>(DESIGN_TOOLS ? ACTIVITY : {})
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
   const [view, setView] = useState<'board' | 'list'>('board')
   const [mode, setMode] = useState<Mode>('loading')
-  const [stale, setStale] = useState(false)
+  const [stale, setStaleNow] = useState(false)
+  /** When live updates stopped, for the banner. */
+  const [lostAt, setLostAt] = useState<number | null>(null)
+  const setStale = useCallback((v: boolean) => {
+    setStaleNow(v)
+    setLostAt((at) => (v ? (at ?? Date.now()) : null))
+  }, [])
   const [reconnecting, setReconnecting] = useState(false)
   const [selId, setSelId] = useState<number | null>(null)
   const [shownId, setShownId] = useState<number | null>(null)
@@ -73,8 +79,8 @@ export function BoardPage() {
   const bq = useQuery({ ...boardQuery(ws), enabled: real })
   const bqData = useRef(bq.data)
   bqData.current = bq.data
-  const wsName = real ? (wsNow?.name ?? '') : 'Kirana Labs'
-  const groupCount = real ? (bq.data?.groups.length ?? 0) : 6
+  const wsName = real || !DESIGN_TOOLS ? (wsNow?.name ?? '') : 'Kirana Labs'
+  const groupCount = real || !DESIGN_TOOLS ? (bq.data?.groups.length ?? 0) : 6
 
   const live = mode === 'live' && !stale
   const liveRef = useRef(live)
@@ -121,6 +127,8 @@ export function BoardPage() {
         const d = bqData.current
         return setMode(d ? (d.tasks.length ? 'live' : 'empty') : 'loading')
       }
+      // Outside development the board waits for the live workspace; it never draws the sample.
+      if (!DESIGN_TOOLS) return setMode('loading')
       if (pick > 0) return setMode('live')
       // First visit: a short skeleton, then the board.
       setMode('loading')
@@ -145,7 +153,8 @@ export function BoardPage() {
     }
     const d = bq.data
     if (!d) {
-      if (bq.isError) setMode('empty')
+      // The first read failed: the banner says so and Reconnect reads again.
+      if (bq.isError) setStale(true)
       return
     }
     setDirectory({ me: d.me, people: d.people, groups: d.groups, repos: d.repos })
@@ -452,13 +461,23 @@ export function BoardPage() {
         {stale && (
           <div className="banner" role="alert">
             <WarnIc />
-            <span>Live updates stopped 2 minutes ago. Cards may be out of date. Agents keep working while we reconnect.</span>
+            <span>
+              {real
+                ? `Live updates stopped${lostAt ? ' at ' + new Date(lostAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}. Cards may be out of date. Agents keep working while we reconnect.`
+                : 'Live updates stopped 2 minutes ago. Cards may be out of date. Agents keep working while we reconnect.'}
+            </span>
             <button
               type="button"
               className="btn sm"
               onClick={() => {
                 setReconnecting(true)
-                if (real) return reconnect(ws)
+                if (real) {
+                  void bq.refetch().then((x) => {
+                    if (x.data) setStale(false)
+                    setReconnecting(false)
+                  })
+                  return reconnect(ws)
+                }
                 later(() => {
                   setStale(false)
                   setReconnecting(false)
