@@ -675,6 +675,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     agent_ctx.allowed_repos = spec.allowed_repos.clone();
     agent_ctx.work_branch = spec.work_branch.clone();
     agent_ctx.conversation_id = Some(spec.conversation_id);
+    agent_ctx.workspace_id = spec.workspace_id;
+    agent_ctx.run_id = Some(spec.run_id);
+    agent_ctx.agent_key = spec.agent_key().map(str::to_owned);
 
     // A coding conversation on a repo starts from a fresh clone of it.
     if let Some(repo) = spec.repo.as_deref() {

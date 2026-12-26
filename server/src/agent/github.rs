@@ -396,3 +396,8 @@ pub async fn compare(client: &Client, token: &str, owner: &str, repo: &str, base
 pub async fn commit_pulls(client: &Client, token: &str, owner: &str, repo: &str, sha: &str) -> Result<Value> {
     get_json(client, token, &format!("{API_BASE}/repos/{owner}/{repo}/commits/{sha}/pulls")).await
 }
+
+/// `GET /repos/{owner}/{repo}/pulls/{number}`.
+pub async fn get_pull(client: &Client, token: &str, owner: &str, repo: &str, number: i64) -> Result<Value> {
+    get_json(client, token, &format!("{API_BASE}/repos/{owner}/{repo}/pulls/{number}")).await
+}

@@ -250,6 +250,10 @@ pub struct AgentContext {
     /// In a team workspace, the repositories (lower-case owner/name) the
     /// starter's groups allow; the GitHub tools reach no others.
     pub allowed_repos: Option<Vec<String>>,
+    /// The task's workspace, run and agent, for the integrations gate's log.
+    pub workspace_id: Option<Uuid>,
+    pub run_id: Option<Uuid>,
+    pub agent_key: Option<String>,
 }
 
 impl AgentContext {
@@ -272,6 +276,9 @@ impl AgentContext {
             work_branch: None,
             conversation_id: None,
             allowed_repos: None,
+            workspace_id: None,
+            run_id: None,
+            agent_key: None,
         }
     }
 
@@ -855,7 +862,10 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         "search" => search(ws, input),
         "tool_search" => tool_search(ctx, input),
         "exec" => exec(ws, input).await,
-        "publish_changes" => publish_changes(ctx, input).await,
+        "publish_changes" => {
+            super::gate::check(ctx, tool_name, input).await?;
+            publish_changes(ctx, input).await
+        }
         "web_search" => web_search(ctx, input).await,
         "web_fetch" => web_fetch(ctx, input).await,
         "create_file" => create_file(ws, input).await,
@@ -875,6 +885,8 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         // GitHub
         "github_get_status" => github::get_status(&ctx.http, ctx.github_token.as_deref()).await,
         name if name.starts_with("github_") => {
+            // Every request to a connected tool passes the gate first.
+            super::gate::check(ctx, name, input).await?;
             let token = ctx.github_token.as_deref().ok_or_else(|| {
                 anyhow!("GitHub is not connected for this user. Ask the user to connect GitHub from Dashboard > Settings > Providers.")
             })?;
