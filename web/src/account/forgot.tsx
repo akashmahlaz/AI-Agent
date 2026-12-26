@@ -4,12 +4,16 @@ import { AccountPage, AuBar } from './au-bar'
 import { BackArrow, Check, Key } from './icons'
 import { useCountdown, useToast } from './toast'
 import { isEmail, reducedMotion } from './util'
+import { post } from '@/lib/api'
 import './forgot.css'
 
+/** Asks the server for a reset link; it answers the same whether or not the account exists. */
+const askReset = (email: string) => post<{ ok: true }>('/auth/password-reset', { email })
+
 /**
- * Reset your password. The server has no reset email yet, so this screen
- * sends nothing: it checks the email in the page and shows the designed
- * "check your inbox" state. Wire the request here when the server has it.
+ * Reset your password. The server emails a link that works once, for 30
+ * minutes, and answers the same whether or not the account exists, so the
+ * "check your inbox" state shows either way.
  */
 export function ForgotPage() {
   const [email, setEmail] = useState(() => {
@@ -36,13 +40,19 @@ export function ForgotPage() {
       return
     }
     setBusy(true)
-    timer.current = setTimeout(
-      () => {
-        setBusy(false)
-        setSentTo(v)
-      },
-      reducedMotion() ? 0 : 700,
-    )
+    const started = Date.now()
+    const done = () =>
+      (timer.current = setTimeout(
+        () => {
+          setBusy(false)
+          setSentTo(v)
+        },
+        reducedMotion() ? 0 : Math.max(0, 700 - (Date.now() - started)),
+      ))
+    askReset(v).then(done, (e: unknown) => {
+      setBusy(false)
+      setErr(e instanceof Error && e.message ? e.message : "We couldn't send it. Try again in a moment.")
+    })
   }
 
   const again = () => {
@@ -116,7 +126,16 @@ export function ForgotPage() {
               </div>
             </section>
           ) : (
-            <Sent to={sentTo} onAgain={again} onResend={() => showToast('A new link is on its way')} />
+            <Sent
+              to={sentTo}
+              onAgain={again}
+              onResend={() =>
+                askReset(sentTo).then(
+                  () => showToast('A new link is on its way'),
+                  () => showToast("We couldn't send it. Try again in a moment."),
+                )
+              }
+            />
           )}
         </div>
       </main>

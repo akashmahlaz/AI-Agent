@@ -64,12 +64,17 @@ pub async fn insert(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, ws: Uuid, em
     Ok(id)
 }
 
-/// Emails an invite's link to its address.
+/// Emails an invite's link to its address (the design's invite email).
 pub async fn send_email(state: &AppState, id: Uuid) -> AppResult<()> {
     let r = sqlx::query(
         "select i.email, i.token_sealed, i.role, i.expires_at, w.id as ws, w.name as ws_name,
-                coalesce(u.display_name, u.email) as inviter,
-                (select string_agg(g.name, ', ' order by g.name) from groups g where g.id = any(i.group_ids)) as groups
+                coalesce(u.display_name, u.email) as inviter, u.email as inviter_email,
+                coalesce((select array_agg(g.name order by g.name) from groups g where g.id = any(i.group_ids)), '{}') as groups,
+                coalesce((select array_agg(distinct gr.repo order by gr.repo) from group_repos gr where gr.group_id = any(i.group_ids)), '{}') as repos,
+                coalesce((select array_agg(coalesce(nullif(pu.display_name, ''), pu.email) order by m.joined_at) from (
+                    select m.user_id, m.joined_at from workspace_members m where m.workspace_id = w.id and m.status = 'active' order by m.joined_at limit 5
+                 ) m join users pu on pu.id = m.user_id), '{}') as people,
+                (select count(*) from workspace_members m where m.workspace_id = w.id and m.status = 'active') as people_count
            from workspace_invites i join workspaces w on w.id = i.workspace_id
            left join users u on u.id = i.invited_by
           where i.id = $1",
@@ -81,15 +86,35 @@ pub async fn send_email(state: &AppState, id: Uuid) -> AppResult<()> {
     let ws_name: String = r.try_get("ws_name")?;
     let inviter: Option<String> = r.try_get("inviter")?;
     let inviter = inviter.unwrap_or_else(|| "Someone".into());
-    let groups: Option<String> = r.try_get("groups")?;
     let expires: DateTime<Utc> = r.try_get("expires_at")?;
     let to: String = r.try_get("email")?;
-    let mut lines = vec![format!("{inviter} invited you to join {ws_name}.")];
-    if let Some(g) = groups {
-        lines.push(format!("You'll be in {g}, and your agents will work in its repositories, in private sandboxes."));
-    }
-    lines.push(format!("The link works once, for {to}, until {}.", expires.format("%B %-d")));
-    let mail = email::simple("invite", &to, format!("{inviter} invited you to {ws_name}"), &lines, ("Join", &link(state, &token)), Some(r.try_get("ws")?));
+    let role: String = r.try_get("role")?;
+    let groups: Vec<String> = r.try_get("groups")?;
+    let repos: Vec<String> = r.try_get::<Vec<String>, _>("repos")?.into_iter().map(|x| x.rsplit('/').next().unwrap_or(&x).to_owned()).collect();
+    // Initials and a colour from each name, as the design's avatar stack.
+    const COLOURS: [&str; 5] = ["#d9668f", "#6b7fe0", "#4f9e6e", "#c79a3c", "#8a6fd1"];
+    let people: Vec<(String, String)> = r
+        .try_get::<Vec<String>, _>("people")?
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.split(|c: char| c.is_whitespace() || c == '@' || c == '.').filter(|w| !w.is_empty()).take(2).filter_map(|w| w.chars().next()).flat_map(char::to_uppercase).collect(), COLOURS[i % 5].to_owned()))
+        .collect();
+    let role_label = super::perm::BaseRole::parse(&role).map(|b| b.label().to_owned()).unwrap_or(role);
+    let link = link(state, &token);
+    let mail = email::templates::invite(&email::templates::Invite {
+        to: &to,
+        inviter: &inviter,
+        inviter_email: r.try_get::<Option<String>, _>("inviter_email")?.as_deref(),
+        workspace: &ws_name,
+        role: &role_label,
+        groups: &groups,
+        repos: &repos,
+        people: &people,
+        people_count: r.try_get("people_count")?,
+        expires: &expires.format("%-d %B").to_string(),
+        link: &link,
+        workspace_id: r.try_get("ws")?,
+    });
     state.mailer.send(&state.db, mail).await.map_err(|e| AppError::Internal(format!("could not send the invite: {e}")))
 }
 

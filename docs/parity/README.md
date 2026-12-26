@@ -24,10 +24,10 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [docs](docs.md) | 20 | 24 | 2 | 1 | 11 | 11 | 69 |
 | [download](download.md) | 16 | 21 | 1 | 1 | 3 | 2 | 44 |
 | [dpa](dpa.md) | 29 | 9 | 1 | 1 | 14 | 5 | 59 |
-| [emails](emails.md) | 8 | 12 | 29 | 4 | 16 | 0 | 69 |
+| [emails](emails.md) | 23 | 12 | 20 | 4 | 10 | 0 | 69 |
 | [enterprise](enterprise.md) | 18 | 17 | 2 | 0 | 14 | 12 | 63 |
 | [environments](environments.md) | 12 | 51 | 20 | 27 | 3 | 2 | 115 |
-| [forgot](forgot.md) | 8 | 9 | 1 | 3 | 4 | 0 | 25 |
+| [forgot](forgot.md) | 15 | 9 | 1 | 0 | 0 | 0 | 25 |
 | [inbox](inbox.md) | 4 | 29 | 21 | 17 | 2 | 2 | 75 |
 | [index](index.md) | 32 | 22 | 1 | 0 | 0 | 6 | 61 |
 | [integrations](integrations.md) | 13 | 25 | 29 | 12 | 3 | 0 | 82 |
@@ -52,17 +52,17 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [security](security.md) | 13 | 19 | 1 | 2 | 18 | 25 | 78 |
 | [settings](settings.md) | 19 | 25 | 18 | 33 | 11 | 11 | 117 |
 | [share](share.md) | 9 | 17 | 23 | 8 | 3 | 0 | 60 |
-| [signup](signup.md) | 12 | 17 | 0 | 0 | 1 | 9 | 39 |
+| [signup](signup.md) | 13 | 17 | 0 | 0 | 1 | 8 | 39 |
 | [sso](sso.md) | 7 | 28 | 27 | 22 | 4 | 0 | 88 |
 | [states](states.md) | 7 | 15 | 13 | 37 | 13 | 4 | 89 |
 | [status](status.md) | 7 | 12 | 16 | 3 | 2 | 0 | 40 |
 | [support](support.md) | 2 | 15 | 26 | 8 | 2 | 0 | 53 |
 | [terms](terms.md) | 34 | 9 | 1 | 0 | 10 | 5 | 59 |
 | [tokens](tokens.md) | 52 | 16 | 0 | 0 | 0 | 0 | 68 |
-| [verify](verify.md) | 4 | 17 | 0 | 5 | 3 | 0 | 29 |
+| [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 13 | 18 | 26 | 10 | 2 | 2 | 71 |
-| **All** | 993 | 1252 | 706 | 424 | 261 | 211 | 3847 |
+| **All** | 1024 | 1251 | 697 | 416 | 249 | 210 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 
