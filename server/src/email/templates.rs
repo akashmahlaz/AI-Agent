@@ -333,6 +333,9 @@ pub struct Device<'a> {
     /// "A password", "Google".
     pub method: &'a str,
     pub settings_link: &'a str,
+    /// Signed one-click links: sign that session out, or trust the device.
+    pub not_me_link: &'a str,
+    pub was_me_link: &'a str,
 }
 
 /// "A new device signed in to your account" (device.tsx).
@@ -351,14 +354,14 @@ pub fn device(d: &Device) -> Email {
         "{}{}{detail_table}<div>{}{}</div>{}",
         h2("A new device signed in to your account", "margin-bottom:10px"),
         p("If this was you, there's nothing to do. If not, sign it out now. Your tasks and repositories stay safe either way.", false, ""),
-        btn(d.settings_link, "This wasn't me"),
-        btn2(d.settings_link, "Yes, it was me"),
+        btn(d.not_me_link, "This wasn't me"),
+        btn2(d.was_me_link, "Yes, it was me"),
         p("The address is the network the sign-in came from.", true, "margin-top:14px")
     );
     let body = format!("{}{}{}", logo(""), card(&inside(Some(30), &inner)), foot("We send this for every new device, for your safety. It can't be turned off.", &base, ""));
     let text = format!(
-        "A new device signed in to your account\n\nIf this was you, there's nothing to do. If not, sign it out now. Your tasks and repositories stay safe either way.\n\n  Device ............ {}\n  Network address ... {}\n  When .............. {}\n  Signed in with .... {}\n\nThis wasn't me, sign it out:\n{}",
-        d.device, d.ip, d.when, d.method, d.settings_link
+        "A new device signed in to your account\n\nIf this was you, there's nothing to do. If not, sign it out now. Your tasks and repositories stay safe either way.\n\n  Device ............ {}\n  Network address ... {}\n  When .............. {}\n  Signed in with .... {}\n\nThis wasn't me, sign it out:\n{}\n\nYes, it was me:\n{}",
+        d.device, d.ip, d.when, d.method, d.not_me_link, d.was_me_link
     );
     email("new_device", d.to, subject, &format!("{}. If this was you, there is nothing to do.", d.when), body, text, None)
 }

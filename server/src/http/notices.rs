@@ -38,6 +38,7 @@ use crate::{
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/email/unsubscribe", get(unsubscribe_page).post(unsubscribe))
+        .route("/email/device", get(device_page).post(device_act))
         .route("/email/answer", get(answer_page).post(answer))
         .route("/push/key", get(push_key))
         .route("/push/subscriptions", get(push_list).post(push_add))
@@ -98,6 +99,56 @@ pub async fn unsubscribe(State(state): State<AppState>, Query(q): Query<T>) -> A
         audit::write_logged(&state.db, Audit::person(u, "notifications.unsubscribed").after(json!({ "event": e.key(), "channel": "email" }))).await;
     }
     Ok(page(StatusCode::OK, "You're unsubscribed", &format!("We won't email you about {} any more. Turn it back on any time in Settings, under Notifications.", e.words()), None))
+}
+
+/// The new-sign-in email's two links, sealed for a week: sign that session
+/// out, or trust the device.
+pub fn device_links(state: &AppState, user: Uuid, sid: Uuid, device: &str) -> anyhow::Result<(String, String)> {
+    let base = state.config.oauth_redirect_base.trim_end_matches('/');
+    let exp = chrono::Utc::now().timestamp() + 7 * 86_400;
+    let mk = |a: &str| notify::seal(&json!({ "k": "device", "a": a, "u": user, "s": sid, "d": device, "exp": exp }));
+    Ok((format!("{base}/email/device?t={}", mk("out")?), format!("{base}/email/device?t={}", mk("ok")?)))
+}
+
+struct DeviceFacts {
+    user: Uuid,
+    session: Uuid,
+    device: String,
+    sign_out: bool,
+}
+
+fn device_facts(t: &str) -> Option<DeviceFacts> {
+    let v = notify::open(t)?;
+    if v["k"] != "device" {
+        return None;
+    }
+    Some(DeviceFacts { user: v["u"].as_str()?.parse().ok()?, session: v["s"].as_str()?.parse().ok()?, device: v["d"].as_str()?.to_owned(), sign_out: v["a"] == "out" })
+}
+
+const DEVICE_DEAD: &str = "Links in sign-in emails work for a week. See every device signed in to your account in Settings, under Account.";
+
+/// GET: asks first, so a mail scanner opening the link changes nothing.
+pub async fn device_page(Query(q): Query<T>) -> Response {
+    match device_facts(&q.t) {
+        Some(f) if f.sign_out => page(StatusCode::OK, &format!("Sign out {}?", f.device), "It's signed out at once. Then change your password if you use one, and check Settings for anything you don't recognise.", Some("Sign it out")),
+        Some(f) => page(StatusCode::OK, "Was it you?", &format!("Confirm that {} is yours, and we won't ask about it again.", f.device), Some("Yes, it was me")),
+        None => page(StatusCode::NOT_FOUND, "This link has expired", DEVICE_DEAD, None),
+    }
+}
+
+/// POST: signs that session out, or trusts the device.
+pub async fn device_act(State(state): State<AppState>, Query(q): Query<T>) -> AppResult<Response> {
+    let Some(f) = device_facts(&q.t) else { return Ok(page(StatusCode::NOT_FOUND, "This link has expired", DEVICE_DEAD, None)) };
+    if f.sign_out {
+        let done = super::session::revoke(&state, f.user, f.session).await?;
+        audit::write_logged(&state.db, Audit::person(f.user, "session.revoked").target("session", f.session, Some(&f.device)).after(json!({ "via": "new_device_email" }))).await;
+        let body = if done { "It can't use your account any more. If you use a password, change it now in Settings, under Account." } else { "It was already signed out. If you use a password, change it now in Settings, under Account." };
+        return Ok(page(StatusCode::OK, &format!("{} is signed out", f.device), body, None));
+    }
+    sqlx::query("insert into trusted_devices (user_id, device) values ($1, $2) on conflict do nothing").bind(f.user).bind(&f.device).execute(&state.db).await?;
+    sqlx::query("update auth_sessions set trusted = true where id = $1 and user_id = $2").bind(f.session).bind(f.user).execute(&state.db).await?;
+    audit::write_logged(&state.db, Audit::person(f.user, "device.trusted").target("session", f.session, Some(&f.device))).await;
+    Ok(page(StatusCode::OK, "Thanks for checking", "Nothing else to do, and we won't ask about this device again.", None))
 }
 
 struct AnswerFacts {
