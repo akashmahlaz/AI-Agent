@@ -532,6 +532,7 @@ pub async fn callback(
     .await?;
     super::audit::write(&mut *tx, super::audit::Audit::person(user_id, "integration.github_connected").target_named("integration", "github").after(json!({ "installation": installation, "login": login })).req(&headers)).await?;
     tx.commit().await?;
+    super::run_states::github_back(&state, user_id).await;
     match after {
         Some(url) => {
             let mut h = HeaderMap::new();

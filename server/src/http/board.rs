@@ -1365,6 +1365,14 @@ pub async fn github_webhook(State(state): State<AppState>, headers: HeaderMap, b
     }
     let event = headers.get("x-github-event").and_then(|v| v.to_str().ok()).unwrap_or("");
     let v: Value = serde_json::from_slice(&body).map_err(|_| AppError::BadRequest("not JSON".into()))?;
+    // The app uninstalled or suspended: affected tasks show the GitHub card.
+    let action = v.get("action").and_then(Value::as_str).unwrap_or("");
+    if event == "installation" && matches!(action, "deleted" | "suspend") {
+        let n = super::run_states::github_cut(&state, &v).await?;
+        return Ok(Json(json!({ "ok": true, "tasks": n })));
+    }
+    // Automations and outbound webhooks hear about every event.
+    super::automations::on_github_event(&state, event, &v).await;
     let repo = v.pointer("/repository/full_name").and_then(Value::as_str).unwrap_or("");
     let numbers: Vec<i64> = match event {
         "pull_request" => v.pointer("/pull_request/number").and_then(Value::as_i64).into_iter().collect(),

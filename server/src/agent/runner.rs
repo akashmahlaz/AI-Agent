@@ -235,6 +235,11 @@ impl RunHandle {
         }
     }
 
+    /// The agent's key (P, C, T, R…), when this run is one of the team.
+    pub fn agent_key(&self) -> Option<String> {
+        self.agent.as_ref().and_then(|a| a.get("key")).and_then(Value::as_str).map(str::to_owned)
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
         self.broadcast.subscribe()
     }
@@ -472,6 +477,8 @@ fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver<AgentEvent
     let db = spec.db.clone();
     // What the task looks like when the lead run ends.
     let finish = spec.is_lead().then(|| (spec.conversation_id, spec.workspace.root().to_path_buf(), spec.repo.is_some()));
+    // Whose hours it used, for the group's budget alerts once it ends.
+    let metered = spec.gov.as_ref().and_then(|g| Some((g.workspace_id, g.group?)));
     // Register before the task starts and unregister when it ends, so a
     // finished run never lingers in memory (each handle owns a broadcast
     // buffer) and a late SSE client replays it from Postgres instead.
@@ -481,10 +488,11 @@ fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver<AgentEvent
     tokio::spawn(async move {
         let cancel = task_handle.cancel.clone();
         let result = tokio::select! {
-            r = run(spec, task_handle.clone()) => r,
+            r = super::states::RUN.scope(task_handle.clone(), run(spec, task_handle.clone())) => r,
             _ = cancel.cancelled() => Err(anyhow::anyhow!("run cancelled by user")),
         };
         let ok = result.is_ok();
+        let failure = result.as_ref().err().map(|e| e.to_string());
         if let Err(err) = result {
             tracing::warn!(run_id = %task_handle.run_id, error = %err, "agent run errored");
             let _ = task_handle.emit(&events::error(&err.to_string())).await;
@@ -501,11 +509,15 @@ fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver<AgentEvent
         task_handle.flush().await;
         registry.remove(&task_handle.run_id);
         super::redact::forget(task_handle.run_id);
-        // A slot is free: a run waiting in line may start.
-        crate::http::run_gate::slot_freed();
+        // A slot is free: a run waiting in line may start, and the group's
+        // hours are checked against its budget.
+        crate::http::run_gate::run_ended(metered);
         if let Some((conversation, root, has_repo)) = finish {
             if let Err(err) = team::finish(&db, conversation, &root, has_repo, ok).await {
                 tracing::warn!(run_id = %task_handle.run_id, error = %err, "storing the task's state failed");
+            }
+            if let Err(err) = super::states::after_run(&db, conversation, task_handle.run_id, failure.as_deref()).await {
+                tracing::warn!(run_id = %task_handle.run_id, error = %err, "storing the task's state card failed");
             }
         }
     });
@@ -676,6 +688,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     agent_ctx.allowed_repos = spec.allowed_repos.clone();
     agent_ctx.work_branch = spec.work_branch.clone();
     agent_ctx.conversation_id = Some(spec.conversation_id);
+    agent_ctx.workspace_id = spec.workspace_id;
+    agent_ctx.run_id = Some(spec.run_id);
+    agent_ctx.agent_key = spec.agent_key().map(str::to_owned);
 
     // A coding conversation on a repo starts from a fresh clone of it.
     if let Some(repo) = spec.repo.as_deref() {
@@ -683,10 +698,16 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             .github_token
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("GitHub is not connected. Add a GitHub token in Settings to work on {repo}."))?;
-        if !spec.workspace.root().join(".git").exists() {
+        let fresh = !spec.workspace.root().join(".git").exists();
+        if fresh {
             handle.emit(&events::progress(&format!("Cloning {repo}…"))).await?;
             super::git::ensure_checkout(spec.workspace.root(), repo, spec.branch.as_deref(), token).await?;
             handle.emit(&events::progress_done(&format!("Cloned {repo}"))).await?;
+        }
+        // The repository's environment (setup on the allowlist, then offline).
+        if let (true, Some(ws)) = (spec.is_lead(), spec.workspace_id) {
+            let policy_hosts = spec.gov.as_ref().and_then(|g| g.install_hosts.as_deref());
+            crate::env::setup::before_agents(&spec.db, &handle, &spec.workspace, ws, repo, spec.conversation_id, spec.user_id, fresh, policy_hosts).await?;
         }
     }
 

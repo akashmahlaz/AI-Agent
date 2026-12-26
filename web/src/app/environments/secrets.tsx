@@ -1,3 +1,4 @@
+import { getUser } from "@/lib/api";
 import {
   useEffect,
   useRef,
@@ -197,12 +198,19 @@ export function SecretDialog({
   existing,
   onClose,
   onSave,
+  persist,
+  repos = ENV_REPOS,
+  groups = GROUP_NAMES,
 }: {
   open: boolean;
   editing: Secret | null;
   existing: Secret[];
   onClose: () => void;
   onSave: (s: Secret) => void;
+  /** Stores it on the server before it seals; a refusal says why. */
+  persist?: (s: Secret, value: string) => Promise<void>;
+  repos?: readonly string[];
+  groups?: readonly string[];
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -278,6 +286,7 @@ export function SecretDialog({
     if (next.name || next.val || next.scope) return;
     // seal it
     setPhase("sealing");
+    const stored = persist?.({ n, x, scope, list: chosen, by: "", at: "" }, val);
     const shown = val.trim().slice(0, 18);
     let s = shown;
     setChars(s);
@@ -287,6 +296,14 @@ export function SecretDialog({
       setChars(s);
       await wait(28);
       if (!alive.current) return;
+    }
+    try {
+      await stored;
+    } catch (err) {
+      if (!alive.current) return;
+      setPhase("form");
+      setErrs({ name: err instanceof Error ? err.message : "Couldn’t store it" });
+      return;
     }
     setClosed(true);
     await wait(380);
@@ -298,7 +315,8 @@ export function SecretDialog({
     });
     setVal("");
     setPhase("sealed");
-    onSave({ n, x, scope, list: chosen, by: "Akashdeep", at: "Just now" });
+    const me = getUser();
+    onSave({ n, x, scope, list: chosen, by: me?.display_name || me?.name || "You", at: "Just now" });
   };
 
   const toggle = (k: "repos" | "groups", v: string, on: boolean) => {
@@ -444,7 +462,7 @@ export function SecretDialog({
               />
               {scope === "repos" && (
                 <div className="checks mono">
-                  {ENV_REPOS.map((r) => (
+                  {repos.map((r) => (
                     <label key={r}>
                       <input
                         type="checkbox"
@@ -458,7 +476,7 @@ export function SecretDialog({
               )}
               {scope === "groups" && (
                 <div className="checks">
-                  {GROUP_NAMES.map((g) => (
+                  {groups.map((g) => (
                     <label key={g}>
                       <input
                         type="checkbox"

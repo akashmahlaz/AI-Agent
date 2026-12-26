@@ -3,7 +3,7 @@ import { useState, type KeyboardEvent } from 'react'
 import { G } from '@/app/org/data'
 import { cx } from '@/app/ui-kit/cx'
 import { REVIEW, VIEW, needsAttention, type RepoInfo } from './repos.data'
-import { ReposFrame, RepoIcon, WARN16, type ReposApi } from './frame'
+import { ReposFrame, RepoIcon, WARN16, askedFor, canManage, canStartIn, type ReposApi } from './frame'
 import { repoStore, useRepos } from './store'
 
 // /repos: every repository the agents can work in, its groups, review rule,
@@ -67,13 +67,15 @@ function ListBody({ api }: { api: ReposApi }) {
   const [filter, setFilter] = useState<Filter>('all')
   const [q, setQ] = useState('')
   const V = VIEW[S.viewer]
-  const inGroups = (r: RepoInfo) => r.groups.some((g) => V.groups.includes(g))
-  const mine = (r: RepoInfo) => V.owner || inGroups(r)
+  const inGroups = (r: RepoInfo, n: string) => (S.live ? !!S.live.extra[n]?.can : r.groups.some((g) => V.groups.includes(g)))
+  const mine = (r: RepoInfo, n: string) => canStartIn(S, n, r.groups)
+  const owner = canManage(S)
+  const month = S.live ? new Date().toLocaleString(undefined, { month: 'long' }) : 'December'
   const all = Object.values(S.repos)
   const loading = api.state === 'loading'
   const error = api.state === 'error'
   const rows = Object.entries(S.repos).filter(
-    ([n, r]) => (filter === 'all' || (filter === 'mine' ? inGroups(r) : needsAttention(r))) && n.includes(q.trim().toLowerCase()),
+    ([n, r]) => (filter === 'all' || (filter === 'mine' ? inGroups(r, n) : needsAttention(r))) && n.includes(q.trim().toLowerCase()),
   )
   const open = (n: string) => void navigate({ to: '/repos/$name', params: { name: n } })
   const key = (e: KeyboardEvent<HTMLDivElement>, n: string) => {
@@ -114,7 +116,7 @@ function ListBody({ api }: { api: ReposApi }) {
               <b>{all.length}</b> connected
             </span>
             <span className="chipst">
-              <b>{tasks}</b> tasks in December
+              <b>{tasks}</b> tasks in {month}
             </span>
             {fail > 0 && (
               <span className="chipst r">
@@ -146,6 +148,7 @@ function ListBody({ api }: { api: ReposApi }) {
             Needs attention
           </button>
         </div>
+        {!S.live && (
         <div className="seg viewas" role="group" aria-label="See this page as">
           {(['me', 'ishaan'] as const).map((v) => (
             <button
@@ -161,6 +164,7 @@ function ListBody({ api }: { api: ReposApi }) {
             </button>
           ))}
         </div>
+        )}
         <label className="srch">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
             <circle cx="7" cy="7" r="4.5" />
@@ -182,9 +186,18 @@ function ListBody({ api }: { api: ReposApi }) {
               <div style={{ padding: '12px 12px 0' }}>
                 <div className="errbox">
                   {WARN16}
-                  <span>GitHub didn't answer, so this list is from 10:42. Tasks keep running; connecting and disconnecting wait until GitHub is back.</span>
+                  <span>
+                    {S.live
+                      ? "GitHub didn't answer, so languages and descriptions are missing. Tasks keep running; connecting waits until GitHub is back."
+                      : "GitHub didn't answer, so this list is from 10:42. Tasks keep running; connecting and disconnecting wait until GitHub is back."}
+                  </span>
                   <span className="sp" />
-                  <Retry onDone={() => api.setState('filled')} />
+                  <Retry
+                    onDone={() => {
+                      api.refetch()
+                      api.setState('filled')
+                    }}
+                  />
                 </div>
               </div>
             )}
@@ -245,16 +258,16 @@ function ListBody({ api }: { api: ReposApi }) {
                         <small>{r.lastWhat}</small>
                       </span>
                       <span className="ra">
-                        {mine(r) ? (
+                        {mine(r, n) ? (
                           <Link
                             className="btn"
                             to="/chat"
-                            title={inGroups(r) ? undefined : 'Owners can start tasks in every repository'}
+                            title={inGroups(r, n) ? undefined : 'Owners can start tasks in every repository'}
                             onClick={(e) => e.stopPropagation()}
                           >
                             Start a task
                           </Link>
-                        ) : S.requested[S.viewer][n] ? (
+                        ) : askedFor(S, n) ? (
                           <span className="req">
                             <span className="spin" style={{ width: 10, height: 10, animationDuration: '2s' }} />
                             Requested
@@ -316,7 +329,7 @@ function ListBody({ api }: { api: ReposApi }) {
                   </span>
                   {arch ? (
                     <span className="tag">Archived</span>
-                  ) : V.owner ? (
+                  ) : owner ? (
                     <button className="btn sm" type="button" onClick={() => api.openConnect(n)}>
                       Connect
                     </button>
@@ -327,7 +340,9 @@ function ListBody({ api }: { api: ReposApi }) {
               ))}
               <div className="cfoot">
                 <small>Don't see a repository? The GitHub App only sees the ones it was given on GitHub.</small>
-                <button className="btn sm ghost" type="button" onClick={() => api.toast('Opens the GitHub App settings for kirana-labs on GitHub')}>
+                <button className="btn sm ghost" type="button" onClick={() =>
+                    S.live?.manageUrl ? void window.open(S.live.manageUrl, '_blank', 'noopener') : api.toast('Opens the GitHub App settings for kirana-labs on GitHub')
+                  }>
                   Change on GitHub
                 </button>
               </div>

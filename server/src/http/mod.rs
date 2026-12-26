@@ -1,5 +1,6 @@
 mod admin;
 pub(crate) mod agent;
+pub(crate) mod automations;
 mod agent_skills;
 pub(crate) mod audit;
 mod audit_dest;
@@ -9,7 +10,13 @@ pub(crate) mod billing;
 pub(crate) mod compliance;
 mod codex;
 mod conversations;
+mod environments;
 mod error;
+pub(crate) mod repos;
+mod notices;
+pub(crate) mod hub;
+pub(crate) mod hooks;
+mod run_states;
 mod files;
 mod github_app;
 mod health;
@@ -42,6 +49,8 @@ mod tests_admin;
 mod tests_gov;
 #[cfg(test)]
 mod tests_db;
+#[cfg(test)]
+mod tests_w5;
 
 use axum::{
     Router,
@@ -75,6 +84,38 @@ pub fn spawn_jobs(state: &AppState) {
     compliance::spawn_jobs(state.clone());
     runners::spawn_jobs(state.clone());
     run_gate::spawn_jobs(state.clone());
+    hooks::spawn_worker(state.db.clone());
+    automations::spawn_jobs(state.clone());
+    crate::notify::spawn(state.clone());
+}
+
+/// Starts a run again for each task a restart cut off, as the person who
+/// started it, telling the agents to continue from where they stopped.
+pub fn resume_after_restart(state: AppState, list: Vec<crate::agent::recovery::Interrupted>) {
+    if list.is_empty() {
+        return;
+    }
+    tokio::spawn(async move {
+        for t in list {
+            let card = serde_json::json!({ "kind": "restart", "cause": "restart", "at": chrono::Utc::now().to_rfc3339(), "runId": t.run_id });
+            let _ = crate::agent::states::set(&state.db, t.conversation_id, Some(card)).await;
+            let payload: crate::agent::types::RunRequest = match serde_json::from_value(serde_json::json!({
+                "prompt": "The server restarted while you were working. Continue from where you stopped: your files and plan are as you left them, so don't redo finished steps.",
+                "conversation_id": t.conversation_id, "channel": "coding",
+                "model": sqlx::query_scalar::<_, String>("select model from runs where id = $1").bind(t.run_id).fetch_optional(&state.db).await.ok().flatten(),
+            })) {
+                Ok(p) => p,
+                Err(_) => continue,
+            };
+            let auth = perm::Authed { user_id: t.user_id, session_id: None };
+            match agent::start_run(&state, &auth, payload, None, None).await {
+                Ok(r) => {
+                    let _ = sqlx::query("update runs set resumes_run_id = $2 where id = $1").bind(r.run_id).bind(t.run_id).execute(&state.db).await;
+                }
+                Err(e) => tracing::warn!(task = %t.conversation_id, error = %e, "couldn't continue a task after the restart"),
+            }
+        }
+    });
 }
 
 pub fn router(state: AppState) -> Router {
@@ -180,6 +221,10 @@ pub fn router(state: AppState) -> Router {
         .route("/agent/conversations/{id}/files/content", get(files::read_file).put(files::save_file))
         .route("/agent/conversations/{id}/changes", get(files::changes))
         .route("/agent/conversations/{id}/pull-request", post(pull_request::open_pull_request))
+        .route("/agent/conversations/{id}/state", get(run_states::get))
+        .route("/agent/conversations/{id}/retry", post(run_states::retry))
+        .route("/agent/conversations/{id}/conflicts", get(run_states::conflicts))
+        .route("/agent/conversations/{id}/rebase", post(run_states::rebase))
         .route("/agent-skills", get(agent_skills::list_agent_skills))
         .route("/meta/status", get(meta::status))
         .route("/meta/connect", post(meta::connect))
@@ -228,6 +273,12 @@ pub fn router(state: AppState) -> Router {
         .merge(compliance::routes())
         .merge(support::routes())
         .merge(runners::routes())
+        .merge(environments::routes())
+        .merge(hooks::routes())
+        .merge(automations::routes())
+        .merge(hub::routes())
+        .merge(repos::routes())
+        .merge(notices::routes())
         // API tokens: scope, workspace and call counting on every route.
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), tokens::guard))
         // The caller's address, for workspaces that list where people may sign in from.

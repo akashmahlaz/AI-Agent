@@ -474,7 +474,12 @@ pub async fn sse_run(
         return Err(err.into_response());
     }
 
-    let since = query.last_seq.unwrap_or(0);
+    // Resuming: `?last_seq=` or the standard Last-Event-ID header an
+    // EventSource sends when it reconnects.
+    let since = query
+        .last_seq
+        .or_else(|| headers.get("last-event-id").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()))
+        .unwrap_or(0);
     // Subscribe before reading history so no event can fall in the gap
     // between the two; live events already in the replay are skipped by
     // sequence number below.

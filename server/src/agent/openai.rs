@@ -385,7 +385,9 @@ async fn send_openai_stream_request(
                 delay_ms: delay.as_millis() as u64,
                 message: format!("{label} was rate limited; retried request"),
             });
+            crate::agent::states::rate_wait(delay, "openai").await;
             tokio::time::sleep(delay).await;
+            crate::agent::states::rate_resumed(delay).await;
             continue;
         }
 

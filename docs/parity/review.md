@@ -67,9 +67,9 @@ The hand-off page between the agents and a pull request. It tells the story of t
 | review-057 | Notes | Ask failed | (app adds) "Could not reach the agent: …" and note back to Open | real | nothing |
 | review-058 | Notes | Shimmer while working | Working lines shimmer | real (client only) | nothing |
 | review-059 | PR form | Merge X into Y | Branch chip + base branch select (main, dev, release/2.4) | real | GET /integrations/github/branches (exists) |
-| review-060 | PR form | Mergeable line | "Able to merge. No conflicts with main."; dev "6 commits ahead… none touch these files" | differs | Real task always says "The agent checks for conflicts with X when it opens the pull request." Needs a mergeability check: GET /agent/conversations/{id}/mergeable?base= (git merge-tree in the workspace, or GitHub compare API ahead/behind + touched files) |
-| review-061 | PR form | Conflict state | release/2.4: "1 file conflicts…: api/orders/create.ts" + "Ask agents to rebase"; submit blocked with toast "Resolve the conflict with release/2.4 first" | simulated | Sample only. Needs review-060 conflict list |
-| review-062 | PR form | Ask agents to rebase | Spinner + shimmer "Coder is rebasing onto release/2.4 and resolving create.ts…" then "Rebased onto release/2.4. No conflicts, and all checks pass again." | simulated | Sample only (2.6s timer). Needs a rebase run (agent rebases in the workspace, resolves conflicts, re-runs checks) with progress events |
+| review-060 | PR form | Mergeable line | "Able to merge. No conflicts with main."; dev "6 commits ahead… none touch these files" | real | nothing for the task's own base (`GET /agent/conversations/{id}/conflicts`: GitHub compare of the base against the task's files); another base is checked when the pull request opens |
+| review-061 | PR form | Conflict state | release/2.4: "1 file conflicts…: api/orders/create.ts" + "Ask agents to rebase"; submit blocked with toast "Resolve the conflict with release/2.4 first" | real | nothing (the files that changed on the base, and Open is blocked until it's resolved) |
+| review-062 | PR form | Ask agents to rebase | Spinner + shimmer "Coder is rebasing onto release/2.4 and resolving create.ts…" then "Rebased onto release/2.4. No conflicts, and all checks pass again." | real | nothing (`POST /agent/conversations/{id}/rebase`: the server fetches the new base, puts it under the work in the sandbox and starts the agents on the marked files) |
 | review-063 | PR form | Title + counter | Prefilled title; "0/72" counter turns red over 72; max 120 | real (client only) | nothing |
 | review-064 | PR form | Title required | "Give the pull request a title." red field; scrolls and focuses | real (client only) | nothing |
 | review-065 | PR form | Description | Markdown, prefilled by the agents (What / Why / How / Tests) | differs | Real task fills it from the request, the file list, the Reviewer's summary bullets, the recorded checks and the last reply; no written Why/How yet |
@@ -125,4 +125,4 @@ The hand-off page between the agents and a pull request. It tells the story of t
 - Done Dec 26: publish_changes pushes only the task's own branch and never opens a PR; PRs open only from this page
 
 ## Counts
-real: 40 · real (client only): 39 · sample: 1 · simulated: 3 · missing: 4 · differs: 12 · total: 99
+real: 43 · real (client only): 39 · sample: 1 · simulated: 1 · missing: 4 · differs: 11 · total: 99

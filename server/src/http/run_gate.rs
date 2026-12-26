@@ -91,6 +91,7 @@ pub async fn prepare(
         counting_since: Mutex::new(Instant::now()),
         key: Mutex::new(None),
         included,
+        install_hosts: policy::install_hosts(state, m).await?,
     };
     // A company key for the same provider first; then the person's own key
     // (or the server's); then any company key the group may use.
@@ -144,9 +145,33 @@ pub async fn prepare(
 
 static WAKE: LazyLock<Notify> = LazyLock::new(Notify::new);
 
+/// Groups whose runs ended since the line last looked (workspace, group).
+static ENDED: LazyLock<Mutex<Vec<(Uuid, Uuid)>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
 /// A run ended or a limit changed: look at the line now.
 pub fn slot_freed() {
     WAKE.notify_one();
+}
+
+/// A run ended: look at the line, and check its group's hours against the
+/// budget (the alert goes out once per group, month and threshold).
+pub fn run_ended(metered: Option<(Uuid, Uuid)>) {
+    if let Some(m) = metered {
+        let mut l = ENDED.lock().expect("ended lock");
+        if !l.contains(&m) {
+            l.push(m);
+        }
+    }
+    WAKE.notify_one();
+}
+
+async fn meter_ended(state: &AppState) {
+    let ended = std::mem::take(&mut *ENDED.lock().expect("ended lock"));
+    for (ws, group) in ended {
+        if let Err(err) = super::billing::after_run(state, ws, group).await {
+            tracing::warn!(%ws, %group, "budget alert check failed: {err}");
+        }
+    }
 }
 
 /// Starts waiting runs the gate now lets through, oldest first.
@@ -186,6 +211,7 @@ pub fn spawn_jobs(state: AppState) {
     tokio::spawn(async move {
         loop {
             let _ = tokio::time::timeout(Duration::from_secs(2), WAKE.notified()).await;
+            meter_ended(&state).await;
             if let Err(err) = dispatch(&state).await {
                 tracing::warn!("starting waiting runs failed: {err}");
             }

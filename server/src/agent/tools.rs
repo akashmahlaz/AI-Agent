@@ -101,7 +101,7 @@ fn shell_command(command_line: &str, ws: &Workspace, cwd: &Path) -> Result<Comma
         bail!("empty command");
     }
     if super::sandbox::available() {
-        return Ok(super::sandbox::shell(command_line, ws.root(), cwd));
+        return Ok(super::sandbox::shell_in(command_line, ws.root(), cwd, &ws.extra()));
     }
     let parts = shell_words::split(command_line).context("parsing command")?;
     let (program, rest) = parts.split_first().ok_or_else(|| anyhow!("empty command"))?;
@@ -136,6 +136,9 @@ const MAX_SEARCH_RESULTS: usize = 200;
 #[derive(Clone)]
 pub struct Workspace {
     root: Arc<PathBuf>,
+    /// The repository environment's secrets and cache for agent commands,
+    /// set once setup has run (shared by every clone of this workspace).
+    extra: Arc<std::sync::RwLock<Arc<super::sandbox::Extra>>>,
 }
 
 impl Workspace {
@@ -146,7 +149,18 @@ impl Workspace {
             .with_context(|| format!("canonicalizing workspace root {}", root.display()))?;
         Ok(Self {
             root: Arc::new(canonical),
+            extra: Default::default(),
         })
+    }
+
+    pub fn extra(&self) -> Arc<super::sandbox::Extra> {
+        self.extra.read().map(|e| e.clone()).unwrap_or_default()
+    }
+
+    pub fn set_extra(&self, extra: super::sandbox::Extra) {
+        if let Ok(mut e) = self.extra.write() {
+            *e = Arc::new(extra);
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -236,6 +250,10 @@ pub struct AgentContext {
     /// In a team workspace, the repositories (lower-case owner/name) the
     /// starter's groups allow; the GitHub tools reach no others.
     pub allowed_repos: Option<Vec<String>>,
+    /// The task's workspace, run and agent, for the integrations gate's log.
+    pub workspace_id: Option<Uuid>,
+    pub run_id: Option<Uuid>,
+    pub agent_key: Option<String>,
 }
 
 impl AgentContext {
@@ -258,6 +276,9 @@ impl AgentContext {
             work_branch: None,
             conversation_id: None,
             allowed_repos: None,
+            workspace_id: None,
+            run_id: None,
+            agent_key: None,
         }
     }
 
@@ -841,7 +862,10 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         "search" => search(ws, input),
         "tool_search" => tool_search(ctx, input),
         "exec" => exec(ws, input).await,
-        "publish_changes" => publish_changes(ctx, input).await,
+        "publish_changes" => {
+            super::gate::check(ctx, tool_name, input).await?;
+            publish_changes(ctx, input).await
+        }
         "web_search" => web_search(ctx, input).await,
         "web_fetch" => web_fetch(ctx, input).await,
         "create_file" => create_file(ws, input).await,
@@ -861,6 +885,8 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         // GitHub
         "github_get_status" => github::get_status(&ctx.http, ctx.github_token.as_deref()).await,
         name if name.starts_with("github_") => {
+            // Every request to a connected tool passes the gate first.
+            super::gate::check(ctx, name, input).await?;
             let token = ctx.github_token.as_deref().ok_or_else(|| {
                 anyhow!("GitHub is not connected for this user. Ask the user to connect GitHub from Dashboard > Settings > Providers.")
             })?;

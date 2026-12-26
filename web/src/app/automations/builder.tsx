@@ -79,8 +79,8 @@ const DONE_IC = (
 
 export const Builder = forwardRef<
   HTMLElement,
-  { editing: boolean; start: BuilderStart; onSave: (rec: Saved) => void; onClose: () => void }
->(function Builder({ editing, start, onSave, onClose }, ref) {
+  { editing: boolean; start: BuilderStart; onSave: (rec: Saved) => void; onClose: () => void; fetchDry?: (s: Draft) => Promise<void> }
+>(function Builder({ editing, start, onSave, onClose, fetchDry }, ref) {
   const [st, setSt] = useState<Draft>(start.st)
   const [instr, setInstr] = useState(start.instr)
   const [max, setMax] = useState(String(start.max))
@@ -114,6 +114,8 @@ export const Builder = forwardRef<
     const my = ++runId.current
     const ok = () => my === runId.current
     setDry({ ...DRY0, busy: true })
+    // The newest real event from the last week, when the server has one.
+    if (fetchDry) await fetchDry(s).catch(() => undefined)
     await wait(200)
     if (!ok()) return
     setDry((d) => ({ ...d, pending: false }))
@@ -139,8 +141,8 @@ export const Builder = forwardRef<
       set(i, 'done')
     }
     const W = EV[s.trig].week
-    const mult = s.repo === ANY ? 1 : s.trig === 'comment' ? 0.4 : 1
-    const n = Math.max(1, Math.round(W[0] * mult))
+    const mult = fetchDry ? 1 : s.repo === ANY ? 1 : s.trig === 'comment' ? 0.4 : 1
+    const n = fetchDry ? W[0] : Math.max(1, Math.round(W[0] * mult))
     const h = (W[1] * mult * (s.ag === 'P' ? 0.4 : s.ag === 'CT' ? 0.7 : 1)).toFixed(1)
     setDry((d) => ({
       ...d,
@@ -155,7 +157,7 @@ export const Builder = forwardRef<
         </>
       ),
     }))
-  }, [])
+  }, [fetchDry])
 
   // Opening plays the dry run once.
   useEffect(() => {

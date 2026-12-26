@@ -1,12 +1,15 @@
 import { Link, useNavigate } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
+import { useWorkspaces } from '@/app/org/workspace'
 import { G, MEMBERS, WORKSPACE } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import { Avatar, avatarTone, initials } from '@/app/ui-kit/avatar'
 import { KitLayer } from '@/app/ui-kit/layer'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
-import { VIEW, dotsFor, gatesFor, langColor, replayFor, rulesFor, type Dot, type RepoInfo, type Replay } from './repos.data'
-import { Mono, ReposFrame, RepoIcon, WARN16, type ReposApi } from './frame'
+import { dotsFor, gatesFor, langColor, replayFor, rulesFor, type Dot, type RepoInfo, type Replay } from './repos.data'
+import { Mono, ReposFrame, RepoIcon, WARN16, askedFor, canManage, canStartIn, type ReposApi } from './frame'
+import { fromHome, homeQuery, reposApi } from './live'
 import { Retry } from './list'
 import { repoStore, useRepos } from './store'
 
@@ -70,6 +73,15 @@ function HomeBody({ name, api }: { name: string; api: ReposApi }) {
   const navigate = useNavigate()
   const r = S.repos[name]
   const [missing] = useState(!r)
+  const { current: wsNow } = useWorkspaces()
+  const full = S.live?.extra[name]?.full
+  const q = useQuery({ ...homeQuery(wsNow?.id ?? '', full ?? ''), enabled: !!full && !!wsNow })
+  useEffect(() => {
+    if (!q.data || !S.repos[name]) return
+    const h = fromHome(S.repos[name]!, q.data)
+    repoStore.home(name, h.info, h.extra)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q.data])
   useEffect(() => {
     if (r) return
     if (missing) api.toast('That repository isn’t connected')
@@ -82,12 +94,22 @@ function HomeBody({ name, api }: { name: string; api: ReposApi }) {
 
 function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
   const S = useRepos()
-  const V = VIEW[S.viewer]
-  const mine = V.owner || r.groups.some((g) => V.groups.includes(g))
-  const lead = G[r.groups[0]!].lead
+  const owner = canManage(S)
+  const mine = canStartIn(S, n, r.groups)
+  const x = S.live?.extra[n]
+  const lead = r.groups[0] ? G[r.groups[0]].lead : 'an admin'
   const gates = gatesFor(n, r)
+  if (S.live && r.env === 'fail')
+    gates[1]!.more = [
+      x?.envHost ? `${x.envHost} isn’t on the network allowlist, so setup can’t download what it needs.` : 'The last setup run failed. Its log is in Environments.',
+      'New tasks wait until setup works.',
+    ]
   const dots = dotsFor(n, r)
-  const replay = replayFor(n, r, lead)
+  // A replay needs each gate's real time; the server keeps only start and end, so live pages show none yet.
+  const replay = S.live ? null : replayFor(n, r, lead)
+  const month = S.live ? new Date().toLocaleString(undefined, { month: 'long' }) : 'December'
+  const peopleIn = (g: string) => (x?.people?.[g] ? x.people[g].count : MEMBERS.filter((m) => m.groups.includes(g as never)).length)
+  const facesIn = (g: string) => (x?.people?.[g] ? x.people[g].faces : MEMBERS.filter((m) => m.groups.includes(g as never)).map((m) => m.n))
   const [menu, setMenu] = useState(false)
 
   useEffect(() => {
@@ -135,7 +157,7 @@ function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
             <Link className="btn pri" to="/chat">
               Start a task here
             </Link>
-          ) : S.requested[S.viewer][n] ? (
+          ) : askedFor(S, n) ? (
             <span className="btn" aria-disabled="true" style={{ opacity: 0.6 }}>
               Access requested
             </span>
@@ -169,13 +191,13 @@ function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
             </svg>
           </button>
           <div className={cx('menu2', menu && 'open')} role="menu">
-            <button className="opt" role="menuitem" type="button" onClick={() => api.toast('Opens github.com/kirana-labs/' + n)}>
+            <button className="opt" role="menuitem" type="button" onClick={() => (x?.url ? void window.open(x.url, '_blank', 'noopener') : api.toast('Opens github.com/kirana-labs/' + n))}>
               Open on GitHub
             </button>
             <Link className="opt" role="menuitem" to={route('/admin/policies')}>
               Change who can use it
             </Link>
-            {V.owner && (
+            {owner && (
               <>
                 <hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '4px 0' }} />
                 <button className="opt" role="menuitem" type="button" style={{ color: 'var(--del)' }} onClick={() => api.openDisc(n)}>
@@ -189,18 +211,40 @@ function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
       {api.state === 'error' && (
         <div className="errbox" style={{ marginBottom: 16, background: 'var(--warnbg)', color: 'var(--warn)' }}>
           {WARN16}
-          <span>GitHub didn't answer, so pull requests and branches here are from 10:42. Tasks keep running in their sandboxes.</span>
+          <span>
+            {S.live
+              ? "GitHub didn't answer, so the default branch and description may be out of date. Tasks keep running in their sandboxes."
+              : "GitHub didn't answer, so pull requests and branches here are from 10:42. Tasks keep running in their sandboxes."}
+          </span>
           <span className="sp" />
-          <Retry onDone={() => api.setState('filled')} />
+          <Retry
+            onDone={() => {
+              api.refetch()
+              api.setState('filled')
+            }}
+          />
         </div>
       )}
       {r.env === 'fail' && (
         <div className="errbox" style={{ marginBottom: 16 }}>
           {WARN16}
-          <span>
-            New tasks in {n} are waiting: setup has failed {r.envWhen} because <span className="mono">proxy.golang.org</span> isn't on the Payments network
-            allowlist.
-          </span>
+          {S.live ? (
+            <span>
+              New tasks in {n} are waiting: setup has failed {r.envWhen}
+              {x?.envHost ? (
+                <>
+                  {' '}
+                  because <span className="mono">{x.envHost}</span> isn't on the network allowlist
+                </>
+              ) : null}
+              .
+            </span>
+          ) : (
+            <span>
+              New tasks in {n} are waiting: setup has failed {r.envWhen} because <span className="mono">proxy.golang.org</span> isn't on the Payments network
+              allowlist.
+            </span>
+          )}
           <span className="sp" />
           <Link className="btn sm" to="/environments">
             Fix in Environments
@@ -212,14 +256,14 @@ function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
         <div className="hcol">
           <div className="blk">
             <h2>
-              Tasks <small>{r.tasks} in December</small>
+              Tasks <small>{r.tasks} in {month}</small>
               <span className="sp" />
               <Link className="btn sm" to={route('/board')}>
                 Board
               </Link>
             </h2>
             <div className="card">
-              <Tasks r={r} />
+              <Tasks r={r} ids={x?.ids} />
             </div>
           </div>
           <div className="blk">
@@ -256,7 +300,7 @@ function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
                       <small>{m}</small>
                     </span>
                     {s === 'open' ? (
-                      <Link className="btn sm" to={route('/review/sample')}>
+                      <Link className="btn sm" to="/review/$id" params={{ id: x?.ids[no] ?? 'sample' }}>
                         Review
                       </Link>
                     ) : (
@@ -279,7 +323,7 @@ function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
             </h2>
             <div className="card">
               <pre className="rules">
-                {rulesFor(n, r)
+                {(x?.rules !== undefined ? (x.rules ?? `# ${n}\n\nNo AGENTS.md here yet. Add one to the repository to give the agents its rules.`) : rulesFor(n, r))
                   .split('\n')
                   .map((l, i) => (
                     <span key={i}>
@@ -307,16 +351,16 @@ function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
           <div className="blk">
             <h2>Environment</h2>
             <div className="card">
-              <EnvCard n={n} r={r} />
+              <EnvCard n={n} r={r} builds={x?.builds} host={S.live ? (x?.envHost ?? null) : undefined} />
             </div>
           </div>
           <div className="blk">
             <h2>
-              Who can start tasks <small>{r.groups.reduce((a, g) => a + MEMBERS.filter((m) => m.groups.includes(g)).length, 0)} people</small>
+              Who can start tasks <small>{r.groups.reduce((a, g) => a + peopleIn(g), 0)} people</small>
             </h2>
             <div className="card who2">
               {r.groups.map((g) => {
-                const ms = MEMBERS.filter((m) => m.groups.includes(g))
+                const ms = facesIn(g)
                 return (
                   <div key={g} className="wg">
                     <span>
@@ -325,12 +369,12 @@ function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
                         {G[g].n}
                       </b>
                       <small>
-                        {ms.length} people · led by {G[g].lead}
+                        {peopleIn(g)} people · led by {G[g].lead}
                       </small>
                     </span>
                     <span className="stack">
                       {ms.slice(0, 5).map((m) => (
-                        <Avatar key={m.n} name={m.n} size="sm" />
+                        <Avatar key={m} name={m} size="sm" />
                       ))}
                     </span>
                   </div>
@@ -341,7 +385,7 @@ function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
                   <small>Viewers and owners can watch tasks here. Owners and admins can change who starts them in Policies.</small>
                 </span>
               </div>
-              {(V.owner ? r.reqs : []).map(([w, g, why, t]) => (
+              {(S.live || owner ? r.reqs : []).map(([w, g, why, t]) => (
                 <div key={w} className="areq">
                   <Avatar name={w} />
                   <div>
@@ -357,18 +401,40 @@ function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
                       className="btn sm pri"
                       type="button"
                       onClick={() => {
+                        const id = x?.reqIds[w]
+                        if (id) {
+                          const days = x?.reqDays?.[w] ?? 30
+                          reposApi.approve(id, days).then(
+                            (res) => {
+                              repoStore.answer(n, w)
+                              const until = new Date(res.until).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })
+                              api.toast(days ? `${w} can start tasks in ${n} until ${until}` : `${w} can start tasks in ${n} until someone removes it`)
+                              api.refetch()
+                            },
+                            (e: unknown) => api.toast(e instanceof Error ? e.message : 'That didn’t go through. Try again.'),
+                          )
+                          return
+                        }
                         repoStore.answer(n, w)
                         api.toast(`${w} can start tasks in ${n} until January 24`)
                       }}
                     >
-                      Allow for 30 days
+                      {(() => {
+                        const d = x?.reqDays?.[w] ?? 30
+                        return d ? `Allow for ${d} days` : 'Allow until removed'
+                      })()}
                     </button>
                     <button
                       className="btn sm"
                       type="button"
                       onClick={() => {
-                        repoStore.answer(n, w)
-                        api.toast(`Declined. ${w.split(' ')[0]} gets a note in their inbox.`)
+                        const id = x?.reqIds[w]
+                        const done = () => {
+                          repoStore.answer(n, w)
+                          api.toast(`Declined. ${w.split(' ')[0]} gets a note in their inbox.`)
+                        }
+                        if (id) reposApi.decline(id).then(done, (e: unknown) => api.toast(e instanceof Error ? e.message : 'That didn’t go through. Try again.'))
+                        else done()
                       }}
                     >
                       Decline
@@ -608,7 +674,8 @@ function Path({ n, gates, dots, replay }: { n: string; gates: ReturnType<typeof 
   )
 }
 
-function Tasks({ r }: { r: RepoInfo }) {
+function Tasks({ r, ids }: { r: RepoInfo; ids?: Record<string, string> }) {
+  const chat = (t: string) => (ids?.[t] ? ({ to: '/chat/$id', params: { id: ids[t] } } as const) : ({ to: '/chat' } as const))
   if (!r.running.length && !r.ready.length && !r.done.length) return <div className="empty">No tasks yet. The first task here sets up the environment as it goes.</div>
   const ags = (
     <span className="ags">
@@ -622,7 +689,7 @@ function Tasks({ r }: { r: RepoInfo }) {
     <>
       {r.running.length > 0 && <div className="grp">Running</div>}
       {r.running.map(([t, w, m]) => (
-        <Link key={t} className="tk" to="/chat">
+        <Link key={t} className="tk" {...chat(t)}>
           <span className="spin" />
           <span>
             <b>{t}</b>
@@ -635,7 +702,7 @@ function Tasks({ r }: { r: RepoInfo }) {
       ))}
       {r.ready.length > 0 && <div className="grp">Ready for review</div>}
       {r.ready.map(([t, w, a, d]) => (
-        <Link key={t} className="tk" to={route('/review/sample')}>
+        <Link key={t} className="tk" to="/review/$id" params={{ id: ids?.[t] ?? 'sample' }}>
           <span className="dotg" />
           <span>
             <b>{t}</b>
@@ -648,7 +715,7 @@ function Tasks({ r }: { r: RepoInfo }) {
       ))}
       {r.done.length > 0 && <div className="grp">Recent</div>}
       {r.done.map(([t, w, m]) => (
-        <Link key={t} className="tk" to="/chat">
+        <Link key={t} className="tk" {...chat(t)}>
           {MERGED(14, 'merged')}
           <span>
             <b>{t}</b>
@@ -661,7 +728,7 @@ function Tasks({ r }: { r: RepoInfo }) {
   )
 }
 
-function EnvCard({ n, r }: { n: string; r: RepoInfo }) {
+function EnvCard({ n, r, builds: real, host }: { n: string; r: RepoInfo; builds?: boolean[]; host?: string | null }) {
   if (r.env === 'none')
     return (
       <div className="envh">
@@ -681,7 +748,7 @@ function EnvCard({ n, r }: { n: string; r: RepoInfo }) {
         </Link>
       </div>
     )
-  const builds = Array.from({ length: 24 }, (_, i) => (r.env === 'fail' && i > 20) || (i === 7 && n === 'kirana-app'))
+  const builds = real ?? Array.from({ length: 24 }, (_, i) => (r.env === 'fail' && i > 20) || (i === 7 && n === 'kirana-app'))
   return (
     <div className="envh">
       <div className="top2">
@@ -696,7 +763,7 @@ function EnvCard({ n, r }: { n: string; r: RepoInfo }) {
         </span>
         <span>
           <b>{r.env === 'ok' ? 'Healthy' : 'Setup failing'}</b>
-          <small>{r.env === 'ok' ? 'Last built ' + r.envWhen : 'Failing ' + r.envWhen + ' · last good build Dec 23'}</small>
+          <small>{r.env === 'ok' ? 'Last built ' + r.envWhen : 'Failing ' + r.envWhen + (host === undefined ? ' · last good build Dec 23' : '')}</small>
         </span>
       </div>
       <div className="kv">
@@ -715,7 +782,7 @@ function EnvCard({ n, r }: { n: string; r: RepoInfo }) {
       </div>
       <div>
         <small className="muted" style={{ fontSize: 12 }}>
-          Last 24 builds
+          Last {builds.length} builds
         </small>
         <div className="builds" aria-hidden>
           {builds.map((f, i) => (
@@ -723,15 +790,21 @@ function EnvCard({ n, r }: { n: string; r: RepoInfo }) {
           ))}
         </div>
       </div>
-      {r.env === 'fail' && (
+      {r.env === 'fail' && host !== null && (
         <div className="warnbox">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" style={{ marginTop: 2 }} aria-hidden>
             <path d="M8 2l6.5 11.5h-13z" />
           </svg>
-          <span>
-            <b style={{ fontWeight: 500 }}>go mod download</b> can’t reach <span className="mono">proxy.golang.org</span>. Allow it for this repository, or ask
-            Payments to add it to their allowlist.
-          </span>
+          {host ? (
+            <span>
+              Setup can’t reach <span className="mono">{host}</span>. Allow it for this repository in Environments.
+            </span>
+          ) : (
+            <span>
+              <b style={{ fontWeight: 500 }}>go mod download</b> can’t reach <span className="mono">proxy.golang.org</span>. Allow it for this repository, or ask
+              Payments to add it to their allowlist.
+            </span>
+          )}
         </div>
       )}
     </div>

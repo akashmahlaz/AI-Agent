@@ -98,6 +98,24 @@ pub async fn group_hours(db: &sqlx::PgPool, ws: Uuid, group: Uuid) -> AppResult<
     Ok(v.unwrap_or(0.0))
 }
 
+/// After a run of `group` ends: its hours this month against its budget
+/// (plus hours granted this month), for the 80% and 100% notices. Does
+/// nothing for a group with no budget.
+pub async fn after_run(state: &AppState, ws: Uuid, group: Uuid) -> AppResult<()> {
+    let limit: Option<i64> = sqlx::query_scalar(
+        "select (b.hours + coalesce((select sum(hours) from budget_grants where group_id = b.group_id and month = date_trunc('month', now())::date), 0))::int8
+           from group_budgets b where b.workspace_id = $1 and b.group_id = $2",
+    )
+    .bind(ws)
+    .bind(group)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some(cap) = limit else { return Ok(()) };
+    let used = group_hours(&state.db, ws, group).await?;
+    crate::notify::budget_alert(state, ws, group, used as i64, cap).await.map_err(|e| AppError::Internal(e.to_string()))?;
+    Ok(())
+}
+
 /// Hours this month for the whole workspace.
 pub async fn workspace_hours(db: &sqlx::PgPool, ws: Uuid) -> AppResult<f64> {
     let v: Option<f64> = sqlx::query_scalar(

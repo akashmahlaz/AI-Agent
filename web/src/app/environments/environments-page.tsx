@@ -1,7 +1,10 @@
 import "@/app/ui-kit/kit.css";
 import "./environments.css";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { WORKSPACE, type Repo } from "@/app/org/data";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { WORKSPACE, GROUPS } from "@/app/org/data";
+import { useWorkspaces } from "@/app/org/workspace";
+import { groupsQuery } from "@/app/org/api";
 import { SetupFrame, SetupTop } from "@/app/setup-nav/setup-nav";
 import { useToast } from "@/app/ui-kit/toast";
 import { reducedMotion } from "@/app/ui-kit/cx";
@@ -21,21 +24,25 @@ import { Cache, Commands, Machine, RECIPE_NOTE, UNSAVED } from "./recipe";
 import { Network } from "./network";
 import { EmptyEnv } from "./empty-env";
 import { SecretDialog, Secrets } from "./secrets";
+import { envApi, envsQuery, secretsQuery, toEnv, toSecrets } from "./live";
 
 // /environments: each repository's sandbox recipe (setup commands, cache,
 // image and machine, the setup allowlist), its last setup replayed, and the
-// workspace's write-only secrets. Sample data; nothing is sent anywhere.
+// workspace's write-only secrets. Live from the server (live.ts) once it
+// answers; the design's sample repositories show until then.
 
 const wait = (ms: number) =>
   new Promise<void>((r) => setTimeout(r, reducedMotion() ? 0 : ms));
 const snap = (r: Env) => JSON.stringify([r.cmds, r.services]);
+
+type Repo = string;
 
 export function EnvironmentsPage() {
   const [envs, setEnvs] = useState<Record<Repo, Env>>(() =>
     structuredClone(ENVS),
   );
   const [cur, setCur] = useState<Repo>("kirana-app");
-  const env = envs[cur];
+  const env = envs[cur] ?? ENVS["kirana-app"];
   const [saved, setSaved] = useState(() => snap(ENVS["kirana-app"]));
   const [note, setNote] = useState(RECIPE_NOTE);
   const [bad, setBad] = useState<Set<number>>(new Set());
@@ -52,19 +59,66 @@ export function EnvironmentsPage() {
   const [toastNode, toast] = useToast();
   const replay = useReplay();
   const replayRef = useRef<HTMLElement>(null);
+
+  // The workspace's real repositories, recipes and secrets.
+  const qc = useQueryClient();
+  const { current: wsNow } = useWorkspaces();
+  const ws = wsNow?.id ?? "";
+  const eq = useQuery({ ...envsQuery(ws), enabled: !!ws });
+  const sq = useQuery({ ...secretsQuery(ws), enabled: !!ws, retry: false });
+  const gq = useQuery({ ...groupsQuery(ws), enabled: !!ws && wsNow?.kind === "team" });
+  const live = !!eq.data;
+  const full = useMemo(
+    () => Object.fromEntries((eq.data?.repos ?? []).map((r) => [r.name, r.repo])) as Record<string, string>,
+    [eq.data],
+  );
+  const repoList: string[] = live ? Object.keys(full) : [...ENV_REPOS];
+  const groupNames = live && gq.data ? gq.data.groups.map((g: { name: string }) => g.name) : GROUPS.map((g) => g.n);
+  const refetch = useCallback(() => void qc.invalidateQueries({ queryKey: ["environments", ws] }), [qc, ws]);
+  /** A server call behind a change already shown; a refusal says why and reloads. */
+  const send = useCallback(
+    (p: Promise<unknown>, ok?: string) =>
+      p.then(
+        () => {
+          if (ok) toast(ok);
+          refetch();
+        },
+        (e: unknown) => {
+          toast(e instanceof Error ? e.message : "Couldn’t save that");
+          refetch();
+        },
+      ),
+    [refetch, toast],
+  );
+  const first = useRef(true);
+  useEffect(() => {
+    if (!eq.data) return;
+    const next = Object.fromEntries(eq.data.repos.map((r) => [r.name, toEnv(r)]));
+    setEnvs(next);
+    const keep = next[cur] ? cur : (eq.data.repos[0]?.name ?? cur);
+    if (first.current && eq.data.repos.length) {
+      first.current = false;
+      setCur(keep);
+      setSaved(snap(next[keep]!));
+      void replay.play(keep, next[keep]!, 6);
+    }
+  }, [eq.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (sq.data) setSecrets(toSecrets(sq.data.secrets));
+  }, [sq.data]);
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
   const focusCmd = useRef<number | null>(null);
 
   const update = useCallback(
     (k: Repo, patch: Partial<Env>) =>
-      setEnvs((p) => ({ ...p, [k]: { ...p[k], ...patch } })),
+      setEnvs((p) => ({ ...p, [k]: { ...p[k]!, ...patch } })),
     [],
   );
 
-  // The first visit replays the last setup.
+  // The first visit replays the last setup (the sample until the server answers).
   useEffect(() => {
-    void replay.play("kirana-app", ENVS["kirana-app"], 6);
-  }, [replay.play]);
+    if (!ws) void replay.play("kirana-app", ENVS["kirana-app"], 6);
+  }, [replay.play, ws]);
   useEffect(() => {
     if (focusCmd.current == null) return;
     inputs.current[focusCmd.current]?.focus();
@@ -78,10 +132,10 @@ export function EnvironmentsPage() {
     setDim(true);
     await wait(260);
     setDim(false);
-    setSaved(snap(envs[k]));
+    setSaved(snap(envs[k]!));
     setNote(RECIPE_NOTE);
     setBad(new Set());
-    void replay.play(k, envs[k], speed);
+    void replay.play(k, envs[k]!, speed);
   };
 
   const test = async (r: Env = env) => {
@@ -92,7 +146,17 @@ export function EnvironmentsPage() {
     });
     setTesting(true);
     const name = cur;
-    const res = await replay.play(name, r, speed, true);
+    let res: { ok: boolean; t?: number; host?: string } | undefined;
+    if (live) {
+      try {
+        const { run_id } = await envApi.test(full[name]!);
+        res = await replay.playLive(name, r, run_id);
+      } catch (e) {
+        setTesting(false);
+        return toast(e instanceof Error ? e.message : "Couldn’t start the test");
+      }
+      refetch();
+    } else res = await replay.play(name, r, speed, true);
     setTesting(false);
     if (!res) return;
     if (res.ok) {
@@ -103,11 +167,18 @@ export function EnvironmentsPage() {
         cleared: false,
       });
       toast(`${name} is ready · built in ${fmtDur(res.t!)}`);
-    } else update(name, { status: "fail" });
+    } else update(name, { status: "fail", failOn: res.host ?? r.failOn });
   };
 
-  const fix = () => {
-    const host = env.failOn!;
+  const fix = async () => {
+    const host = env.failOn ?? "";
+    if (live && host) {
+      try {
+        await envApi.allow(full[cur]!, host);
+      } catch (e) {
+        return toast(e instanceof Error ? e.message : "Couldn’t allow it");
+      }
+    }
     const next = {
       ...env,
       hosts: [...env.hosts, { h: host, why: "Go module downloads", uses: 0 }],
@@ -141,9 +212,19 @@ export function EnvironmentsPage() {
       return;
     }
     setSaving(true);
-    await wait(700);
+    if (live) {
+      try {
+        const hosts = env.status === "draft" ? env.hosts.map((h) => [h.h, h.why]) : undefined;
+        await envApi.save(full[cur]!, { commands: env.cmds.map((c) => c.trim()), services: env.services, hosts, lang: env.status === "draft" ? env.lang : undefined, lockfile: env.status === "draft" ? env.lock : undefined });
+      } catch (e) {
+        setSaving(false);
+        setNote(e instanceof Error ? e.message : "Couldn’t save the recipe.");
+        return;
+      }
+      refetch();
+    } else await wait(700);
     setSaving(false);
-    const next: Env = { ...env, cmds: env.cmds.map((c) => c.trim()) };
+    const next: Env = { ...env, cmds: env.cmds.map((c) => c.trim()), run: undefined };
     if (next.status === "draft")
       Object.assign(next, {
         status: "ok",
@@ -168,7 +249,7 @@ export function EnvironmentsPage() {
           title="Environments"
           sub={
             <>
-              {WORKSPACE.name} · Setup ·{" "}
+              {wsNow?.name ?? WORKSPACE.name} · Setup ·{" "}
               <span className="mono" style={{ fontSize: 11.5 }}>
                 {cur}
               </span>
@@ -205,8 +286,9 @@ export function EnvironmentsPage() {
       </div>
 
       <div className="repos" role="group" aria-label="Repository">
-        {ENV_REPOS.map((k) => {
+        {repoList.map((k) => {
           const r = envs[k];
+          if (!r) return null;
           return (
             <button
               key={k}
@@ -237,11 +319,26 @@ export function EnvironmentsPage() {
         <EmptyEnv
           key={cur}
           name={cur}
-          onSuggested={() => {
-            update(cur, { status: "draft", ...structuredClone(SUGGESTED) });
+          suggest={
+            live
+              ? async () => {
+                  const s = await envApi.suggest(full[cur]!);
+                  const pm = s.lang === "python" ? "pip" : s.lang === "go" ? "Go" : s.lang === "rust" ? "Cargo" : "npm";
+                  return { steps: [...s.read.map((f) => `Reading ${f}`), `Working out which hosts ${pm} needs`], result: s };
+                }
+              : undefined
+          }
+          onSuggested={(res) => {
+            const s = res as Awaited<ReturnType<typeof envApi.suggest>> | undefined;
+            update(cur, s
+              ? { status: "draft", cmds: s.cmds.length ? s.cmds : [""], services: s.services, hosts: s.hosts, lang: s.lang ?? env.lang, lock: s.lock ?? env.lock }
+              : { status: "draft", ...structuredClone(SUGGESTED) });
             setSaved("[]");
+            const read = s ? s.read.filter((f) => !/lock|\.sum$/.test(f)) : ["pyproject.toml", "requirements-dev.txt", "docker-compose.yml"];
             setNote(
-              "Suggested from pyproject.toml, requirements-dev.txt and docker-compose.yml. Check it, then save.",
+              read.length
+                ? `Suggested from ${read.length > 1 ? read.slice(0, -1).join(", ") + " and " + read.at(-1) : read[0]}. Check it, then save.`
+                : "Nothing to go on in this repository. Add the commands setup needs, then save.",
             );
           }}
           onScratch={() => {
@@ -291,10 +388,12 @@ export function EnvironmentsPage() {
           env={env}
           onToggle={(on) => {
             update(cur, { cacheOn: on });
+            if (live) void send(envApi.save(full[cur]!, { cache_enabled: on }));
             toast(on ? "Cache on" : "Cache off for " + cur);
           }}
           onClear={() => {
             update(cur, { cleared: true });
+            if (live) void send(envApi.clearCache(full[cur]!));
             toast("Cache cleared");
           }}
         />
@@ -303,13 +402,25 @@ export function EnvironmentsPage() {
           env={env}
           onImage={(image) => {
             update(cur, { image });
+            if (live) void send(envApi.save(full[cur]!, { image }));
             toast("Base image saved · used from the next task");
           }}
           onSize={(mach) => {
             update(cur, { mach });
+            if (live) void send(envApi.save(full[cur]!, { machine_size: mach }));
             toast("Machine size saved");
           }}
-          onVersion={() => toast("Version pinned for the next task")}
+          onVersion={(tool, v) => {
+            const versions = { ...(env.versions ?? {}), [tool]: v };
+            update(cur, { versions });
+            if (live) void send(envApi.save(full[cur]!, { versions }));
+            toast("Version pinned for the next task");
+          }}
+          onDockerfile={(path) => {
+            if (!live || !path.trim() || path === env.dockerfile) return;
+            update(cur, { dockerfile: path });
+            void send(envApi.save(full[cur]!, { dockerfile_path: path.trim() }), "Dockerfile path saved");
+          }}
         />
         <Network
           key={"n" + cur}
@@ -317,6 +428,7 @@ export function EnvironmentsPage() {
           onRemove={(i) => {
             const h = env.hosts[i]!;
             update(cur, { hosts: env.hosts.filter((_, k) => k !== i) });
+            if (live) void send(envApi.disallow(full[cur]!, h.h));
             toast(`Setup can no longer reach ${h.h}`);
           }}
           onAllowBlocked={(i) => {
@@ -328,11 +440,13 @@ export function EnvironmentsPage() {
                 { h: b.h, why: b.why.split(".")[0]!, uses: 0 },
               ],
             });
+            if (live) void send(envApi.allow(full[cur]!, b.h, b.why.split(".")[0]!));
             toast(`${b.h} allowed during setup`);
           }}
           onKeepBlocked={(i) => {
             const b = env.blocked[i]!;
             update(cur, { blocked: env.blocked.filter((_, k) => k !== i) });
+            if (live) void send(envApi.keepBlocked(full[cur]!, b.h));
             toast(`${b.h} stays blocked`);
           }}
           onAdd={(v) => {
@@ -349,6 +463,7 @@ export function EnvironmentsPage() {
               ],
               blocked: env.blocked.filter((b) => b.h !== v),
             });
+            if (live) void send(envApi.allow(full[cur]!, v));
             toast(`${v} allowed during setup`);
           }}
         />
@@ -361,6 +476,7 @@ export function EnvironmentsPage() {
         onReplace={(s) => setDlg({ open: true, editing: s })}
         onDelete={(s) => {
           setSecrets((l) => l.filter((x) => x !== s));
+          if (live) void envApi.deleteSecret(s.n).catch((e: unknown) => toast(e instanceof Error ? e.message : "Couldn’t delete it"));
           toast(`${s.n} deleted`);
         }}
       />
@@ -368,6 +484,17 @@ export function EnvironmentsPage() {
         open={dlg.open}
         editing={dlg.editing}
         existing={secrets}
+        repos={repoList}
+        groups={groupNames}
+        persist={
+          live
+            ? async (rec, value) => {
+                const b = { value, exposure: rec.x, scope: rec.scope, list: rec.list };
+                await (dlg.editing ? envApi.replaceSecret(rec.n, b) : envApi.addSecret({ name: rec.n, ...b }));
+                void qc.invalidateQueries({ queryKey: ["secrets", ws] });
+              }
+            : undefined
+        }
         onClose={() => setDlg((d) => ({ ...d, open: false }))}
         onSave={(rec) => {
           setSecrets((l) =>

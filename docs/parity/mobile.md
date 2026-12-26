@@ -16,14 +16,14 @@ What each screen is, for real: 01 is a **push notification** with action buttons
 | mobile-008 | Page | Legend | "← → move between screens", "Everything in the phones works", links to main window, review, inbox | real | nothing |
 | mobile-009 | Page | Phone links inert | Links inside the phones don't navigate | real (client only) | nothing |
 | mobile-010 | Page | Reduced motion | Waits capped at 120ms, no smooth scroll | real (client only) | nothing |
-| mobile-011 | 01 Lock | Kind | Lock screen with notifications | missing | push notification from a native app (APNs + FCM) |
+| mobile-011 | 01 Lock | Kind | Lock screen with notifications | differs | web push shows these on Android, desktop and an iPhone with the web app on its Home Screen (iOS 16.4+); a native app (APNs/FCM) is out of scope |
 | mobile-012 | 01 Lock | Status bar, date and time | 8:41, Friday, 25 December | sample | device |
-| mobile-013 | 01 Lock | Question notification | "lovecode · Kirana Labs · now", "The Coder needs you · Upgrade to React 19", "Test library 13 doesn't work with React 19. Move dukaan-web to version 16?" | sample | push sent when an agent pauses with a question: device_tokens table, `POST /devices` (register APNs/FCM token), notification job |
+| mobile-013 | 01 Lock | Question notification | "lovecode · Kirana Labs · now", "The Coder needs you · Upgrade to React 19", "Test library 13 doesn't work with React 19. Move dukaan-web to version 16?" | real | nothing (web push when an agent asks and nobody has opened it in two minutes; title 'The Coder needs you · <task>', the question as the body) |
 | mobile-014 | 01 Lock | Expand by tap or long press | Tap toggles; holding 450ms opens the actions | real (client only) | native expanded notification |
-| mobile-015 | 01 Lock | Action buttons | Move to version 16 (recommended) / Keep 13 and patch the tests / Open the task | missing | notification category with actions (UNNotificationCategory / NotificationCompat actions) carrying the answer |
-| mobile-016 | 01 Lock | Answer from the lock screen | Notification becomes "Sent: Move to version 16 · The Coder resumed from checkpoint 3. We'll tell you when it's ready for review." | simulated | action handler calls `POST /agent/conversations/{id}/confirm` (exists) or an answer endpoint with the device's token; run resumes from checkpoint |
-| mobile-017 | 01 Lock | Open the task | Goes to screen 4 | simulated | deep link into the task's answer sheet |
-| mobile-018 | 01 Lock | Ready for review notification | "Ready for review · Add refund webhooks · billing-api · +312 −48 · 46 tests pass · 12m ago" | sample | push on run completed with changes |
+| mobile-015 | 01 Lock | Action buttons | Move to version 16 (recommended) / Keep 13 and patch the tests / Open the task | real | Android and desktop show the agent's first two suggested answers as buttons; iPhone web push shows no buttons (native-only) |
+| mobile-016 | 01 Lock | Answer from the lock screen | Notification becomes "Sent: Move to version 16 · The Coder resumed from checkpoint 3. We'll tell you when it's ready for review." | real | nothing where buttons show: the button posts the signed answer link and the notification becomes 'Sent: …'; the agent resumes |
+| mobile-017 | 01 Lock | Open the task | Goes to screen 4 | real | nothing (a tap opens or focuses the task, /chat/$id) |
+| mobile-018 | 01 Lock | Ready for review notification | "Ready for review · Add refund webhooks · billing-api · +312 −48 · 46 tests pass · 12m ago" | real | nothing (web push when a task becomes ready for review) |
 | mobile-019 | 02 Home | Kind | Home screen | missing | native app screen (or mobile web view of /chat) |
 | mobile-020 | 02 Home | Header | Workspace "Kirana Labs · Team", avatar | sample | `GET /auth/me` + `GET /workspaces` |
 | mobile-021 | 02 Home | Headline | "2 things need you. 6 are moving on their own." | sample | counts of tasks needing the user and running tasks |
@@ -68,10 +68,10 @@ What each screen is, for real: 01 is a **push notification** with action buttons
 | mobile-060 | 07 Settings | Notify when switches | An agent needs me (always, even in quiet hours), A task is ready for review, Someone asks for approval (on), A task finishes or merges (off, "Usually best left in the inbox") | simulated | notification_prefs per user and channel (push), `PUT /me/notifications` |
 | mobile-061 | 07 Settings | Answer from the lock screen | Switch (on) | simulated | device setting: include/omit notification actions |
 | mobile-062 | 07 Settings | Face ID to open pull requests | Switch (on) | simulated | stored on the device |
-| mobile-063 | 07 Settings | Quiet hours | "22:00 to 07:00" | sample | notification_prefs.quiet_hours with time zone; push job respects it (except "needs me") |
+| mobile-063 | 07 Settings | Quiet hours | "22:00 to 07:00" | sample | the push job holds notifications in Settings' quiet hours (questions still come when 'urgent' is on); this phone mockup's line is sample |
 | mobile-064 | 07 Settings | Appearance | Light / Dark, synced with the page theme | real (client only) | native theme setting |
-| mobile-065 | 07 Settings | Sign out of this phone | Button | missing | `POST /auth/logout` (exists) + `DELETE /devices/{id}` to stop push |
-| mobile-066 | Platform | The phone app itself | — | missing | native iOS (Swift/SwiftUI) and Android (Kotlin/Compose) apps using the same server API, auth (Bearer token from `/auth/login`), SSE streaming and deep links; or the web app as an installable PWA for screens 02–07 |
+| mobile-065 | 07 Settings | Sign out of this phone | Button | sample | `POST /push/unsubscribe` and `DELETE /push/subscriptions/{id}` stop push for a browser; the mockup's button isn't wired |
+| mobile-066 | Platform | The phone app itself | — | missing | web push is real (`/push/*`, /sw.js); native iOS and Android apps are out of scope (lock-screen answers on iPhone and Face ID need them) |
 
 ## Server work this page needs
 - Push: device_tokens table, `POST /devices`, `DELETE /devices/{id}`, APNs (token-based .p8 key) and FCM HTTP v1 sender, notification job with categories/actions and deep links
@@ -84,4 +84,4 @@ What each screen is, for real: 01 is a **push notification** with action buttons
 - The native apps themselves (or a PWA)
 
 ## Counts
-real: 3 · real (client only): 14 · sample: 26 · simulated: 12 · missing: 11 · differs: 0 · total: 66
+real: 8 · real (client only): 14 · sample: 25 · simulated: 10 · missing: 8 · differs: 1 · total: 66
