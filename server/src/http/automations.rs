@@ -79,7 +79,30 @@ fn can_edit(m: &Member) -> bool {
 
 /// Fixed-offset time zones the schedule offers (no daylight saving, so the
 /// next run is exact without a time zone database).
+/// Offsets the database told us for any IANA zone (daylight saving
+/// included), with when they were read.
+static ZONES: std::sync::LazyLock<dashmap::DashMap<String, (i32, std::time::Instant)>> = std::sync::LazyLock::new(dashmap::DashMap::new);
+
+/// Reads a zone's offset now from Postgres (which knows every IANA zone)
+/// into the cache, at most every ten minutes. Unknown names are left out.
+pub(crate) async fn learn_zone(db: &sqlx::PgPool, tz: &str) {
+    if tz.len() > 64 || ZONES.get(tz).is_some_and(|z| z.1.elapsed() < std::time::Duration::from_secs(600)) {
+        return;
+    }
+    let known: bool = sqlx::query_scalar("select exists(select 1 from pg_timezone_names where name = $1)").bind(tz).fetch_one(db).await.unwrap_or(false);
+    if !known {
+        return;
+    }
+    let off: Option<f64> = sqlx::query_scalar("select (extract(epoch from (now() at time zone $1)) - extract(epoch from (now() at time zone 'UTC'))) / 60.0").bind(tz).fetch_one(db).await.ok();
+    if let Some(m) = off {
+        ZONES.insert(tz.to_owned(), (m.round() as i32, std::time::Instant::now()));
+    }
+}
+
 pub(crate) fn tz_offset(tz: &str) -> Option<i32> {
+    if let Some(z) = ZONES.get(tz) {
+        return Some(z.0);
+    }
     Some(match tz {
         "Asia/Kolkata" => 330,
         "UTC" | "Etc/UTC" => 0,
@@ -277,9 +300,10 @@ async fn check(state: &AppState, m: &Member, b: &AutoBody) -> AppResult<(String,
         return Err(AppError::BadRequest("Use 1 to 50 runs a day and 1 to 8 hours a run.".into()));
     }
     let tz = b.tz.clone().unwrap_or_else(|| "Asia/Kolkata".into());
+    learn_zone(&state.db, &tz).await;
     let next = if b.trig == "cron" {
         if tz_offset(&tz).is_none() {
-            return Err(AppError::BadRequest("That time zone isn't offered yet.".into()));
+            return Err(AppError::BadRequest("That isn't a time zone we know.".into()));
         }
         Some(next_run(&b.p, &tz, Utc::now()).ok_or_else(|| AppError::BadRequest("Write it like “Monday at 07:00”, “day at 09:30” or “weekday at 08:00”.".into()))?)
     } else {
@@ -422,6 +446,7 @@ pub async fn toggle(State(state): State<AppState>, headers: HeaderMap, Path(id):
         return Err(AppError::Forbidden("Only people who can start tasks and edit setup can change automations.".into()));
     }
     let a = owned(&state, &m, id).await?;
+    learn_zone(&state.db, &a.get::<String, _>("time_zone")).await;
     let next = if b.enabled && a.get::<String, _>("trig") == "cron" { next_run(&a.get::<String, _>("param"), &a.get::<String, _>("time_zone"), Utc::now()) } else { None };
     sqlx::query("update automations set enabled = $2, paused_at = case when $2 then null else now() end, next_run_at = coalesce($3, next_run_at), updated_at = now() where id = $1")
         .bind(id)
@@ -1012,6 +1037,11 @@ pub async fn run_due(state: &AppState) -> anyhow::Result<usize> {
             .execute(&state.db)
             .await?;
         return Ok(0);
+    }
+    // Every zone a schedule runs in, daylight saving included.
+    let zones: Vec<String> = sqlx::query_scalar("select distinct time_zone from automations where enabled and trig = 'cron'").fetch_all(&state.db).await?;
+    for z in &zones {
+        learn_zone(&state.db, z).await;
     }
     let due = sqlx::query(
         "select a.* from automations a where a.enabled and a.trig = 'cron' and a.next_run_at <= now()

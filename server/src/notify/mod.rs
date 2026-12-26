@@ -139,7 +139,12 @@ impl Prefs {
 
 pub async fn prefs(db: &PgPool, user: Uuid) -> Result<Prefs> {
     let v: Option<Value> = sqlx::query_scalar("select value from user_preferences where user_id = $1 and key = 'settings'").bind(user).fetch_optional(db).await?;
-    Ok(Prefs(v.unwrap_or_else(|| json!({}))))
+    let v = v.unwrap_or_else(|| json!({}));
+    // Their saved zone, whatever it is, for quiet hours and times.
+    if let Some(tz) = v["timeZone"].as_str() {
+        crate::http::automations::learn_zone(db, tz).await;
+    }
+    Ok(Prefs(v))
 }
 
 /// Turns one event's emails off, as Settings would (the unsubscribe link).
@@ -286,9 +291,20 @@ fn sent_words(email: bool, phone: usize) -> String {
 /// Phone and desktop notifications to every browser the person turned on,
 /// unless phone notifications are off for this event or held for quiet hours.
 pub async fn push_to(state: &AppState, user: Uuid, p: &Prefs, e: Event, payload: Value) -> usize {
-    if !p.wants(e, Channel::Phone) || p.quiet(e, Utc::now()) {
+    if !p.wants(e, Channel::Phone) {
         return 0;
     }
+    // Quiet hours hold it; one summary goes out when they end.
+    if p.quiet(e, Utc::now()) {
+        let title = payload["body"].as_str().or(payload["title"].as_str()).unwrap_or("").chars().take(140).collect::<String>();
+        let _ = sqlx::query("insert into held_pushes (id, user_id, event, title) values ($1, $2, $3, $4)").bind(Uuid::now_v7()).bind(user).bind(e.key()).bind(&title).execute(&state.db).await;
+        return 0;
+    }
+    send_push(state, user, e, &payload).await
+}
+
+/// Sends a push to every browser the person turned on.
+async fn send_push(state: &AppState, user: Uuid, e: Event, payload: &Value) -> usize {
     let subs = match sqlx::query("select id, endpoint, p256dh, auth from push_subscriptions where user_id = $1 order by created_at desc limit 10").bind(user).fetch_all(&state.db).await {
         Ok(s) => s,
         Err(_) => return 0,
@@ -298,7 +314,7 @@ pub async fn push_to(state: &AppState, user: Uuid, p: &Prefs, e: Event, payload:
     let mut ok = 0;
     for s in subs {
         let id: Uuid = s.get("id");
-        let res = push::send(&state.db, s.get::<String, _>("endpoint").as_str(), s.get::<String, _>("p256dh").as_str(), s.get::<String, _>("auth").as_str(), &payload, urgency, &subject).await;
+        let res = push::send(&state.db, s.get::<String, _>("endpoint").as_str(), s.get::<String, _>("p256dh").as_str(), s.get::<String, _>("auth").as_str(), payload, urgency, &subject).await;
         let q = match res {
             Ok(push::Sent::Ok) => {
                 ok += 1;
@@ -742,6 +758,28 @@ pub fn runs_out_on(month: chrono::NaiveDate, today: u32, used: i64, cap: i64) ->
     (d <= days_in_month).then(|| (month + Days::days(d.ceil() as i64 - 1)).format("%-d %b").to_string())
 }
 
+/// Quiet hours ended: what was held goes out as one notification.
+async fn release_held(state: &AppState) -> Result<usize> {
+    let users: Vec<Uuid> = sqlx::query_scalar("select distinct user_id from held_pushes limit 200").fetch_all(&state.db).await?;
+    let mut sent = 0;
+    for u in users {
+        let p = prefs(&state.db, u).await?;
+        // Still quiet (asked with an event quiet hours always hold).
+        if p.quiet(Event::Review, Utc::now()) {
+            continue;
+        }
+        let rows = sqlx::query("delete from held_pushes where user_id = $1 returning event, title").bind(u).fetch_all(&state.db).await?;
+        if rows.is_empty() {
+            continue;
+        }
+        let n = rows.len();
+        let first: String = rows[0].get("title");
+        let body = if n == 1 { first } else { format!("{first} and {} more while it was quiet", n - 1) };
+        sent += send_push(state, u, Event::Review, &json!({ "title": format!("{n} {} while it was quiet", if n == 1 { "update" } else { "updates" }), "body": body, "url": "/inbox", "tag": "quiet-summary" })).await;
+    }
+    Ok(sent)
+}
+
 /// The notice worker: the queue every 10 seconds, the Monday summary every
 /// 10 minutes.
 pub fn spawn(state: AppState) {
@@ -758,6 +796,11 @@ pub fn spawn(state: AppState) {
                 && let Err(e) = run_weekly(&state).await
             {
                 tracing::warn!(error = %e, "weekly summary");
+            }
+            if n % 6 == 0
+                && let Err(e) = release_held(&state).await
+            {
+                tracing::warn!(error = %e, "quiet hours summary");
             }
             n += 1;
         }
