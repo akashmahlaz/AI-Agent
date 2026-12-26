@@ -19,6 +19,7 @@ mod session;
 pub(crate) mod settings;
 mod team;
 pub(crate) mod board;
+mod agents_md;
 #[cfg(test)]
 mod tests_team;
 mod uploads;
@@ -128,6 +129,7 @@ pub fn router(state: AppState) -> Router {
         .route("/shares/{id}/revoke", post(board::revoke_share))
         .route("/shares/{id}/request-new", post(board::request_share))
         .route("/integrations/github/webhook", post(board::github_webhook))
+        .route("/repos/{owner}/{name}/agents-md", get(agents_md::get).post(agents_md::save))
         .route("/agent/conversations", get(conversations::list_conversations).post(conversations::create_conversation))
         .route("/agent/conversations/{id}", get(conversations::get_conversation).patch(conversations::update_conversation).delete(conversations::delete_conversation))
         .route("/agent/conversations/{id}/messages", post(conversations::append_message))
