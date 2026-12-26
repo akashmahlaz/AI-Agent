@@ -33,6 +33,15 @@ pub async fn recover_interrupted_runs(db: &Pool<Postgres>) -> Result<usize> {
     .fetch_all(db)
     .await?;
 
+    // Tasks those runs were working on aren't running any more.
+    let _ = sqlx::query(
+        "update conversations set task_state = 'idle', team_state = '{}'::jsonb
+          where id = any($1) and (task_state = 'running' or (task_state = 'needs_you'
+                and not exists (select 1 from run_questions q where q.conversation_id = conversations.id and q.answered_at is null)))",
+    )
+    .bind(runs.iter().filter_map(|r| r.try_get::<Uuid, _>("conversation_id").ok()).collect::<Vec<Uuid>>())
+    .execute(db)
+    .await;
     for run in &runs {
         let run_id: Uuid = run.try_get("id")?;
         let conversation_id: Uuid = run.try_get("conversation_id")?;

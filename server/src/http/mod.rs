@@ -17,6 +17,10 @@ mod pull_request;
 mod perm;
 mod session;
 pub(crate) mod settings;
+mod team;
+pub(crate) mod board;
+#[cfg(test)]
+mod tests_team;
 mod uploads;
 pub(crate) mod workspaces;
 #[cfg(test)]
@@ -96,6 +100,34 @@ pub fn router(state: AppState) -> Router {
         .route("/agent/runs", post(agent::create_run))
         .route("/agent/runs/{id}/sse", get(agent::sse_run))
         .route("/agent/runs/{id}/cancel", post(agent::cancel_run))
+        // The team (w2): agents, questions, plan, review notes.
+        .route("/agents", get(team::list).post(team::create))
+        .route("/agents/mode", post(team::set_mode))
+        .route("/agents/{key}", put(team::update).delete(team::remove))
+        .route("/agent/runs/{id}/respond", post(team::respond))
+        .route("/agent/conversations/{id}/team", get(team::get_team))
+        .route("/agent/conversations/{id}/plan", put(team::edit_plan))
+        .route("/agent/conversations/{id}/plan/approve", post(team::approve_plan))
+        .route("/agent/conversations/{id}/review-comments", get(team::list_notes).post(team::add_note))
+        .route("/agent/conversations/{id}/review-comments/{cid}", patch(team::patch_note))
+        .route("/workspaces/{id}/tasks", get(board::tasks))
+        .route("/workspaces/{id}/tasks/{tid}", patch(board::reassign))
+        .route("/workspaces/{id}/tasks/{tid}/comments", get(board::comments).post(board::add_comment))
+        .route("/workspaces/{id}/tasks/{tid}/shares", post(board::create_share))
+        .route("/workspaces/{id}/inbox", get(board::inbox))
+        .route("/workspaces/{id}/inbox/count", get(board::inbox_count))
+        .route("/workspaces/{id}/analytics", get(board::analytics))
+        .route("/workspaces/{id}/events", get(board::events))
+        .route("/inbox/{id}/read", post(board::inbox_read))
+        .route("/inbox/{id}/answer", post(board::inbox_answer))
+        .route("/inbox/{id}/pass", post(board::inbox_pass))
+        .route("/inbox/{id}/snooze", post(board::inbox_snooze))
+        .route("/inbox/{id}/dismiss", post(board::inbox_dismiss))
+        .route("/inbox/{id}/undo", post(board::inbox_undo))
+        .route("/shares/{id}", get(board::show_share).patch(board::patch_share))
+        .route("/shares/{id}/revoke", post(board::revoke_share))
+        .route("/shares/{id}/request-new", post(board::request_share))
+        .route("/integrations/github/webhook", post(board::github_webhook))
         .route("/agent/conversations", get(conversations::list_conversations).post(conversations::create_conversation))
         .route("/agent/conversations/{id}", get(conversations::get_conversation).patch(conversations::update_conversation).delete(conversations::delete_conversation))
         .route("/agent/conversations/{id}/messages", post(conversations::append_message))

@@ -33,6 +33,7 @@ use super::{
     anthropic, context, events,
     openai::{self, ChatMessage, OpenAiEvent, ToolCall, ToolCallFunction},
     prompt::build_system_message,
+    team::{self, AgentSlot, TeamConfig},
     tools::{self, AgentContext, Workspace},
     types::{AgentEvent, AttachmentInput, RunId, RunStatus},
 };
@@ -212,10 +213,13 @@ pub struct RunHandle {
     sequence: Arc<std::sync::atomic::AtomicI64>,
     pending: Arc<std::sync::Mutex<std::collections::VecDeque<AgentEvent>>>,
     writer: tokio::sync::mpsc::UnboundedSender<WriterMsg>,
+    /// The agent this run is (`{id, key, role, name, tone}`); every event
+    /// it emits carries it, so a client can tell agents apart.
+    agent: Option<Arc<Value>>,
 }
 
 impl RunHandle {
-    fn new(run_id: RunId, db: Pool<Postgres>) -> Self {
+    fn new(run_id: RunId, db: Pool<Postgres>, agent: Option<Value>) -> Self {
         let (tx, _) = broadcast::channel(BROADCAST_CAPACITY);
         let (writer, rx) = tokio::sync::mpsc::unbounded_channel();
         let pending = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
@@ -227,6 +231,7 @@ impl RunHandle {
             sequence: Arc::new(std::sync::atomic::AtomicI64::new(0)),
             pending,
             writer,
+            agent: agent.map(Arc::new),
         }
     }
 
@@ -240,10 +245,14 @@ impl RunHandle {
 
     pub async fn emit(&self, frame: &Value) -> Result<()> {
         let sequence = self.sequence.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        let event = AgentEvent {
-            sequence,
-            frame: frame.clone(),
-        };
+        let mut frame = frame.clone();
+        // An event forwarded from another agent keeps that agent's tag.
+        if let (Some(tag), Some(obj)) = (&self.agent, frame.as_object_mut()) {
+            if !obj.contains_key("agent") {
+                obj.insert("agent".to_owned(), (**tag).clone());
+            }
+        }
+        let event = AgentEvent { sequence, frame };
         self.pending
             .lock()
             .expect("pending events lock")
@@ -417,12 +426,48 @@ pub struct RunnerSpec {
     /// Repositories (lower-case owner/name) the starter's groups allow, in
     /// a team workspace; None in a personal one.
     pub allowed_repos: Option<Vec<String>>,
+    /// The task's workspace.
+    pub workspace_id: Option<Uuid>,
+    /// Which agent this run is. None: one agent alone works the task (the
+    /// workspace's single-agent setting), as before the team.
+    pub agent: Option<AgentSlot>,
+    /// The team, its routes and guards. The lead run (the Planner) hands
+    /// work to the others through it.
+    pub team: Option<Arc<TeamConfig>>,
+    /// A run another agent handed work to: its brief. It starts from the
+    /// brief alone, not the conversation's history.
+    pub brief: Option<String>,
+    /// The run that handed this one its work.
+    pub parent_run_id: Option<Uuid>,
+}
+
+impl RunnerSpec {
+    fn role(&self) -> &str {
+        self.agent.as_ref().map(|a| a.role.as_str()).unwrap_or("solo")
+    }
+
+    fn agent_key(&self) -> Option<&str> {
+        self.agent.as_ref().map(|a| a.key.as_str())
+    }
+
+    fn is_lead(&self) -> bool {
+        self.parent_run_id.is_none()
+    }
 }
 
 pub fn spawn(spec: RunnerSpec) -> RunHandle {
-    let handle = RunHandle::new(spec.run_id, spec.db.clone());
+    spawn_watched(spec).0
+}
+
+/// Starts a run and returns a receiver subscribed before its first event,
+/// so the caller can't miss any (a hand-off follows its child this way).
+fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver<AgentEvent>) {
+    let handle = RunHandle::new(spec.run_id, spec.db.clone(), spec.agent.as_ref().map(|a| a.tag(spec.run_id)));
+    let watcher = handle.subscribe();
     let task_handle = handle.clone();
     let db = spec.db.clone();
+    // What the task looks like when the lead run ends.
+    let finish = spec.is_lead().then(|| (spec.conversation_id, spec.workspace.root().to_path_buf(), spec.repo.is_some()));
     // Register before the task starts and unregister when it ends, so a
     // finished run never lingers in memory (each handle owns a broadcast
     // buffer) and a late SSE client replays it from Postgres instead.
@@ -434,6 +479,7 @@ pub fn spawn(spec: RunnerSpec) -> RunHandle {
             r = run(spec, task_handle.clone()) => r,
             _ = cancel.cancelled() => Err(anyhow::anyhow!("run cancelled by user")),
         };
+        let ok = result.is_ok();
         if let Err(err) = result {
             tracing::warn!(run_id = %task_handle.run_id, error = %err, "agent run errored");
             let _ = task_handle.emit(&events::error(&err.to_string())).await;
@@ -449,13 +495,24 @@ pub fn spawn(spec: RunnerSpec) -> RunHandle {
         // client that connects later replays the whole run.
         task_handle.flush().await;
         registry.remove(&task_handle.run_id);
+        if let Some((conversation, root, has_repo)) = finish {
+            if let Err(err) = team::finish(&db, conversation, &root, has_repo, ok).await {
+                tracing::warn!(run_id = %task_handle.run_id, error = %err, "storing the task's state failed");
+            }
+        }
     });
-    handle
+    (handle, watcher)
 }
 
-/// The system prompt, plus how to work on the repo when there is one.
+/// The system prompt, plus how to work on the repo when there is one, the
+/// agent's role on the team and the repository's AGENTS.md rules for it.
 fn system_message(spec: &RunnerSpec) -> String {
     let mut text = build_system_message(&spec.workspace, &spec.channel);
+    if let Some(agent) = &spec.agent {
+        text.push_str("\n\n<role>\n");
+        text.push_str(&team::role_prompt(agent, spec.team.as_deref(), spec.repo.is_some()));
+        text.push_str("\n</role>");
+    }
     if !spec.instructions.is_empty() {
         text.push_str(&format!(
             "\n\n<userInstructions>\nThe user saved these standing instructions. Follow them unless they conflict with the rules above.\n{}\n</userInstructions>",
@@ -476,16 +533,65 @@ fn system_message(spec: &RunnerSpec) -> String {
             Some(base) => format!(" The work starts from the branch `{base}`."),
             None => String::new(),
         };
+        let publish = match spec.role() {
+            "solo" | "reviewer" => format!(
+                " When the change is done, call `publish_changes` once with a \
+                 short commit message; it commits and pushes this task's own branch `{work}`. It never opens a pull \
+                 request and you can't open one: the person opens it from the review page. Then reply with what \
+                 changed, how you tested it, and that the work is on `{work}`, ready for review."
+            ),
+            _ => format!(" The Reviewer pushes the task's own branch `{work}` when it approves; the person opens the pull request."),
+        };
         text.push_str(&format!(
             "\n\n<repository>\nThe GitHub repository {repo} is checked out at the workspace root. \
              Work on these local files with the workspace tools (read_file, search, apply_patch, write_file), \
-             not the GitHub file tools. {shell}{start} When the change is done, call `publish_changes` once with a \
-             short commit message; it commits and pushes this task's own branch `{work}`. It never opens a pull \
-             request and you can't open one: the person opens it from the review page. Then reply with what \
-             changed, how you tested it, and that the work is on `{work}`, ready for review.\n</repository>"
+             not the GitHub file tools. {shell}{start}{publish}\n</repository>"
         ));
+        if let Some(rules) = agents_md(spec.workspace.root(), spec.agent.as_ref().map(|a| a.name.as_str())) {
+            text.push_str(&format!(
+                "\n\n<agentsMd>\nThe repository's AGENTS.md rules for you:\n{rules}\n</agentsMd>"
+            ));
+        }
     }
     text
+}
+
+/// The parts of the repository's AGENTS.md an agent reads: sections headed
+/// "All agents" and its own name, or the whole file when it has no
+/// per-agent sections.
+fn agents_md(root: &std::path::Path, name: Option<&str>) -> Option<String> {
+    let meta = std::fs::symlink_metadata(root.join("AGENTS.md")).ok()?;
+    if !meta.is_file() || meta.len() > 64 * 1024 {
+        return None;
+    }
+    let text = std::fs::read_to_string(root.join("AGENTS.md")).ok()?;
+    Some(agents_md_for(&text, name)).filter(|t| !t.trim().is_empty())
+}
+
+pub(crate) fn agents_md_for(text: &str, name: Option<&str>) -> String {
+    let sections: Vec<(String, String)> = {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for line in text.lines() {
+            if let Some(h) = line.strip_prefix("## ") {
+                out.push((h.trim().to_ascii_lowercase(), String::new()));
+            } else if let Some(last) = out.last_mut() {
+                last.1.push_str(line);
+                last.1.push('\n');
+            }
+        }
+        out
+    };
+    let per_agent = sections.iter().any(|(h, _)| h == "all agents" || crate::agent::team::BUILT_IN.iter().any(|b| h == &b.2.to_ascii_lowercase()));
+    if !per_agent {
+        return text.trim().to_owned();
+    }
+    let me = name.map(str::to_ascii_lowercase);
+    sections
+        .into_iter()
+        .filter(|(h, _)| h == "all agents" || Some(h) == me.as_ref())
+        .map(|(_, body)| body.trim().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn llm_client_builder() -> reqwest::ClientBuilder {
@@ -516,6 +622,12 @@ fn llm_client(custom_endpoint: bool) -> &'static Client {
 
 async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     set_status(&spec.db, spec.run_id, RunStatus::Running, None).await?;
+    if spec.is_lead() {
+        if let Some(team) = spec.team.as_deref() {
+            team::start_team(&spec.db, spec.conversation_id, team).await?;
+        }
+        team::set_state(&spec.db, spec.conversation_id, "running", None).await?;
+    }
 
     tracing::info!(
         run_id = %spec.run_id,
@@ -568,15 +680,21 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         }
     }
 
+    let system_text = system_message(&spec);
     let mut messages: Vec<ChatMessage> = Vec::new();
     messages.push(ChatMessage {
         role: "system".to_owned(),
-        content: Some(Value::String(system_message(&spec))),
+        content: Some(Value::String(system_text.clone())),
         name: None,
         tool_call_id: None,
         tool_calls: None,
     });
-    let prior = load_conversation_history(&spec.db, &spec.conversation_id).await?;
+    // An agent handed a part of the work starts from its brief alone.
+    let prior = if spec.brief.is_some() {
+        Vec::new()
+    } else {
+        load_conversation_history(&spec.db, &spec.conversation_id).await?
+    };
     if prior.is_empty() {
         messages.push(ChatMessage {
             role: "user".to_owned(),
@@ -651,15 +769,24 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         stream_interrupted_retriable = false;
 
         let mut tool_definitions = provider_tool_definitions(&spec.provider, &spec.channel);
-        if spec.repo.is_none() {
-            tool_definitions.retain(|t| t.pointer("/function/name").and_then(Value::as_str) != Some("publish_changes"));
+        tool_definitions.extend(team::tool_definitions());
+        {
+            let role = spec.role();
+            // Only the lead hands work out, and only when there is a team.
+            let can_hand_off = spec.team.is_some() && spec.is_lead();
+            tool_definitions.retain(|t| {
+                let name = t.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
+                (spec.repo.is_some() || name != "publish_changes")
+                    && (name != "hand_off" || can_hand_off)
+                    && (name != "spawn_subagent" || role == "solo")
+                    && team::allowed(role, name)
+            });
         }
 
         // Apply automatic context windowing — transparent to user.
         // The UI shows all messages; the model receives a sliding window with
         // a heuristic summary of older turns if the budget is exceeded.
-        let system_prompt = system_message(&spec);
-        let system_tokens = context::estimate_system_tokens(&system_prompt);
+        let system_tokens = context::estimate_system_tokens(&system_text);
         let tool_tokens = context::estimate_tools_tokens(&tool_definitions);
         let windowed_messages = context::prepare_context(
             &messages,
@@ -941,15 +1068,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 "requestId": provider_request_id,
                 "provider": spec.provider,
             }));
-            persist_message(
-                &spec.db,
-                &spec.conversation_id,
-                Some(&spec.user_id),
-                "assistant",
-                &accumulated_text,
-                &assistant_parts,
-                Some(&spec.model),
-            )
+            save(&spec, &accumulated_text, &assistant_parts)
             .await?;
             // Marks how far the reply is saved, for recovery after a restart.
             handle.emit(&events::step_saved()).await?;
@@ -1022,21 +1141,13 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
 
         // No tool calls → final answer.
         if final_tool_calls.is_empty() {
-            persist_message(
-                &spec.db,
-                &spec.conversation_id,
-                Some(&spec.user_id),
-                "assistant",
-                accumulated_text.as_str(),
-                &assistant_parts,
-                Some(&spec.model),
-            )
+            save(&spec, accumulated_text.as_str(), &assistant_parts)
             .await?;
             // Marks how far the reply is saved, for recovery after a restart.
             handle.emit(&events::step_saved()).await?;
 
             // Auto-generate conversation title on the first turn
-            if _step == 0 {
+            if _step == 0 && spec.is_lead() {
                 auto_title_conversation(
                     &spec.db,
                     &spec.conversation_id,
@@ -1050,6 +1161,29 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             set_status(&spec.db, spec.run_id, RunStatus::Completed, None).await?;
             return Ok(());
         }
+
+        // Save the step before its tools run, so it sits before the work of
+        // any agent it hands off to, and a reload while a question waits
+        // shows the question. It is saved again with the results.
+        let step_message_id = {
+            let mut pending = assistant_parts.clone();
+            for tc in &final_tool_calls {
+                let args = normalize_tool_arguments(&tc.function.arguments);
+                let (invocation, _) = tool_messages(&tc.function.name, &args);
+                pending.push(json!({
+                    "type": "tool-call-execute",
+                    "toolCallId": tc.id,
+                    "toolName": tc.function.name,
+                    "args": args,
+                    "invocationMessage": invocation,
+                    "state": "executing",
+                }));
+            }
+            save(&spec, accumulated_text.as_str(), &pending).await?
+        };
+
+        // Hand-offs next to each other in one step run at the same time.
+        let mut handed: std::collections::HashMap<usize, (Result<Value>, std::time::Duration)> = std::collections::HashMap::new();
 
         // Execute every tool call inline; record the invocation + result as
         // a single rich part on the assistant message.
@@ -1070,51 +1204,58 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 }
                 anyhow::bail!("run cancelled");
             }
+            if is_handoff(&tc.function.name) && !handed.contains_key(&tc_idx) {
+                let mut jobs = Vec::new();
+                for (idx, call) in final_tool_calls.iter().enumerate().skip(tc_idx).take_while(|(_, c)| is_handoff(&c.function.name)) {
+                    let args = normalize_tool_arguments(&call.function.arguments);
+                    let (invocation, _) = tool_messages(&call.function.name, &args);
+                    let agent_name = args.get("agent").or_else(|| args.get("agentName")).and_then(Value::as_str).map(str::to_owned);
+                    let brief = args.get("brief").or_else(|| args.get("prompt")).and_then(Value::as_str).unwrap_or("").to_owned();
+                    handle.emit(&events::subagent_start(&call.id, agent_name.as_deref(), Some(&brief))).await?;
+                    handle.emit(&events::tool_call_update(&call.id, Some(&invocation), None)).await?;
+                    handle.emit(&events::tool_call_input_available(&call.id, &args)).await?;
+                    handle.emit(&events::tool_call_execute(&call.id)).await?;
+                    let (spec_ref, handle_ref, ctx_ref) = (&spec, &handle, &agent_ctx);
+                    let id = call.id.clone();
+                    jobs.push(async move {
+                        let started = std::time::Instant::now();
+                        let r = execute_subagent(spec_ref, handle_ref, ctx_ref, &id, agent_name.as_deref(), &brief).await;
+                        (idx, r, started.elapsed())
+                    });
+                }
+                for (idx, r, took) in futures::future::join_all(jobs).await {
+                    handed.insert(idx, (r, took));
+                }
+            }
             let parsed_input: Value = normalize_tool_arguments(&tc.function.arguments);
             let (invocation, past_tense) = tool_messages(&tc.function.name, &parsed_input);
-            let is_subagent = tc.function.name == "spawn_subagent"
-                || tc.function.name == "run_subagent"
-                || tc.function.name == "runSubagent";
+            let prefetched = handed.remove(&tc_idx);
+            let is_subagent = prefetched.is_some();
+            let agent_name = parsed_input
+                .get("agent")
+                .or_else(|| parsed_input.get("agentName"))
+                .and_then(Value::as_str);
             if is_subagent {
-                let agent_name = parsed_input
-                    .get("agent")
-                    .or_else(|| parsed_input.get("agentName"))
-                    .and_then(Value::as_str);
-                let prompt = parsed_input.get("prompt").and_then(Value::as_str);
-                handle
-                    .emit(&events::subagent_start(&tc.id, agent_name, prompt))
-                    .await?;
-                handle
-                    .emit(&events::subagent_progress(
-                        &tc.id,
-                        agent_name,
-                        "Starting subagent run",
-                        "active",
-                    ))
-                    .await?;
                 assistant_parts.push(json!({
                     "type": "subagent-start",
                     "toolCallId": tc.id,
                     "agentName": agent_name,
-                    "prompt": prompt,
+                    "prompt": parsed_input.get("brief").or_else(|| parsed_input.get("prompt")),
                 }));
-                assistant_parts.push(json!({
-                    "type": "subagent-progress",
-                    "toolCallId": tc.id,
-                    "agentName": agent_name,
-                    "text": "Starting subagent run",
-                    "status": "active",
-                }));
+            } else {
+                // Update the card with a richer invocation message now that we
+                // have the parsed args.
+                handle
+                    .emit(&events::tool_call_update(&tc.id, Some(&invocation), None))
+                    .await?;
+                handle
+                    .emit(&events::tool_call_input_available(&tc.id, &parsed_input))
+                    .await?;
+                handle.emit(&events::tool_call_execute(&tc.id)).await?;
+                if let (Some(agent), true) = (&spec.agent, spec.workspace_id.is_some()) {
+                    team::set_step(&spec.db, spec.conversation_id, spec.workspace_id, &format!("{} · {}", agent.name, invocation.replace('`', ""))).await;
+                }
             }
-            // Update the card with a richer invocation message now that we
-            // have the parsed args.
-            handle
-                .emit(&events::tool_call_update(&tc.id, Some(&invocation), None))
-                .await?;
-            handle
-                .emit(&events::tool_call_input_available(&tc.id, &parsed_input))
-                .await?;
-            handle.emit(&events::tool_call_execute(&tc.id)).await?;
 
             assistant_parts.push(json!({
                 "type": "tool-call-start",
@@ -1141,26 +1282,33 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             }));
 
             let tool_start = std::time::Instant::now();
-            let dispatch_result = if is_subagent {
-                execute_subagent(
-                    &spec,
-                    &handle,
-                    &agent_ctx,
-                    &tc.id,
-                    parsed_input
-                        .get("agent")
-                        .or_else(|| parsed_input.get("agentName"))
-                        .and_then(Value::as_str),
-                    parsed_input
-                        .get("prompt")
-                        .and_then(Value::as_str)
-                        .unwrap_or(""),
-                )
-                .await
+            let (dispatch_result, tool_elapsed) = if let Some((r, took)) = prefetched {
+                (r, took)
+            } else if tc.function.name == "ask_user" {
+                (ask_person(&spec, &handle, &parsed_input).await, tool_start.elapsed())
+            } else if team::is_team_tool(&tc.function.name) {
+                let caller = team::Caller {
+                    db: &spec.db,
+                    run_id: spec.run_id,
+                    conversation: spec.conversation_id,
+                    workspace: spec.workspace_id,
+                    agent_key: spec.agent_key().unwrap_or(""),
+                    root: spec.workspace.root(),
+                };
+                let r = match team::dispatch(&caller, &tc.function.name, &parsed_input).await {
+                    Ok((value, event)) => {
+                        if let Some(event) = event {
+                            handle.emit(&event).await?;
+                            assistant_parts.push(event);
+                        }
+                        Ok(value)
+                    }
+                    Err(e) => Err(e),
+                };
+                (r, tool_start.elapsed())
             } else {
-                tools::dispatch(&agent_ctx, &tc.function.name, &parsed_input).await
+                (tools::dispatch(&agent_ctx, &tc.function.name, &parsed_input).await, tool_start.elapsed())
             };
-            let tool_elapsed = tool_start.elapsed();
             let (result_value, error_text) = match dispatch_result {
                 Ok(value) => {
                     tracing::info!(
@@ -1199,45 +1347,11 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             handle.emit(&events::tool_call_end(&tc.id)).await?;
 
             if is_subagent {
-                let agent_name = parsed_input
-                    .get("agent")
-                    .or_else(|| parsed_input.get("agentName"))
-                    .and_then(Value::as_str);
-                let child_run_id = result_value
-                    .get("runId")
-                    .or_else(|| result_value.get("run_id"))
-                    .or_else(|| result_value.get("childRunId"))
-                    .and_then(Value::as_str);
-                let child_log_url =
-                    child_run_id.map(|run_id| format!("/dashboard/sessions?runId={run_id}"));
+                let child_run_id = result_value.get("runId").and_then(Value::as_str);
+                let child_log_url = child_run_id.map(|run_id| format!("/dashboard/sessions?runId={run_id}"));
                 handle
-                    .emit(&events::subagent_progress(
-                        &tc.id,
-                        agent_name,
-                        "Subagent run completed",
-                        if error_text.is_some() {
-                            "error"
-                        } else {
-                            "complete"
-                        },
-                    ))
+                    .emit(&events::subagent_result(&tc.id, agent_name, &result_value, child_run_id, child_log_url.as_deref()))
                     .await?;
-                handle
-                    .emit(&events::subagent_result(
-                        &tc.id,
-                        agent_name,
-                        &result_value,
-                        child_run_id,
-                        child_log_url.as_deref(),
-                    ))
-                    .await?;
-                assistant_parts.push(json!({
-                    "type": "subagent-progress",
-                    "toolCallId": tc.id,
-                    "agentName": agent_name,
-                    "text": "Subagent run completed",
-                    "status": if error_text.is_some() { "error" } else { "complete" },
-                }));
                 assistant_parts.push(json!({
                     "type": "subagent-result",
                     "toolCallId": tc.id,
@@ -1257,6 +1371,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 "errorText": error_text,
                 "invocationMessage": invocation,
                 "pastTenseMessage": past_tense,
+                "ms": tool_elapsed.as_millis() as u64,
                 "state": if error_text.is_some() { "output-error" } else { "output-available" },
             }));
 
@@ -1270,16 +1385,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             messages.push(tool_message);
         }
 
-        persist_message(
-            &spec.db,
-            &spec.conversation_id,
-            Some(&spec.user_id),
-            "assistant",
-            accumulated_text.as_str(),
-            &assistant_parts,
-            Some(&spec.model),
-        )
-        .await?;
+        resave(&spec.db, step_message_id, accumulated_text.as_str(), &assistant_parts).await?;
         // Marks how far the reply is saved, for recovery after a restart.
         handle.emit(&events::step_saved()).await?;
     }
@@ -1310,15 +1416,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             &["Continue", "Stop"],
         ))
         .await?;
-    persist_message(
-        &spec.db,
-        &spec.conversation_id,
-        Some(&spec.user_id),
-        "assistant",
-        &max_step_message,
-        &assistant_parts,
-        Some(&spec.model),
-    )
+    save(&spec, &max_step_message, &assistant_parts)
     .await?;
     // Marks how far the reply is saved, for recovery after a restart.
     handle.emit(&events::step_saved()).await?;
@@ -1333,7 +1431,7 @@ async fn load_conversation_history(
     conversation_id: &Uuid,
 ) -> Result<Vec<ChatMessage>> {
     let rows = sqlx::query(
-        "select role, content, parts from messages where conversation_id = $1 order by created_at asc",
+        "select role, content, parts from messages where conversation_id = $1 and not from_child order by created_at asc",
     )
     .bind(conversation_id)
     .fetch_all(db)
@@ -1473,7 +1571,41 @@ async fn load_conversation_history(
     Ok(out)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Saves an agent's reply step as a message, with who said it.
+async fn save(spec: &RunnerSpec, content: &str, parts: &[Value]) -> Result<Uuid> {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "insert into messages (id, conversation_id, user_id, role, content, parts, model, agent_key, run_id, from_child)
+         values ($1, $2, $3, 'assistant', $4, $5, $6, $7, $8, $9)",
+    )
+    .bind(id)
+    .bind(spec.conversation_id)
+    .bind(spec.user_id)
+    .bind(content)
+    .bind(Value::Array(parts.to_vec()))
+    .bind(&spec.model)
+    .bind(spec.agent_key())
+    .bind(spec.run_id)
+    .bind(!spec.is_lead())
+    .execute(&spec.db)
+    .await
+    .context("inserting message")?;
+    Ok(id)
+}
+
+/// Replaces a saved step once its tools have finished.
+async fn resave(db: &Pool<Postgres>, id: Uuid, content: &str, parts: &[Value]) -> Result<()> {
+    sqlx::query("update messages set content = $2, parts = $3 where id = $1")
+        .bind(id)
+        .bind(content)
+        .bind(Value::Array(parts.to_vec()))
+        .execute(db)
+        .await
+        .context("updating message")?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments, dead_code)]
 async fn persist_message(
     db: &Pool<Postgres>,
     conversation_id: &Uuid,
@@ -1548,13 +1680,55 @@ pub fn default_max_steps() -> usize {
         .unwrap_or(DEFAULT_MAX_STEPS)
 }
 
-/// Spawn a child subagent run inheriting the parent's provider/model/keys
-/// and forward its event stream live into the parent run as
-/// `subagent-stream-delta` and `subagent-progress` events. Blocks until the
-/// child emits `message-end` (or fails / is cancelled).
-///
-/// Returns a JSON value containing `runId`, `agent`, `prompt`, `finalText`
-/// and `logUrl` for the parent runner to record as the tool result.
+fn is_handoff(name: &str) -> bool {
+    matches!(name, "hand_off" | "spawn_subagent" | "run_subagent" | "runSubagent")
+}
+
+/// Asks the person a question and waits for the answer (`ask_user`). The
+/// run is paused meanwhile; the answer comes from the thread's question
+/// card, the inbox or the board (POST /agent/runs/{id}/respond).
+async fn ask_person(spec: &RunnerSpec, handle: &RunHandle, input: &Value) -> Result<Value> {
+    let question = input.get("question").and_then(Value::as_str).unwrap_or("").trim();
+    if question.is_empty() {
+        anyhow::bail!("question is required");
+    }
+    let list = |k: &str, n: usize| -> Vec<String> {
+        input
+            .get(k)
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(|s| s.trim().chars().take(200).collect::<String>()).filter(|s| !s.is_empty()).take(n).collect())
+            .unwrap_or_default()
+    };
+    let options = list("options", 4);
+    let context = list("context", 4);
+    let key = spec.agent_key().unwrap_or("");
+    let id = team::store_question(&spec.db, spec.run_id, spec.conversation_id, spec.workspace_id, spec.user_id, key, question, &options, &context).await?;
+    let waiting = team::wait_for(id);
+    let who = spec.agent.as_ref().map(|a| a.name.as_str()).unwrap_or("The agent");
+    handle
+        .emit(&json!({ "type": "question", "data": { "id": id, "runId": spec.run_id, "question": question, "options": options, "context": context } }))
+        .await?;
+    team::set_state(&spec.db, spec.conversation_id, "needs_you", Some(&format!("{who} asked: {question}"))).await?;
+    let answer = tokio::select! {
+        a = waiting => a.map_err(|_| anyhow::anyhow!("the question was dropped")),
+        _ = handle.cancel.cancelled() => Err(anyhow::anyhow!("run cancelled")),
+        _ = tokio::time::sleep(team::ANSWER_WAIT) => Err(anyhow::anyhow!("nobody answered the question within a day")),
+    };
+    team::stop_waiting(&id);
+    let answer = answer?;
+    sqlx::query("update runs set status = 'running', updated_at = now() where id = $1 and status = 'paused'")
+        .bind(spec.run_id)
+        .execute(&spec.db)
+        .await?;
+    team::set_state(&spec.db, spec.conversation_id, "running", Some(&format!("{who} got an answer"))).await?;
+    handle.emit(&json!({ "type": "question-answered", "data": { "id": id, "answer": answer } })).await?;
+    Ok(json!({ "answer": answer }))
+}
+
+/// Hands part of the work to another agent: a child run with its own role,
+/// prompt, tools and route, working in the same workspace. Every event it
+/// emits is forwarded into the parent's stream with its own agent tag, so
+/// the thread draws each agent's turn live. Returns what it replied.
 async fn execute_subagent(
     parent_spec: &RunnerSpec,
     parent_handle: &RunHandle,
@@ -1564,27 +1738,64 @@ async fn execute_subagent(
     prompt: &str,
 ) -> Result<Value> {
     if prompt.trim().is_empty() {
-        anyhow::bail!("subagent prompt is required");
+        anyhow::bail!("the brief is required");
     }
+    // Who it goes to: a team agent by key or name, or (one agent alone) a
+    // helper with the same role.
+    let slot = match (&parent_spec.team, agent_name) {
+        (Some(team), Some(who)) => Some(
+            team.agent(who)
+                .filter(|a| a.key != "P")
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("no agent called {who} on this team"))?,
+        ),
+        (Some(_), None) => anyhow::bail!("say which agent gets the work"),
+        (None, _) => None,
+    };
+    let route = slot
+        .as_ref()
+        .and_then(|s| parent_spec.team.as_ref().and_then(|t| t.routes.get(&s.key)))
+        .cloned();
+    let reasoning = slot
+        .as_ref()
+        .and_then(|s| parent_spec.team.as_ref().and_then(|t| t.efforts.get(&s.key)))
+        .cloned()
+        .or_else(|| parent_spec.reasoning_level.clone());
 
     let child_run_id = Uuid::now_v7();
     let metadata = json!({
         "kind": "subagent",
-        "agent": agent_name,
+        "agent": slot.as_ref().map(|s| s.key.clone()).or(agent_name.map(str::to_owned)),
         "parentRunId": parent_spec.run_id.to_string(),
         "parentToolCallId": parent_tool_call_id,
     });
+    let (provider, model, key, base_url, custom_endpoint, reasoning) = match route {
+        Some(r) => (r.provider, r.model, r.api_key, r.base_url, r.custom_endpoint, r.reasoning.or(reasoning)),
+        None => (
+            parent_spec.provider.clone(),
+            parent_spec.model.clone(),
+            parent_spec.openai_api_key.clone(),
+            parent_spec.base_url.clone(),
+            parent_spec.custom_endpoint,
+            reasoning,
+        ),
+    };
 
     sqlx::query(
-        "insert into runs (id, conversation_id, user_id, status, model, parent_run_id, parent_tool_call_id, metadata) values ($1, $2, $3, 'queued', $4, $5, $6, $7)",
+        "insert into runs (id, conversation_id, user_id, status, model, reasoning_level, parent_run_id, parent_tool_call_id, metadata, workspace_id, agent_role, agent_key)
+         values ($1, $2, $3, 'queued', $4, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(child_run_id)
     .bind(parent_spec.conversation_id)
     .bind(parent_spec.user_id)
-    .bind(format!("{}:{}", parent_spec.provider, parent_spec.model))
+    .bind(format!("{provider}/{model}"))
+    .bind(reasoning.as_deref())
     .bind(parent_spec.run_id)
     .bind(parent_tool_call_id)
     .bind(&metadata)
+    .bind(parent_spec.workspace_id)
+    .bind(slot.as_ref().map(|s| s.role.as_str()))
+    .bind(slot.as_ref().map(|s| s.key.as_str()))
     .execute(&parent_spec.db)
     .await
     .context("inserting subagent child run row")?;
@@ -1593,11 +1804,11 @@ async fn execute_subagent(
         run_id: child_run_id,
         user_id: parent_spec.user_id,
         conversation_id: parent_spec.conversation_id,
-        provider: parent_spec.provider.clone(),
-        model: parent_spec.model.clone(),
-        openai_api_key: parent_spec.openai_api_key.clone(),
-        base_url: parent_spec.base_url.clone(),
-        custom_endpoint: parent_spec.custom_endpoint,
+        provider,
+        model,
+        openai_api_key: key,
+        base_url,
+        custom_endpoint,
         workspace: parent_ctx.workspace.clone(),
         github_token: parent_ctx.github_token.clone(),
         initial_user_message: prompt.to_string(),
@@ -1605,17 +1816,29 @@ async fn execute_subagent(
         db: parent_spec.db.clone(),
         max_steps: default_subagent_max_steps(),
         channel: parent_spec.channel.clone(),
-        reasoning_level: parent_spec.reasoning_level.clone(),
+        reasoning_level: reasoning,
         agents: parent_spec.agents.clone(),
         instructions: parent_spec.instructions.clone(),
         repo: parent_spec.repo.clone(),
-        branch: None,
+        branch: parent_spec.branch.clone(),
         work_branch: parent_spec.work_branch.clone(),
         allowed_repos: parent_spec.allowed_repos.clone(),
+        workspace_id: parent_spec.workspace_id,
+        agent: slot.clone(),
+        team: parent_spec.team.clone(),
+        brief: Some(prompt.to_string()),
+        parent_run_id: Some(parent_spec.run_id),
     };
 
-    let child_handle = spawn(child_spec);
-    parent_spec.agents.insert(child_handle.clone());
+    if let Some(s) = &slot {
+        parent_handle
+            .emit(&json!({ "type": "agent-start", "agent": s.tag(child_run_id), "data": { "brief": prompt, "parentRunId": parent_spec.run_id, "toolCallId": parent_tool_call_id } }))
+            .await?;
+        team::set_agent(&parent_spec.db, parent_spec.conversation_id, &s.key, "busy").await?;
+    }
+
+    // spawn() registers the child and unregisters it when it ends.
+    let (child_handle, mut rx) = spawn_watched(child_spec);
 
     // Cancel the child if the parent is cancelled.
     let child_cancel = child_handle.cancel.clone();
@@ -1625,99 +1848,97 @@ async fn execute_subagent(
         child_cancel.cancel();
     });
 
-    let mut rx = child_handle.subscribe();
     let mut final_text = String::new();
     let mut had_error: Option<String> = None;
+    let mut hand_back = false;
 
     loop {
         match rx.recv().await {
             Ok(event) => {
-                let frame = &event.frame;
-                let event_type = frame
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let frame = event.frame;
+                let event_type = frame.get("type").and_then(Value::as_str).unwrap_or("").to_owned();
                 let data = frame.get("data");
-                match event_type {
+                match event_type.as_str() {
                     "text-delta" => {
-                        if let Some(text) =
-                            data.and_then(|d| d.get("text")).and_then(Value::as_str)
-                        {
+                        if let Some(text) = data.and_then(|d| d.get("text")).and_then(Value::as_str) {
                             final_text.push_str(text);
-                            let _ = parent_handle
-                                .emit(&events::subagent_stream_delta(
-                                    parent_tool_call_id,
-                                    agent_name,
-                                    "text",
-                                    text,
-                                ))
-                                .await;
                         }
                     }
-                    "tool-call-update" | "tool-call-input-available" => {
-                        if let Some(msg) = data
-                            .and_then(|d| d.get("invocationMessage"))
-                            .and_then(Value::as_str)
-                        {
-                            let _ = parent_handle
-                                .emit(&events::subagent_progress(
-                                    parent_tool_call_id,
-                                    agent_name,
-                                    msg,
-                                    "active",
-                                ))
-                                .await;
+                    // A new step starts a new reply; the result is the last one.
+                    "tool-call-start" => final_text.clear(),
+                    "checks" => {
+                        if data.and_then(|d| d.get("handBack")).and_then(Value::as_bool) == Some(true) {
+                            hand_back = true;
                         }
                     }
                     "error" => {
-                        if let Some(text) = data
-                            .and_then(|d| d.get("errorText"))
-                            .and_then(Value::as_str)
-                        {
-                            had_error = Some(text.to_string());
-                            let _ = parent_handle
-                                .emit(&events::subagent_progress(
-                                    parent_tool_call_id,
-                                    agent_name,
-                                    text,
-                                    "error",
-                                ))
-                                .await;
-                        }
+                        had_error = data.and_then(|d| d.get("errorText")).and_then(Value::as_str).map(str::to_owned);
                     }
-                    "message-end" => break,
                     _ => {}
                 }
+                // The child's end isn't the parent's: keep it out of the
+                // parent's stream, which ends only with the parent.
+                if event_type == "message-end" {
+                    break;
+                }
+                if !matches!(event_type.as_str(), "step-saved" | "provider-request-id") {
+                    let _ = parent_handle.emit(&frame).await;
+                }
             }
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                // We dropped some frames; keep going from the latest position.
-                continue;
-            }
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
             Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
         }
     }
 
     cancel_link.abort();
-    parent_spec.agents.remove(&child_run_id);
 
-    if let Some(err) = had_error {
-        return Ok(json!({
-            "runId": child_run_id.to_string(),
-            "agent": agent_name,
-            "prompt": prompt,
-            "finalText": final_text,
-            "error": err,
-            "logUrl": format!("/dashboard/sessions?runId={child_run_id}"),
-        }));
-    }
-
-    Ok(json!({
+    let summary: String = final_text.trim().chars().take(4000).collect();
+    let mut result = json!({
         "runId": child_run_id.to_string(),
-        "agent": agent_name,
+        "agent": slot.as_ref().map(|s| s.name.clone()).or(agent_name.map(str::to_owned)),
         "prompt": prompt,
-        "finalText": final_text,
+        "finalText": summary,
         "logUrl": format!("/dashboard/sessions?runId={child_run_id}"),
-    }))
+    });
+    if hand_back {
+        result["handBack"] = json!(true);
+        result["note"] = json!("The Tester asks to hand this back: send what failed to the Coder, then test again.");
+    }
+    if let Some(err) = &had_error {
+        result["error"] = json!(err);
+    }
+    // The guard on big changes: after the Coder, count the files.
+    if let (Some(s), Some(team)) = (&slot, &parent_spec.team) {
+        if s.role == "coder" {
+            if let Some(limit) = team.guards.max_files {
+                if parent_spec.repo.is_some() && super::sandbox::available() {
+                    if let Ok(files) = team::diffstat(parent_ctx.workspace.root()).await {
+                        if files.len() as u32 > limit {
+                            result["note"] = json!(format!(
+                                "The change now touches {} files, over this workspace's limit of {limit}. Ask the person with ask_user before going on.",
+                                files.len()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        // The person may have edited the plan while the agent worked.
+        if let Ok(Some(plan)) = sqlx::query_scalar::<_, Option<Value>>("select plan from conversations where id = $1 and plan ? 'editedBy' and plan->>'editedBy' is not null")
+            .bind(parent_spec.conversation_id)
+            .fetch_optional(&parent_spec.db)
+            .await
+        {
+            if let Some(plan) = plan {
+                result["planEditedByPerson"] = plan;
+            }
+        }
+        let _ = parent_handle
+            .emit(&json!({ "type": "agent-end", "agent": s.tag(child_run_id), "data": { "status": if had_error.is_some() { "error" } else { "done" }, "summary": summary.chars().take(600).collect::<String>(), "handBack": hand_back } }))
+            .await;
+        let _ = team::set_agent(&parent_spec.db, parent_spec.conversation_id, &s.key, "done").await;
+    }
+    Ok(result)
 }
 
 /// Tighter step budget for subagent runs (runs created with a `parent_run_id`).
