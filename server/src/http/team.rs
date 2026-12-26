@@ -223,6 +223,12 @@ pub async fn config_any(state: &AppState, ws: Uuid, user_id: Uuid) -> AppResult<
             );
         }
     }
+    // Free has the Planner and Coder; the Tester and Reviewer come with Pro.
+    if !super::plans::of(&state.db, ws).await?.full_team() {
+        cfg.agents.retain(|a| !matches!(a.role.as_str(), "tester" | "reviewer"));
+        cfg.guards.full_suite = false;
+        cfg.guards.reviewer_must_approve = false;
+    }
     Ok(cfg)
 }
 

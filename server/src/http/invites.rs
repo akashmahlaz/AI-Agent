@@ -241,6 +241,13 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Path(ws):
         .map(|r| Ok((r.try_get("id")?, r.try_get("email")?)))
         .collect::<AppResult<_>>()?;
 
+    // The plan's member limit (a Team trial is for up to 10), invites included.
+    let new_people = wanted.iter().filter(|e| !members.contains(*e) && !open.iter().any(|(_, x)| x == *e)).count() as i64;
+    if new_people > 0 {
+        if let Some(why) = super::plans::member_room(&state.db, ws, new_people).await? {
+            return Err(AppError::Forbidden(why));
+        }
+    }
     let mut sent = Vec::new();
     let mut refreshed = Vec::new();
     let mut tx = state.db.begin().await?;

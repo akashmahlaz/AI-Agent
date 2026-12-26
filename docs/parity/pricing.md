@@ -16,11 +16,11 @@ Shows the four plans and makes the price feel fair: "pay for the team, not the t
 | pricing-010 | Plans | Pro card | "Most popular" tag, $24 monthly / $20 yearly, Start with Pro, full team row, 5 limits | real | nothing (content) |
 | pricing-011 | Plans | Pro: Start with Pro | To sign-up | differs | Goes to plain sign-up; nothing records that Pro was chosen and there is no checkout. Needs /signup?plan=pro carried into a checkout after sign-up (see pricing-052) |
 | pricing-012 | Plans | Team card | $40 monthly / $32 yearly per member, Start a 14-day trial, 5 limits | real | nothing (content) |
-| pricing-013 | Plans | Team: Start a 14-day trial | To sign-up | differs | No trial exists. Needs trial start on workspace creation (subscriptions.status=trialing, trial_ends_at, up to 10 members, no card) |
+| pricing-013 | Plans | Team: Start a 14-day trial | To sign-up | real | nothing (to /workspace/new?plan=trial, which picks the trial: plan 'trial', trial_ends_at 14 days out, no card; sign-in first when signed out) |
 | pricing-014 | Plans | Enterprise card | Custom, annual agreement, Talk to sales, 5 extras | real | nothing (content) |
 | pricing-015 | Plans | Enterprise: Talk to sales | To /contact | real | nothing (contact form is its own checklist) |
-| pricing-016 | Plans | Team rows of agent letters | Shows which agents each plan includes | differs | No plan gates agents; Tester and Reviewer are not separate agents yet. Needs role agents + plan check in create_run |
-| pricing-017 | Plans | Plan limits (parallel tasks 1/3/6, workspace hours 20/150/250 pooled, history 7/30/90 days, phone and Mac apps) | Listed per plan | differs | Nothing enforced. Needs plan limits table + checks in POST /agent/runs (parallel), workspace-hour metering (pricing-060), retention job per plan |
+| pricing-016 | Plans | Team rows of agent letters | Shows which agents each plan includes | real | nothing (plans.rs: Free's team is the Planner and Coder, and the Coder runs the checks and pushes; Pro and up get the Tester and Reviewer) |
+| pricing-017 | Plans | Plan limits (parallel tasks 1/3/6, workspace hours 20/150/250 pooled, history 7/30/90 days, phone and Mac apps) | Listed per plan | differs | Enforced when a task starts (plans.rs, GET /plans): tasks at once 1 / 3 / 6 per member (more wait in line), Free's 20 hours then new tasks wait for the 1st, Team's pooled 250 per member, a trial's 10 members; an ended trial counts as Free. Left: history isn't deleted after 7/30/90 days (a retention job would delete every Free workspace's older tasks while no one can move to Pro, since payments are BLOCKED); phone and Mac apps don't exist |
 | pricing-018 | Plans | Responsive | 4 columns → 2 under 1100px → 1 under 680px | real (client only) | nothing |
 | pricing-019 | Plans | Own keys note | "Every plan runs on your own model keys … no markup" | real | nothing (true: /providers stores the user's keys) |
 | pricing-020 | Estimator | Heading and lead | "Picture a week of your team" | real | nothing |
@@ -52,7 +52,7 @@ Shows the four plans and makes the price feel fair: "pay for the team, not the t
 | pricing-046 | FAQ | Workspace hour answer | Counted by the minute, once per task, idle time while waiting for you not counted | missing | Needs workspace-hour metering that pauses while a run waits for the user (pricing-060) |
 | pricing-047 | FAQ | Running out of hours answer | Extra hours $0.30 / $0.25, monthly cap in Settings, emails at 80% and 100%, Free waits for next month | missing | Needs overage billing, a spend cap setting, usage emails (email service), Free-plan queue |
 | pricing-048 | FAQ | Change plans or cancel answer | Any time from Settings, prorated upgrades, keep plan to end of period then Free | missing | Needs billing provider subscriptions with proration and cancel-at-period-end |
-| pricing-049 | FAQ | Team trial answer | 14 days, up to 10 members, no card, then choose or move to Free | missing | See pricing-013 |
+| pricing-049 | FAQ | Team trial answer | 14 days, up to 10 members, no card, then choose or move to Free | real | nothing (14-day trial_ends_at, no card, invites past 10 members refused, an ended trial runs on Free's limits) |
 | pricing-050 | FAQ | Do you train on our code answer | Links to privacy and security | real | nothing (content; true: no training pipeline) |
 | pricing-051 | FAQ | Discounts answer | Open source, students, nonprofits apply via contact | real | nothing beyond the contact form; manual approval |
 | pricing-052 | FAQ | How can we pay answer | Cards on every plan, invoice for yearly Team and Enterprise, USD, tax at checkout | missing | BLOCKED: needs a payment company the user hasn't chosen (Stripe or similar) for cards, invoices and tax |
@@ -76,4 +76,4 @@ Shows the four plans and makes the price feel fair: "pay for the team, not the t
 - GET /status/summary for the footer.
 
 ## Counts
-real: 20 · real (client only): 24 · sample: 1 · simulated: 0 · missing: 7 · differs: 8 · total: 60
+real: 23 · real (client only): 24 · sample: 1 · simulated: 0 · missing: 6 · differs: 6 · total: 60

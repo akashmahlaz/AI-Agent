@@ -118,6 +118,16 @@ pub struct TeamConfig {
 }
 
 impl TeamConfig {
+    /// The team has an agent in this role.
+    pub fn has(&self, role: &str) -> bool {
+        self.agents.iter().any(|a| a.role == role)
+    }
+
+    /// With no Reviewer (the Free plan's team), the Coder pushes the branch.
+    pub fn coder_publishes(&self) -> bool {
+        !self.has("reviewer")
+    }
+
     pub fn agent(&self, who: &str) -> Option<&AgentSlot> {
         let w = who.trim().trim_start_matches('@').to_ascii_lowercase();
         self.agents.iter().find(|a| {
@@ -159,19 +169,39 @@ pub fn role_prompt(slot: &AgentSlot, team: Option<&TeamConfig>, has_repo: bool) 
                 .join("\n")
         })
         .unwrap_or_default();
+    let full = team.is_none_or(|t| t.has("tester") && t.has("reviewer"));
+    let order = if full {
+        "Usual order: Coder, then Tester, then Reviewer. When the Tester reports failures and asks to hand back, send \
+         exactly what failed back to the Coder, then to the Tester again. Always finish with the Reviewer when code changed."
+    } else {
+        "This team has no Tester or Reviewer: hand the work to the Coder, who also runs the checks and pushes the \
+         task's branch when the change is done."
+    };
     let mut text = match slot.role.as_str() {
         "planner" => format!(
             "You are the Planner, leading a team of agents on this task. Read the task and the code first \
              (read_file, list_dir, search). Then call update_plan with a short plan: one step per piece of work, each \
              naming the agent who does it. Then hand the work out with hand_off, giving each agent a clear brief with the \
              files involved. You can hand off several parts in one step when they don't touch the same files; they work \
-             at the same time. Your team:\n{others}\nUsual order: Coder, then Tester, then Reviewer. When the Tester \
-             reports failures and asks to hand back, send exactly what failed back to the Coder, then to the Tester \
-             again. Always finish with the Reviewer when code changed. Keep the plan current: call update_plan to mark \
+             at the same time. Your team:\n{others}\n{order} Keep the plan current: call update_plan to mark \
              steps active and done. Use ask_user only for a decision that is the person's (the run waits for the \
              answer). You don't edit files yourself. End with a short summary for the person: what changed, how it was \
              tested, and anything that needs them."
         ),
+        "coder" if team.is_some_and(TeamConfig::coder_publishes) => {
+            let publish = if has_repo {
+                " When the change is done and the checks pass, call publish_changes once with a short commit message to push the task's branch (it never opens a pull request; the person does)."
+            } else {
+                ""
+            };
+            format!(
+                "You are the Coder on a team of agents. The Planner gives you one part of the work. Make the change \
+                 with the workspace tools, in small careful edits that follow the code's existing style. There is no \
+                 Tester on this team, so run the build and the tests near the change yourself with exec.{publish} Use \
+                 ask_user only when you can't go on without a person's decision. End with a short reply: the files you \
+                 changed and how you checked them."
+            )
+        }
         "coder" => "You are the Coder on a team of agents. The Planner gives you one part of the work. Make the change \
              with the workspace tools, in small careful edits that follow the code's existing style, and run a quick \
              build or the nearest tests when it helps you. The Tester runs the full checks after you. Use ask_user only \

@@ -35,6 +35,7 @@ mod meta;
 pub(crate) mod pull_request;
 mod repo_profile;
 mod perm;
+pub(crate) mod plans;
 pub(crate) mod org_providers;
 pub(crate) mod policy;
 pub(crate) mod run_gate;
@@ -300,6 +301,7 @@ pub fn router(state: AppState) -> Router {
         .merge(policy::routes())
         .merge(org_providers::routes())
         .merge(billing::routes())
+        .merge(plans::routes())
         .merge(compliance::routes())
         .merge(support::routes())
         .merge(runners::routes())

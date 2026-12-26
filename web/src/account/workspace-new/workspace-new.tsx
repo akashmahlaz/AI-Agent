@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import { errText, wsApi } from '@/app/org/api'
@@ -78,7 +78,11 @@ export function WorkspaceNewPage() {
 const SETTLE: SettleTarget[] = ['wt', 'groups', 'repos', 'foot', 'frame']
 
 function Setup({ preview, toast }: { preview: PreviewState; toast: (t: string) => void }) {
-  const [s, setS] = useState<WsState>(() => initial(preview))
+  const search: { plan?: string } = useSearch({ strict: false })
+  const [s, setS] = useState<WsState>(() => {
+    const first = initial(preview)
+    return preview === 'start' && search.plan === 'trial' ? { ...first, pay: 'trial' } : first
+  })
   // The Start state is the real thing.
   const live = preview === 'start'
   const [createdId, setCreatedId] = useState<string | null>(null)

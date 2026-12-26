@@ -517,6 +517,12 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(p): 
         }
         groups_out.push(json!({ "id": gid, "name": g.name.trim(), "colour": colour }));
     }
+    // A Team trial is for up to 10 members, the owner included.
+    if let Some(max) = super::plans::Plan::Trial.max_members().filter(|_| trial) {
+        if invites.len() as i64 + 1 > max {
+            return Err(AppError::BadRequest(format!("The Team trial is for up to {max} members. Invite {} people or fewer for now.", max - 1)));
+        }
+    }
     // Invites wait until the owner opens the workspace. Addresses outside
     // the company domain join as viewers until an admin changes that.
     for (e, gs) in &invites {

@@ -64,7 +64,12 @@ pub async fn prepare(
 ) -> AppResult<Prepared> {
     if m.kind != Kind::Team {
         let (api_key, base_url, custom_endpoint) = access.ok_or_else(|| AppError::ServiceUnavailable(format!("no API key for provider '{provider}'")))?;
-        return Ok(Prepared { provider: provider.into(), model: model.into(), api_key, base_url, custom_endpoint, key_id: None, gov: None, policy_version: None, wait: maintenance_wait() });
+        // The plan's tasks at once and hours, then planned maintenance.
+        let wait = match super::plans::gate(state, m.workspace_id, ahead_of).await? {
+            Some(why) => Some(why),
+            None => maintenance_wait(),
+        };
+        return Ok(Prepared { provider: provider.into(), model: model.into(), api_key, base_url, custom_endpoint, key_id: None, gov: None, policy_version: None, wait });
     }
     let ws = m.workspace_id;
     let pins = super::org_providers::pins(state, ws).await?;
@@ -118,6 +123,10 @@ pub async fn prepare(
     // A repository that runs only on company runners waits for one.
     if wait.is_none() {
         wait = super::runners::placement_wait(state, ws, repo).await?;
+    }
+    // The plan's tasks at once and hours.
+    if wait.is_none() {
+        wait = super::plans::gate(state, ws, ahead_of).await?;
     }
     // The group's hours budget, once the policies let it through.
     if wait.is_none() {
