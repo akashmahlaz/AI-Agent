@@ -13,6 +13,12 @@ export interface Conversation {
   workBranch?: string | null
   createdAt: string
   updatedAt: string
+  /** running, needs_you, ready_for_review, pr_open, merged, closed or idle. */
+  taskState?: string | null
+  added?: number | null
+  removed?: number | null
+  prNumber?: number | null
+  prState?: string | null
 }
 
 export interface MessagePart {
@@ -28,6 +34,9 @@ export interface Message {
   content: string
   parts: MessagePart[]
   createdAt: string
+  /** The team agent that said it (P, C, T, R or a custom agent's key). */
+  agentKey?: string | null
+  runId?: string | null
 }
 
 export interface ConversationDetail extends Conversation {

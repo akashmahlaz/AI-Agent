@@ -3,9 +3,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { Message } from '@/lib/queries'
-import type { Block, StreamState } from '@/lib/stream'
+import type { AgentRef, Block, StreamState } from '@/lib/stream'
 import { duration } from '@/lib/time'
-import { segment, type Role } from './team'
+import { agentOfKey, asRole, segment, type Role } from './team'
 import { editsOf, isFileRead, isReply, parsed, type ToolBlock } from './reply'
 import { ErrorLine, SummaryCard } from './cards'
 import { Turn, type TurnActions, type TurnItem } from './turn'
@@ -18,6 +18,7 @@ interface Keyed {
 export interface LiveTurn {
   key: string
   role: Role
+  who?: AgentRef
   items: TurnItem[]
   streaming?: string
   waiting?: { label: string | null } | null
@@ -26,7 +27,7 @@ export interface LiveTurn {
 type Row =
   | { key: string; kind: 'user'; text: string }
   | { key: string; kind: 'summary'; text: string }
-  | { key: string; kind: 'turn'; role: Role; items: TurnItem[]; last: boolean; actions?: TurnActions }
+  | { key: string; kind: 'turn'; role: Role; who?: AgentRef; items: TurnItem[]; last: boolean; actions?: TurnActions }
   | { key: string; kind: 'live'; turn: LiveTurn }
   | { key: string; kind: 'worked'; ms: number }
   | { key: string; kind: 'error'; text: string }
@@ -35,6 +36,9 @@ export interface ChatActions {
   confirm: (id: string, choice: string) => void
   retry: () => void
 }
+
+/** Answers a question an agent asked (a live run or a stored one). */
+export type AnswerFn = (q: { id: string; runId: string }, answer: string) => Promise<void>
 
 /** Turns consecutive file reads into one "Read N files" row. */
 function toItems(entries: Keyed[]): TurnItem[] {
@@ -57,15 +61,23 @@ export function liveTurns(state: StreamState, busy: boolean): LiveTurn[] {
   const turns: LiveTurn[] = segment(entries, (e) => e.block, state.done).map((s) => ({
     key: s.items[0]!.key,
     role: s.role,
+    who: s.who,
     items: toItems(s.items),
   }))
   const running = busy && !state.done
   if (!running) return turns
   const last = state.blocks[state.blocks.length - 1]
-  const typing = last?.kind === 'text' && state.openText === state.blocks.length - 1
+  const open = Object.values(state.openText)
+  const typing = last?.kind === 'text' && open.includes(state.blocks.length - 1)
+  // Every agent typing now gets its caret, not only the last one.
+  for (const t of turns) {
+    const tail = t.items[t.items.length - 1]
+    if (tail?.kind === 'block' && tail.block.kind === 'text' && open.includes(Number(tail.key.slice(5)))) t.streaming = tail.key
+  }
   // Something on screen already moves (thinking, a running tool, text with
   // a caret); otherwise say that the agent is at work.
-  const moving = last && ((last.kind === 'reasoning' && !last.done) || (last.kind === 'tool' && last.state === 'running') || typing)
+  const asking = state.blocks.some((b) => b.kind === 'question' && b.answer === undefined)
+  const moving = asking || (last && ((last.kind === 'reasoning' && !last.done) || (last.kind === 'tool' && last.state === 'running') || typing))
   const tail = turns[turns.length - 1]
   if (tail && typing) tail.streaming = `live:${state.blocks.length - 1}`
   if (!moving) {
@@ -86,8 +98,11 @@ export function ChatList(props: {
   /** Set when the last reply can be acted on (nothing is running). */
   actions?: ChatActions
   onReview?: (path?: string) => void
+  /** Answers an agent's question; with `question`, the one still open on the task. */
+  onAnswer?: AnswerFn
+  question?: { id: string; runId: string; question: string; options: string[]; context: string[]; agent?: string | null } | null
 }) {
-  const { scroller, conversationId, messages, pending, live, busy, error, actions, onReview } = props
+  const { scroller, conversationId, messages, pending, live, busy, error, actions, onReview, onAnswer, question } = props
   const rows = useMemo(() => {
     const r: Row[] = []
     // An exchange is a user message and the replies that follow it. Its
@@ -97,10 +112,16 @@ export function ChatList(props: {
     let replies: Message[] = []
     const close = (open: boolean) => {
       if (!replies.length) return
-      const entries: Keyed[] = replies.flatMap((m) => parsed(m).blocks.map((block, i) => ({ key: `${m._id}:${i}`, block })))
+      let entries: Keyed[] = replies.flatMap((m) => parsed(m).blocks.map((block, i) => ({ key: `${m._id}:${i}`, block })))
+      // The plan is saved with every update; show the latest where it first appeared.
+      const plans = entries.filter((e) => e.block.kind === 'plan')
+      if (plans.length > 1) {
+        const latest = plans[plans.length - 1]!.block
+        entries = entries.filter((e) => e.block.kind !== 'plan' || e === plans[0]).map((e) => (e === plans[0] ? { ...e, block: latest } : e))
+      }
       const blocks = entries.map((e) => e.block)
       const turns = segment(entries, (e) => e.block, !open).map(
-        (s): Extract<Row, { kind: 'turn' }> => ({ key: s.items[0]!.key, kind: 'turn', role: s.role, items: toItems(s.items), last: false }),
+        (s): Extract<Row, { kind: 'turn' }> => ({ key: s.items[0]!.key, kind: 'turn', role: s.role, who: s.who, items: toItems(s.items), last: false }),
       )
       const edits = open ? [] : editsOf(blocks)
       if (edits.length) {
@@ -147,9 +168,17 @@ export function ChatList(props: {
     }
     if (pending) r.push({ key: 'pending', kind: 'user', text: pending })
     for (const t of live ?? []) r.push({ key: t.key, kind: 'live', turn: t })
+    // A question the team is waiting on, opened after a reload: the live
+    // stream has already passed it, so it is drawn from the task's state.
+    const shown = (live ?? []).some((t) => t.items.some((i) => i.kind === 'block' && i.block.kind === 'question' && i.block.id === question?.id))
+    if (question && !shown) {
+      const who = question.agent ? agentOfKey(question.agent) : undefined
+      const block: Block = { kind: 'question', id: question.id, runId: question.runId, question: question.question, options: question.options, context: question.context, who }
+      r.push({ key: 'q:' + question.id, kind: 'turn', role: asRole(who?.role ?? 'planner'), who, items: [{ kind: 'block', key: 'q:' + question.id, block }], last: true })
+    }
     if (error) r.push({ key: 'error', kind: 'error', text: error })
     return r
-  }, [messages, pending, live, busy, error])
+  }, [messages, pending, live, busy, error, question])
 
   const narrow = typeof window !== 'undefined' && window.innerWidth <= 820
   const virtualizer = useVirtualizer({
@@ -222,7 +251,9 @@ export function ChatList(props: {
               ) : row.kind === 'turn' ? (
                 <Turn
                   role={row.role}
+                  who={row.who}
                   items={row.items}
+                  onAnswer={onAnswer}
                   onConfirm={row.last ? actions?.confirm : undefined}
                   onReview={onReview}
                   actions={row.actions && { ...row.actions, onRetry: row.last && row.actions ? actions?.retry : undefined }}
@@ -230,7 +261,9 @@ export function ChatList(props: {
               ) : row.kind === 'live' ? (
                 <Turn
                   role={row.turn.role}
+                  who={row.turn.who}
                   items={row.turn.items}
+                  onAnswer={onAnswer}
                   live
                   streaming={row.turn.streaming}
                   waiting={row.turn.waiting}

@@ -23,7 +23,7 @@ export interface TaskBar {
   runStart: number
   pr: PrInfo | null
   /** Who is working now, while the team works. */
-  working: Role | null
+  working: Role[] | null
   /** Changes in the task's workspace, when there are any. */
   counts: ChangeCounts | null
   panelOpen: boolean
@@ -50,7 +50,7 @@ export function TopBar({ task, extra }: { task: TaskBar | null; extra?: ReactNod
         <>
           <div className="team" aria-label="Agents on this task">
             {TEAM.map((a) => (
-              <span key={a.role} className={a.tone + (task.working === a.role ? ' busy' : '')} title={a.name}>
+              <span key={a.role} className={a.tone + (task.working?.includes(a.role) ? ' busy' : '')} title={a.name}>
                 {a.letter}
               </span>
             ))}

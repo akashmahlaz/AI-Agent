@@ -5,7 +5,23 @@ import type { MessagePart } from './queries'
 // nest fields under `data`, stored parts keep them at the top level. One
 // reducer turns either into the blocks the chat renders.
 
-export type Block =
+/** Who on the team said or did a block: the server tags every event of a team run. */
+export interface AgentRef {
+  /** The agent's run (a child run per hand-off). */
+  id?: string
+  key: string
+  role: string
+  name: string
+  tone: string
+}
+
+export interface PlanStep {
+  text: string
+  agent: string
+  status: 'pending' | 'active' | 'done' | string
+}
+
+export type Block = (
   | { kind: 'text'; text: string }
   /** start/ms time the thinking while it streams; stored replies have no real times. */
   | { kind: 'reasoning'; text: string; done: boolean; start: number; ms?: number }
@@ -25,13 +41,22 @@ export type Block =
   | { kind: 'error'; text: string }
   | { kind: 'warning'; text: string }
   | { kind: 'confirm'; id: string; title: string; message: string; buttons: string[] }
+  /** The Planner's live plan (update_plan); a new plan replaces the shown one. */
+  | { kind: 'plan'; steps: PlanStep[] }
+  /** An agent asked the person (ask_user) and waits for the answer. */
+  | { kind: 'question'; id: string; runId: string; question: string; options: string[]; context: string[]; answer?: string }
+) & { who?: AgentRef }
 
 export interface StreamState {
   blocks: Block[]
   status: string | null
-  /** Index of the open text/reasoning block, so deltas append in O(1). */
-  openText: number
-  openReasoning: number
+  /** Index of each agent's open text/reasoning block ('' for an untagged
+   * run), so deltas append in O(1) and agents working at once never write
+   * into each other's text. */
+  openText: Record<string, number>
+  openReasoning: Record<string, number>
+  /** Each agent's state in this run, by role: busy while it works. */
+  agents: Record<string, 'busy' | 'done' | 'error'>
   done: boolean
   usage?: { totalTokens: number }
 }
@@ -39,53 +64,109 @@ export interface StreamState {
 export const emptyStream = (): StreamState => ({
   blocks: [],
   status: null,
-  openText: -1,
-  openReasoning: -1,
+  openText: {},
+  openReasoning: {},
+  agents: {},
   done: false,
 })
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
+const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+
+/** The agent tag on a live event (an object) or a stored message (its key). */
+export function agentRef(v: unknown): AgentRef | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const a = v as Record<string, unknown>
+  const key = str(a.key)
+  if (!key) return undefined
+  return { id: str(a.id) || undefined, key, role: str(a.role) || 'coder', name: str(a.name) || key, tone: str(a.tone) || 'p2' }
+}
+
+/** A question's context lines: plain strings, or the server's fact groups. */
+export function contextLines(v: unknown): string[] {
+  if (!Array.isArray(v)) return []
+  return v.flatMap((x) => {
+    if (typeof x === 'string') return [x]
+    const facts = (x as { facts?: { text?: unknown }[] } | null)?.facts
+    return Array.isArray(facts) ? facts.map((f) => str(f?.text)).filter(Boolean) : []
+  })
+}
 
 /** Applies events in place on a copy-on-write blocks array. */
-export function applyParts(prev: StreamState, parts: MessagePart[]): StreamState {
-  const s: StreamState = { ...prev, blocks: prev.blocks.slice() }
+export function applyParts(prev: StreamState, parts: MessagePart[], whoDefault?: AgentRef): StreamState {
+  const s: StreamState = { ...prev, blocks: prev.blocks.slice(), openText: { ...prev.openText }, openReasoning: { ...prev.openReasoning }, agents: { ...prev.agents } }
   for (const part of parts) {
     const d = (part.data ?? part) as Record<string, unknown>
+    const who = agentRef(part.agent) ?? whoDefault
+    const k = who ? (who.id ?? who.key) : ''
+    const push = (b: Block) => s.blocks.push(who ? { ...b, who } : b) - 1
+    if (who && part.type !== 'agent-end' && s.agents[who.role] !== 'done') s.agents[who.role] = 'busy'
+    const openT = s.openText[k] ?? -1
+    const openR = s.openReasoning[k] ?? -1
     switch (part.type) {
       case 'text-delta': {
         const text = str(d.text)
         if (!text) break
-        if (s.openText >= 0) {
-          const b = s.blocks[s.openText] as Extract<Block, { kind: 'text' }>
-          s.blocks[s.openText] = { kind: 'text', text: b.text + text }
+        if (openT >= 0) {
+          const b = s.blocks[openT] as Extract<Block, { kind: 'text' }>
+          s.blocks[openT] = { ...b, text: b.text + text }
         } else {
-          s.openText = s.blocks.push({ kind: 'text', text }) - 1
+          s.openText[k] = push({ kind: 'text', text })
         }
         s.status = null
         break
       }
       case 'text-end':
-        s.openText = -1
+        delete s.openText[k]
         break
       case 'reasoning-start':
-        s.openReasoning = s.blocks.push({ kind: 'reasoning', text: '', done: false, start: Date.now() }) - 1
+        s.openReasoning[k] = push({ kind: 'reasoning', text: '', done: false, start: Date.now() })
         break
       case 'reasoning-delta': {
         const text = str(d.text)
-        if (s.openReasoning < 0) {
-          s.openReasoning = s.blocks.push({ kind: 'reasoning', text: '', done: false, start: Date.now() }) - 1
-        }
-        const b = s.blocks[s.openReasoning] as Extract<Block, { kind: 'reasoning' }>
-        s.blocks[s.openReasoning] = { ...b, text: b.text + text }
+        const at = openR >= 0 ? openR : (s.openReasoning[k] = push({ kind: 'reasoning', text: '', done: false, start: Date.now() }))
+        const b = s.blocks[at] as Extract<Block, { kind: 'reasoning' }>
+        s.blocks[at] = { ...b, text: b.text + text }
         break
       }
       case 'reasoning-end':
-        if (s.openReasoning >= 0) {
-          const b = s.blocks[s.openReasoning] as Extract<Block, { kind: 'reasoning' }>
-          s.blocks[s.openReasoning] = { ...b, done: true, ms: Date.now() - b.start }
+        if (openR >= 0) {
+          const b = s.blocks[openR] as Extract<Block, { kind: 'reasoning' }>
+          s.blocks[openR] = { ...b, done: true, ms: Date.now() - b.start }
         }
-        s.openReasoning = -1
+        delete s.openReasoning[k]
         break
+      case 'agent-start':
+        if (who) s.agents[who.role] = 'busy'
+        break
+      case 'agent-end':
+        if (who) s.agents[who.role] = str(d.status) === 'error' ? 'error' : 'done'
+        break
+      case 'plan': {
+        // One plan per reply: each update redraws it where it first showed.
+        const steps = (Array.isArray(d.steps) ? d.steps : []).map((x) => {
+          const o = (x ?? {}) as Record<string, unknown>
+          return { text: str(o.text), agent: str(o.agent), status: str(o.status) || 'pending' }
+        })
+        delete s.openText[k]
+        const at = s.blocks.findIndex((b) => b.kind === 'plan')
+        if (at >= 0) s.blocks[at] = { ...s.blocks[at]!, kind: 'plan', steps }
+        else push({ kind: 'plan', steps })
+        break
+      }
+      case 'question': {
+        const id = str(d.id)
+        if (!id || s.blocks.some((b) => b.kind === 'question' && b.id === id)) break
+        delete s.openText[k]
+        push({ kind: 'question', id, runId: str(d.runId), question: str(d.question), options: strs(d.options), context: contextLines(d.context) })
+        break
+      }
+      case 'question-answered': {
+        const id = str(d.id)
+        const at = s.blocks.findIndex((b) => b.kind === 'question' && b.id === id)
+        if (at >= 0) s.blocks[at] = { ...(s.blocks[at] as Extract<Block, { kind: 'question' }>), answer: str(d.answer) }
+        break
+      }
       case 'progress':
         s.status = d.status === 'complete' ? null : str(d.text) || null
         break
@@ -97,18 +178,17 @@ export function applyParts(prev: StreamState, parts: MessagePart[]): StreamState
       case 'tool-call-output-error': {
         const id = str(d.toolCallId)
         if (!id) break
-        s.openText = -1
+        delete s.openText[k]
         let i = s.blocks.findIndex((b) => b.kind === 'tool' && b.id === id)
         if (i < 0) {
-          i =
-            s.blocks.push({
-              kind: 'tool',
-              id,
-              name: str(d.toolName),
-              label: str(d.invocationMessage) || str(d.toolName),
-              state: 'running',
-              start: Date.now(),
-            }) - 1
+          i = push({
+            kind: 'tool',
+            id,
+            name: str(d.toolName),
+            label: str(d.invocationMessage) || str(d.toolName),
+            state: 'running',
+            start: Date.now(),
+          })
         }
         const b = { ...(s.blocks[i] as Extract<Block, { kind: 'tool' }>) }
         if (d.toolName) b.name = str(d.toolName)
@@ -137,24 +217,24 @@ export function applyParts(prev: StreamState, parts: MessagePart[]): StreamState
         const n = typeof d.pr_number === 'number' ? d.pr_number : 0
         const id = 'pr-' + n
         if (s.blocks.some((b) => b.kind === 'tool' && b.id === id)) break
-        s.openText = -1
+        delete s.openText[k]
         s.blocks.push({ kind: 'tool', id, name: 'open_pull_request', label: 'Opened the pull request', state: 'done', result: d, start: 0, ms: 0 })
         break
       }
       case 'stream-error':
       case 'error':
       case 'run-failed':
-        s.blocks.push({ kind: 'error', text: str(d.message) || str(d.errorText) || 'The run failed.' })
+        push({ kind: 'error', text: str(d.message) || str(d.errorText) || 'The run failed.' })
         break
       case 'warning':
-        s.blocks.push({ kind: 'warning', text: str(d.text) })
+        push({ kind: 'warning', text: str(d.text) })
         break
       case 'confirmation': {
         // Live events carry `id`; stored parts carry `confirmationId`.
         const id = str(d.id) || str(d.confirmationId)
         if (!id || s.blocks.some((b) => b.kind === 'confirm' && b.id === id)) break
         const buttons = Array.isArray(d.buttons) ? d.buttons.filter((x): x is string => typeof x === 'string') : []
-        s.blocks.push({ kind: 'confirm', id, title: str(d.title), message: str(d.message), buttons })
+        push({ kind: 'confirm', id, title: str(d.title), message: str(d.message), buttons })
         break
       }
       case 'usage':
@@ -191,9 +271,15 @@ export function createRun(body: {
   /** New branch for the chat's work, made from `branch` when it publishes. */
   work_branch?: string
   attachments?: { url: string; mimeType?: string; name?: string }[]
+  /** An @mentioned agent (key, name or handle) works this message alone. */
+  agent?: string
 }) {
   return post<RunCreated>('/agent/runs', { channel: 'coding', ...body })
 }
+
+/** Answers the question an agent asked; the run carries on. */
+export const respondRun = (runId: string, answer: string, questionId?: string) =>
+  post<{ ok: boolean; resumed: boolean }>(`/agent/runs/${runId}/respond`, { answer, question_id: questionId })
 
 export const cancelRun = (runId: string) =>
   apiFetch(`/agent/runs/${runId}/cancel`, { method: 'POST' })
