@@ -8,7 +8,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useWorkspaceId, useWorkspaces } from '@/app/org/workspace'
-import { LiveSso, ssoQuery, toDomain, type Live } from './sso.api'
+import { LiveSso, ssoQuery, toDomain, type Live, scimQuery } from './sso.api'
 import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { cx } from '@/app/ui-kit/cx'
@@ -131,6 +131,10 @@ export function SsoPage() {
 
   const loading = view === 'loading'
   const sso = !!conn
+  // The SCIM tile: when the provider last sent anything.
+  const scimQ = useQuery({ ...scimQuery(ws), enabled: isLive })
+  const lastScim = scimQ.data?.log.find((l) => l.request)?.at
+  const scimLine = lastScim ? `Synced ${new Date(lastScim).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'On · nothing synced yet'
   const verified = doms.filter((d) => d.ok)
   const errD = doms.some((d) => d.err)
 
@@ -161,7 +165,7 @@ export function SsoPage() {
           sso ? (failNext ? 'err' : 'done') : '',
           sso ? (failNext ? `Certificate changed in ${PROV[conn.prov].n}` : PROV[conn.prov].n + ' · ' + (proto === 'saml' ? 'SAML' : 'OIDC')) : 'Not connected',
         ],
-        ['scim', 'Provision with SCIM', sso && scim ? 'done' : '', sso ? (scim ? 'Synced 4 minutes ago' : 'Off') : 'Needs sign-in first'],
+        ['scim', 'Provision with SCIM', sso && scim ? 'done' : '', sso ? (scim ? (live ? scimLine : 'Synced 4 minutes ago') : 'Off') : 'Needs sign-in first'],
         [
           'enforce',
           'Enforce',
