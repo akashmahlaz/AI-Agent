@@ -345,7 +345,11 @@ pub async fn member<'e, E: PgExecutor<'e>>(db: E, workspace_id: Uuid, user_id: U
     .fetch_optional(db)
     .await?
     .ok_or_else(|| AppError::Forbidden("you're not in this workspace".into()))?;
-    member_from(&row, workspace_id, user_id)
+    let m = member_from(&row, workspace_id, user_id)?;
+    if m.kind == Kind::Team {
+        super::security::ip_gate_pool(workspace_id, user_id).await?;
+    }
+    Ok(m)
 }
 
 tokio::task_local! {
@@ -411,13 +415,18 @@ pub async fn current(state: &AppState, auth: &Authed) -> AppResult<Member> {
     if let Ok(ws) = PINNED.try_with(|w| *w) {
         return member(&state.db, ws, auth.user_id).await;
     }
-    if let Some(hit) = CURRENT.get(&auth.user_id) {
-        if hit.1.elapsed() < CURRENT_FRESH {
-            return Ok(hit.0.clone());
+    let hit = CURRENT.get(&auth.user_id).filter(|h| h.1.elapsed() < CURRENT_FRESH).map(|h| h.0.clone());
+    let m = match hit {
+        Some(m) => m,
+        None => {
+            let m = current_uncached(state, auth).await?;
+            CURRENT.insert(auth.user_id, (m.clone(), std::time::Instant::now()));
+            m
         }
+    };
+    if m.kind == Kind::Team {
+        super::security::ip_gate(&state.db, m.workspace_id, m.user_id).await?;
     }
-    let m = current_uncached(state, auth).await?;
-    CURRENT.insert(auth.user_id, (m.clone(), std::time::Instant::now()));
     Ok(m)
 }
 
