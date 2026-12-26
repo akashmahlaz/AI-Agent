@@ -3,8 +3,11 @@ import './audit.css'
 // The admin console's audit log (design: audit.html): who did what and when,
 // as a live stream of events with a brushable seven-day timeline, filters,
 // search, an event drawer and export to CSV or a streaming destination.
-// Four preview states: Filled, Loading, New workspace and Error.
-// Sample data until the server keeps an audit log.
+// Four preview states: Filled, Loading, New workspace and Error. Filled is
+// the live workspace's log from the server (the window the timeline draws,
+// new events as they're written, the CSV built on the server and real
+// streaming destinations); the other three show the design's sample.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -12,8 +15,11 @@ import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
 import { AdminTop, useAdminScroller } from '../shell'
-import { ALL_TYPES, COLS, H, LIVE, MIN, NOW0, T, emptyLog, plain, seedLog, withPlace, type AuditEvent, type ColId, type Log, type TypeId } from './audit.data'
-import { match, searchWords, type ChipKey, type Filters, type Tz } from './audit.logic'
+import { ALL_TYPES, COLS, H, LIVE, MIN, NOW0, T, emptyLog, plain, seedLog, setClock, setLiveGroups, withPlace, type AuditEvent, type ColId, type Log, type TypeId } from './audit.data'
+import { agoS, hm, match, searchWords, setGroupNames, type ChipKey, type Filters, type Tz } from './audit.logic'
+import { groupsQuery, membersQuery, errText, short } from '@/app/org/api'
+import { useWorkspaceId } from '@/app/org/workspace'
+import { destApi, downloadCsv, follow, loadEvent, loadWindow, newSigningSecret, params, toEvent, type ApiAudit, type ApiDest } from './audit.api'
 import { Svg } from './bits'
 import { Timeline } from './timeline'
 import { FilterBar, Chips } from './filters'
@@ -55,6 +61,35 @@ export function AuditPage() {
   const [errBox, setErrBox] = useState<'' | 'shown' | 'retrying'>('')
   const [streaming, setStreaming] = useState<Streaming | null>(null)
   const [exp, setExp] = useState<{ open: boolean; mode: ExportMode }>({ open: false, mode: 'csv' })
+
+  // ---------- the live workspace (Filled) ----------
+  const qc = useQueryClient()
+  const wsId = useWorkspaceId()
+  const live = state === 'filled' && !!wsId
+  const ws = wsId ?? ''
+  const winDays = F.days > 7 ? 30 : 7
+  const winKey = ['workspace', ws, 'audit-window', winDays] as const
+  const wQ = useQuery({ queryKey: winKey, queryFn: () => loadWindow(ws, winDays), enabled: live, staleTime: Infinity })
+  const mQ = useQuery({ ...membersQuery(ws), enabled: live })
+  const gQ = useQuery({ ...groupsQuery(ws), enabled: live })
+  const dQ = useQuery({ queryKey: ['workspace', ws, 'audit-destinations'], queryFn: () => destApi.list(ws), enabled: live, refetchInterval: live ? 30_000 : false })
+  const [secret] = useState(newSigningSecret)
+  const [upTo, setUpTo] = useState(0)
+  /** Person name → id, for the server's person filter. */
+  const ids = useRef(new Map<string, string>())
+  const groupsOf = useCallback((id: string | null) => (id ? (mQ.data?.find((m) => m.id === id)?.groups ?? []) : []), [mQ.data])
+  const toEv = useCallback(
+    (e: ApiAudit) => {
+      if (e.actor.kind === 'person' && e.actor.id) ids.current.set(e.actor.name, e.actor.id)
+      return toEvent(e, groupsOf)
+    },
+    [groupsOf],
+  )
+  useEffect(() => {
+    if (!live || !mQ.data || !gQ.data) return setLiveGroups(null)
+    setLiveGroups(new Map(mQ.data.map((m) => [m.name, m.groups])))
+    setGroupNames(new Map(gQ.data.groups.map((g) => [g.id, g.name])))
+  }, [live, mQ.data, gQ.data])
 
   const streamRef = useRef<HTMLElement>(null)
   const qRef = useRef<HTMLInputElement>(null)
@@ -105,9 +140,11 @@ export function AuditPage() {
     if (tq && tq in T) f.types = new Set([tq as TypeId])
     setF(f)
     setLiveOn(true)
-    log.current = state === 'empty' ? emptyLog() : seedLog()
-    setEv([...log.current.events].sort((a, b) => b.t - a.t))
-    setLoading(state === 'loading')
+    setClock(live ? Date.now() : null)
+    setNow(NOW0)
+    log.current = live ? null : state === 'empty' ? emptyLog() : seedLog()
+    setEv(log.current ? [...log.current.events].sort((a, b) => b.t - a.t) : [])
+    setLoading(state === 'loading' || live)
     if (state === 'loading') later(() => setLoading(false), 1600)
     if (state === 'empty') {
       setStory(true)
@@ -122,43 +159,117 @@ export function AuditPage() {
       const id = query('event')
       if (id) openEvent(id)
     }
-  }, [state, later, openEvent])
+  }, [state, live, later, openEvent])
+
+  // Live: the server's window, each time it loads; the clock follows real time.
+  useEffect(() => {
+    if (!live) return
+    if (wQ.isError) {
+      setLoading(false)
+      setErrBox('shown')
+      setLiveOn(false)
+      return
+    }
+    if (!wQ.data || !mQ.data) return
+    setEv(wQ.data.map(toEv))
+    setLoading(false)
+    // A workspace this new tells its whole story, as the design's does.
+    setStory(wQ.data.length <= 3)
+    const id = query('event')
+    if (id && !wQ.data.some((e) => e.id === id)) {
+      loadEvent(ws, id).then(
+        (r) => setEv((cur) => (cur.some((e) => e.id === r.event.id) ? cur : [...cur, toEv(r.event)].sort((a, b) => b.t - a.t))),
+        () => toast('That event isn’t in this workspace’s log.'),
+      )
+    }
+  }, [live, wQ.data, wQ.isError, mQ.data, toEv, ws, toast])
+  useEffect(() => {
+    if (!live) return
+    const t = setInterval(() => {
+      setClock(Date.now())
+      setNow(Date.now())
+    }, 60_000)
+    return () => clearInterval(t)
+  }, [live])
+  // Live: the destinations the workspace streams to (the first one shows).
+  useEffect(() => {
+    if (!live || !dQ.data) return
+    const d: ApiDest | undefined = dQ.data.destinations[0]
+    const zone = tz === 'UTC' ? 'UTC' : 'IST'
+    setStreaming(
+      d
+        ? {
+            d: d.kind,
+            label: d.label,
+            bad: !!d.lastError,
+            id: d.id,
+            note: d.lastError
+              ? `${d.lastError} since ${hm(tz, Date.parse(d.failingSince ?? ''))} ${zone}. ${d.queued} event${d.queued === 1 ? ' is' : 's are'} queued and retry for 72 hours.`
+              : `Last delivery ${d.lastDeliveryAt ? agoS(Date.now(), Date.parse(d.lastDeliveryAt)) : 'not yet'} \u00b7 ${d.queued ? d.queued + ' waiting' : 'nothing waiting'}`,
+          }
+        : null,
+    )
+  }, [live, dQ.data, tz])
 
   // ---------- live: a new event every few seconds while Live is on ----------
   const liveI = useRef(0)
   const latest = useRef({ ev, now, F, liveOn, frozen })
   latest.current = { ev, now, F, liveOn, frozen }
+  const arrive = useCallback((e: AuditEvent, now2: number) => {
+    const L = latest.current
+    const above = (streamRef.current?.getBoundingClientRect().top ?? 999) < 60
+    // Scrolled into the list: keep it still and say how many came in.
+    if (above && !L.frozen) setFrozen(L.ev)
+    if (match(e, L.F, now2)) {
+      if (above) setPending((p) => p + 1)
+      setFresh((s) => new Set(s).add(e.id))
+      setTimeout(
+        () =>
+          setFresh((s) => {
+            const n = new Set(s)
+            n.delete(e.id)
+            return n
+          }),
+        2500,
+      )
+    }
+    setNow(now2)
+    setEv((cur) => (cur.some((x) => x.id === e.id) ? cur : [e, ...cur]))
+  }, [])
+  // Live: new events from the server while Live is on; a dropped stream
+  // shows the error box, and Reconnect catches up.
+  const [conn, setConn] = useState(0)
   useEffect(() => {
-    if (state !== 'filled') return
+    if (!live || !liveOn || !wQ.data) return
+    const ac = new AbortController()
+    void follow(
+      ws,
+      (a) => {
+        if (document.hidden && !latest.current.liveOn) return
+        arrive(toEv(a), Date.now())
+      },
+      ac.signal,
+    ).then((how) => {
+      if (how !== 'dropped') return
+      setUpTo(Date.now())
+      setLiveOn(false)
+      setErrBox('shown')
+    })
+    return () => ac.abort()
+  }, [live, liveOn, wQ.data, ws, conn, arrive, toEv])
+  useEffect(() => {
+    if (state !== 'filled' || live) return
     const t = setInterval(
       () => {
         const L = latest.current
         if (!L.liveOn || document.hidden || !log.current) return
         const now2 = L.now + 2 * MIN
-        const e = withPlace(log.current.add({ ...LIVE[liveI.current++ % LIVE.length]!(), t: now2 - 10e3 }))
-        const above = (streamRef.current?.getBoundingClientRect().top ?? 999) < 60
-        // Scrolled into the list: keep it still and say how many came in.
-        if (above && !L.frozen) setFrozen(L.ev)
-        if (match(e, L.F, now2)) {
-          if (above) setPending((p) => p + 1)
-          setFresh((s) => new Set(s).add(e.id))
-          setTimeout(
-            () =>
-              setFresh((s) => {
-                const n = new Set(s)
-                n.delete(e.id)
-                return n
-              }),
-            2500,
-          )
-        }
-        setNow(now2)
-        setEv([e, ...L.ev])
+        arrive(withPlace(log.current.add({ ...LIVE[liveI.current++ % LIVE.length]!(), t: now2 - 10e3 })), now2)
       },
       reducedMotion() ? 12000 : 7000,
     )
     return () => clearInterval(t)
-  }, [state])
+  }, [state, live, arrive])
   const showNew = useCallback(() => {
     setPending(0)
     setFrozen(null)
@@ -194,9 +305,9 @@ export function AuditPage() {
   const onFilters = useCallback(
     (patch: Partial<Filters>) => {
       change(patch)
-      if (patch.days === 30) toast('This workspace’s first 7 days are shown. Older events are kept for a year.')
+      if (patch.days === 30 && !live) toast('This workspace’s first 7 days are shown. Older events are kept for a year.')
     },
-    [change, toast],
+    [change, toast, live],
   )
   // "/" goes to the search; Escape lets go of a time range.
   useEffect(() => {
@@ -230,6 +341,14 @@ export function AuditPage() {
 
   // ---------- export ----------
   const download = (scope: 'filtered' | 'all', cols: ColId[]) => {
+    if (live) {
+      const qs = scope === 'all' ? params(fresh0(), () => undefined, 7) : params(F, (n) => ids.current.get(n))
+      downloadCsv(ws, qs, cols).then(
+        (n) => toast(`Downloaded ${n} events as CSV`),
+        (e: unknown) => toast(e instanceof Error ? e.message : 'The export failed. Try again.'),
+      )
+      return
+    }
     const rows = ev.filter((e) => (scope === 'all' ? now - e.t <= 7 * 24 * H : match(e, F, now)))
     const red = (v: string | null) => (v === 'hidden' ? '[redacted]' : v)
     const get: Record<ColId, (e: AuditEvent) => string> = {
@@ -256,10 +375,23 @@ export function AuditPage() {
     }, 500)
     toast(`Downloaded ${rows.length} events as CSV`)
   }
+  const refreshDests = () => void qc.invalidateQueries({ queryKey: ['workspace', ws, 'audit-destinations'] })
   const stopStreaming = () => {
     const s = streaming
     if (!s) return
     setStreaming(null)
+    if (live && s.id) {
+      const id = s.id
+      destApi.stop(ws, id).then(refreshDests, (e: unknown) => {
+        refreshDests()
+        toast(errText(e))
+      })
+      toast(`Stopped streaming to ${s.label}`, () => {
+        setStreaming(s)
+        destApi.restore(ws, id).then(refreshDests, (e: unknown) => toast(errText(e)))
+      })
+      return
+    }
     toast(`Stopped streaming to ${s.label}`, () => setStreaming(s))
   }
 
@@ -299,12 +431,32 @@ export function AuditPage() {
             <path d="M8 2l6.5 11.5h-13z" />
             <path d="M8 6.5v3M8 11.6v.1" />
           </Svg>
-          <span className="sp">Live updates stopped. Events are still being recorded; you’re seeing everything up to 10:31 IST.</span>
+          <span className="sp">
+            Live updates stopped. Events are still being recorded; you’re seeing everything up to {live ? `${hm(tz, upTo || now)} ${tz === 'UTC' ? 'UTC' : 'IST'}` : '10:31 IST'}.
+          </span>
           <button
             type="button"
             className="btn sm"
             onClick={() => {
               setErrBox('retrying')
+              if (live) {
+                const had = new Set(ev.map((e) => e.id))
+                loadWindow(ws, winDays).then(
+                  (fresh) => {
+                    qc.setQueryData(winKey, fresh)
+                    const n = fresh.filter((e) => !had.has(e.id)).length
+                    setErrBox('')
+                    setLiveOn(true)
+                    setConn((c) => c + 1)
+                    toast(n ? `Reconnected. ${n} event${n === 1 ? '' : 's'} came in while you were away.` : 'Reconnected. Nothing came in while you were away.')
+                  },
+                  () => {
+                    setErrBox('shown')
+                    toast('Still can’t reach the server. Try again in a moment.')
+                  },
+                )
+                return
+              }
               later(() => {
                 setErrBox('')
                 setLiveOn(true)
@@ -326,7 +478,16 @@ export function AuditPage() {
 
       <Timeline ev={ev} F={F} now={now} tz={tz} loading={loading} onTypes={(types) => change({ types })} onRange={(range) => change({ range })} />
 
-      <FilterBar ref={qRef} F={F} people={people} tz={tz} onChange={onFilters} onTz={setTz} />
+      <FilterBar
+        ref={qRef}
+        F={F}
+        people={people}
+        groups={live && gQ.data ? gQ.data.groups.map((g) => ({ id: g.id, n: g.name })) : undefined}
+        repos={live && gQ.data ? gQ.data.repos.map(short) : undefined}
+        tz={tz}
+        onChange={onFilters}
+        onTz={setTz}
+      />
       <Chips F={F} tz={tz} onClear={clear} />
 
       <Stream ref={streamRef} list={list} shown={shown} tz={tz} now={now} re={re} q={F.q} selId={selId} fresh={fresh} loading={loading} story={story && !loading} onOpen={openEvent} onClearAll={() => clear('all')} />
@@ -378,11 +539,34 @@ export function AuditPage() {
         all={ev.filter((e) => now - e.t <= 7 * 24 * H).length}
         onClose={() => setExp((x) => ({ ...x, open: false }))}
         onDownload={download}
-        onStream={(s, tested) => {
-          setStreaming(s)
-          toast(tested ? `Streaming to ${s.label}. The next event goes out within a minute.` : `Streaming to ${s.label}. Send a test event any time from Export.`)
+        onStream={(s, tested, b) => {
+          const said = () => toast(tested ? `Streaming to ${s.label}. The next event goes out within a minute.` : `Streaming to ${s.label}. Send a test event any time from Export.`)
+          if (!live) {
+            setStreaming(s)
+            return said()
+          }
+          const id = streaming?.id
+          ;(id ? destApi.update(ws, id, { config: b.config, apiKey: b.apiKey }) : destApi.create(ws, b)).then(
+            () => {
+              refreshDests()
+              said()
+            },
+            (e: unknown) => toast(errText(e)),
+          )
         }}
         toast={toast}
+        live={
+          live
+            ? {
+                secret,
+                test: (b) =>
+                  destApi.test(ws, b).then((r) => {
+                    if (!r.ok) throw new Error(`The test event didn’t arrive: ${r.error ?? 'no answer'}`)
+                    return r.ms
+                  }),
+              }
+            : undefined
+        }
       />
 
       <PreviewBar states={STATES} value={state} onChange={setState} />
@@ -413,7 +597,7 @@ function DestCard({ s, onEdit, onStop }: { s: Streaming; onEdit: () => void; onS
             Streaming every event to <b style={{ fontWeight: 500 }}>{s.label}</b>
           </>
         )}
-        <small>{s.bad ? '403 Forbidden since 09:12 IST. 214 events are queued and retry for 72 hours.' : 'Last delivery just now \u00b7 nothing waiting'}</small>
+        <small>{s.note ?? (s.bad ? '403 Forbidden since 09:12 IST. 214 events are queued and retry for 72 hours.' : 'Last delivery just now \u00b7 nothing waiting')}</small>
       </span>
       {s.bad ? (
         <button type="button" className="btn sm" onClick={onEdit}>

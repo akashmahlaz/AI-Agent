@@ -1,17 +1,30 @@
 // Export the audit log: download a CSV now, or stream every new event to
-// Datadog, Amazon S3 or an HTTPS endpoint. The destination forms check what
-// is typed in the page; nothing is sent anywhere yet.
+// Datadog, Amazon S3 or an HTTPS endpoint. The forms check what is typed;
+// for the live workspace the test event and the destination go to the
+// server (`live`), and the previews only act it out.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { NAME } from '@/lib/brand'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
 import { COLS, DD_SITES, DESTS, S3_REGIONS, type ColId, type DestId } from './audit.data'
 import { Svg } from './bits'
+import type { DestBody } from './audit.api'
 
 export interface Streaming {
   d: DestId
   label: string
   bad: boolean
+  /** The live destination: its id and what its card says. */
+  id?: string
+  note?: string
+}
+
+/** The live workspace's hooks: a real secret and a real test event. */
+export interface LiveExport {
+  /** The HTTPS signing secret made for this form. */
+  secret: string
+  /** Sends a test event; resolves with how long it took, or throws why not. */
+  test: (b: DestBody) => Promise<number>
 }
 export type ExportMode = 'csv' | 'stream'
 
@@ -51,6 +64,7 @@ export function ExportDialog({
   onDownload,
   onStream,
   toast,
+  live,
 }: {
   open: boolean
   mode: ExportMode
@@ -59,8 +73,9 @@ export function ExportDialog({
   all: number
   onClose: () => void
   onDownload: (scope: 'filtered' | 'all', cols: ColId[]) => void
-  onStream: (s: Streaming, tested: boolean) => void
+  onStream: (s: Streaming, tested: boolean, body: DestBody) => void
   toast: (msg: string) => void
+  live?: LiveExport
 }) {
   const [mode, setMode] = useState<ExportMode>(startMode)
   const [scope, setScope] = useState<'filtered' | 'all'>('filtered')
@@ -71,6 +86,7 @@ export function ExportDialog({
   const [bad, setBad] = useState<Record<string, boolean>>({})
   const [test, setTest] = useState<'' | 'sending' | 'ok'>('')
   const [sentOnce, setSentOnce] = useState(false)
+  const [ms, setMs] = useState(212)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
 
@@ -99,9 +115,29 @@ export function ExportDialog({
     setBad(b)
     return !Object.values(b).some(Boolean)
   }
+  const body = (): DestBody =>
+    dest === 'datadog'
+      ? { kind: 'datadog', config: { site: v.ddSite.split(' ')[0]!, tags: v.ddTags.trim() }, apiKey: v.ddKey.trim() }
+      : dest === 's3'
+        ? { kind: 's3', config: { bucket: v.s3B.trim(), region: v.s3R.split(' ')[0]!, roleArn: v.s3A.trim() } }
+        : { kind: 'https', config: { url: v.hU.trim() }, secret: live?.secret }
   const sendTest = () => {
     if (!validate()) return
     setTest('sending')
+    if (live) {
+      live.test(body()).then(
+        (t) => {
+          setMs(t)
+          setTest('ok')
+          setSentOnce(true)
+        },
+        (e: unknown) => {
+          setTest('')
+          toast(e instanceof Error ? e.message : 'The test event didn’t arrive.')
+        },
+      )
+      return
+    }
     timer.current = setTimeout(() => {
       setTest('ok')
       setSentOnce(true)
@@ -157,7 +193,7 @@ export function ExportDialog({
         }
         if (!validate()) return false
         const label = dest === 'datadog' ? 'Datadog \u00b7 ' + v.ddSite.split(' ')[0] : dest === 's3' ? 'Amazon S3 \u00b7 ' + v.s3B.trim() : v.hU.trim().replace(/^https:\/\//, '')
-        onStream({ d: dest, label, bad: false }, test === 'ok')
+        onStream({ d: dest, label, bad: false }, test === 'ok', body())
       }}
     >
       <div className="seg" role="group" aria-label="Export type">
@@ -283,8 +319,16 @@ export function ExportDialog({
                 <div className="fld full">
                   <label htmlFor="au-hS">Signing secret</label>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <input className="inp mono" id="au-hS" readOnly value={'whsec_' + '\u2022'.repeat(16) + 'k3Qd'} />
-                    <button type="button" className="btn" onClick={() => toast('Copied. Keep it in your secrets manager.')}>
+                    <input className="inp mono" id="au-hS" readOnly value={'whsec_' + '\u2022'.repeat(16) + (live ? live.secret.slice(-4) : 'k3Qd')} />
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        const done = () => toast('Copied. Keep it in your secrets manager.')
+                        if (live && navigator.clipboard) navigator.clipboard.writeText(live.secret).then(done, done)
+                        else done()
+                      }}
+                    >
                       Copy
                     </button>
                   </div>
@@ -298,7 +342,7 @@ export function ExportDialog({
               <>
                 {CHECK}
                 <span>
-                  Test event delivered in 212 ms. Look for <span className="mono">audit.test</span> on the other side.
+                  Test event delivered in {ms} ms. Look for <span className="mono">audit.test</span> on the other side.
                 </span>
               </>
             )}
