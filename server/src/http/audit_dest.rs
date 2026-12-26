@@ -76,6 +76,9 @@ pub struct Body {
     /// HTTPS: make a new signing secret.
     #[serde(default)]
     rotate_secret: bool,
+    /// HTTPS: the signing secret the page made and showed (whsec_…); the
+    /// server makes one when it isn't given.
+    secret: Option<String>,
     /// Test: a saved destination to test as it is.
     id: Option<Uuid>,
 }
@@ -164,6 +167,14 @@ fn new_secret() -> AppResult<String> {
     Ok(format!("whsec_{}", super::workspaces::random_token()?))
 }
 
+/// The page's secret when it's a strong one, else a new one.
+fn secret_from(given: &Option<String>) -> AppResult<String> {
+    match given.as_deref().and_then(|s| s.strip_prefix("whsec_")) {
+        Some(rest) if rest.len() >= 43 && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') => Ok(format!("whsec_{rest}")),
+        _ => new_secret(),
+    }
+}
+
 fn seal(s: &str) -> AppResult<String> {
     crypto::encrypt_token(s).map_err(|e| AppError::Internal(e.to_string()))
 }
@@ -231,7 +242,7 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap, Path(ws): P
 pub async fn create(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>, Json(b): Json<Body>) -> AppResult<Json<Value>> {
     let m = admin(&state, &headers, ws, Perm::AuditExport).await?;
     let secret = match b.kind.as_str() {
-        "https" => Some(new_secret()?),
+        "https" => Some(secret_from(&b.secret)?),
         "datadog" => b.api_key.clone().map(|k| k.trim().to_owned()),
         _ => None,
     };
@@ -274,7 +285,7 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path((ws,
     let before: Value = old.try_get("config")?;
     let kept = old.try_get::<Option<String>, _>("secret_sealed")?.map(|s| unseal(&s)).transpose()?;
     let fresh = match kind.as_str() {
-        "https" if b.rotate_secret => Some(new_secret()?),
+        "https" if b.rotate_secret => Some(secret_from(&b.secret)?),
         "datadog" => b.api_key.clone().map(|k| k.trim().to_owned()).filter(|k| !k.is_empty()),
         _ => None,
     };

@@ -10,7 +10,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [agents](agents.md) | 8 | 35 | 19 | 14 | 4 | 0 | 80 |
 | [analytics](analytics.md) | 3 | 24 | 20 | 3 | 1 | 1 | 52 |
 | [app](app.md) | 65 | 26 | 3 | 0 | 4 | 14 | 112 |
-| [audit](audit.md) | 2 | 31 | 30 | 11 | 4 | 0 | 78 |
+| [audit](audit.md) | 44 | 25 | 6 | 1 | 2 | 0 | 78 |
 | [automations](automations.md) | 10 | 27 | 27 | 11 | 11 | 0 | 86 |
 | [blog-post](blog-post.md) | 21 | 15 | 1 | 0 | 3 | 4 | 44 |
 | [blog](blog.md) | 10 | 15 | 3 | 1 | 1 | 2 | 32 |
@@ -62,7 +62,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [verify](verify.md) | 4 | 17 | 0 | 5 | 3 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 13 | 18 | 26 | 10 | 2 | 2 | 71 |
-| **All** | 904 | 1269 | 753 | 444 | 266 | 211 | 3847 |
+| **All** | 946 | 1263 | 729 | 434 | 264 | 211 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 
