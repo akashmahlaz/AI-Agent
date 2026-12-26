@@ -23,7 +23,6 @@ import { savePref } from '@/lib/prefs'
 const ACTIVE = new Set(['queued', 'running'])
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 // Billing is not wired to the server yet: the plan line is the design's.
-const PLAN_LINE = 'Pro · 3 agents free'
 
 type Kind = 'running' | 'ready' | 'earlier'
 
@@ -45,6 +44,8 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
   const team = ws?.kind === 'team'
   // In a team workspace the line is the person's role there, as designed.
   const teamLine = ws ? `${ORG_ROLE[ws.role]} · ${ws.name}` : ''
+  // A personal workspace: its plan, as the server has it.
+  const planLine = ws ? `${ws.plan ? ws.plan[0]!.toUpperCase() + ws.plan.slice(1) : 'Free'} plan · personal workspace` : ''
 
   // The server sends the list newest first; search filters it in memory,
   // so typing never hits the server.
@@ -193,7 +194,7 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </nav>
-      <Me line={team ? teamLine : PLAN_LINE} />
+      <Me line={team ? teamLine : planLine} />
     </>
   )
 }
