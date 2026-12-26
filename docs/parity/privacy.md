@@ -41,7 +41,7 @@ How the company collects, uses, shares and keeps personal data, and the rights p
 | privacy-035 | Promise | Messages from support, sales, press forms and job applications (02) | Those forms send to us | simulated (contact and careers forms send nothing) | POST /contact/messages and POST /careers/applications |
 | privacy-036 | Promise | Usage and device data incl. IP and approximate location (02) | Collected automatically | missing (no usage events or IP logging today) | Decide what to log; if kept, an events table with IP and 30-day purge |
 | privacy-037 | Promise | Product news only if you opt in, unsubscribe any time (03) | Marketing opt-in | missing | users.marketing_opt_in + unsubscribe link endpoint GET /email/unsubscribe?token= |
-| privacy-038 | Promise | "GitHub, when you ask us to open a pull request" (06) | PRs only on request | differs (agent opens the PR itself) | POST /agent/conversations/{id}/pull-request; restrict publish_changes |
+| privacy-038 | Promise | "GitHub, when you ask us to open a pull request" (06) | PRs only on request | real | nothing (PRs open only from the review page) |
 | privacy-039 | Promise | Subprocessor list on request through the trust center (06) | Request form on security page | simulated (security page form sends nothing) | POST /trust/document-requests; a real subprocessor list |
 | privacy-040 | Promise | Enterprise customers choose the region (07) | Region choice for workspaces and stored content | missing | BLOCKED: one server today; needs a second region and per-org region routing |
 | privacy-041 | Promise | Retention: workspace 7 days after close or at once on delete (08) | Auto deletion | missing (task folders stay) | Workspace cleanup job + delete on chat delete |

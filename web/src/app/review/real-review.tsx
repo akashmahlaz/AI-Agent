@@ -1,11 +1,11 @@
-// A real task's review: its conversation, its diff and new files, and the
-// run API for change requests and for opening the pull request.
+// A real task's review: its conversation, its diff and new files, the run
+// API for change requests, and the server's pull request endpoint.
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
-import { api } from '@/lib/api'
+import { api, post } from '@/lib/api'
 import { conversationQuery, githubBranchesQuery } from '@/lib/queries'
 import { askAgent } from './agent'
-import type { PrRequest } from './pull-request'
+import type { PrOpened, PrRequest } from './pull-request'
 import s from './review.module.css'
 import { ReviewPage } from './review-page'
 import { buildReal, type Changes } from './source'
@@ -52,26 +52,14 @@ export function RealReview({ id }: { id: string }) {
     [client, id],
   )
 
+  // Opens the pull request on GitHub through the server, which pushes the
+  // task's branch first. Nothing reaches the repository before this.
   const sendPr = useCallback(
-    (req: PrRequest, onText: (t: string) => void) => {
-      const prompt = [
-        `Open a pull request on GitHub for this task's branch into \`${req.base}\`${req.draft ? ', as a draft' : ''}.`,
-        '',
-        `Title: ${req.title}`,
-        '',
-        'Description:',
-        req.description,
-        ...(req.reviewers.length ? ['', `Ask for review from: ${req.reviewers.join(', ')}`] : []),
-        ...(req.comments.length ? ['', 'Post these as review comments on the pull request:', ...req.comments.map((c) => `- ${c}`)] : []),
-        ...(req.keepAgents ? ['', 'Stay on the pull request: if a check fails or a reviewer asks for changes, push the fix to the same branch.'] : []),
-        '',
-        'Reply with the pull request link.',
-      ].join('\n')
-      const ctrl = new AbortController()
-      return askAgent(id, prompt, ctrl.signal, onText).finally(() => {
+    (req: PrRequest) =>
+      post<PrOpened>(`/agent/conversations/${id}/pull-request`, req).finally(() => {
         void client.invalidateQueries({ queryKey: ['conversation', id] })
-      })
-    },
+        void client.invalidateQueries({ queryKey: ['conversations'] })
+      }),
     [client, id],
   )
 

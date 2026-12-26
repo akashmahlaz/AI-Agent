@@ -84,6 +84,10 @@ fn tool_messages(name: &str, args: &Value) -> (String, String) {
             format!("Searched{}", target_md),
         ),
         "exec" => (format!("Running{}", target_md), format!("Ran{}", target_md)),
+        "publish_changes" => (
+            "Pushing to this task's branch".to_owned(),
+            "Pushed to this task's branch".to_owned(),
+        ),
         "github_get_status" => (
             "Checking GitHub connection".to_owned(),
             "Checked GitHub connection".to_owned(),
@@ -461,17 +465,21 @@ fn system_message(spec: &RunnerSpec) -> String {
         } else {
             "Shell commands are not available on this server, so you can't run the code; read it carefully instead."
         };
-        let branches = match (spec.branch.as_deref(), spec.work_branch.as_deref()) {
-            (_, Some(work)) => format!(" The user chose the branch `{work}` for this work: leave `branch` out of `publish_changes` so it goes there."),
-            (Some(base), None) => format!(" The work starts from the branch `{base}`."),
-            _ => String::new(),
+        let work = spec
+            .work_branch
+            .clone()
+            .unwrap_or_else(|| super::publish::default_work_branch(&spec.conversation_id));
+        let start = match spec.branch.as_deref() {
+            Some(base) => format!(" The work starts from the branch `{base}`."),
+            None => String::new(),
         };
         text.push_str(&format!(
             "\n\n<repository>\nThe GitHub repository {repo} is checked out at the workspace root. \
              Work on these local files with the workspace tools (read_file, search, apply_patch, write_file), \
-             not the GitHub file tools. {shell} When the change is done, call `publish_changes` once with a clear \
-             title and a body that says what changed and how you tested it; it commits, pushes a branch and opens \
-             the pull request. Then reply with the pull request link.{branches}\n</repository>"
+             not the GitHub file tools. {shell}{start} When the change is done, call `publish_changes` once with a \
+             short commit message; it commits and pushes this task's own branch `{work}`. It never opens a pull \
+             request and you can't open one: the person opens it from the review page. Then reply with what \
+             changed, how you tested it, and that the work is on `{work}`, ready for review.\n</repository>"
         ));
     }
     text
@@ -541,6 +549,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     );
     agent_ctx.repo = spec.repo.clone();
     agent_ctx.work_branch = spec.work_branch.clone();
+    agent_ctx.conversation_id = Some(spec.conversation_id);
 
     // A coding conversation on a repo starts from a fresh clone of it.
     if let Some(repo) = spec.repo.as_deref() {
