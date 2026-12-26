@@ -7,7 +7,7 @@ import { COUNTRIES, OWNER_EMAIL, TAX, TAX0, type Country, type TaxForm } from '.
 
 type Field = 'legal' | 'addr' | 'taxid'
 
-export function TaxDetails({ resetKey, toast }: { resetKey: string; toast: (m: string) => void }) {
+export function TaxDetails({ resetKey, toast, save }: { resetKey: string; toast: (m: string) => void; save?: (f: TaxForm) => Promise<void> }) {
   const [f, setF] = useState<TaxForm>(TAX0)
   const [saved, setSaved] = useState<TaxForm>(TAX0)
   const [bad, setBad] = useState<Partial<Record<Field, boolean>>>({})
@@ -57,6 +57,21 @@ export function TaxDetails({ resetKey, toast }: { resetKey: string; toast: (m: s
           const first = (['legal', 'addr', 'taxid'] as Field[]).find((k) => b[k])
           if (first) return refs[first].current?.focus()
           setSaving(true)
+          if (save) {
+            const next = { ...f, taxid: tv }
+            save(next).then(
+              () => {
+                setSaving(false)
+                setSaved(next)
+                toast('Billing details saved. They appear on the next invoice.')
+              },
+              (e: unknown) => {
+                setSaving(false)
+                toast(e instanceof Error ? e.message : 'The details didn’t save. Try again.')
+              },
+            )
+            return
+          }
           timer.current = setTimeout(
             () => {
               setSaving(false)

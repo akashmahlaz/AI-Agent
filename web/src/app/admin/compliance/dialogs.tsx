@@ -3,14 +3,13 @@
 // deletion (type "delete", then the receipt) and log a deletion request.
 // Everything happens in the page; nothing is sent anywhere.
 import { useEffect, useRef, useState } from 'react'
-import { MEMBERS } from '@/app/org/data'
 import { Seg } from '@/app/ui-kit/controls'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { cx } from '@/app/ui-kit/cx'
-import { daysBetween, HOLD_REPOS, REVIEW_DATES, TODAY, type DeletionRequest, type Hold } from './compliance.data'
+import { daysBetween, HOLD_REPOS, NAMES, REVIEW_DATES, TODAY, type DeletionRequest, type Hold } from './compliance.data'
 import { Snow, Tick } from './icons'
 
-const PEOPLE = [...new Set(['Gabriel Silva', ...MEMBERS.map((m) => m.n)])]
+const PEOPLE = NAMES
 const MATTER_HINT = 'Shown to admins and in the audit log. Keep details out; a name or number is enough.'
 
 export interface NewHold {
@@ -163,7 +162,9 @@ export function HoldDialog({
 type RunPhase = 'confirm' | 'busy' | 'done'
 
 /** Run a deletion: what it removes, type "delete", then the receipt. */
-export function RunDialog({ r, open, onClose, onDone }: { r: DeletionRequest | undefined; open: boolean; onClose: () => void; onDone: (id: string) => void }) {
+export function RunDialog({ r, open, onClose, onDone, run }: { r: DeletionRequest | undefined; open: boolean; onClose: () => void; onDone: (id: string) => void; /** The live workspace deletes on the server and gives back the receipt. */ run?: (id: string) => Promise<DeletionRequest> }) {
+  const [err, setErr] = useState('')
+  const [res, setRes] = useState<DeletionRequest | null>(null)
   const [typed, setTyped] = useState('')
   const [phase, setPhase] = useState<RunPhase>('confirm')
   const inp = useRef<HTMLInputElement>(null)
@@ -173,6 +174,8 @@ export function RunDialog({ r, open, onClose, onDone }: { r: DeletionRequest | u
     if (!open) return
     setTyped('')
     setPhase('confirm')
+    setErr('')
+    setRes(null)
     const t = setTimeout(() => inp.current?.focus(), 50)
     return () => clearTimeout(t)
   }, [open])
@@ -214,6 +217,20 @@ export function RunDialog({ r, open, onClose, onDone }: { r: DeletionRequest | u
       onSubmit={(v) => {
         if (v !== 'go') return
         setPhase('busy')
+        if (run) {
+          run(r.id).then(
+            (done) => {
+              setRes(done)
+              onDone(r.id)
+              setPhase('done')
+            },
+            (e: unknown) => {
+              setErr(e instanceof Error ? e.message : 'The deletion didn’t run. Try again.')
+              setPhase('confirm')
+            },
+          )
+          return false
+        }
         timer.current = setTimeout(() => {
           onDone(r.id)
           setPhase('done')
@@ -225,10 +242,12 @@ export function RunDialog({ r, open, onClose, onDone }: { r: DeletionRequest | u
         <div className="okbox">
           <Tick />
           <span>
-            Deleted from Kirana Labs on Dec 25 at 10:41. Backups roll off by Jan 24.
+            {res
+              ? `Deleted on ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} at ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })}.${res.backupsClear ? ` Backups roll off by ${res.backupsClear.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}.` : ''}`
+              : 'Deleted from Kirana Labs on Dec 25 at 10:41. Backups roll off by Jan 24.'}
             <br />
             <span className="mono" style={{ fontSize: 12 }}>
-              Receipt del_7c41a9e2
+              Receipt {res?.receipt ?? 'del_7c41a9e2'}
             </span>
           </span>
         </div>
@@ -247,6 +266,11 @@ export function RunDialog({ r, open, onClose, onDone }: { r: DeletionRequest | u
           {r.note && (
             <div className="warnbox">
               <span>{r.note}</span>
+            </div>
+          )}
+          {err && (
+            <div className="errbox">
+              <span>{err}</span>
             </div>
           )}
           <div className="fld">

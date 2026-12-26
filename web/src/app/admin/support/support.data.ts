@@ -1,7 +1,7 @@
 // The support page's sample content (design: support.html): severities and
 // who replies by when, the case files a task brings with it, and the
-// tickets. Sample data until the server has support tickets; replace the
-// exports with queries of the same shape.
+// tickets. support.api.ts fills these with the live workspace's own while
+// the live state shows.
 
 export type Sev = '1' | '2' | '3' | '4'
 
@@ -21,8 +21,8 @@ export const TARGETS: [Sev, string, string][] = [
 ]
 
 export interface ReplyPromise {
-  /** Who replies: Tunde (on call) or Lena (your engineer). */
-  who: 'TA' | 'LH'
+  /** Who replies, as initials: Tunde (on call) or Lena (your engineer) in the sample. */
+  who: string
   t: string
   s: string
   when: string
@@ -49,6 +49,8 @@ export interface CaseItem {
   b: string
   s: string
   x: string | 'agents' | 'show'
+  /** The server's name for the line (live case files), sent back for the lines kept. */
+  k?: string
 }
 /** A log line: text, an error stretch or a sealed secret. */
 export type LogPart = string | { err: string } | { sealed: true }
@@ -142,6 +144,8 @@ export type Msg = { who: 'sys'; at: string; text: string } | { who: string; at: 
 
 export interface Ticket {
   id: string
+  /** The server's id (live tickets). */
+  key?: string
   sev: Sev
   t: string
   by: string

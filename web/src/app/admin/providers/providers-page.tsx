@@ -4,17 +4,21 @@ import './providers.css'
 // company keys groups use without seeing them, the relay that moves running
 // tasks to the next provider when one fails (with a drill to watch it), key
 // budgets, 30 days of health and the rules. Four preview states: Filled,
-// Loading, No keys yet and Provider out of credit. Sample data for now;
-// nothing is sent anywhere.
+// Loading, No keys yet and Provider out of credit. "Filled" is the live
+// workspace's keys from the server (sealed there; the relay runs in the
+// run engine and the drill is the server's dry run); the other states
+// keep the design's sample and send nothing.
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { Switch } from '@/app/ui-kit/controls'
-import { REPOS, fmt, money } from '@/app/org/data'
+import { GROUPS, REPOS, fmt, money } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import { NAME } from '@/lib/brand'
+import { useWorkspaceId } from '@/app/org/workspace'
+import { ALL_FAIL, AT_ID, applyLive, applySample, providersApi, useLiveProviders } from './providers.api'
 import { AdminTop, useAdminScroller } from '../shell'
 import { AddKeyDialog, type NewKey } from './add-key-dialog'
 import { HealthList, KeyList } from './key-list'
@@ -67,6 +71,13 @@ export function ProvidersPage() {
   const [pinOpen, setPinOpen] = useState(false)
   const [pinPick, setPinPick] = useState<string[]>([])
 
+  const wsId = useWorkspaceId()
+  const isLive = state === 'filled' && !!wsId
+  const q = useLiveProviders(wsId, isLive)
+  const live = isLive ? q.data : undefined
+  const ws = wsId ?? ''
+  const fail = (e: unknown) => toast(e instanceof Error ? e.message : 'That didn’t go through. Try again.')
+
   const relay = useRelay()
   const { at, place, reroute, later, clear, setLog } = relay
   const [toastNode, toast] = useToast()
@@ -76,6 +87,8 @@ export function ProvidersPage() {
   const seeded = useRef(false)
   const loaded = useRef(false)
   const focusAfter = useRef<string | null>(null)
+  const added = useRef<string | null>(null)
+  const rotatedTo = useRef<string | null>(null)
 
   // Draw a state, as the design's setState does.
   const apply = useCallback(
@@ -100,7 +113,33 @@ export function ProvidersPage() {
     [clear, place, setLog],
   )
 
+  // The live workspace: its own keys, tasks and rules.
   useEffect(() => {
+    if (!isLive) return
+    if (!live) return apply('loading')
+    const d = applyLive(live)
+    clear()
+    setDrilling(false)
+    setHow('credit')
+    setMode('filled')
+    setNewId(null)
+    setKeys(d.keys)
+    setFailed(d.failed)
+    setPins(d.pins)
+    setOwnKey(live.rules.personalKeys)
+    setAllFail(ALL_FAIL[live.rules.allFail])
+    setWarnAt(`${live.rules.warnAt}% of its budget`)
+    setWho(d.keys[0]?.id ?? '')
+    place(placeAll(d.keys, d.failed))
+    const n = live.tasks.filter((t) => t.key).length
+    setLog([logLine('Now', d.keys.length ? `${n} tasks running on company keys. ${d.failed.length ? `${d.failed.length} of ${d.keys.length} providers aren’t answering.` : `All ${d.keys.length === 1 ? 'of them' : d.keys.length + ' providers'} are answering.`}` : 'No company keys yet. Tasks run on the hours included in your Team plan.')])
+    setNote(true)
+    loaded.current = true
+    return () => applySample()
+  }, [isLive, live, apply, clear, place, setLog])
+
+  useEffect(() => {
+    if (isLive) return
     if (state === 'filled' && !loaded.current) {
       loaded.current = true
       apply('loading')
@@ -109,7 +148,7 @@ export function ProvidersPage() {
     }
     loaded.current = true
     apply(state)
-  }, [state, apply])
+  }, [state, apply, isLive])
 
   // Keep a moved key's arrow focused after a reorder.
   useLayoutEffect(() => {
@@ -128,6 +167,8 @@ export function ProvidersPage() {
     const k = keys.find((x) => x.id === who)
     if (!k || failed.includes(who)) return
     const h = drillHow
+    // The server works out the same moves as a dry run, and logs the drill.
+    if (live) providersApi.drill(ws, k.id, h).catch(fail)
     const stamp = stampAt(Date.now())
     const add = (ms: number, text: ReactNode, cls?: 'r' | 'g') => setLog((l) => [...l, logLine(stamp(ms), text, cls)])
     setHow(h)
@@ -196,12 +237,14 @@ export function ProvidersPage() {
     ;[next[i], next[j]] = [next[j]!, next[i]!]
     setKeys(next)
     setWho(next[0]!.id)
+    if (live) providersApi.order(ws, next.map((k) => k.id)).catch(fail)
     focusAfter.current = `[data-mv="${dir}"][data-id="${id}"]`
     toast('New tasks now start on ' + keyName(next[0]!) + '. Running tasks finish where they are.')
   }
 
   const addKey = (nk: NewKey) => {
-    const k: CompanyKey = { ...nk, id: 'k' + Date.now() }
+    const k: CompanyKey = { ...nk, id: added.current ?? 'k' + Date.now() }
+    added.current = null
     const next = [...keys, k]
     setAddOpen(0)
     setKeys(next)
@@ -217,6 +260,7 @@ export function ProvidersPage() {
     const i = keys.findIndex((k) => k.id === rmId)
     const k = keys[i]
     if (!k) return
+    if (live) providersApi.remove(ws, k.id).catch(fail)
     const next = keys.filter((x) => x.id !== k.id)
     if (drilling) endDrill(next)
     setKeys(next)
@@ -224,6 +268,7 @@ export function ProvidersPage() {
     const f = drilling ? [] : failed.filter((x) => x !== k.id)
     place(placeAll(next, f))
     toast('Removed ' + keyName(k), () => {
+      if (live) providersApi.restore(ws, k.id).catch(fail)
       const back = S.current.keys.slice()
       back.splice(i, 0, k)
       setKeys(back)
@@ -233,12 +278,30 @@ export function ProvidersPage() {
   }
 
   const rotated = (id: string, tail: string) => {
-    setKeys((ks) => ks.map((k) => (k.id === id ? { ...k, tail, by: 'Akashdeep', on: 'Today' } : k)))
+    setKeys((ks) => ks.map((k) => (k.id === id ? { ...k, id: rotatedTo.current ?? k.id, tail, by: live ? 'You' : 'Akashdeep', on: 'Today' } : k)))
+    rotatedTo.current = null
     toast('Rotated. The old key is retired here.')
   }
 
   const recheck = () => {
     setRechecking(true)
+    if (live) {
+      Promise.all(failed.map((id) => providersApi.checkSaved(ws, id)))
+        .then((rs) => {
+          setRechecking(false)
+          const back = failed.filter((_, i) => !rs[i]!.ok)
+          setFailed(back)
+          reroute(S.current.keys, back, true)
+          const msg = rs.find((r) => r.ok)?.message ?? rs[0]?.message ?? ''
+          setLog([logLine('Now', msg, back.length ? 'r' : 'g')])
+          if (!back.length) toast('Every key is answering. Tasks are moving home.')
+        })
+        .catch((e) => {
+          setRechecking(false)
+          fail(e)
+        })
+      return
+    }
     later(1200, () => {
       setRechecking(false)
       setMode('filled')
@@ -251,6 +314,7 @@ export function ProvidersPage() {
 
   const savePins = () => {
     const next = REPOS.filter((r) => pinPick.includes(r))
+    if (live) providersApi.rules(ws, { pins: next }).catch(fail)
     setPins(next)
     place(placeAll(keys, failed))
     toast(next.length ? 'Saved. ' + next.join(' and ') + ' stay on your endpoint.' : 'No repositories pinned')
@@ -260,12 +324,21 @@ export function ProvidersPage() {
   const sp = keys.reduce((a, k) => a + k.spend, 0)
   const bud = keys.reduce((a, k) => a + k.bud, 0)
   const req = keys.reduce((a, k) => a + k.req, 0)
-  const tiles: [string, string, string][] = [
+  const running = live ? live.tasks.filter((t) => t.key).length : 23
+  const pinnedN = live ? live.tasks.filter((t) => t.key && t.pinned).length : 4
+  const tiles: [string, string, string][] = live
+    ? [
+        ['Spent this month', keys.length ? money(sp) : '$0', keys.length ? (bud ? `of ${money(bud)} in budgets · ${Math.round((sp / bud) * 100)}%` : 'No budgets set') : 'No company keys yet'],
+        ['Requests this month', fmt(live.tiles.requests), keys.length ? `${new Date().toLocaleDateString('en-US', { month: 'short' })} 1 to today` : 'Tasks use included hours'],
+        ['Hand-overs this month', String(live.tiles.handovers), keys.length ? (live.tiles.longestPauseMs ? `Longest pause ${(live.tiles.longestPauseMs / 1000).toFixed(1)} s · none restarted` : 'None restarted') : 'Nothing to hand over yet'],
+        ['Running on company keys', String(running), keys.length ? `${pinnedN} pinned to your endpoint` : ''],
+      ]
+    : [
     ['Spent this month', keys.length ? money(sp) : '$0', keys.length ? `of ${money(bud)} in budgets · ${Math.round((sp / bud) * 100)}%` : 'No company keys yet'],
     ['Requests this month', fmt(req), keys.length ? 'Dec 1 to today' : 'Tasks use included hours'],
     ['Hand-overs this month', keys.length ? (mode === 'error' ? '4' : '3') : '0', keys.length ? 'Longest pause 2.1 s · none restarted' : 'Nothing to hand over yet'],
     ['Running on company keys', keys.length ? '23' : '0', keys.length ? '4 pinned to your endpoint' : ''],
-  ]
+      ]
 
   const rmKey = keys.find((k) => k.id === rmId)
   const rmIdx = rmKey ? keys.indexOf(rmKey) : -1
@@ -381,7 +454,7 @@ export function ProvidersPage() {
             <p>Measured from your own tasks' requests, not from each provider's status page.</p>
           </div>
         </div>
-        <HealthList mode={mode} keys={keys} failed={failed} />
+        <HealthList mode={mode} keys={keys} failed={failed} health={live?.health} />
       </section>
 
       <section className="sec" id="rules" aria-labelledby="hRules">
@@ -433,6 +506,7 @@ export function ProvidersPage() {
                 label="People may use their own provider key"
                 onChange={(on) => {
                   setOwnKey(on)
+                  if (live) providersApi.rules(ws, { personalKeys: on }).catch(fail)
                   toast(on ? 'People may add their own provider key again' : 'Only company keys from now on. Personal keys stop at each task’s next step.')
                 }}
               />
@@ -444,7 +518,12 @@ export function ProvidersPage() {
               <small>Rare, but decide now rather than at 2 a.m.</small>
             </div>
             <div className="rc">
-              <select className="sel" style={{ width: 'auto' }} aria-label="When every provider fails" value={allFail} onChange={(e) => setAllFail(e.target.value)}>
+              <select className="sel" style={{ width: 'auto' }} aria-label="When every provider fails" value={allFail}
+                onChange={(e) => {
+                  setAllFail(e.target.value)
+                  if (live) providersApi.rules(ws, { allFail: e.target.value === ALL_FAIL.hours ? 'hours' : 'pause' }).catch(fail)
+                }}
+              >
                 <option>Pause tasks and tell whoever started them</option>
                 <option>Use the hours included in the Team plan</option>
               </select>
@@ -456,7 +535,12 @@ export function ProvidersPage() {
               <small>Sent to the 5 owners and admins, and to #platform-alerts in Slack.</small>
             </div>
             <div className="rc">
-              <select className="sel" style={{ width: 'auto' }} aria-label="Warn at" value={warnAt} onChange={(e) => setWarnAt(e.target.value)}>
+              <select className="sel" style={{ width: 'auto' }} aria-label="Warn at" value={warnAt}
+                onChange={(e) => {
+                  setWarnAt(e.target.value)
+                  if (live) providersApi.rules(ws, { warnAt: parseInt(e.target.value, 10) }).catch(fail)
+                }}
+              >
                 <option>70% of its budget</option>
                 <option>80% of its budget</option>
                 <option>90% of its budget</option>
@@ -466,9 +550,37 @@ export function ProvidersPage() {
         </div>
       </section>
 
-      <AddKeyDialog key={addOpen} open={addOpen > 0} onClose={() => setAddOpen(0)} onAdd={addKey} />
+      <AddKeyDialog
+        key={addOpen}
+        open={addOpen > 0}
+        onClose={() => setAddOpen(0)}
+        onAdd={addKey}
+        check={live ? (p, k, u) => providersApi.check(ws, p, k, u) : undefined}
+        save={
+          live
+            ? async (nk) => {
+                const all = nk.groups.length === GROUPS.length
+                const r = await providersApi.add(ws, { provider: nk.p, label: nk.label, key: nk.secret ?? '', baseUrl: nk.url, groups: all ? [] : nk.groups, budget: nk.bud || null, atBudget: AT_ID(nk.at) })
+                added.current = r.id
+              }
+            : undefined
+        }
+      />
 
-      <RotateDialog target={rotKey} running={rotKey ? TASKS.filter((t) => at[t.i] === rotKey.id).length : 0} onClose={() => setRotId(null)} onRotated={rotated} />
+      <RotateDialog
+        target={rotKey}
+        running={rotKey ? TASKS.filter((t) => at[t.i] === rotKey.id).length : 0}
+        onClose={() => setRotId(null)}
+        onRotated={rotated}
+        rotate={
+          live
+            ? async (id, k) => {
+                const r = await providersApi.rotate(ws, id, k)
+                rotatedTo.current = r.id
+              }
+            : undefined
+        }
+      />
 
       <Dialog
         open={rmKey != null}

@@ -3,7 +3,7 @@
 // trace of how it was decided.
 import { Avatar } from '@/app/ui-kit/avatar'
 import { cx } from '@/app/ui-kit/cx'
-import { GBN, GN, P, PEOPLE, R, RANK, LV, AKASH, type Exception, type Policy, type RuleId } from './policies.data'
+import { GBN, GN, P, PEOPLE, R, RANK, LV, ME, type Exception, type Policy, type RuleId } from './policies.data'
 import { from, valLabel, type Effective } from './policies.logic'
 import { ICON, Skel } from './bits'
 
@@ -20,11 +20,11 @@ export function PersonPick({ person, solo, loading, onChange }: { person: string
   return (
     <span className="pick">
       <select aria-label="Person" value={loading ? '' : person} onChange={(e) => onChange(e.target.value)}>
-        {!loading && <option value={AKASH}>Akashdeep (you)</option>}
+        {!loading && <option value={ME.id}>{ME.first} (you)</option>}
         {!solo && !loading &&
           GN.map((g) => (
             <optgroup label={g} key={g}>
-              {PEOPLE.filter((p) => p.groups[0] === g && p.role !== 'Owner').map((p) => (
+              {PEOPLE.filter((p) => p.groups[0] === g && p.role !== 'Owner' && p.id !== ME.id).map((p) => (
                 <option value={p.id} key={p.id}>
                   {p.name}
                 </option>

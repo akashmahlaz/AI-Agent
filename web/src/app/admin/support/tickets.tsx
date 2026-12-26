@@ -9,6 +9,13 @@ import { cx, reducedMotion } from '@/app/ui-kit/cx'
 import { Folder } from './composer'
 import { SUPPORT, type Msg, type Para, type Ticket } from './support.data'
 
+/** Who a reply goes to: the last support person in the thread. */
+const replyTo = (t: Ticket) => {
+  const m = [...t.msgs].reverse().find((x) => x.who !== 'sys' && x.who !== t.by && 'body' in x)
+  if (t.msgs.some((x) => x.who === 'Tunde Adeyemi')) return 'Tunde'
+  return m ? m.who.split(' ')[0]! : t.key ? 'support' : 'Lena'
+}
+
 export type Tab = 'open' | 'closed'
 
 function Body({ body }: { body: Para[] }) {
@@ -21,7 +28,7 @@ function Body({ body }: { body: Para[] }) {
   )
 }
 
-function Message({ m }: { m: Msg }) {
+export function Message({ m }: { m: Msg }) {
   if ('text' in m)
     return (
       <div className="msg sys">
@@ -143,7 +150,7 @@ function Thread({ t, onSolve, onReopen, onReply }: { t: Ticket | undefined; onSo
             ref={repRef}
             className={cx('inp', bad && 'bad')}
             rows={2}
-            placeholder={`Reply to ${t.msgs.some((m) => m.who === 'Tunde Adeyemi') ? 'Tunde' : 'Lena'}`}
+            placeholder={`Reply to ${replyTo(t)}`}
             aria-label="Reply"
             value={rep}
             onChange={(e) => setRep(e.target.value)}

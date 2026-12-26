@@ -51,7 +51,22 @@ pub async fn create_run(
     Json(payload): Json<RunRequest>,
 ) -> AppResult<Json<CreateRunResponse>> {
     let auth = require_user(&state, &headers).await?;
+    Ok(Json(start_run(&state, &auth, payload, Some(&headers), None).await?))
+}
+
+/// Starts a run, or puts it in line when the workspace's limits say it
+/// has to wait (`queued`: the waiting run the line is starting now).
+pub(crate) async fn start_run(
+    state: &AppState,
+    auth: &super::perm::Authed,
+    payload: RunRequest,
+    headers: Option<&HeaderMap>,
+    queued: Option<Uuid>,
+) -> AppResult<CreateRunResponse> {
+    let state = state.clone();
     let user_id = auth.user_id;
+    let no_headers = HeaderMap::new();
+    let headers = headers.unwrap_or(&no_headers);
 
     let model_full = payload
         .model
@@ -68,9 +83,8 @@ pub async fn create_run(
         ("openai".to_owned(), model_full.clone())
     };
 
-    let (api_key, base_url, custom_endpoint) = provider_access(&state, user_id, &provider)
-        .await?
-        .ok_or_else(|| AppError::ServiceUnavailable(format!("no API key for provider '{provider}'")))?;
+    // The person's own key (or the server's); company keys are weighed later.
+    let access = provider_access(&state, user_id, &provider).await?;
 
     if runner::DRAINING.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(AppError::ServiceUnavailable(
@@ -115,7 +129,7 @@ pub async fn create_run(
             // verify the user owns it, and update the title to the first prompt
             // if it still has the default "New Chat" title (front-end creates
             // the conversation document before sending the first message).
-            let task = super::perm::task(&state, &auth, id, super::perm::TaskAccess::Write).await?;
+            let task = super::perm::task(&state, auth, id, super::perm::TaskAccess::Write).await?;
             let row = sqlx::query("select user_id, title, repo, branch, work_branch from conversations where id = $1")
                 .bind(id)
                 .fetch_optional(&state.db)
@@ -158,7 +172,7 @@ pub async fn create_run(
             }
         }
         None => {
-            let member = super::perm::current(&state, &auth).await?;
+            let member = super::perm::current(&state, auth).await?;
             member.require(super::perm::Perm::TaskStart)?;
             if let Some(r) = &new_repo {
                 super::perm::repo_allowed(&state, &member, r).await?;
@@ -215,47 +229,77 @@ pub async fn create_run(
         (None, None) => (None, None),
     };
     // An agent with its own route thinks with it.
-    let (provider, model_id, api_key, base_url, custom_endpoint, reasoning_level) = match agent.as_ref().and_then(|a| team.as_ref()?.routes.get(&a.key)) {
-        Some(r) => (r.provider.clone(), r.model.clone(), r.api_key.clone(), r.base_url.clone(), r.custom_endpoint, r.reasoning.clone().or(payload.reasoning_level.clone())),
+    let (provider, model_id, access, reasoning_level) = match agent.as_ref().and_then(|a| team.as_ref()?.routes.get(&a.key)) {
+        Some(r) => (r.provider.clone(), r.model.clone(), Some((r.api_key.clone(), r.base_url.clone(), r.custom_endpoint)), r.reasoning.clone().or(payload.reasoning_level.clone())),
         None => {
             let effort = agent.as_ref().and_then(|a| team.as_ref()?.efforts.get(&a.key).cloned());
-            (provider, model_id, api_key, base_url, custom_endpoint, payload.reasoning_level.clone().or(effort))
+            (provider, model_id, access, payload.reasoning_level.clone().or(effort))
         }
     };
     let team = team.map(std::sync::Arc::new);
 
-    let run_id = Uuid::now_v7();
-    let run_metadata = build_run_metadata(&payload);
-    sqlx::query(
-        "insert into runs (id, conversation_id, user_id, status, model, parent_run_id, parent_request_id, parent_tool_call_id, metadata, workspace_id, agent_role, agent_key, reasoning_level) values ($1, $2, $3, 'queued', $4, $5, $6, $7, $8, $9, $10, $11, $12)",
-    )
-    .bind(run_id)
-    .bind(conversation_id)
-    .bind(user_id)
-    .bind(format!("{provider}/{model_id}"))
-    .bind(payload.parent_run_id)
-    .bind(payload.parent_request_id.as_deref())
-    .bind(payload.parent_tool_call_id.as_deref())
-    .bind(run_metadata)
-    .bind(member.workspace_id)
-    .bind(agent.as_ref().map(|a| a.role.as_str()))
-    .bind(agent.as_ref().map(|a| a.key.as_str()))
-    .bind(reasoning_level.as_deref())
-    .execute(&state.db)
-    .await?;
-    audit::write(&state.db, Audit::person(user_id, "run.started").workspace(member.workspace_id).target("task", conversation_id, repo.as_deref()).after(json!({ "run": run_id, "model": model_full })).req(&headers)).await?;
+    // Policies, the company relay and the group's budget: which key it
+    // thinks with, and whether it starts now or waits in line.
+    let queued_at: Option<chrono::DateTime<Utc>> = match queued {
+        Some(id) => sqlx::query_scalar("select created_at from runs where id = $1").bind(id).fetch_optional(&state.db).await?,
+        None => None,
+    };
+    let gate = super::run_gate::prepare(&state, &member, conversation_id, repo.as_deref(), &provider, &model_id, access, work_branch.as_deref(), queued_at.unwrap_or_else(Utc::now)).await?;
+    let (provider, model_id, api_key, base_url, custom_endpoint) = (gate.provider.clone(), gate.model.clone(), gate.api_key.clone(), gate.base_url.clone(), gate.custom_endpoint);
 
-    // persist the initial user message
-    sqlx::query(
-        "insert into messages (id, conversation_id, user_id, role, content, parts) values ($1, $2, $3, 'user', $4, $5)",
-    )
-    .bind(Uuid::now_v7())
-    .bind(conversation_id)
-    .bind(user_id)
-    .bind(prompt)
-    .bind(json!([{ "type": "text-delta", "text": prompt }, { "type": "text-end", "text": "" }]))
-    .execute(&state.db)
-    .await?;
+    let run_id = queued.unwrap_or_else(Uuid::now_v7);
+    let run_metadata = build_run_metadata(&payload);
+    if queued.is_none() {
+        sqlx::query(
+            "insert into runs (id, conversation_id, user_id, status, model, parent_run_id, parent_request_id, parent_tool_call_id, metadata, workspace_id, agent_role, agent_key, reasoning_level, policy_version, company_key_id, wait_reason, queued_request) values ($1, $2, $3, 'queued', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+        )
+        .bind(run_id)
+        .bind(conversation_id)
+        .bind(user_id)
+        .bind(format!("{provider}/{model_id}"))
+        .bind(payload.parent_run_id)
+        .bind(payload.parent_request_id.as_deref())
+        .bind(payload.parent_tool_call_id.as_deref())
+        .bind(run_metadata)
+        .bind(member.workspace_id)
+        .bind(agent.as_ref().map(|a| a.role.as_str()))
+        .bind(agent.as_ref().map(|a| a.key.as_str()))
+        .bind(reasoning_level.as_deref())
+        .bind(gate.policy_version)
+        .bind(gate.key_id)
+        .bind(gate.wait.as_deref())
+        .bind(gate.wait.as_ref().map(|_| serde_json::to_value(RunRequest { conversation_id: Some(conversation_id), ..payload.clone() }).unwrap_or_default()))
+        .execute(&state.db)
+        .await?;
+        // persist the initial user message
+        sqlx::query(
+            "insert into messages (id, conversation_id, user_id, role, content, parts) values ($1, $2, $3, 'user', $4, $5)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(conversation_id)
+        .bind(user_id)
+        .bind(prompt)
+        .bind(json!([{ "type": "text-delta", "text": prompt }, { "type": "text-end", "text": "" }]))
+        .execute(&state.db)
+        .await?;
+    } else {
+        sqlx::query("update runs set model = $2, policy_version = $3, company_key_id = $4, wait_reason = $5, queued_request = case when $5::text is null then null else queued_request end, updated_at = now() where id = $1")
+            .bind(run_id)
+            .bind(format!("{provider}/{model_id}"))
+            .bind(gate.policy_version)
+            .bind(gate.key_id)
+            .bind(gate.wait.as_deref())
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(why) = &gate.wait {
+        if queued.is_none() {
+            audit::write(&state.db, Audit::person(user_id, "run.queued").workspace(member.workspace_id).target("task", conversation_id, repo.as_deref()).after(json!({ "run": run_id, "why": why })).req(headers)).await?;
+            crate::agent::team::set_state(&state.db, conversation_id, "running", Some(why)).await.map_err(|e| AppError::Internal(e.to_string()))?;
+        }
+        return Ok(CreateRunResponse { run_id, conversation_id, status: RunStatus::Queued.as_str(), model: model_full });
+    }
+    audit::write(&state.db, Audit::person(user_id, "run.started").workspace(member.workspace_id).target("task", conversation_id, repo.as_deref()).after(json!({ "run": run_id, "model": format!("{provider}/{model_id}"), "policyVersion": gate.policy_version, "key": gate.key_id })).req(headers)).await?;
 
     // One workspace per conversation, so follow-up messages keep working on
     // the same files and the same repo checkout.
@@ -310,14 +354,15 @@ pub async fn create_run(
         team,
         brief: None,
         parent_run_id: None,
+        gov: gate.gov,
     });
 
-    Ok(Json(CreateRunResponse {
+    Ok(CreateRunResponse {
         run_id,
         conversation_id,
         status: RunStatus::Running.as_str(),
         model: model_full,
-    }))
+    })
 }
 
 /// The key, base URL and whether it is the person's own endpoint, for one

@@ -5,12 +5,15 @@ import { useState } from 'react'
 import { Avatar } from '@/app/ui-kit/avatar'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { cx } from '@/app/ui-kit/cx'
-import { P, PEOPLE, R, TODAY, pid, type Exception, type Policy } from './policies.data'
+import { ME, P, PEOPLE, R, TODAY, type Exception, type Policy } from './policies.data'
+
+/** The dialog's first person: the design's, or the live workspace's first who can have one. */
+const firstPerson = () => PEOPLE.find((q) => q.name === 'Lucía Fernández')?.id ?? PEOPLE.find((q) => q.role !== 'Owner' && q.role !== 'Viewer')?.id ?? ME.id
 import { fmtDate, groupVal } from './policies.logic'
 import { ICON, Skel } from './bits'
 
 export function ExceptionsBlock({ X, loading, onAdd, onEnd }: { X: Exception[]; loading: boolean; onAdd: () => void; onEnd: (x: Exception) => void }) {
-  const [revoking, setRevoking] = useState<number | null>(null)
+  const [revoking, setRevoking] = useState<number | string | null>(null)
   return (
     <div className="blk">
       <h2>
@@ -103,7 +106,7 @@ type Errs = Partial<Record<'xv' | 'xu' | 'xw', string>>
 
 /** The "Add an exception" dialog. Opens on Lucía Fernández and Tasks at once, as designed. */
 export function ExceptionDialog({ open, pol, groupsOf, onClose, onAdd }: { open: boolean; pol: Policy; groupsOf: (id: string) => string[]; onClose: () => void; onAdd: (x: Exception) => void }) {
-  const [person, setPerson] = useState(pid('Lucía Fernández'))
+  const [person, setPerson] = useState(firstPerson)
   const [rule, setRule] = useState<Exception['rule']>('personTasks')
   const [val, setVal] = useState('')
   const [until, setUntil] = useState('')
@@ -114,7 +117,7 @@ export function ExceptionDialog({ open, pol, groupsOf, onClose, onAdd }: { open:
   if (open !== wasOpen) {
     setWasOpen(open)
     if (open) {
-      setPerson(pid('Lucía Fernández'))
+      setPerson(firstPerson())
       setRule('personTasks')
       setVal('')
       setUntil('')
@@ -143,7 +146,7 @@ export function ExceptionDialog({ open, pol, groupsOf, onClose, onAdd }: { open:
     if (!why.trim()) e.xw = 'Add a reason. It shows in the audit log and to the person.'
     setErrs(e)
     if (Object.keys(e).length) return false
-    onAdd({ id: Date.now(), person, rule, value: v, until, by: 'Akashdeep', why: why.trim() })
+    onAdd({ id: Date.now(), person, rule, value: v, until, by: ME.name, why: why.trim() })
   }
 
   return (

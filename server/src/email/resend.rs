@@ -134,6 +134,13 @@ pub async fn webhook(State(state): State<AppState>, headers: HeaderMap, raw: Byt
     let v: Value = serde_json::from_slice(&raw).map_err(|_| StatusCode::BAD_REQUEST)?;
     let Some(email_id) = v["data"]["email_id"].as_str() else { return Ok(Json(json!({ "ok": true }))) };
     let result = match v["type"].as_str().unwrap_or_default() {
+        // A reply to a support email (Resend's inbound receiving).
+        "email.received" => {
+            if let Err(err) = crate::http::support::inbound(&state, &v["data"]).await {
+                tracing::warn!("could not take in a support reply: {err:#}");
+            }
+            Ok(())
+        }
         "email.delivered" => sqlx::query("update sent_emails set delivered_at = coalesce(delivered_at, now()) where provider_id = $1").bind(email_id).execute(&state.db).await.map(|_| ()),
         kind @ ("email.bounced" | "email.complained" | "email.suppressed") => {
             // A temporary bounce isn't final; Resend keeps trying.

@@ -13,7 +13,9 @@ import { route } from '@/app/org/routes'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { AdminTop } from '../shell'
-import { DEF_B, SEATS, USED, cloneB, type Budgets as BudgetMap } from './billing.data'
+import { useWorkspaceId } from '@/app/org/workspace'
+import { DEF_B, SEATS, TAX0, USED, cloneB, type Budget, type Budgets as BudgetMap, type TaxForm } from './billing.data'
+import { applyLive, applySample, billingApi, useLiveBilling } from './billing.api'
 import { Svg, useBillingToast } from './bits'
 import { Tiles } from './tiles'
 import { Budgets } from './budgets'
@@ -43,9 +45,40 @@ export function BillingPage() {
   const timers = useRef<ReturnType<typeof setTimeout>[]>([])
   const later = useCallback((fn: () => void, ms: number) => void timers.current.push(setTimeout(fn, ms)), [])
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
+  const wsId = useWorkspaceId()
+  const isLive = state === 'filled' && !!wsId
+  const q = useLiveBilling(wsId, isLive)
+  const live = isLive ? q.data : undefined
+  // A fresh draw of the lists once the live figures are in.
+  const [drawn, setDrawn] = useState(0)
+
+  // The live workspace's billing fills the page's lists.
+  useEffect(() => {
+    if (!isLive) return
+    if (!live) {
+      setLoading(true)
+      return
+    }
+    applyLive(live)
+    setB(cloneB(DEF_B))
+    setCapUsd(live.b.cap)
+    capToasted.current = live.b.cap
+    setYearly(live.b.interval === 'year')
+    setFailed(false)
+    setLoading(false)
+    setDrawn((n) => n + 1)
+  }, [isLive, live])
+  useEffect(() => {
+    if (isLive && q.isError) {
+      applySample()
+      setLoading(false)
+    }
+  }, [isLive, q.isError])
 
   // Draw a preview state, as the design's preview switch does.
   useEffect(() => {
+    if (isLive) return
+    applySample()
     timers.current.forEach(clearTimeout)
     timers.current = []
     setB(cloneB(DEF_B))
@@ -53,7 +86,16 @@ export function BillingPage() {
     setFixing(false)
     setLoading(state === 'loading')
     if (state === 'loading') later(() => setLoading(false), 1600)
-  }, [state, later])
+  }, [state, later, isLive])
+  const liveOps = wsId && live
+    ? {
+        save: async (id: string, b: Budget) => void (await billingApi.budget(wsId, id, b)),
+        grant: async (id: string, hours: number) => void (await billingApi.grant(wsId, id, hours)),
+      }
+    : undefined
+  const saveDetails = wsId && live ? async (f: TaxForm) => void (await billingApi.details(wsId, f)) : undefined
+  const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+  const month = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 
   const empty = state === 'empty'
   const mode = loading ? 'loading' : empty ? 'empty' : 'filled'
@@ -75,7 +117,9 @@ export function BillingPage() {
           <p>
             {empty
               ? 'Team plan · 1 seat at $40 a month. Each seat brings 250 workspace hours to a shared pool, and each group gets a slice of it.'
-              : 'Team plan · 48 seats at $40 a member each month · renews January 1. Each seat brings 250 workspace hours to a shared pool, and each group gets a slice of it.'}
+              : live
+                ? `Team plan · ${live.b.seats} seat${live.b.seats === 1 ? '' : 's'} at $${live.b.price} a member each month · renews ${new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }).format(new Date(live.b.renews))}. Each seat brings 250 workspace hours to a shared pool, and each group gets a slice of it.`
+                : 'Team plan · 48 seats at $40 a member each month · renews January 1. Each seat brings 250 workspace hours to a shared pool, and each group gets a slice of it.'}
           </p>
         </div>
       </div>
@@ -110,11 +154,11 @@ export function BillingPage() {
         </div>
       )}
 
-      <Tiles n={empty ? 1 : SEATS} used={empty ? 6 : USED} inv={empty ? 40 : 1920} loading={loading} yearly={yearly} onYearly={() => setYOpen(true)} onMonthly={() => setYearly(false)} />
+      <Tiles n={empty ? 1 : SEATS} used={empty ? 6 : USED} inv={empty ? 40 : live ? live.b.upcoming.total : 1920} invited={live ? Math.min(live.b.invited, 12) : 3} extra={live ? live.b.extra : 0} loading={loading} yearly={yearly} onYearly={() => setYOpen(true)} onMonthly={() => setYearly(false)} />
 
-      <Budgets B={B} setB={setB} capUsd={capUsd} mode={mode} toast={toast} />
+      <Budgets key={drawn} B={B} setB={setB} capUsd={capUsd} mode={mode} toast={toast} live={liveOps} />
 
-      <Usage B={B} mode={mode} />
+      <Usage key={drawn} B={B} mode={mode} />
 
       <div className="cols2 mt">
         <ExtraHours
@@ -123,16 +167,31 @@ export function BillingPage() {
           onCap={setCapUsd}
           onCapDone={() => {
             if (capToasted.current === capUsd) return
+            const was = capToasted.current
             capToasted.current = capUsd
-            toast(`Extra hours capped at ${money(capUsd)} a month`)
+            if (wsId && live)
+              billingApi.cap(wsId, capUsd).then(
+                () => toast(`Extra hours capped at ${money(capUsd)} a month`),
+                (e: unknown) => {
+                  capToasted.current = was
+                  setCapUsd(was)
+                  toast(e instanceof Error ? e.message : 'The cap didn’t save. Try again.')
+                },
+              )
+            else toast(`Extra hours capped at ${money(capUsd)} a month`)
           }}
         />
-        <PaymentMethod declined={state === 'error'} onUpdate={() => toast('The card form from our payment provider opens here. Card numbers never touch our servers.')} />
+        <PaymentMethod none={!!live} declined={state === 'error'} onUpdate={() => toast(live ? 'Payments aren’t connected yet, so there’s no card to add.' : 'The card form from our payment provider opens here. Card numbers never touch our servers.')} />
       </div>
 
-      <Invoices mode={mode} failed={failed} toast={toast} />
+      <Invoices
+        mode={mode}
+        failed={failed}
+        toast={toast}
+        live={live ? { date: day.format(new Date(live.b.upcoming.date)), period: month.format(new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1))), seats: live.b.upcoming.seats, total: live.b.upcoming.total, legal: TAX0.legal || live.b.workspace } : undefined}
+      />
 
-      <TaxDetails resetKey={state} toast={toast} />
+      <TaxDetails resetKey={state + drawn} toast={toast} save={saveDetails} />
 
       <Dialog
         open={yOpen}

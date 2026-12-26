@@ -43,11 +43,14 @@ export function ConnectDialog({
   taken,
   onConnected,
   toast,
+  live,
 }: {
   request: { n: number; pool?: Pool }
   taken: string[]
   onConnected: (c: Connected) => void
   toast: (msg: string) => void
+  /** The live workspace: the pool and its one-time join token come from the server, and the wait ends when a runner registers. */
+  live?: { create: (name: string, cloud: Cloud, region: string) => Promise<string>; token: (pool: string) => Promise<string>; checkedIn: (pool: string) => Promise<boolean> }
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [cloud, setCloud] = useState<Cloud>('aws')
@@ -60,8 +63,8 @@ export function ConnectDialog({
   const [copied, setCopied] = useState<'cmd' | 'tok' | null>(null)
   const poll = useRef<ReturnType<typeof setTimeout>>(undefined)
   const copyT = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const live = useRef({ flow, cloud, onConnected })
-  live.current = { flow, cloud, onConnected }
+  const live2 = useRef({ flow, cloud, onConnected, srv: live })
+  live2.current = { flow, cloud, onConnected, srv: live }
   useEffect(() => () => (clearTimeout(poll.current), clearTimeout(copyT.current)), [])
 
   // Open on each new request.
@@ -73,7 +76,10 @@ export function ConnectDialog({
     setBad(false)
     if (p) {
       setCloud(p.c)
-      setToken(newToken())
+      if (live) {
+        setToken('')
+        live.token(p.id).then(setToken, (e: unknown) => toast(e instanceof Error ? e.message : 'No join token right now. Try again.'))
+      } else setToken(newToken())
       setFlow({ step: 2, name: p.id, region: p.where, existing: true, sealed: false, ok: false })
     } else {
       setCloud('aws')
@@ -103,6 +109,16 @@ export function ConnectDialog({
       const n = ((els.namedItem('cName') as HTMLInputElement | null)?.value ?? nameIn).trim()
       const reg = (els.namedItem('cReg') as HTMLSelectElement | null)?.value ?? regionIn
       if (!/^[a-z0-9-]{3,30}$/.test(n) || taken.includes(n)) return setBad(true)
+      if (live) {
+        live.create(n, cloud, reg).then(
+          (t) => {
+            setToken(t)
+            setFlow({ ...flow, step: 2, name: n, region: reg })
+          },
+          (err: unknown) => toast(err instanceof Error ? err.message : 'The pool wasn’t made. Try again.'),
+        )
+        return
+      }
       setToken(newToken())
       setFlow({ ...flow, step: 2, name: n, region: reg })
       return
@@ -110,12 +126,27 @@ export function ConnectDialog({
     if (flow.step === 2) {
       if (!flow.sealed) return setFlow({ ...flow, sealed: true })
       setFlow({ ...flow, step: 3 })
+      if (live) {
+        // Listen for the first runner to register with the token.
+        const listen = () =>
+          live2.current.srv?.checkedIn(flow.name).then(
+            (ok) => {
+              if (!ok) return void (poll.current = setTimeout(listen, 5000))
+              const f = { ...live2.current.flow, ok: true }
+              setFlow(f)
+              if (!ref.current?.open) live2.current.onConnected({ name: f.name, cloud: live2.current.cloud, region: f.region, existing: f.existing })
+            },
+            () => void (poll.current = setTimeout(listen, 10000)),
+          )
+        poll.current = setTimeout(listen, 5000)
+        return
+      }
       poll.current = setTimeout(
         () => {
-          const f = { ...live.current.flow, ok: true }
+          const f = { ...live2.current.flow, ok: true }
           setFlow(f)
           // Closed while listening: the pool appears as soon as the runner checks in.
-          if (!ref.current?.open) live.current.onConnected({ name: f.name, cloud: live.current.cloud, region: f.region, existing: f.existing })
+          if (!ref.current?.open) live2.current.onConnected({ name: f.name, cloud: live2.current.cloud, region: f.region, existing: f.existing })
         },
         reducedMotion() ? 50 : 3200,
       )
@@ -140,7 +171,7 @@ export function ConnectDialog({
       className="wide"
       aria-labelledby="dcH"
       onClose={() => {
-        if (live.current.flow.step === 3 && !live.current.flow.ok) toast(`Still listening. ${live.current.flow.name} appears when a runner checks in.`)
+        if (live2.current.flow.step === 3 && !live2.current.flow.ok) toast(`Still listening. ${live2.current.flow.name} appears when a runner checks in.`)
       }}
     >
       <form method="dialog" onSubmit={submit} noValidate>

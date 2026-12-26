@@ -28,7 +28,7 @@ answer so a run stays open, and a server started on a fresh Postgres by
 | Main CSS | 38.3 KB (9.1 KB gzip) | 40 KB (9.8 KB gzip) |
 | Largest chunk (code editor) | 326.6 KB (103 KB gzip) | 337 KB (107 KB gzip) |
 | All JS, gzip | 1.26 MB | 1.32 MB |
-| Server binary | 25.4 MB | 26.4 MB (raised Dec 26 a third time when the agents and admin work were joined; to be shrunk. Earlier: the audit log reader and stream, API tokens, the email outbox with Resend and its templates, security settings with two-step sign-in and alerts, and single sign-on with DNS checks, about 60 endpoints, added 4.1 MB) |
+| Server binary | 27.6 MB | 28.7 MB (raised Dec 27 for the governance work: enforced policies with approvals, company keys with failover across providers, hours metering with group budgets and invoices kept as records, compliance requests, legal holds and exports with a small ZIP writer, support tickets with inbound email, and the runner pools' register and heartbeat; about 70 endpoints, 2.2 MB. Before that, raised Dec 26 a third time when the agents and admin work were joined; to be shrunk. Earlier: the audit log reader and stream, API tokens, the email outbox with Resend and its templates, security settings with two-step sign-in and alerts, and single sign-on with DNS checks, about 60 endpoints, added 4.1 MB) |
 | Server idle memory | 12 MB | 19 MB |
 | Memory per open connection | 12 KB | 24 KB |
 | Memory per open SSE stream | 30–38 KB | 64 KB |

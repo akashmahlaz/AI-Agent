@@ -6,6 +6,7 @@ import { G, POOL, fmt, money } from '@/app/org/data'
 import { Glyph } from './glyph'
 import { ERRORS, HEALTH, PROVS, keyName, type CompanyKey } from './providers.data'
 import type { Mode } from './providers-page'
+import { PROV_ID, type ApiHealth } from './providers.api'
 
 const sk = (height: number, width: number | string, more?: CSSProperties) => <span className="sk" style={{ height, width, display: 'block', ...more }} />
 
@@ -154,7 +155,15 @@ const DAYS = Array.from({ length: 30 }, (_, i) => {
   return { lab: dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), dec: dt.getMonth() === 11 ? dt.getDate() : -1 }
 })
 
-export function HealthList({ mode, keys, failed }: { mode: Mode; keys: CompanyKey[]; failed: string[] }) {
+/** The live workspace's last 30 days, ending today. */
+const liveDays = () =>
+  Array.from({ length: 30 }, (_, i) => {
+    const dt = new Date(Date.now() - (29 - i) * 864e5)
+    return { lab: dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }), iso: dt.toISOString().slice(0, 10) }
+  })
+
+export function HealthList({ mode, keys, failed, health }: { mode: Mode; keys: CompanyKey[]; failed: string[]; health?: ApiHealth | null }) {
+  if (health && mode !== 'loading') return <LiveHealth keys={keys} failed={failed} health={health} />
   if (mode === 'loading')
     return (
       <div className="card">
@@ -215,6 +224,81 @@ export function HealthList({ mode, keys, failed }: { mode: Mode; keys: CompanyKe
             <span className="num hl2">{live ? '99.71' : k.up}%</span>
             <span className="num hl2">{fmt(k.lat)} ms</span>
             <span className="num hp">{k.p === 'an' && live ? '1.92' : ERRORS[k.p]}%</span>
+          </div>
+        )
+      })}
+      <div className="hleg">
+        <span>
+          <i style={{ background: 'color-mix(in srgb,var(--add) 70%,var(--card))' }} />
+          Normal
+        </span>
+        <span>
+          <i style={{ background: 'var(--warn)' }} />
+          Slow
+        </span>
+        <span>
+          <i style={{ background: 'var(--del)' }} />
+          Down
+        </span>
+        <span>
+          <i style={{ background: MAINT }} />
+          Planned maintenance
+        </span>
+        <span style={{ marginLeft: 'auto' }}>Hover a day for details</span>
+      </div>
+    </div>
+  )
+}
+
+function LiveHealth({ keys, failed, health }: { keys: CompanyKey[]; failed: string[]; health: ApiHealth }) {
+  const days = liveDays()
+  // One row per provider, as in the design; several keys of one provider share it.
+  const seen = new Set<string>()
+  const rows = keys.filter((k) => !seen.has(k.p) && seen.add(k.p))
+  return (
+    <div className="card">
+      <div className="hrow hd">
+        <span>Provider</span>
+        <span>{days[0]!.lab} to today</span>
+        <span className="hl2" style={{ textAlign: 'right' }}>
+          Up
+        </span>
+        <span className="hl2" style={{ textAlign: 'right' }}>
+          Typical
+        </span>
+        <span className="hp" style={{ textAlign: 'right' }}>
+          Errors
+        </span>
+      </div>
+      {rows.map((k) => {
+        const h = health.providers.find((x) => x.provider === PROV_ID[k.p])
+        const cells = new Map((h?.cells ?? []).map((c) => [c.day, c]))
+        const down = keys.some((x) => x.p === k.p && failed.includes(x.id))
+        const n = PROVS[k.p].n
+        const bad = h?.cells.filter((c) => c.state !== 'ok').length ?? 0
+        const typical = h?.cells.map((c) => c.typicalMs).filter((v): v is number => v != null).sort((a, b) => a - b)
+        const mid = typical && typical.length ? typical[Math.floor(typical.length / 2)]! : null
+        return (
+          <div className="hrow" key={k.p}>
+            <span className="kn">
+              <Glyph p={k.p} sm />
+              <span>
+                <b style={{ fontSize: 13.5 }}>{n}</b>
+              </span>
+            </span>
+            <div className="strip" role="img" aria-label={`Daily health for ${n}: ${h ? (bad ? `${bad} day${bad > 1 ? 's' : ''} with problems` : 'no problems') : 'no requests yet'}${down ? ', failing now' : ''}`}>
+              {days.map((d, i) => {
+                const c = cells.get(d.iso)
+                if (down && i === days.length - 1) return <i key={i} className="x" title="Today: failing now" />
+                if (!c) return <i key={i} title={`${d.lab}: no requests`} style={{ opacity: 0.35 }} />
+                if (c.state === 'down') return <i key={i} className="x" title={`${d.lab}: down for ${c.downMinutes} min`} />
+                if (c.state === 'slow') return <i key={i} className="d" title={`${d.lab}: slow, replies took ${((c.typicalMs ?? 0) / 1000).toFixed(1)} s`} />
+                return <i key={i} title={`${d.lab}: answering normally · ${fmt(c.requests)} requests`} />
+              })}
+            </div>
+            <span className="num hl2">{h ? h.up.toFixed(2) : '—'}%</span>
+            <span className="num hl2">{mid != null ? `${fmt(mid)} ms` : '—'}</span>
+            <span className="num hp">{h ? h.errors.toFixed(2) : '—'}%</span>
           </div>
         )
       })}

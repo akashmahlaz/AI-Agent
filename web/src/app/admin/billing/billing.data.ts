@@ -1,16 +1,29 @@
 // Sample billing for Kirana Labs (design: org-billing.html): group budgets,
 // the month run forward, daily usage, extra-hour history, invoices and tax
-// formats. Seats, hours and groups come from the shared workspace sample.
-// Nothing here comes from the server yet.
+// formats. Seats, hours and groups come from the shared workspace sample;
+// billing.api.ts swaps in the live workspace's figures through `setMonth`
+// and in-place list updates while the live state shows.
 import { EXTRA, G, GROUPS, HOURS_POOL, HOURS_USED, MEMBERS, POOL, PRICE, groupHours, type Group, type GroupId } from '@/app/org/data'
 
 export { EXTRA, POOL, PRICE }
-export const SEATS = MEMBERS.length
-export const POOLH = HOURS_POOL
-export const USED = HOURS_USED
+export let SEATS = MEMBERS.length
+export let POOLH = HOURS_POOL
+export let USED = HOURS_USED
 /** Today is December 25; the month has 31 days. */
-export const TODAY = 25
-export const DAYS = 31
+export let TODAY = 25
+export let DAYS = 31
+/** The month's short and long names. */
+export let MON = ['Dec', 'December']
+/** Swap the month's figures (the live workspace's, or the sample's again). */
+export function setMonth(m: { seats: number; pool: number; used: number; today: number; days: number; mon?: string[] }) {
+  SEATS = m.seats
+  POOLH = m.pool
+  USED = m.used
+  TODAY = m.today
+  DAYS = m.days
+  MON = m.mon ?? ['Dec', 'December']
+}
+export const SAMPLE_MONTH = { seats: SEATS, pool: POOLH, used: USED, today: TODAY, days: DAYS }
 /** Series colours, from the page's categorical palette. */
 export const COL = ['var(--g1)', 'var(--g2)', 'var(--g3)', 'var(--g4)', 'var(--g5)', 'var(--g6)']
 
@@ -29,6 +42,8 @@ export const DEF_B: Budgets = {
   data: { budget: 1100, alerts: [50, 80, 100], rule: 'pause' },
   security: { budget: 1000, alerts: [100], rule: 'keep' },
 }
+/** Hours approved on top of a group's budget this month (live workspace). */
+export const GRANTED: Partial<Record<GroupId, number>> = {}
 export const cloneB = (b: Budgets): Budgets => JSON.parse(JSON.stringify(b))
 export const RULE: Record<Rule, string> = { ask: 'Asks an admin', keep: 'Keeps going', pause: 'Pauses new tasks' }
 export const RULES: { id: Rule; n: string; d: string }[] = [
@@ -87,7 +102,7 @@ export function sim(d: number, B: Budgets, approved: Partial<Record<GroupId, num
   }
   return { out, total: Math.min(total, POOLH + capH), extra, capped }
 }
-export const dayName = (d: number) => 'Dec ' + Math.min(31, Math.floor(d)) + (d % 1 && d < 31 ? ' ' + ['', 'morning', 'midday', 'evening'][Math.round((d % 1) * 4)] : '')
+export const dayName = (d: number) => MON[0] + ' ' + Math.min(DAYS, Math.floor(d)) + (d % 1 && d < DAYS ? ' ' + ['', 'morning', 'midday', 'evening'][Math.round((d % 1) * 4)] : '')
 export const dayShort = (d: number) => dayName(d).replace(/ (morning|midday|evening)/, '')
 
 // ---------- usage by day ----------
@@ -131,7 +146,11 @@ const SPLIT: Record<GroupId, Record<string, number>> = {
   data: { 'data-pipelines': 1 },
   security: { 'billing-api': 0.5, 'ride-share-server': 0.5 },
 }
+/** The live workspace's hours by day, when the live state shows. */
+export const LIVE_SERIES: Partial<Record<Dim, Series[]>> = {}
 export function series(dim: Dim, B: Budgets): Series[] {
+  const live = LIVE_SERIES[dim]
+  if (live) return dim === 'group' ? live.map((s, i) => ({ ...s, extra: G2[i] && B[G2[i].id] ? `${Math.round((s.v / B[G2[i].id].budget) * 100)}% of budget` : s.extra })) : live
   let S: Omit<Series, 'd'>[]
   if (dim === 'group') S = G2.map((g, i) => ({ n: g.n, v: g.used, col: COL[i]!, sub: g.lead, extra: `${Math.round((g.used / B[g.id].budget) * 100)}% of budget` }))
   else if (dim === 'person') {
@@ -169,9 +188,14 @@ export interface Invoice {
   period: string
   seats: number
   extra: number
-  st: 'paid'
+  st: 'paid' | 'issued'
   /** Prorated share of the month. */
   pro?: number
+  /** The server's id and total, for a live invoice. */
+  key?: string
+  total?: number
+  seatTotal?: number
+  extraTotal?: number
 }
 export const INV: Invoice[] = [
   { id: 'INV-2026-0004', date: 'Dec 1, 2026', period: 'November 2026', seats: 46, extra: 612, st: 'paid' },
@@ -179,7 +203,7 @@ export const INV: Invoice[] = [
   { id: 'INV-2026-0002', date: 'Oct 1, 2026', period: 'September 2026', seats: 30, extra: 0, st: 'paid', pro: 0.875 },
   { id: 'INV-2026-0001', date: 'Sep 4, 2026', period: 'Workspace created', seats: 1, extra: 0, st: 'paid', pro: 0.9 },
 ]
-export const invTotal = (i: Invoice) => Math.round(i.seats * PRICE * (i.pro || 1) + i.extra * EXTRA)
+export const invTotal = (i: Invoice) => i.total ?? Math.round(i.seats * PRICE * (i.pro || 1) + i.extra * EXTRA)
 
 // ---------- tax details by country ----------
 export type Country = 'India' | 'Singapore' | 'Germany' | 'United States' | 'Kenya'
