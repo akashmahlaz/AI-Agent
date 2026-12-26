@@ -635,7 +635,9 @@ pub async fn close_month(state: &AppState) -> AppResult<usize> {
         let seat_cents = (seats * price * 100) as i32;
         let extra_cents = (xc * 100.0).round() as i32;
         let count: i64 = sqlx::query_scalar("select count(*) from invoices where workspace_id = $1").bind(ws).fetch_one(&state.db).await?;
-        let number = format!("INV-{}-{}-{:04}", period.year(), &ws.simple().to_string()[..6], count + 1);
+        // The id's tail: a v7 id starts with the time, so workspaces made the same day share their head.
+        let id = ws.simple().to_string();
+        let number = format!("INV-{}-{}-{:04}", period.year(), &id[id.len() - 6..], count + 1);
         sqlx::query(
             "insert into invoices (id, workspace_id, number, period, issued_on, seats, seat_cents, extra_hours, extra_cents, total_cents, legal_name, tax_id, po_number)
              values ($1, $2, $3, $4, $5, $6, $7, $8::float8::numeric, $9, $10, $11, $12, $13) on conflict (workspace_id, period) do nothing",
