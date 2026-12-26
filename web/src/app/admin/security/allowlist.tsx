@@ -6,11 +6,18 @@ import { useRef, useState, type FormEvent } from 'react'
 import { Switch } from '@/app/ui-kit/controls'
 import { cx } from '@/app/ui-kit/cx'
 import { route } from '@/app/org/routes'
-import { MYIP, inRange, okCidr, seedIps, type IpRange } from './security.data'
+import { errText } from '@/app/org/api'
+import { secApi, toRange, useLive } from './security.api'
+import { MYIP as SAMPLE_IP, inRange, okCidr, seedIps, type IpRange } from './security.data'
 
 export function Allowlist({ loading, fresh, toast }: { loading: boolean; fresh: boolean; toast: (msg: string, undo?: () => void) => void }) {
-  const [ips, setIps] = useState<IpRange[]>(() => (fresh ? [] : seedIps()))
-  const [on, setOn] = useState(!fresh)
+  const live = useLive()
+  const al = live?.data.allowlist
+  const MYIP = live ? (al?.yourIp ?? 'an address we can’t see') : SAMPLE_IP
+  // Live ranges keep their server ids by range.
+  const ids = useRef(new Map((al?.ranges ?? []).map((r) => [r.cidr, r.id])))
+  const [ips, setIps] = useState<IpRange[]>(() => (al ? al.ranges.map(toRange) : fresh ? [] : seedIps()))
+  const [on, setOn] = useState(al ? al.enabled : !fresh)
   const [bad, setBad] = useState(false)
   const addr = useRef<HTMLInputElement>(null)
   const rows = useRef<Record<string, HTMLDivElement | null>>({})
@@ -23,6 +30,17 @@ export function Allowlist({ loading, fresh, toast }: { loading: boolean; fresh: 
       addr.current?.focus()
       return
     }
+    if (live) {
+      // The server checks the same thing (your address stays allowed) before it saves.
+      secApi.setAllowlist(live.ws, want).then(
+        () => {
+          setOn(want)
+          toast(want ? 'Only listed addresses can sign in now. People elsewhere are signed out at their next request.' : 'Anyone with an account can sign in from anywhere.')
+        },
+        (e) => toast(errText(e)),
+      )
+      return
+    }
     setOn(want)
     toast(want ? 'Only listed addresses can sign in now. People elsewhere are signed out at their next request.' : 'Anyone with an account can sign in from anywhere.')
   }
@@ -32,17 +50,40 @@ export function Allowlist({ loading, fresh, toast }: { loading: boolean; fresh: 
     const rest = ips.filter((_, j) => j !== i)
     if (on && inRange(MYIP, r[0]) && !rest.some((x) => inRange(MYIP, x[0]))) {
       toast(`That would lock you out: ${MYIP} is only allowed by ${r[1]}. Add another range for it first.`)
-      rows.current[r[0]]?.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }], { duration: 300 })
+      rows.current[r[0]]?.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }], {
+        duration: 300,
+      })
       return
     }
-    setIps(rest)
-    toast('Removed ' + r[1], () =>
+    const back = () =>
       setIps((l) => {
         const n = [...l]
         n.splice(i, 0, r)
         return n
-      }),
-    )
+      })
+    if (live) {
+      const id = ids.current.get(r[0])
+      if (!id) return
+      secApi.removeRange(live.ws, id).then(
+        () => {
+          setIps(rest)
+          // Undo adds it back on the server.
+          toast('Removed ' + r[1], () =>
+            secApi.addRange(live.ws, r[0], r[1]).then(
+              (x) => {
+                ids.current.set(x.cidr, x.id)
+                back()
+              },
+              (e) => toast(errText(e)),
+            ),
+          )
+        },
+        (e) => toast(errText(e)),
+      )
+      return
+    }
+    setIps(rest)
+    toast('Removed ' + r[1], back)
   }
 
   const add = (e: FormEvent<HTMLFormElement>) => {
@@ -52,6 +93,19 @@ export function Allowlist({ loading, fresh, toast }: { loading: boolean; fresh: 
     const l = (els.namedItem('ipL') as HTMLInputElement).value.trim() || 'Unnamed range'
     if (!okCidr(v)) return setBad(true)
     setBad(false)
+    if (live) {
+      const form = e.currentTarget
+      secApi.addRange(live.ws, v, l).then(
+        (x) => {
+          ids.current.set(x.cidr, x.id)
+          setIps((list) => [...list, [x.cidr, x.label || l, 'You, today', 0]])
+          form.reset()
+          toast('Added ' + v + '. It works from the next sign-in.')
+        },
+        (err) => toast(errText(err)),
+      )
+      return
+    }
     setIps((list) => [...list, [v.includes('/') ? v : v + '/32', l, 'Akashdeep, today', 0]])
     e.currentTarget.reset()
     toast('Added ' + v + '. It works from the next sign-in.')
@@ -63,7 +117,7 @@ export function Allowlist({ loading, fresh, toast }: { loading: boolean; fresh: 
         <div className="tx">
           <h2 id="hAllow">Where people may sign in from</h2>
           <p>
-            Only addresses on this list can sign in to Kirana Labs. The break-glass owner account on{' '}
+            Only addresses on this list can sign in to {live?.data.workspace ?? 'Kirana Labs'}. The break-glass owner account on{' '}
             <Link to={route('/admin/sso')} style={{ textDecoration: 'underline', textUnderlineOffset: 3 }}>
               Single sign-on
             </Link>{' '}
@@ -156,7 +210,15 @@ export function Allowlist({ loading, fresh, toast }: { loading: boolean; fresh: 
               </button>
             </form>
             <div className="cfoot">
-              <small>{fresh ? 'Nothing blocked yet.' : '17 sign-ins blocked this week, from 9 addresses. Most were people on home Wi-Fi without the VPN.'}</small>
+              <small>
+                {al
+                  ? al.blockedThisWeek
+                    ? `${al.blockedThisWeek} sign-ins blocked this week, from ${al.blockedAddresses} address${al.blockedAddresses === 1 ? '' : 'es'}.`
+                    : 'Nothing blocked yet.'
+                  : fresh
+                    ? 'Nothing blocked yet.'
+                    : '17 sign-ins blocked this week, from 9 addresses. Most were people on home Wi-Fi without the VPN.'}
+              </small>
               <Link className="btn sm ghost" to={route('/admin/audit')}>
                 See them
               </Link>
