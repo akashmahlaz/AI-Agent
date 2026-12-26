@@ -476,7 +476,9 @@ pub async fn inbox(State(state): State<AppState>, headers: HeaderMap, Path(ws): 
     .await?;
     let now = Utc::now();
     let items = rows.iter().map(|r| item_json(r, now)).collect::<AppResult<Vec<_>>>()?;
-    Ok(Json(json!({ "items": items, "me": auth.user_id })))
+    // Who items can be passed to, and the names on people's items.
+    let people = people(&state, ws).await?;
+    Ok(Json(json!({ "items": items, "me": auth.user_id, "people": people })))
 }
 
 fn ago(d: chrono::Duration) -> String {

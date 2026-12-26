@@ -5,16 +5,21 @@ import './inbox.css'
 // answers; an answer turns the item into a "done" row with Undo, the agent
 // goes back to work and the next item opens. Keyboard: J K, 1 2, R, S, O, Z, ?.
 // Preview states (the ⋯ menu): Waiting items, Loading, All caught up,
-// Answer fails to send, Inbox can't load. Sample data until the server has
-// an inbox; nothing is sent anywhere.
+// Answer fails to send, Inbox can't load. Waiting items is the person's
+// real inbox from the server, kept current by the workspace's live channel;
+// the other states show the design's sample.
 import { Link, useNavigate } from '@tanstack/react-router'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useWorkspaces } from '@/app/org/workspace'
+import { listen } from '@/lib/live'
+import { inboxApi, inboxQuery, toItem } from './live'
 import { route } from '@/app/org/routes'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { usePreview } from '@/app/ui-kit/preview'
-import { AG, PEOPLE, type AgentKey } from '@/app/board/board.data'
+import { AG, PEOPLE, setDirectory, type AgentKey } from '@/app/board/board.data'
 import { CloseIc, MenuButton, StateMenu, isTyping, useRichToast } from '@/app/board/team-base'
-import { ITEMS, KINDS, SECTION, SHORTCUTS, SNOOZED, type Item, type Tab } from './inbox.data'
+import { ITEMS, KINDS, PASS, SECTION, SHORTCUTS, SNOOZED, setItems, type Item, type Tab } from './inbox.data'
 import { InboxItem, Mark, OkIc, type Form } from './item'
 
 const STATES = [
@@ -26,9 +31,17 @@ const STATES = [
 ] as const
 type Mode = 'live' | 'loading' | 'empty' | 'error'
 
-const ALL = ITEMS.map((i) => i.id)
+// Read when used: the live inbox swaps the items in.
+const all = () => ITEMS.map((i) => i.id)
+const firstId = () => ITEMS[0]?.id
 const byId = (id: string) => ITEMS.find((i) => i.id === id)!
-const WS = 'Kirana Labs'
+/** 9:00 tomorrow in the person's own time. */
+const tomorrowNine = () => {
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  d.setHours(9, 0, 0, 0)
+  return d.toISOString()
+}
 
 /** An answered item: what was said, and when. */
 type Done = { id: string; said: string; at: string }
@@ -46,10 +59,10 @@ export function InboxPage() {
   const [state, setState] = usePreview(STATES)
   const [pick, setPick] = useState(0)
   const [mode, setMode] = useState<Mode>('loading')
-  const [open, setOpen] = useState<string[]>(ALL)
+  const [open, setOpen] = useState<string[]>(all)
   const [done, setDone] = useState<Done[]>([])
   const [tab, setTab] = useState<Tab>('all')
-  const [cur, setCur] = useState<string | undefined>('upi')
+  const [cur, setCur] = useState<string | undefined>(firstId)
   const [flash, setFlash] = useState<Record<string, Flash>>({})
   const [forms, setForms] = useState<Record<string, Form | undefined>>({})
   const [failed, setFailed] = useState<Record<string, boolean>>({})
@@ -64,9 +77,20 @@ export function InboxPage() {
   const later = useCallback((fn: () => void, ms: number) => void timers.current.push(setTimeout(fn, ms)), [])
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
 
+  // The real inbox: the current workspace's items for this person.
+  const qc = useQueryClient()
+  const { current: wsNow } = useWorkspaces()
+  const ws = wsNow?.id ?? ''
+  const real = state === 'live' && !!ws
+  const realRef = useRef(real)
+  realRef.current = real
+  const WS = real ? (wsNow?.name ?? '') : 'Kirana Labs'
+  const oq = useQuery({ ...inboxQuery(ws), enabled: real })
+  const dq = useQuery({ ...inboxQuery(ws, true), enabled: real })
+
   // The queue of faces lags the list by a moment, so an answered face can
   // float away before the strip redraws.
-  const [qOpen, setQOpen] = useState<string[]>(ALL)
+  const [qOpen, setQOpen] = useState<string[]>(all)
   useEffect(() => {
     const t = setTimeout(() => setQOpen(open), reducedMotion() ? 0 : 320)
     return () => clearTimeout(t)
@@ -104,19 +128,27 @@ export function InboxPage() {
     timers.current = []
     failNext.current = false
     setTab('all')
-    setOpen(ALL)
-    setQOpen(ALL)
     setDone([])
-    setCur('upi')
     setRetrying(false)
     fresh()
     t0.current = Date.now()
+    if (state === 'live' && ws) {
+      // The server's items arrive below.
+      setMode('loading')
+      loaded.current = false
+      setDataTick((n) => n + 1)
+      return
+    }
+    setItems()
+    setOpen(all())
+    setQOpen(all())
+    setCur(firstId())
     // The first visit shows the skeleton for a moment, as does "Loading".
     if (state === 'loading' || (state === 'live' && pick === 0)) {
       setMode('loading')
       later(() => {
         setMode('live')
-        focusItem('upi', false)
+        focusItem(firstId(), false)
       }, 1600)
       return
     }
@@ -136,8 +168,103 @@ export function InboxPage() {
       toast('Pick an answer on the first item to see a failed send')
       return
     }
-    focusItem('upi', false)
-  }, [state, pick, fresh, later, focusItem, toast])
+    focusItem(firstId(), false)
+  }, [state, pick, fresh, later, focusItem, toast, ws])
+
+  // The server's items: the open ones become the list, today's answered
+  // ones the Done tab. The first load opens the first item.
+  const loaded = useRef(false)
+  const liveSeen = useRef(new Set<string>())
+  const [dataTick, setDataTick] = useState(0)
+  useEffect(() => {
+    if (!real) return
+    if (oq.isError) return setMode('error')
+    const o = oq.data
+    const d = dq.data
+    if (!o || !d) return
+    setDirectory({ me: o.me, people: o.people, groups: [], repos: [] })
+    const openItems = o.items.map(toItem)
+    const doneItems = d.items.filter((x) => !o.items.some((y) => y.id === x.id)).map(toItem)
+    // Items answered or moved on this visit stay known (the done rows and
+    // Undo still name them) until the page closes.
+    const fresh = new Set([...openItems, ...doneItems].map((i) => i.id))
+    const kept = ITEMS.filter((i) => !fresh.has(i.id) && liveSeen.current.has(i.id))
+    setItems([...openItems, ...doneItems, ...kept], Object.keys(o.people).filter((k) => k !== o.me))
+    for (const id of fresh) liveSeen.current.add(id)
+    const ids = openItems.map((i) => i.id)
+    setOpen(ids)
+    setDone(
+      d.items
+        .slice()
+        .reverse()
+        .map((x) => ({
+          id: x.id,
+          said: x.kind === 'agent' ? `You answered: ${x.answeredWith ?? ''}` : (x.answeredWith ?? 'Done'),
+          at: x.answeredAt ? new Date(x.answeredAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '',
+        })),
+    )
+    setMode('live')
+    if (!loaded.current) {
+      loaded.current = true
+      setQOpen(ids)
+      if (ids[0]) focusItem(ids[0], false)
+      else setCur(undefined)
+    }
+    // focusItem is stable; the data drives this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [real, oq.data, dq.data, oq.isError, dataTick])
+  // The sample comes back when the live inbox closes.
+  useEffect(
+    () =>
+      real
+        ? () => {
+            setItems()
+            setDirectory()
+          }
+        : undefined,
+    [real],
+  )
+  // New and resolved items (here, on another device, or passed by a
+  // teammate) reload the list.
+  useEffect(() => {
+    if (!real) return
+    let t: ReturnType<typeof setTimeout> | undefined
+    const stop = listen(ws, (e) => {
+      if (e.type === 'resync' || e.type.startsWith('inbox.')) {
+        clearTimeout(t)
+        t = setTimeout(() => void qc.invalidateQueries({ queryKey: ['inbox', ws] }), 250)
+      }
+    })
+    return () => {
+      clearTimeout(t)
+      stop()
+    }
+  }, [real, ws, qc])
+  // Opening an item marks it read on the server (the badge counts open items).
+  useEffect(() => {
+    if (!real || !cur || !liveSeen.current.has(cur)) return
+    const it = ITEMS.find((i) => i.id === cur)
+    if (it?.unread) {
+      it.unread = false
+      void inboxApi.read(cur).catch(() => {})
+    }
+  }, [real, cur])
+  /** Sends a change to the server; a refusal brings the item back and says why. */
+  const server = (id: string, p: Promise<unknown>) => {
+    p.then(
+      () => void qc.invalidateQueries({ queryKey: ['inbox', ws] }),
+      (e: unknown) => {
+        setDone((d) => d.filter((x) => x.id !== id))
+        setOpen((o) => (o.includes(id) ? o : all().filter((x) => o.includes(x) || x === id)))
+        setFlash((f) => {
+          const { [id]: _, ...rest } = f
+          return rest
+        })
+        setFailed((f) => ({ ...f, [id]: true }))
+        toast(e instanceof Error ? e.message : 'Couldn’t send')
+      },
+    )
+  }
 
   const visible = (o = open, t = tab) => o.filter((id) => t === 'all' || byId(id).kind === t)
 
@@ -176,9 +303,20 @@ export function InboxPage() {
   const undo = (id: string) => {
     if (!done.some((d) => d.id === id)) return
     setDone((d) => d.filter((x) => x.id !== id))
-    setOpen((o) => ALL.filter((x) => o.includes(x) || x === id))
+    setOpen((o) => all().filter((x) => o.includes(x) || x === id))
     fresh()
     focusItem(id)
+    if (realRef.current)
+      return void inboxApi.undo(id).then(
+        () => {
+          toast('Brought back. Nothing was sent.')
+          void qc.invalidateQueries({ queryKey: ['inbox', ws] })
+        },
+        (e: unknown) => {
+          toast(e instanceof Error ? e.message : 'Too late to undo: the agent already has your answer.')
+          void qc.invalidateQueries({ queryKey: ['inbox', ws] })
+        },
+      )
     toast('Brought back. Nothing was sent.')
   }
 
@@ -188,7 +326,8 @@ export function InboxPage() {
     if (!a) return
     if (a.to) return void navigate({ to: route(a.to) })
     if (a.ask === 'reason') return setForms((f) => ({ ...f, [id]: { kind: 'reply', n, value: '', bad: false } }))
-    if (a.ask === 'pass') return setForms((f) => ({ ...f, [id]: { kind: 'pass', who: 'chen' } }))
+    if (a.ask === 'pass') return setForms((f) => ({ ...f, [id]: { kind: 'pass', who: PASS[0] ?? '' } }))
+    if (realRef.current) server(id, inboxApi.answer(id, a.say ?? a.label))
     resolve(id, i.kind === 'agent' ? `You answered: ${a.say}` : a.say!)
   }
   const openReply = (id: string) => setForms((f) => ({ ...f, [id]: { kind: 'reply', value: '', bad: false } }))
@@ -196,13 +335,19 @@ export function InboxPage() {
     const f = forms[id]
     if (f?.kind !== 'reply') return
     const v = f.value.trim()
-    if (f.n != null) return resolve(id, byId(id).acts[f.n]!.say + (v ? '' : ' (no reason given)'))
+    if (f.n != null) {
+      const said = byId(id).acts[f.n]!.say + (v ? '' : ' (no reason given)')
+      if (realRef.current) server(id, inboxApi.answer(id, v ? `${byId(id).acts[f.n]!.say}: ${v}` : byId(id).acts[f.n]!.say ?? ''))
+      return resolve(id, said)
+    }
     if (!v) return setForms((x) => ({ ...x, [id]: { ...f, bad: true, value: '' } }))
+    if (realRef.current) server(id, inboxApi.answer(id, v))
     resolve(id, `You replied: “${v}”`)
   }
   const passOn = (id: string) => {
     const f = forms[id]
     if (f?.kind !== 'pass') return
+    if (realRef.current) server(id, inboxApi.pass(id, f.who))
     resolve(id, `Passed to ${PEOPLE[f.who]!.name}. It’s in their inbox now`)
   }
 
@@ -233,7 +378,10 @@ export function InboxPage() {
     } else if (k === 'r' && cur && open.includes(cur) && byId(cur).reply) {
       e.preventDefault()
       openReply(cur)
-    } else if (k === 's' && cur && open.includes(cur) && itemEls.current.has(cur)) resolve(cur, SNOOZED)
+    } else if (k === 's' && cur && open.includes(cur) && itemEls.current.has(cur)) {
+      if (realRef.current) server(cur, inboxApi.snooze(cur, tomorrowNine()))
+      resolve(cur, SNOOZED)
+    }
     else if (k === 'o' && cur) void navigate({ to: route(byId(cur).open.to) })
     else if (k === 'z' && done.length) undo(done[done.length - 1]!.id)
     else if (e.key === '?') keysRef.current?.showModal()
@@ -248,10 +396,10 @@ export function InboxPage() {
     setRetrying(true)
     later(() => {
       setRetrying(false)
-      setOpen(ALL)
-      setQOpen(ALL)
+      setOpen(all())
+      setQOpen(all())
       setMode('live')
-      focusItem('upi', false)
+      focusItem(firstId(), false)
     }, 900)
   }
 
