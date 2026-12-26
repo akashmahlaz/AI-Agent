@@ -87,10 +87,12 @@ export function Rules({
             <a className="lnk" href={pr.url} target="_blank" rel="noreferrer">
               #{pr.number} Update AGENTS.md
             </a>
-          ) : (
+          ) : import.meta.env.DEV ? (
             <Link className="lnk" to={to('/review/sample')}>
               #433 Add AGENTS.md
             </Link>
+          ) : (
+            'on GitHub'
           )}
           . Agents use them once it is merged.
         </>
