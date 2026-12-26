@@ -7,6 +7,8 @@ create table if not exists access_requests (
   repo text not null,
   user_id uuid not null references users(id) on delete cascade,
   why text not null default '',
+  -- How long they asked for; 0 means until someone removes it.
+  days int not null default 30 check (days between 0 and 365),
   state text not null default 'pending' check (state in ('pending', 'approved', 'declined', 'withdrawn')),
   decided_by uuid references users(id) on delete set null,
   decided_at timestamptz,

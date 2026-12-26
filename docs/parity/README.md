@@ -45,7 +45,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [pricing](pricing.md) | 18 | 24 | 2 | 0 | 8 | 8 | 60 |
 | [privacy](privacy.md) | 29 | 9 | 1 | 2 | 17 | 3 | 61 |
 | [product](product.md) | 32 | 17 | 1 | 0 | 2 | 14 | 66 |
-| [repos](repos.md) | 11 | 21 | 36 | 16 | 2 | 0 | 86 |
+| [repos](repos.md) | 57 | 17 | 8 | 0 | 2 | 2 | 86 |
 | [review](review.md) | 40 | 39 | 1 | 3 | 4 | 12 | 99 |
 | [roles](roles.md) | 24 | 28 | 5 | 2 | 1 | 0 | 60 |
 | [runners](runners.md) | 9 | 19 | 18 | 25 | 3 | 0 | 74 |
@@ -62,7 +62,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 13 | 18 | 26 | 10 | 2 | 2 | 71 |
-| **All** | 1386 | 1228 | 515 | 288 | 211 | 219 | 3847 |
+| **All** | 1432 | 1224 | 487 | 272 | 211 | 221 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { GroupId } from '@/app/org/data'
 import { CONNECTED, NOT_CONNECTED, freshRepo, type NotConnected, type RepoInfo, type Viewer } from './repos.data'
+import type { Extra } from './live'
 
 // The repositories the list and each repository's home share while you move
 // between them: what is connected, access you asked for, and whose view the
@@ -14,6 +15,15 @@ interface State {
   viewer: Viewer
   /** The first visit shows the loading skeleton for a moment. */
   loaded: boolean
+  /** Set once the server answered: the lists below are the workspace's own. */
+  live: null | {
+    extra: Record<string, Extra>
+    ncFull: Record<string, string>
+    canConnect: boolean
+    myGroups: string[]
+    ghError: boolean
+    manageUrl: string | null
+  }
 }
 
 let state: State = {
@@ -22,6 +32,7 @@ let state: State = {
   requested: { me: {}, ishaan: {} },
   viewer: 'me',
   loaded: false,
+  live: null,
 }
 const subs = new Set<() => void>()
 const set = (next: Partial<State>) => {
@@ -40,6 +51,29 @@ export function useRepos() {
 }
 
 export const repoStore = {
+  /** The server's lists replace the sample (homes already read stay until reread). */
+  fromServer: (repos: Record<string, RepoInfo>, nc: NotConnected[], live: NonNullable<State['live']>) => {
+    const prev = state.live?.extra ?? {}
+    const keep: Record<string, RepoInfo> = {}
+    for (const [n, r] of Object.entries(repos)) {
+      const old = state.live && state.repos[n]
+      keep[n] = old && prev[n]?.builds ? { ...old, groups: r.groups, sp: r.sp, last: r.last, lastWhat: r.lastWhat, env: r.env } : r
+      // A home already read keeps what only the home knows (ids, builds, people, rules).
+      if (prev[n]?.builds) live.extra[n] = { ...prev[n], full: live.extra[n]!.full, can: live.extra[n]!.can, asked: live.extra[n]!.asked }
+    }
+    set({ repos: keep, nc, live, loaded: true })
+  },
+  /** One repository's home from the server. */
+  home: (n: string, info: RepoInfo, extra: Partial<Extra>) => {
+    if (!state.live) return
+    const e = { ...state.live.extra[n]!, ...extra }
+    set({ repos: { ...state.repos, [n]: info }, live: { ...state.live, extra: { ...state.live.extra, [n]: e } } })
+  },
+  /** Marks a request sent (or withdrawn) on the server's copy. */
+  asked: (n: string, on: boolean) => {
+    if (!state.live?.extra[n]) return
+    set({ live: { ...state.live, extra: { ...state.live.extra, [n]: { ...state.live.extra[n], asked: on } } } })
+  },
   setViewer: (viewer: Viewer) => set({ viewer }),
   setLoaded: () => set({ loaded: true }),
   request: (n: string) => set({ requested: { ...state.requested, [state.viewer]: { ...state.requested[state.viewer], [n]: true } } }),

@@ -665,11 +665,20 @@ async fn repositories_connect_access_requests_and_home() {
     super::perm::changed();
     let Json(v) = repos::list(State(st.clone()), h(&asker.token)).await.unwrap();
     assert_eq!(v["repos"][0]["canStart"], false);
+    // Asked "until removed" (0 days): the grant lasts until someone removes it.
+    let Json(a) = repos::ask(State(st.clone()), h(&asker.token), path2("kirana-labs/billing-api"), body(json!({ "days": 0 }))).await.unwrap();
+    let Json(home) = repos::home(State(st.clone()), h(&lead.token), path2("kirana-labs/billing-api")).await.unwrap();
+    assert_eq!(home["requests"][0]["days"], 0);
+    repos::approve(State(st.clone()), h(&lead.token), Path(a["id"].as_str().unwrap().parse().unwrap()), None).await.unwrap();
+    let long: bool = sqlx::query_scalar("select expires_at > now() + interval '50 years' from repo_grants where user_id = $1").bind(asker.id).fetch_one(&st.db).await.unwrap();
+    assert!(long);
+    sqlx::query("delete from repo_grants where user_id = $1").bind(asker.id).execute(&st.db).await.unwrap();
+    super::perm::changed();
     // Decline sends a note.
     let Json(a) = repos::ask(State(st.clone()), h(&asker.token), path2("kirana-labs/billing-api"), body(json!({}))).await.unwrap();
     repos::decline(State(st.clone()), h(&owner.token), Path(a["id"].as_str().unwrap().parse().unwrap())).await.unwrap();
     let n: i64 = sqlx::query_scalar("select count(*) from inbox_items where user_id = $1 and kind = 'alert'").bind(asker.id).fetch_one(&st.db).await.unwrap();
-    assert_eq!(n, 2);
+    assert_eq!(n, 3);
 
     // The home lists the repository's own tasks and pull requests.
     sqlx::query("insert into conversations (id, user_id, title, channel, repo, workspace_id, task_state, pr_number, pr_state) values ($1, $2, 'Invoice GST rounding', 'coding', 'kirana-labs/billing-api', $3, 'pr_open', 482, 'open')")

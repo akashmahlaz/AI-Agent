@@ -1,7 +1,9 @@
 import '@/app/ui-kit/kit.css'
 import './repos.css'
 import { Link } from '@tanstack/react-router'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
+import { useWorkspaces } from '@/app/org/workspace'
 import { useSidebar } from '@/lib/sidebar'
 import { G, GROUPS, WORKSPACE, type GroupId } from '@/app/org/data'
 import { route } from '@/app/org/routes'
@@ -11,6 +13,7 @@ import { useToast } from '@/app/ui-kit/toast'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { REPOS_STATES, VIEW, langColor } from './repos.data'
 import { repoStore, useRepos } from './store'
+import { fromList, reposApi, reposQuery } from './live'
 
 // What the repositories list and a repository's home share: the top bar, the
 // preview states (the first visit loads for a moment; "No repositories"
@@ -26,7 +29,18 @@ export interface ReposApi {
   openDisc: (n: string) => void
   openReq: (n: string) => void
   toast: (msg: string, undo?: () => void) => void
+  /** Rereads the server's lists (no-op on the sample). */
+  refetch: () => void
 }
+
+/** Owner or admin: may connect, disconnect and see access requests. */
+export const canManage = (S: ReturnType<typeof useRepos>) => (S.live ? S.live.canConnect : VIEW[S.viewer].owner)
+/** May start tasks in this repository. */
+export const canStartIn = (S: ReturnType<typeof useRepos>, n: string, groups: GroupId[]) =>
+  S.live ? !!S.live.extra[n]?.can : VIEW[S.viewer].owner || groups.some((g) => VIEW[S.viewer].groups.includes(g))
+/** Asked for access here and still waiting. */
+export const askedFor = (S: ReturnType<typeof useRepos>, n: string) => (S.live ? !!S.live.extra[n]?.asked : !!S.requested[S.viewer][n])
+const errText = (e: unknown) => (e instanceof Error ? e.message : 'That didn’t go through. Try again.')
 
 export const RICO = (
   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
@@ -84,19 +98,39 @@ export function ReposFrame({ home, children }: { home?: string; children: (api: 
   const [conn, setConn] = useState<{ open: boolean; pre?: string }>({ open: false })
   const [disc, setDisc] = useState<string | null>(null)
   const [req, setReq] = useState<string | null>(null)
-  const owner = VIEW[S.viewer].owner
-  const loading = state === 'loading' || (state === 'filled' && !S.loaded)
+  const owner = canManage(S)
+  const qc = useQueryClient()
+  const { current: wsNow } = useWorkspaces()
+  const ws = wsNow?.id ?? ''
+  const q = useQuery({ ...reposQuery(ws), enabled: !!ws })
+  useEffect(() => {
+    if (!q.data) return
+    const l = fromList(q.data)
+    repoStore.fromServer(l.repos, l.nc, {
+      extra: l.extra, ncFull: l.ncFull, canConnect: q.data.canConnect, myGroups: q.data.myGroups, ghError: q.data.githubError, manageUrl: q.data.github.manageUrl,
+    })
+  }, [q.data])
+  const refetch = () => {
+    if (ws) void qc.invalidateQueries({ queryKey: ['repos', ws] })
+    if (ws && home) void qc.invalidateQueries({ queryKey: ['repo-home', ws] })
+  }
+  const waiting = !!ws && !S.live && !q.isError
+  const loading = state === 'loading' || (state === 'filled' && (!S.loaded || waiting))
 
   // The first visit loads for a moment, then fills in.
   useEffect(() => {
-    if (state !== 'filled' || S.loaded) return
+    if (state !== 'filled' || S.loaded || ws) return
     const t = setTimeout(repoStore.setLoaded, reducedMotion() ? 0 : 600)
     return () => clearTimeout(t)
-  }, [state, S.loaded])
+  }, [state, S.loaded, ws])
 
-  const showHome = !!home && !loading && state !== 'empty'
+  // The workspace's own lists decide "No repositories" and "Error" once they're in.
+  const shown: PageState =
+    state !== 'filled' || !S.live ? state : !Object.keys(S.repos).length && !S.nc.length ? 'empty' : S.live.ghError ? 'error' : 'filled'
+  const showHome = !!home && !loading && shown !== 'empty'
   const api: ReposApi = {
-    state: loading ? 'loading' : state,
+    state: loading ? 'loading' : shown,
+    refetch,
     setState,
     openConnect: (pre) => {
       if (!S.nc.some((x) => !x[3])) return toast('Every repository the GitHub App can see is connected')
@@ -130,23 +164,77 @@ export function ReposFrame({ home, children }: { home?: string; children: (api: 
           </button>
         )}
       </div>
-      <div className="sbody">{state === 'empty' ? <NoRepos onInstall={() => toast('Opens GitHub to install the app on kirana-labs')} /> : children(api)}</div>
+      <div className="sbody">
+        {api.state === 'empty' ? (
+          <NoRepos
+            onInstall={() => {
+              const url = S.live?.manageUrl
+              if (url) window.open(url, '_blank', 'noopener')
+              else toast(S.live ? 'The GitHub App isn’t set up on this server yet' : 'Opens GitHub to install the app on kirana-labs')
+            }}
+          />
+        ) : (
+          children(api)
+        )}
+      </div>
       <PreviewBar states={REPOS_STATES} value={state} onChange={setState} />
       <ConnectDialog
         open={conn.open}
         pre={conn.pre}
         onClose={() => setConn({ open: false })}
         onConnect={async (n, groups, env) => {
+          if (S.live) {
+            const full = S.live.ncFull[n]!
+            try {
+              await reposApi.connect(full, groups)
+            } catch (e) {
+              toast(errText(e))
+              return
+            }
+            refetch()
+            toast(`${n} is connected` + (env ? '. Setting up its environment next' : ''), () =>
+              void reposApi.disconnect(full).then(refetch, (e: unknown) => toast(errText(e))),
+            )
+            return
+          }
           await wait(900)
           const undo = repoStore.connect(n, groups)
           toast(`${n} is connected` + (env ? '. Setting up its environment next' : ''), undo)
         }}
       />
-      <DisconnectDialog name={disc} onClose={() => setDisc(null)} onDone={(n, undo) => toast(n + ' is disconnected', undo)} />
+      <DisconnectDialog
+        name={disc}
+        onClose={() => setDisc(null)}
+        onDone={(n, undo) => toast(n + ' is disconnected', undo)}
+        onServer={(n) => {
+          const full = S.live!.extra[n]!.full
+          const groups = S.repos[n]?.groups ?? []
+          reposApi.disconnect(full).then(
+            () => {
+              refetch()
+              toast(n + ' is disconnected', () => void reposApi.connect(full, groups).then(refetch, (e: unknown) => toast(errText(e))))
+            },
+            (e: unknown) => toast(errText(e)),
+          )
+        }}
+      />
       <RequestDialog
         name={req}
         onClose={() => setReq(null)}
-        onSent={(n, lead) => {
+        onSent={(n, lead, why, days) => {
+          if (S.live) {
+            const full = S.live.extra[n]!.full
+            reposApi.ask(full, why, days).then(
+              (r) => {
+                repoStore.asked(n, true)
+                toast(`Request sent to ${lead}. You'll hear back in your inbox.`, () =>
+                  void reposApi.withdraw(r.id).then(() => repoStore.asked(n, false), (e: unknown) => toast(errText(e))),
+                )
+              },
+              (e: unknown) => toast(errText(e)),
+            )
+            return
+          }
           const viewer = S.viewer
           repoStore.request(n)
           toast(`Request sent to ${lead}. You'll hear back in your inbox.`, () => repoStore.unrequest(n, viewer))
@@ -208,6 +296,7 @@ function ConnectDialog({
 }) {
   const S = useRepos()
   const [pick, setPick] = useState<string | null>(null)
+  const realGroups = S.live ? [...new Map(Object.values(S.repos).flatMap((r) => r.groups).map((g) => [g, G[g]])).values()] : GROUPS
   const [groups, setGroups] = useState<GroupId[]>(['platform'])
   const [env, setEnv] = useState(true)
   const [err, setErr] = useState(false)
@@ -216,7 +305,7 @@ function ConnectDialog({
   if (open && !wasOpen) {
     setWasOpen(true)
     setPick(pre ?? null)
-    setGroups(['platform'])
+    setGroups(S.live ? [] : ['platform'])
     setErr(false)
   }
   if (!open && wasOpen) setWasOpen(false)
@@ -290,7 +379,7 @@ function ConnectDialog({
       <div className="fld">
         <span className="lb">Groups that can start tasks in it</span>
         <div className="chk">
-          {GROUPS.map((g) => (
+          {realGroups.map((g) => (
             <label key={g.id}>
               <input
                 type="checkbox"
@@ -316,7 +405,17 @@ function ConnectDialog({
   )
 }
 
-function DisconnectDialog({ name, onClose, onDone }: { name: string | null; onClose: () => void; onDone: (n: string, undo: () => void) => void }) {
+function DisconnectDialog({
+  name,
+  onClose,
+  onDone,
+  onServer,
+}: {
+  name: string | null
+  onClose: () => void
+  onDone: (n: string, undo: () => void) => void
+  onServer: (n: string) => void
+}) {
   const S = useRepos()
   const [typed, setTyped] = useState('')
   const [shown, setShown] = useState<string | null>(null)
@@ -335,6 +434,7 @@ function DisconnectDialog({ name, onClose, onDone }: { name: string | null; onCl
       onClose={onClose}
       onSubmit={(v) => {
         if (v !== 'go' || !name || typed.trim() !== name) return
+        if (S.live) return onServer(name)
         const undo = repoStore.disconnect(name)
         onDone(name, undo)
       }}
@@ -385,7 +485,7 @@ const FOR: [string, string][] = [
   ['good', 'Until removed'],
 ]
 
-function RequestDialog({ name, onClose, onSent }: { name: string | null; onClose: () => void; onSent: (n: string, lead: string) => void }) {
+function RequestDialog({ name, onClose, onSent }: { name: string | null; onClose: () => void; onSent: (n: string, lead: string, why: string, days: number) => void }) {
   const S = useRepos()
   const [why, setWhy] = useState('')
   const [len, setLen] = useState('30 days')
@@ -397,7 +497,7 @@ function RequestDialog({ name, onClose, onSent }: { name: string | null; onClose
   if (!name && shown) setShown(null)
   const r = name ? S.repos[name] : null
   const g = r ? G[r.groups[0]!] : null
-  const mine = VIEW[S.viewer].groups.map((x) => G[x].n)
+  const mine = S.live ? S.live.myGroups : VIEW[S.viewer].groups.map((x) => G[x].n)
   return (
     <Dialog
       open={!!name && !!r}
@@ -405,15 +505,23 @@ function RequestDialog({ name, onClose, onSent }: { name: string | null; onClose
       sub={
         r && (
           <>
-            Your {mine.length > 1 ? 'groups' : 'group'}, {mine.join(' and ')}, can't start tasks in <span className="mono">{name}</span>.{' '}
-            {r.groups.map((x) => G[x].n).join(' and ')} can. Their lead decides.
+            {mine.length ? (
+              <>
+                Your {mine.length > 1 ? 'groups' : 'group'}, {mine.join(' and ')}, can't start tasks in <span className="mono">{name}</span>.{' '}
+              </>
+            ) : (
+              <>
+                You can't start tasks in <span className="mono">{name}</span>.{' '}
+              </>
+            )}
+            {r.groups.length ? `${r.groups.map((x) => G[x].n).join(' and ')} can. Their lead decides.` : 'The admins decide.'}
           </>
         )
       }
       left={g ? `Goes to ${g.lead}, ${g.n} lead` : undefined}
       onClose={onClose}
       onSubmit={(v) => {
-        if (v === 'go' && name && g) onSent(name, g.lead)
+        if (v === 'go' && name) onSent(name, g ? g.lead : 'the admins', why.trim(), len === '7 days' ? 7 : len === '30 days' ? 30 : 0)
       }}
       actions={
         <>
