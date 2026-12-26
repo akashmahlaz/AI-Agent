@@ -1,8 +1,10 @@
 // GitHub: the real GitHub App connection, the repositories it can see and
 // the permissions it asks for. Repository access is chosen on GitHub, so
 // those controls open the app's page there.
-import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { api } from '@/lib/api'
+import { useWorkspaceId } from '@/app/org/workspace'
 import { NAME } from '@/lib/brand'
 import { connectGitHub } from '@/lib/github'
 import { githubQuery, githubReposQuery } from '@/lib/queries'
@@ -11,12 +13,50 @@ import { GITHUB_PERMISSIONS } from '../settings.data'
 import s from '../settings.module.css'
 import { cx, Sec, useStore } from '../store'
 
+interface GhSettings {
+  branchPrefix: string
+  draftPrs: boolean
+  keepAgentsOnPrs: boolean
+  deleteMergedBranches: boolean
+}
+
 export function GitHubSection() {
   const store = useStore()
   const { data: gh, isLoading } = useQuery(githubQuery)
   const { data: repoData } = useQuery({ ...githubReposQuery, enabled: Boolean(gh?.connected) })
   const repos = repoData?.repos ?? []
   const [prefix, setPrefix] = useState('lc/')
+  // How agents use GitHub in this workspace (GET/PATCH /workspaces/{id}/github).
+  const wsId = useWorkspaceId()
+  const qc = useQueryClient()
+  const gsKey = ['workspace', wsId, 'github-settings'] as const
+  const { data: gs } = useQuery({ queryKey: gsKey, queryFn: () => api<GhSettings>(`/workspaces/${wsId}/github`), enabled: !!wsId })
+  const [opts, setOpts] = useState<Omit<GhSettings, 'branchPrefix'>>({ draftPrs: false, keepAgentsOnPrs: true, deleteMergedBranches: true })
+  useEffect(() => {
+    if (!gs) return
+    setPrefix(gs.branchPrefix)
+    setOpts({ draftPrs: gs.draftPrs, keepAgentsOnPrs: gs.keepAgentsOnPrs, deleteMergedBranches: gs.deleteMergedBranches })
+  }, [gs])
+  const save = (patch: Partial<GhSettings>, done: string) => {
+    if (!wsId) return store.toast(done)
+    api<GhSettings>(`/workspaces/${wsId}/github`, { method: 'PATCH', body: JSON.stringify(patch) }).then(
+      (r) => {
+        qc.setQueryData(gsKey, r)
+        store.toast(done)
+      },
+      (e: unknown) => {
+        store.toast(e instanceof Error ? e.message : 'Couldn\u2019t save that. Try again.')
+        if (gs) {
+          setPrefix(gs.branchPrefix)
+          setOpts({ draftPrs: gs.draftPrs, keepAgentsOnPrs: gs.keepAgentsOnPrs, deleteMergedBranches: gs.deleteMergedBranches })
+        }
+      },
+    )
+  }
+  const flip = (k: keyof typeof opts, on: boolean, label: string) => {
+    setOpts((o) => ({ ...o, [k]: on }))
+    save({ [k]: on }, `${label} ${on ? 'on' : 'off'}`)
+  }
   const login = gh?.login ?? store.workspace
 
   const manage = (msg: string) => {
@@ -137,7 +177,19 @@ export function GitHubSection() {
               </small>
             </div>
             <div className={s.rc}>
-              <input className={cx(s.inp, 'mono')} style={{ width: 120 }} aria-label="Branch prefix" value={prefix} onChange={(e) => setPrefix(e.target.value)} />
+              <input
+                className={cx(s.inp, 'mono')}
+                style={{ width: 120 }}
+                aria-label="Branch prefix"
+                value={prefix}
+                onChange={(e) => setPrefix(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                onBlur={() => {
+                  const v = prefix.trim()
+                  if (gs && v === gs.branchPrefix) return
+                  if (v) save({ branchPrefix: v }, `New tasks work on ${v} branches`)
+                }}
+              />
             </div>
           </div>
           <div className={s.row}>
@@ -146,7 +198,7 @@ export function GitHubSection() {
               <small>You can still mark one ready on the review page.</small>
             </div>
             <div className={s.rc}>
-              <input type="checkbox" className={s.sw} aria-label="Open as drafts" />
+              <input type="checkbox" className={s.sw} aria-label="Open as drafts" checked={opts.draftPrs} onChange={(e) => flip('draftPrs', e.target.checked, 'Draft pull requests')} />
             </div>
           </div>
           <div className={s.row}>
@@ -155,7 +207,7 @@ export function GitHubSection() {
               <small>When CI fails or a reviewer asks for changes on GitHub, the agents push a fix to the same branch.</small>
             </div>
             <div className={s.rc}>
-              <input type="checkbox" className={s.sw} defaultChecked aria-label="Keep agents on pull requests" />
+              <input type="checkbox" className={s.sw} aria-label="Keep agents on pull requests" checked={opts.keepAgentsOnPrs} onChange={(e) => flip('keepAgentsOnPrs', e.target.checked, 'Agents on open pull requests')} />
             </div>
           </div>
           <div className={s.row}>
@@ -163,7 +215,7 @@ export function GitHubSection() {
               <b>Delete the branch after merge</b>
             </div>
             <div className={s.rc}>
-              <input type="checkbox" className={s.sw} defaultChecked aria-label="Delete branch after merge" />
+              <input type="checkbox" className={s.sw} aria-label="Delete branch after merge" checked={opts.deleteMergedBranches} onChange={(e) => flip('deleteMergedBranches', e.target.checked, 'Deleting merged branches')} />
             </div>
           </div>
         </div>

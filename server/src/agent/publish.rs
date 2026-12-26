@@ -35,6 +35,12 @@ pub fn default_work_branch(conversation_id: &Uuid) -> String {
     format!("operon/{}", &id[id.len() - 8..])
 }
 
+/// A new task's branch with the workspace's prefix (`lc/` unless changed).
+pub fn prefixed_work_branch(prefix: &str, conversation_id: &Uuid) -> String {
+    let id = conversation_id.to_string();
+    format!("{prefix}{}", &id[id.len() - 8..])
+}
+
 /// Letters, digits, `-`, `_`, `.` and `/`; no leading `-`, no `..`.
 pub fn valid_branch(branch: &str) -> bool {
     !branch.is_empty()
