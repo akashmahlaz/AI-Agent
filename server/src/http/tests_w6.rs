@@ -350,3 +350,155 @@ async fn applications_trust_requests_waitlist_and_feedback_are_kept() {
     assert_eq!(code, 200);
     assert!(t["ticket"].as_str().unwrap().starts_with("t1."));
 }
+
+// ---------------------------------------------------------------------------
+// Account
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn sign_up_records_the_terms_and_is_rate_limited() {
+    let st = st!();
+    let base = serve(&st).await;
+    let (_, email, id) = signup(&base, "terms").await;
+    let row = sqlx::query("select terms_version, terms_accepted_at is not null as at, onboarded_at is null as new from users where id = $1").bind(id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(row.get::<Option<String>, _>("terms_version").as_deref(), Some(super::account::TERMS_VERSION));
+    assert!(row.get::<bool, _>("at"));
+    assert!(row.get::<bool, _>("new"));
+    let (code, _, _) = call(&base, "POST", "/auth/signup", "", &ip(), Some(json!({ "email": format!("x{}@k.example", Uuid::now_v7().simple()), "password": "a long enough password", "acceptTerms": false }))).await;
+    assert_eq!(code, 400);
+    // Three tries per email an hour (the first one above counts).
+    for _ in 0..2 {
+        call(&base, "POST", "/auth/signup", "", &ip(), Some(json!({ "email": email, "password": "a long enough password" }))).await;
+    }
+    let (code, _, _) = call(&base, "POST", "/auth/signup", "", &ip(), Some(json!({ "email": email, "password": "a long enough password" }))).await;
+    assert_eq!(code, 429);
+}
+
+#[tokio::test]
+async fn ten_wrong_passwords_lock_the_account_for_a_while() {
+    let st = st!();
+    let base = serve(&st).await;
+    let (_, email, _) = signup(&base, "locky").await;
+    for _ in 0..super::auth::LOCK_AFTER {
+        let (code, _, _) = call(&base, "POST", "/auth/login", "", &ip(), Some(json!({ "email": email, "password": "not the password at all" }))).await;
+        assert_eq!(code, 401);
+    }
+    let (code, v, h) = call(&base, "POST", "/auth/login", "", &ip(), Some(json!({ "email": email, "password": "a long enough password" }))).await;
+    assert_eq!(code, 429, "{v}");
+    assert!(h.get("retry-after").is_some());
+    assert!(last_mail(&st, &email, "account_locked").await.is_some());
+    // Once the wait is over, the right password works and the count resets.
+    sqlx::query("update users set locked_until = now() - interval '1 second' where email = $1").bind(&email).execute(&st.db).await;
+    let (code, _, _) = call(&base, "POST", "/auth/login", "", &ip(), Some(json!({ "email": email, "password": "a long enough password" }))).await;
+    assert_eq!(code, 200);
+    let n: i32 = sqlx::query_scalar("select failed_logins from users where email = $1").bind(&email).fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn profile_preferences_and_setup() {
+    let st = st!();
+    let base = serve(&st).await;
+    let (tok, email, _) = signup(&base, "meera").await;
+    let (_, me, _) = call(&base, "GET", "/auth/me", &tok, &ip(), None).await;
+    assert_eq!(me["onboarded"], false);
+    assert!(me["joinedAt"].is_string());
+    assert_eq!(me["hasPassword"], true);
+    call(&base, "POST", "/account/onboarded", &tok, &ip(), None).await;
+    let (_, me, _) = call(&base, "GET", "/auth/me", &tok, &ip(), None).await;
+    assert_eq!(me["onboarded"], true);
+
+    let user = format!("meera-{}", &Uuid::now_v7().simple().to_string()[24..]);
+    let (code, v, _) = call(&base, "PATCH", "/auth/me", &tok, &ip(), Some(json!({ "displayName": "Meera Iyer", "avatarColor": "violet", "username": user }))).await;
+    assert_eq!(code, 200, "{v}");
+    let (_, me, _) = call(&base, "GET", "/auth/me", &tok, &ip(), None).await;
+    assert_eq!(me["display_name"], "Meera Iyer");
+    assert_eq!(me["avatarColor"], "violet");
+    assert_eq!(me["username"], user.as_str());
+    let (other, _, _) = signup(&base, "other").await;
+    let (code, v, _) = call(&base, "PATCH", "/auth/me", &other, &ip(), Some(json!({ "username": user }))).await;
+    assert_eq!(code, 422);
+    assert_eq!(v["detail"]["field"], "username");
+    let (code, _, _) = call(&base, "PATCH", "/auth/me", &tok, &ip(), Some(json!({ "displayName": "  " }))).await;
+    assert_eq!(code, 422);
+
+    // A new email waits for its owner.
+    let new = format!("meera.new.{}@kirana.example", Uuid::now_v7().simple());
+    let (code, v, _) = call(&base, "PATCH", "/auth/me", &tok, &ip(), Some(json!({ "email": new }))).await;
+    assert_eq!(code, 200);
+    assert_eq!(v["pendingEmail"], new.as_str());
+    let (_, me, _) = call(&base, "GET", "/auth/me", &tok, &ip(), None).await;
+    assert_eq!(me["email"], email.to_lowercase().as_str());
+    assert!(last_mail(&st, &email, "email_change_notice").await.is_some());
+    let link = link_after(&last_mail(&st, &new, "email_change").await.unwrap(), "http://api.test/email-change/").replace("http://api.test", "");
+    let (code, page, _) = call(&base, "GET", &link, "", &ip(), None).await;
+    assert_eq!(code, 200);
+    assert!(page.as_str().unwrap().contains("Use this address?"));
+    let (code, _, _) = call(&base, "POST", &link, "", &ip(), None).await;
+    assert_eq!(code, 200);
+    let (_, me, _) = call(&base, "GET", "/auth/me", &tok, &ip(), None).await;
+    assert_eq!(me["email"], new.as_str());
+    let (code, _, _) = call(&base, "POST", &link, "", &ip(), None).await;
+    assert_eq!(code, 404, "links work once");
+
+    let (_, p, _) = call(&base, "GET", "/preferences", &tok, &ip(), None).await;
+    assert_eq!(p["defaultEffort"], "auto");
+    assert_eq!(p["sendWithEnter"], true);
+    let (code, p, _) = call(&base, "PUT", "/preferences", &tok, &ip(), Some(json!({ "defaultEffort": "deep", "timeZone": "Asia/Kolkata", "sendWithEnter": false }))).await;
+    assert_eq!(code, 200);
+    assert_eq!(p["defaultEffort"], "deep");
+    let (_, p, _) = call(&base, "PUT", "/preferences", &tok, &ip(), Some(json!({ "quietHours": { "on": true, "from": "21:00", "to": "06:00" } }))).await;
+    assert_eq!(p["timeZone"], "Asia/Kolkata", "other keys stay");
+    assert_eq!(p["quietHours"]["from"], "21:00");
+    let (code, _, _) = call(&base, "PUT", "/preferences", &tok, &ip(), Some(json!({ "defaultEffort": "max" }))).await;
+    assert_eq!(code, 400);
+    let (code, _, _) = call(&base, "GET", "/preferences", "", &ip(), None).await;
+    assert_eq!(code, 401);
+}
+
+#[tokio::test]
+async fn export_delete_chats_and_close_the_account_with_a_way_back() {
+    let st = st!();
+    let base = serve(&st).await;
+    let (tok, email, id) = signup(&base, "leaving").await;
+    let (code, c, _) = call(&base, "POST", "/agent/conversations", &tok, &ip(), Some(json!({ "title": "Fix rounding" }))).await;
+    assert_eq!(code, 200, "{c}");
+    let conv = c["_id"].as_str().unwrap().to_owned();
+    call(&base, "POST", &format!("/agent/conversations/{conv}/messages"), &tok, &ip(), Some(json!({ "role": "user", "content": "split invoices round wrong" }))).await;
+
+    let (code, ex, h) = call(&base, "GET", "/account/export", &tok, &ip(), None).await;
+    assert_eq!(code, 200);
+    assert!(h.get("content-disposition").unwrap().to_str().unwrap().contains("attachment"));
+    assert_eq!(ex["account"]["email"], email.to_lowercase().as_str());
+    assert_eq!(ex["chats"][0]["messages"][0]["content"], "split invoices round wrong");
+    assert!(!ex.to_string().contains("password_hash"));
+
+    let (code, d, _) = call(&base, "DELETE", "/agent/conversations", &tok, &ip(), None).await;
+    assert_eq!(code, 200);
+    assert_eq!(d["deleted"], 1);
+
+    let (code, v, _) = call(&base, "POST", "/account/delete", &tok, &ip(), Some(json!({ "password": "wrong" }))).await;
+    assert_eq!(code, 403);
+    assert_eq!(v["detail"]["needs"], "password");
+    let (code, v, _) = call(&base, "POST", "/account/delete", &tok, &ip(), Some(json!({ "password": "a long enough password" }))).await;
+    assert_eq!(code, 200, "{v}");
+    let (code, _, _) = call(&base, "GET", "/auth/me", &tok, &ip(), None).await;
+    assert_eq!(code, 401, "signed out everywhere");
+    let (code, v, _) = call(&base, "POST", "/auth/login", "", &ip(), Some(json!({ "email": email, "password": "a long enough password" }))).await;
+    assert_eq!(code, 403);
+    assert_eq!(v["error"], "account_closed");
+
+    let link = link_after(&last_mail(&st, &email, "account_deleted").await.unwrap(), "http://api.test/account/restore/").replace("http://api.test", "");
+    let (code, _, _) = call(&base, "GET", &link.replace("account/restore/", "account/restore/x"), "", &ip(), None).await;
+    assert_eq!(code, 404);
+    let (code, _, _) = call(&base, "POST", &link, "", &ip(), None).await;
+    assert_eq!(code, 200);
+    let (code, _, _) = call(&base, "POST", "/auth/login", "", &ip(), Some(json!({ "email": email, "password": "a long enough password" }))).await;
+    assert_eq!(code, 200, "restored");
+
+    // After 30 days it's gone for good.
+    sqlx::query("update users set deletion_scheduled_at = now() - interval '1 minute' where id = $1").bind(id).execute(&st.db).await.unwrap();
+    super::account::purge(&st.db).await.unwrap();
+    let left: i64 = sqlx::query_scalar("select count(*) from users where id = $1").bind(id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(left, 0);
+}

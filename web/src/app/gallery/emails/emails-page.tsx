@@ -12,6 +12,7 @@ import { cx } from '@/app/ui-kit/cx'
 import { FIRST, GALLERY_NOW, GROUPS, MAILS, RESTORE_END, type EmailId, type MailItem } from './emails.data'
 import { BackIcon, MailIcon, MoonIcon, SearchIcon } from './icons'
 import s from './emails.module.css'
+import { savePref } from '@/lib/prefs'
 
 type Width = 'desk' | 'phone'
 type Client = 'light' | 'dark'
@@ -98,7 +99,7 @@ export function EmailsPage() {
   const toggleTheme = () => {
     const d = document.documentElement.classList.toggle('dark')
     try {
-      localStorage.setItem('lc-theme', d ? 'dark' : 'light')
+      savePref('lc-theme', d ? 'dark' : 'light')
     } catch {
       /* private mode: the choice lasts for this page only */
     }

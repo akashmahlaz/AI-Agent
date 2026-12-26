@@ -27,6 +27,7 @@ import { Preview } from './preview'
 import { ResultRow } from './rows'
 import { build, isRow, isSec, parse, scopeCount, type Page, type Row } from './search'
 import { PALETTE_STATES, type PaletteState } from './states'
+import { savePref } from '@/lib/prefs'
 
 const PLACEHOLDER = 'Search tasks, repositories, people and settings, or describe a task'
 const DRAFT_KEY = 'operon:draft'
@@ -208,7 +209,7 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
       if (r.act === 'theme') {
         const d = document.documentElement.classList.toggle('dark')
         try {
-          localStorage.setItem('lc-theme', d ? 'dark' : 'light')
+          savePref('lc-theme', d ? 'dark' : 'light')
         } catch {
           /* private mode: the choice lasts for this page only */
         }

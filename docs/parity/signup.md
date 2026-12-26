@@ -9,9 +9,9 @@ What the server's auth does today: POST /auth/signup takes email, password (12+ 
 | signup-001 | Bar | Logo | Logo and name, links home | real | nothing |
 | signup-002 | Bar | Log in link | "Have an account? Log in" | real | nothing |
 | signup-003 | Form | Heading and sub | "Meet your team." and "four agents are ready for the first task: one plans it, one writes it, one breaks it, one reads every line" | real | nothing |
-| signup-004 | OAuth | Continue with GitHub | Always shown; click disables both buttons, label "Opening GitHub…", then goes straight to setup (the provider already confirmed the email) | differs (shown only when GET /auth/methods says GitHub is set up; real sign-up via GET /auth/oauth/github/login; afterwards lands on /chat, not setup; an email already used here sends you to /login?github=exists) | Callback tells the web app whether the account is new (or users.onboarded_at is null) so /auth/callback sends new users to /onboarding |
-| signup-005 | OAuth | Continue with Google | Same as GitHub, label "Opening Google…" | differs (shown only when configured; real via GET /auth/oauth/google with a checked state value, joining an existing account only if its email is verified; lands on /chat) | new users → /onboarding |
-| signup-006 | OAuth | Buttons disabled while opening | Both buttons disabled after one is pressed | differs (links only get aria-disabled; a second click still navigates) | Client: ignore clicks while opening |
+| signup-004 | OAuth | Continue with GitHub | Always shown; click disables both buttons, label "Opening GitHub…", then goes straight to setup (the provider already confirmed the email) | real | nothing (shown only when GET /auth/methods says GitHub is set up; new accounts land on /onboarding, existing ones on /chat; an email already used here goes to /login?github=exists) |
+| signup-005 | OAuth | Continue with Google | Same as GitHub, label "Opening Google…" | real | nothing (shown only when configured; new accounts land on /onboarding) |
+| signup-006 | OAuth | Buttons disabled while opening | Both buttons disabled after one is pressed | real (client only) | nothing (a second press on either button does nothing while one opens) |
 | signup-007 | OAuth | "or with email" divider | Divider between OAuth and the form | real (client only) | nothing (built hides it and the buttons when no provider is set up) |
 | signup-008 | Form | Work email field | Label "Work email", placeholder you@company.com, autocomplete email | real | nothing |
 | signup-009 | Form | Email errors | Empty: "Enter your email."; bad: "That email looks incomplete. Check the part after the @." | real (client only) | Server only checks for an @ (validate_email); align the server rule |
@@ -35,7 +35,7 @@ What the server's auth does today: POST /auth/signup takes email, password (12+ 
 | signup-027 | Form | Email already registered (not in design) | Built shows "There's already an account for that email. Log in instead." on 409 | real | Decide: keep, or once verification exists show the normal flow and email the owner instead (avoids revealing which emails have accounts) |
 | signup-028 | Form | Other server errors (not in design) | Built shows the server message under the password | real | nothing |
 | signup-029 | Form | Terms and privacy line | "By creating an account you agree to the Terms and the Privacy Policy" with links | real | Record acceptance: users.terms_version + terms_accepted_at (see terms.md) |
-| signup-030 | Security | Abuse protection | (implied by a public sign-up form) | missing (no rate limit or bot check on /auth/signup) | Rate limit per IP and per email on /auth/signup |
+| signup-030 | Security | Abuse protection | (implied by a public sign-up form) | real | nothing (10 sign-ups an hour per address and 3 tries per email, 429 with Retry-After) |
 | signup-031 | Art | Workspace window | Title row with mark, name and "Private" tag | real (client only) | nothing |
 | signup-032 | Art | Four agents | Planner "Splits the work into parts", Coder, Tester "Breaks it on purpose", Reviewer "Reads every line" | differs (the server runs one agent; the four roles are labels in the app) | Real separate agent roles on the server (planner, coder(s), tester, reviewer runs) as the product promises everywhere |
 | signup-033 | Art | Composer mock | "Your first task goes here, once you're in.", dashed Repository chip, Auto chip, send arrow | real (client only) | nothing |
@@ -57,4 +57,4 @@ What the server's auth does today: POST /auth/signup takes email, password (12+ 
 - Real separate agent roles; per-task microVM; person-triggered PR
 
 ## Counts
-real: 13 · real (client only): 17 · sample: 0 · simulated: 0 · missing: 1 · differs: 8 · total: 39
+real: 16 · real (client only): 18 · sample: 0 · simulated: 0 · missing: 0 · differs: 5 · total: 39

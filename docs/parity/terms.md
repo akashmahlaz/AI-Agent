@@ -55,7 +55,7 @@ The agreement between users and the company. It is a reading page: a sticky numb
 | terms-049 | Promise | Close your account at any time (13) | Self-serve account closing | missing | DELETE /account + 30-day purge job + UI in Settings |
 | terms-050 | Promise | Export your task history before closing (13) | Self-serve export | missing | GET /account/export (chats, messages, files as a zip) |
 | terms-051 | Promise | Material changes announced by email or in the app 30 days ahead (14, 19) | Notice to every user | missing (no email sending, no in-app notice) | Email provider + broadcast job; in-app notice banner fed by GET /notices |
-| terms-052 | Promise | Accepting the terms at sign-up | "By creating an account you agree to the Terms" on sign-up | missing (acceptance and version aren't recorded) | users.terms_version + terms_accepted_at set by POST /auth/signup and OAuth sign-up |
+| terms-052 | Promise | Accepting the terms at sign-up | "By creating an account you agree to the Terms" on sign-up | real | nothing (users.terms_version and terms_accepted_at set by POST /auth/signup and by GitHub and Google sign-up) |
 | terms-053 | Promise | Age 16+ (02) | Minimum age | missing (no check at sign-up) | Decide: an age confirmation on sign-up, or rely on the terms alone |
 | terms-054 | End | Questions card | "Questions about this agreement?" with Contact us → contact #support | real | nothing |
 | terms-055 | End | Previous / Next | Previous: Acceptable Use Policy; Next: Privacy Policy (the five documents wrap) | real | nothing |
@@ -76,4 +76,4 @@ The agreement between users and the company. It is a reading page: a sticky numb
 - BLOCKED: counsel review of the text
 
 ## Counts
-real: 35 · real (client only): 9 · sample: 0 · simulated: 0 · missing: 10 · differs: 5 · total: 59
+real: 36 · real (client only): 9 · sample: 0 · simulated: 0 · missing: 9 · differs: 5 · total: 59

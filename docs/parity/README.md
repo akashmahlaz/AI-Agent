@@ -19,7 +19,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [changelog](changelog.md) | 16 | 16 | 14 | 0 | 1 | 4 | 51 |
 | [compliance](compliance.md) | 5 | 19 | 25 | 15 | 2 | 0 | 66 |
 | [contact](contact.md) | 14 | 33 | 1 | 0 | 0 | 1 | 49 |
-| [cookies](cookies.md) | 20 | 15 | 0 | 0 | 7 | 5 | 47 |
+| [cookies](cookies.md) | 29 | 15 | 0 | 0 | 2 | 1 | 47 |
 | [customers](customers.md) | 24 | 17 | 0 | 0 | 1 | 0 | 42 |
 | [docs](docs.md) | 22 | 24 | 1 | 0 | 11 | 11 | 69 |
 | [download](download.md) | 19 | 21 | 0 | 0 | 3 | 1 | 44 |
@@ -32,7 +32,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [index](index.md) | 33 | 22 | 0 | 0 | 0 | 6 | 61 |
 | [integrations](integrations.md) | 13 | 25 | 29 | 12 | 3 | 0 | 82 |
 | [invite](invite.md) | 27 | 7 | 5 | 6 | 0 | 0 | 45 |
-| [login](login.md) | 16 | 12 | 3 | 0 | 2 | 2 | 35 |
+| [login](login.md) | 17 | 13 | 3 | 0 | 1 | 1 | 35 |
 | [members](members.md) | 61 | 32 | 10 | 2 | 3 | 0 | 108 |
 | [mobile](mobile.md) | 3 | 14 | 26 | 12 | 11 | 0 | 66 |
 | [onboarding](onboarding.md) | 21 | 34 | 0 | 0 | 2 | 16 | 73 |
@@ -52,17 +52,17 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [security](security.md) | 15 | 19 | 0 | 1 | 18 | 25 | 78 |
 | [settings](settings.md) | 19 | 25 | 18 | 33 | 11 | 11 | 117 |
 | [share](share.md) | 42 | 17 | 0 | 1 | 0 | 0 | 60 |
-| [signup](signup.md) | 13 | 17 | 0 | 0 | 1 | 8 | 39 |
+| [signup](signup.md) | 16 | 18 | 0 | 0 | 0 | 5 | 39 |
 | [sso](sso.md) | 29 | 27 | 19 | 11 | 2 | 0 | 88 |
 | [states](states.md) | 7 | 15 | 13 | 37 | 13 | 4 | 89 |
 | [status](status.md) | 27 | 12 | 0 | 0 | 1 | 0 | 40 |
 | [support](support.md) | 2 | 15 | 26 | 8 | 2 | 0 | 53 |
-| [terms](terms.md) | 35 | 9 | 0 | 0 | 10 | 5 | 59 |
+| [terms](terms.md) | 36 | 9 | 0 | 0 | 9 | 5 | 59 |
 | [tokens](tokens.md) | 52 | 16 | 0 | 0 | 0 | 0 | 68 |
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 13 | 18 | 26 | 10 | 2 | 2 | 71 |
-| **All** | 1318 | 1246 | 531 | 331 | 226 | 195 | 3847 |
+| **All** | 1332 | 1248 | 531 | 331 | 218 | 187 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 
