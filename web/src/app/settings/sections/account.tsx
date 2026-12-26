@@ -107,7 +107,7 @@ export function Account() {
   const prefsQ = useQuery({ queryKey: ['preferences'], queryFn: () => api<Prefs>('/preferences') })
   const prefs = prefsQ.data
   const sessionsQ = useQuery({ queryKey: ['auth-sessions'], queryFn: () => api<{ sessions: Session[] }>('/auth/sessions') })
-  const sessions = sessionsQ.data ? sessionsQ.data.sessions.map(sessionRow) : SESSIONS.map((x, i) => ({ ...x, id: String(i) }))
+  const sessions = sessionsQ.data ? sessionsQ.data.sessions.map(sessionRow) : import.meta.env.DEV ? SESSIONS.map((x, i) => ({ ...x, id: String(i) })) : []
 
   const setPref = async (patch: Partial<Prefs>, label: string) => {
     qc.setQueryData(['preferences'], (old: Prefs | undefined) => (old ? { ...old, ...patch } : old))
