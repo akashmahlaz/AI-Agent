@@ -36,7 +36,7 @@ One long documentation page with a left nav, a right "On this page" list and a s
 | docs-030 | Quickstart | Progress dots | 4 dots, current one on | real (client only) | nothing |
 | docs-031 | Quickstart | Intro promise | "Nothing reaches your repository until the last step, and only when you press the button" | differs | Partly true: the pull request opens only from the review page (POST /agent/conversations/{id}/pull-request), but the agent's publish_changes can still push the task's own branch before you press (never the default branch, the starting branch or a branch that was on GitHub before the task) |
 | docs-032 | Connect GitHub | Text + onboarding link | Link to onboarding | real | nothing |
-| docs-033 | Connect GitHub | Note "We never ask for a personal access token… short-lived tokens per task, scoped to one repository" |  | differs (the first half is now true: GitHub is connected only through the GitHub App, nobody is asked for a personal access token; "short-lived tokens … for each task, scoped to the one repository the task works on" is not: tokens are short-lived installation tokens for the whole installation) | installation tokens requested with repositories: [the task's repo] for task runs (the GitHub API's access-token body takes a repositories list) |
+| docs-033 | Connect GitHub | Note "We never ask for a personal access token… short-lived tokens per task, scoped to one repository" |  | real | nothing (task runs and their pull requests get installation tokens with repositories: [the task's repository]; GitHub is connected only through the GitHub App) |
 | docs-034 | Pick | Text: type a new name, "Create branch"; branch exists only in the workspace until you open the PR | | differs | New branch from base exists (work_branch); "only in the workspace" fails because the agent pushes, see docs-031 |
 | docs-035 | First task | Good task advice (problem, finish line, edges) | | real | nothing |
 | docs-036 | First task | ⌘ Enter to send | | real (client only) | nothing (the app composer's own checklist confirms it) |
@@ -88,4 +88,4 @@ One long documentation page with a left nav, a right "On this page" list and a s
 - GET /status/summary for the footer.
 
 ## Counts
-real: 22 · real (client only): 24 · sample: 1 · simulated: 0 · missing: 11 · differs: 11 · total: 69
+real: 23 · real (client only): 24 · sample: 1 · simulated: 0 · missing: 11 · differs: 10 · total: 69

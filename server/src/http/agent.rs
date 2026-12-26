@@ -312,7 +312,11 @@ pub(crate) async fn start_run(
 
     // Best-effort GitHub token lookup. If the user hasn't connected GitHub
     // we leave it None and the GitHub tools return a clear error to the model.
-    let github_token: Option<String> = match super::github_app::token_for_user(&state, user_id).await {
+    // Through the GitHub App the token reaches only the task's repository.
+    let github_token: Option<String> = match match repo.as_deref() {
+        Some(r) => super::github_app::token_for_repo(&state, user_id, r).await,
+        None => super::github_app::token_for_user(&state, user_id).await,
+    } {
         Ok(token) => token,
         Err(err) => {
             tracing::warn!(user_id = %user_id, error = %err, "github token unavailable for run");
