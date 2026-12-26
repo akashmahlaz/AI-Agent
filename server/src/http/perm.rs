@@ -346,7 +346,8 @@ pub async fn member<'e, E: PgExecutor<'e>>(db: E, workspace_id: Uuid, user_id: U
     .await?
     .ok_or_else(|| AppError::Forbidden("you're not in this workspace".into()))?;
     let m = member_from(&row, workspace_id, user_id)?;
-    if m.kind == Kind::Team {
+    // The Owner is the break-glass account: a wrong list never locks the workspace out for good.
+    if m.kind == Kind::Team && m.role != BaseRole::Owner {
         super::security::ip_gate_pool(workspace_id, user_id).await?;
     }
     Ok(m)
@@ -424,7 +425,7 @@ pub async fn current(state: &AppState, auth: &Authed) -> AppResult<Member> {
             m
         }
     };
-    if m.kind == Kind::Team {
+    if m.kind == Kind::Team && m.role != BaseRole::Owner {
         super::security::ip_gate(&state.db, m.workspace_id, m.user_id).await?;
     }
     Ok(m)

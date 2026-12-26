@@ -7,7 +7,10 @@ import { Dialog } from '@/app/ui-kit/dialog'
 import { Switch } from '@/app/ui-kit/controls'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
 import { useAdminScroller } from '../shell'
-import { SESSIONS, type DeviceKind } from './security.data'
+import { errText } from '@/app/org/api'
+import { clearSession } from '@/lib/api'
+import { secApi, toSession, useLive } from './security.api'
+import { SESSIONS as SAMPLE, type DeviceKind } from './security.data'
 
 type Filter = 'all' | 'unm' | 'new'
 
@@ -47,13 +50,24 @@ export function Sessions({
   loading: boolean
   fresh: boolean
   toast: (msg: string, undo?: () => void) => void
-  onSignedOutAll: () => void
+  onSignedOutAll: (n?: number) => void
 }) {
+  const live = useLive()
+  const SESSIONS = live ? live.sessions.map((s, i) => toSession(s, i, live.me)) : SAMPLE
+  const dev = live?.data.devices
+  const people = new Set(SESSIONS.map((s) => s.n)).size
+  const devices = new Set(SESSIONS.map((s) => s.n + s.d)).size
+  // A sign-out waits out its Undo, then goes to the server (at once if the page closes).
+  const pending = useRef(new Map<number, () => void>())
+  useEffect(() => {
+    const p = pending.current
+    return () => p.forEach((go) => go())
+  }, [])
   const [gone, setGone] = useState<Set<number>>(() => new Set())
   const [fil, setFil] = useState<Filter>('all')
   const [q, setQ] = useState('')
   const [managed, setManaged] = useState(false)
-  const [rules, setRules] = useState([true, true, true])
+  const [rules, setRules] = useState(dev ? [!!dev.viewOnlyUnmanaged, dev.newDeviceEmail ?? true, !!dev.phoneLock] : [true, true, true])
   const [outOpen, setOutOpen] = useState(false)
   const [typed, setTyped] = useState('')
   const [bad, setBad] = useState(false)
@@ -63,11 +77,27 @@ export function Sessions({
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
 
   const qq = q.trim().toLowerCase()
-  const rows = SESSIONS.filter(
-    (s) => (fil === 'all' || (fil === 'unm' && !s.man) || (fil === 'new' && s.nw)) && (!qq || `${s.n} ${s.loc} ${s.d}`.toLowerCase().includes(qq)),
-  )
+  const rows = SESSIONS.filter((s) => (fil === 'all' || (fil === 'unm' && !s.man) || (fil === 'new' && s.nw)) && (!qq || `${s.n} ${s.loc} ${s.d}`.toLowerCase().includes(qq)))
 
   const signOutAll = (all: boolean) => {
+    if (live) {
+      secApi.signOutAll(live.ws, all).then(
+        (r) => {
+          setFil('all')
+          setQ('')
+          const targets = SESSIONS.filter((s) => all || !s.me)
+          targets.forEach((s) => setGone((g) => new Set(g).add(s.i)))
+          toast(all ? `Signed out ${r.ended} sessions, yours too. Redirecting you to sign in…` : `Signed out ${r.ended} sessions. Admins were alerted.`)
+          onSignedOutAll(r.ended)
+          if (all) {
+            clearSession()
+            timers.current.push(setTimeout(() => location.replace('/login'), 1500))
+          } else live.refresh()
+        },
+        (e) => toast(errText(e)),
+      )
+      return
+    }
     setFil('all')
     setQ('')
     const targets = SESSIONS.filter((s) => all || !s.me)
@@ -90,7 +120,15 @@ export function Sessions({
       <div className="shead">
         <div className="tx">
           <h2 id="hDev">Signed-in sessions and devices</h2>
-          <p>{loading ? 'Loading sessions…' : fresh ? 'Every device signed in to Kirana Labs right now.' : '64 sessions on 52 devices for 46 people right now. Showing the most recent.'}</p>
+          <p>
+            {loading
+              ? 'Loading sessions…'
+              : live
+                ? `${SESSIONS.length} sessions on ${devices} devices for ${people} people right now. Showing the most recent.`
+                : fresh
+                  ? 'Every device signed in to Kirana Labs right now.'
+                  : '64 sessions on 52 devices for 46 people right now. Showing the most recent.'}
+          </p>
         </div>
         <button
           type="button"
@@ -121,7 +159,14 @@ export function Sessions({
             </button>
           ))}
         </div>
-        <input className="inp" placeholder="Search people or places" style={{ maxWidth: 260, height: 34 }} aria-label="Search sessions" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input
+          className="inp"
+          placeholder="Search people or places"
+          style={{ maxWidth: 260, height: 34 }}
+          aria-label="Search sessions"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
       </div>
       <div className="card" ref={list}>
         {loading ? (
@@ -154,7 +199,7 @@ export function Sessions({
                     <span className="who">
                       <Avatar name={s.n} />
                       <span>
-                        <b style={{ fontWeight: 500 }}>{s.n === 'Akashdeep' ? 'You' : s.n}</b>
+                        <b style={{ fontWeight: 500 }}>{(s.you ?? s.n === 'Akashdeep') ? 'You' : s.n}</b>
                         <small>Signed in {s.since}</small>
                       </span>
                     </span>
@@ -163,7 +208,7 @@ export function Sessions({
                       <span>
                         <span>{s.d}</span>
                         <small>
-                          {s.man ? 'Managed' : 'Not managed'}
+                          {s.sub ?? (s.man ? 'Managed' : 'Not managed')}
                           {s.flag && (
                             <>
                               {' · '}
@@ -184,13 +229,33 @@ export function Sessions({
                           className="btn sm"
                           onClick={() => {
                             setGone((g) => new Set(g).add(s.i))
-                            toast(`${s.n} is signed out of ${s.d.split(' · ')[0]}.`, () =>
+                            let cancel = () => {}
+                            if (live && s.sid) {
+                              const sid = s.sid
+                              let done = false
+                              const go = () => {
+                                if (done) return
+                                done = true
+                                clearTimeout(t)
+                                pending.current.delete(s.i)
+                                secApi.signOut(live.ws, sid).catch((e) => toast(errText(e)))
+                              }
+                              const t = setTimeout(go, 5000)
+                              pending.current.set(s.i, go)
+                              cancel = () => {
+                                done = true
+                                clearTimeout(t)
+                                pending.current.delete(s.i)
+                              }
+                            }
+                            toast(`${s.n} is signed out of ${s.d.split(' · ')[0]}.`, () => {
+                              cancel()
                               setGone((g) => {
                                 const n = new Set(g)
                                 n.delete(s.i)
                                 return n
-                              }),
-                            )
+                              })
+                            })
                           }}
                         >
                           Sign out
@@ -204,9 +269,11 @@ export function Sessions({
               <div className="empty">No sessions match.</div>
             )}
             <div className="cfoot">
-              <small>{rows.length} of 64 shown</small>
-              <button type="button" className="btn sm ghost" onClick={() => toast('All 64 sessions would load here')}>
-                Show all 64
+              <small>
+                {rows.length} of {live ? SESSIONS.length : 64} shown
+              </small>
+              <button type="button" className="btn sm ghost" onClick={() => toast(live ? `All ${SESSIONS.length} sessions are showing` : 'All 64 sessions would load here')}>
+                Show all {live ? SESSIONS.length : 64}
               </button>
             </div>
           </>
@@ -216,33 +283,51 @@ export function Sessions({
         <div className="row">
           <div className="rl">
             <b>Only managed devices</b>
-            <small>
-              Checked through Okta's device trust.{' '}
-              <span
-                role="button"
-                tabIndex={0}
-                className="unm"
-                onClick={() => {
-                  setFil('unm')
-                  list.current?.scrollIntoView({ block: 'center', behavior: scroller ? 'smooth' : 'auto' })
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    e.currentTarget.click()
-                  }
-                }}
-              >
-                8 sessions
-              </span>{' '}
-              today are on devices your company doesn't manage.
-            </small>
+            {live ? (
+              <small>Needs single sign-on to tell us which devices your company manages.</small>
+            ) : (
+              <small>
+                Checked through Okta's device trust.{' '}
+                <span
+                  role="button"
+                  tabIndex={0}
+                  className="unm"
+                  onClick={() => {
+                    setFil('unm')
+                    list.current?.scrollIntoView({
+                      block: 'center',
+                      behavior: scroller ? 'smooth' : 'auto',
+                    })
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      e.currentTarget.click()
+                    }
+                  }}
+                >
+                  8 sessions
+                </span>{' '}
+                today are on devices your company doesn't manage.
+              </small>
+            )}
           </div>
           <div className="rc">
             <Switch
               checked={managed}
               label="Only managed devices"
               onChange={(on) => {
+                if (live) {
+                  // Refused until single sign-on tells us which devices are managed.
+                  secApi.setDevices(live.ws, { managedOnly: on }).then(
+                    () => {
+                      setManaged(on)
+                      toast(on ? 'Sessions on unmanaged devices will be signed out at their next request.' : 'Any device can sign in again.')
+                    },
+                    (e) => toast(errText(e)),
+                  )
+                  return
+                }
                 setManaged(on)
                 toast(on ? '8 sessions on unmanaged devices will be signed out at their next request.' : 'Any device can sign in again.')
               }}
@@ -260,8 +345,13 @@ export function Sessions({
                 checked={rules[i]!}
                 label={b}
                 onChange={(on) => {
-                  setRules((r) => r.map((x, j) => (j === i ? on : x)))
-                  toast(t + (on ? ' on' : ' off'))
+                  const done = () => {
+                    setRules((r) => r.map((x, j) => (j === i ? on : x)))
+                    toast(t + (on ? ' on' : ' off'))
+                  }
+                  if (!live) return done()
+                  const key = (['viewOnlyUnmanaged', 'newDeviceEmail', 'phoneLock'] as const)[i]!
+                  secApi.setDevices(live.ws, { [key]: on }).then(done, (e) => toast(errText(e)))
                 }}
               />
             </div>
@@ -302,7 +392,7 @@ export function Sessions({
             <input type="radio" name="who" value="others" defaultChecked />
             <span>
               <b>Everyone except me</b>
-              <small>63 sessions on 51 devices</small>
+              <small>{live ? `${SESSIONS.filter((s) => !s.me).length} sessions` : '63 sessions on 51 devices'}</small>
             </span>
           </label>
           <label className="radio">

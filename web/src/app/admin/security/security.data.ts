@@ -1,6 +1,6 @@
-// Sample data for the admin "Security" page (design: org-security.html).
-// Nothing comes from the server yet: when it does, these exports become
-// queries of the same shape.
+// Sample data for the admin "Security" page (design: org-security.html),
+// and the shapes the live workspace's data is mapped into (security.api.ts).
+// The sample states and the made-up days keep using this.
 import { NAME } from '@/lib/brand'
 
 // ---------- a day under these rules
@@ -107,6 +107,10 @@ export const okCidr = (s: string) => {
 export type DeviceKind = 'mac' | 'win' | 'ph'
 export interface Session {
   i: number
+  /** The server's id, the signed-in admin's own sessions, and a line in place of "Managed" (live data). */
+  sid?: string
+  you?: boolean
+  sub?: string
   n: string
   d: string
   k: DeviceKind
