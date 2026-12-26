@@ -4,14 +4,18 @@ import './policies.css'
 // sentence with its changeable words, scoped to the workspace or one group,
 // time-limited exceptions, "what can one person do" and a request checker
 // that traces an answer through every layer. Four preview states: Filled,
-// Loading, New workspace and Error. Sample data until the server has policies.
+// Loading, New workspace and Error. "Filled" is the live workspace's
+// policies from the server (saved, checked and enforced there); the other
+// states keep the design's sample.
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { route } from '@/app/org/routes'
+import { useWorkspaceId } from '@/app/org/workspace'
+import { applyLive, applySample, changesFor, clashVersion, policiesApi, useLivePolicies } from './policies.api'
 import { AdminTop } from '../shell'
-import { ACTS, AKASH, DEFAULT, EMPTY, EXCEPTIONS, GN, GSIZE, MEERA, P, type Act, type Exception, type Policy, type RuleId, type Val } from './policies.data'
+import { ACTS, AKASH, DEFAULT, EMPTY, EXCEPTIONS, GN, GSIZE, ME, MEERA, P, type Act, type Exception, type Policy, type RuleId, type Val } from './policies.data'
 import { evaluate, fmtDate, resolve, same, type Verdict } from './policies.logic'
 import { ICON, Skel, useRichToast } from './bits'
 import { RuleList, RulesSkeleton, ScopeNote, type EdTarget } from './rules'
@@ -57,14 +61,22 @@ export function PoliciesPage() {
   const [saveOpen, setSaveOpen] = useState(false)
   const [xOpen, setXOpen] = useState(false)
 
-  const groupsOf = useCallback((id: string) => (solo && id === AKASH ? [] : P[id]!.groups), [solo])
+  const groupsOf = useCallback((id: string) => (solo && id === ME.id ? [] : (P[id]?.groups ?? [])), [solo])
+  const wsId = useWorkspaceId()
+  const isLive = state === 'filled' && !!wsId
+  const q = useLivePolicies(wsId, isLive)
+  const live = isLive ? q.data : undefined
+  const version = useRef(0)
 
-  // The checker reads the latest state when it runs from a timer.
-  const latest = useRef({ pol, X, person, act, obj, groupsOf })
-  latest.current = { pol, X, person, act, obj, groupsOf }
+  // The checker reads the latest state when it runs from a timer. With
+  // nothing unsaved, the live workspace asks the server's evaluator.
+  const latest = useRef({ pol, X, person, act, obj, groupsOf, live, ws: wsId ?? '', clean: true })
+  latest.current = { pol, X, person, act, obj, groupsOf, live, ws: wsId ?? '', clean: !Object.keys(dirty).length }
   const runCheck = useCallback(() => {
     const l = latest.current
-    setRun({ v: evaluate(l.pol, l.X, l.person, l.groupsOf(l.person), l.act, l.obj), id: Date.now() + Math.random() })
+    const local = () => setRun({ v: evaluate(l.pol, l.X, l.person, l.groupsOf(l.person), l.act, l.obj), id: Date.now() + Math.random() })
+    if (l.live && l.clean) policiesApi.check(l.ws, l.person, l.act, l.obj).then((v) => setRun({ v, id: Date.now() + Math.random() }), local)
+    else local()
   }, [])
   const timers = useRef<ReturnType<typeof setTimeout>[]>([])
   const later = useCallback((fn: () => void, ms: number) => void timers.current.push(setTimeout(fn, ms)), [])
@@ -74,6 +86,34 @@ export function PoliciesPage() {
   useEffect(() => {
     timers.current.forEach(clearTimeout)
     timers.current = []
+    // The live workspace: its own rules, people, groups and exceptions.
+    if (isLive) {
+      setEd(null)
+      setRun(null)
+      setSaved(null)
+      setDirty({})
+      setScopeState('Workspace')
+      setScopeLoading(false)
+      setOpenTrace(new Set())
+      setLoadErr(q.isError ? 'shown' : '')
+      if (!live) {
+        setLoading(!q.isError)
+        return
+      }
+      const d = applyLive(live)
+      version.current = live.version
+      const alone = GN.length === 0
+      setPol(d.pol)
+      setX(d.X)
+      setSolo(alone)
+      setPerson(ME.id)
+      setAct(alone ? 'repo' : 'pr')
+      setObj(alone ? (ACTS.repo.objs[0] ?? '') : ACTS.pr.objs[0])
+      setLoading(false)
+      later(() => runCheck(), reducedMotion() ? 0 : 500)
+      return
+    }
+    applySample()
     const empty = state === 'empty'
     setEd(null)
     setRun(null)
@@ -96,7 +136,7 @@ export function PoliciesPage() {
         later(() => runCheck(), 0)
       }, 1600)
     else later(() => runCheck(), empty ? 300 : reducedMotion() ? 0 : 500)
-  }, [state, later, runCheck])
+  }, [state, later, runCheck, isLive, live, q.isError])
 
   const setScope = (s: string) => {
     if (s === scope) return
@@ -189,11 +229,20 @@ export function PoliciesPage() {
   }
 
   const endX = (x: Exception) => {
+    if (live && wsId) policiesApi.endException(wsId, String(x.id)).catch((e: unknown) => toast(e instanceof Error ? e.message : 'That exception could not be ended.'))
     setX((xs) => xs.filter((y) => y.id !== x.id))
     setFlash((f) => ({ id: x.rule === 'personTasks' ? 'start' : x.rule, n: f.n + 1 }))
     toast(`${P[x.person]!.first}'s exception ended. Their group's rule applies again.`)
   }
   const addX = (x: Exception) => {
+    if (live && wsId)
+      policiesApi.addException(wsId, x).then(
+        (r) => r.exception && setX((xs) => xs.map((y) => (y.id === x.id ? { ...y, id: r.exception.id } : y))),
+        (e: unknown) => {
+          setX((xs) => xs.filter((y) => y.id !== x.id))
+          toast(e instanceof Error ? e.message : 'That exception could not be added.')
+        },
+      )
     setX((xs) => [...xs.filter((y) => !(y.person === x.person && y.rule === x.rule)), x])
     setXOpen(false)
     setPerson(x.person)
@@ -234,6 +283,14 @@ export function PoliciesPage() {
               className="btn sm"
               onClick={() => {
                 setLoadErr('retrying')
+                if (isLive) {
+                  q.refetch().then((r) => {
+                    if (r.isError) return setLoadErr('shown')
+                    setLoadErr('')
+                    toast('Connected. Rules are up to date.')
+                  })
+                  return
+                }
                 later(() => {
                   setLoadErr('')
                   toast('Connected. Rules are up to date.')
@@ -402,7 +459,28 @@ export function PoliciesPage() {
         />
       )}
       <OutsideClose active={!!ed} onClose={() => setEd(null)} />
-      <SaveDialog key={state} open={saveOpen} items={saveOpen && saved ? diffs(saved, pol, dirtyKeys) : []} conflict={state === 'error'} onClose={() => setSaveOpen(false)} onSaved={onSaved} />
+      <SaveDialog
+        key={state}
+        open={saveOpen}
+        items={saveOpen && saved ? diffs(saved, pol, dirtyKeys) : []}
+        conflict={state === 'error'}
+        onClose={() => setSaveOpen(false)}
+        onSaved={onSaved}
+        save={
+          live && wsId && saved
+            ? async (reason) => {
+                try {
+                  const r = await policiesApi.save(wsId, version.current, reason, changesFor(live, saved, pol, dirtyKeys))
+                  version.current = r.version
+                } catch (e) {
+                  const v = clashVersion(e)
+                  if (v !== undefined) version.current = v
+                  throw e
+                }
+              }
+            : undefined
+        }
+      />
       <ExceptionDialog open={xOpen} pol={pol} groupsOf={groupsOf} onClose={() => setXOpen(false)} onAdd={addX} />
       <PreviewBar states={STATES} value={state as State} onChange={setState} />
       {toastNode}

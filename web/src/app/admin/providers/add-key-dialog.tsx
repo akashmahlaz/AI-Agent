@@ -9,9 +9,24 @@ import { GROUPS, type GroupId } from '@/app/org/data'
 import { CHECK, Glyph, LOCK } from './glyph'
 import { ALLG, BUDGET_ACTIONS, PROVS, type BudgetAction, type CompanyKey, type ProvId } from './providers.data'
 
-export type NewKey = Omit<CompanyKey, 'id'>
+export type NewKey = Omit<CompanyKey, 'id'> & { secret?: string; url?: string }
 
-export function AddKeyDialog({ open, onClose, onAdd }: { open: boolean; onClose: () => void; onAdd: (k: NewKey) => void }) {
+export function AddKeyDialog({
+  open,
+  onClose,
+  onAdd,
+  check: checkLive,
+  save: saveLive,
+}: {
+  open: boolean
+  onClose: () => void
+  onAdd: (k: NewKey) => void
+  /** The live workspace: one tiny request through the server. */
+  check?: (p: ProvId, key: string, url?: string) => Promise<{ ok: boolean }>
+  /** The live workspace: checks and seals it on the server first; rejects with the reason. */
+  save?: (k: NewKey) => Promise<void>
+}) {
+  const [saveErr, setSaveErr] = useState('')
   const [pick, setPick] = useState<ProvId>('an')
   const [label, setLabel] = useState('')
   const [url, setUrl] = useState('')
@@ -42,6 +57,19 @@ export function AddKeyDialog({ open, onClose, onAdd }: { open: boolean; onClose:
   const runCheck = () => {
     if (key.trim().length < 20) return void valid()
     setChecking(true)
+    if (checkLive) {
+      checkLive(pick, key.trim(), pick === 'kh' ? url.trim() : undefined).then(
+        (r) => {
+          setChecking(false)
+          setCheck(r.ok ? 'ok' : 'no')
+        },
+        () => {
+          setChecking(false)
+          setCheck('no')
+        },
+      )
+      return
+    }
     timers.current.push(
       setTimeout(
         () => {
@@ -55,6 +83,17 @@ export function AddKeyDialog({ open, onClose, onAdd }: { open: boolean; onClose:
 
   const save = () => {
     if (seal || !valid()) return
+    if (saveLive && !sealedOk.current) {
+      setSaveErr('')
+      saveLive({ ...draft(key.trim().slice(-4)), secret: key.trim(), url: pick === 'kh' ? url.trim() : undefined }).then(
+        () => {
+          sealedOk.current = true
+          save()
+        },
+        (e: unknown) => setSaveErr(e instanceof Error ? e.message : 'The key could not be saved.'),
+      )
+      return
+    }
     const raw = key.trim()
     const tail = raw.slice(-4)
     const total = raw.length
@@ -75,13 +114,14 @@ export function AddKeyDialog({ open, onClose, onAdd }: { open: boolean; onClose:
     timers.current.push(setTimeout(tick, fast ? 0 : 45))
   }
 
-  const finish = (tail: string) => {
+  const sealedOk = useRef(false)
+  const draft = (tail: string): NewKey => {
     const gs = all ? ALLG.slice() : groups
-    onAdd({
+    return {
       p: pick,
       label: pick === 'kh' ? url.replace(/^https:\/\//, '').split('/')[0]! : label.trim(),
       tail,
-      by: 'Akashdeep',
+      by: 'You',
       on: 'Today',
       groups: gs.length ? gs : ALLG.slice(),
       spend: 0,
@@ -90,8 +130,9 @@ export function AddKeyDialog({ open, onClose, onAdd }: { open: boolean; onClose:
       at,
       lat: 0,
       up: '—',
-    })
+    }
   }
+  const finish = (tail: string) => onAdd(draft(tail))
 
   const toggleGroup = (g: GroupId, on: boolean) => {
     const next = on ? [...groups, g] : groups.filter((x) => x !== g)
@@ -209,6 +250,11 @@ export function AddKeyDialog({ open, onClose, onAdd }: { open: boolean; onClose:
         {bad.key && <span className="err">That doesn't look like a full key.</span>}
         {/* the check's answer (an empty box until then, as designed) */}
         <div>
+        {saveErr && (
+          <div className="errbox" role="alert">
+            <span className="sp">{saveErr}</span>
+          </div>
+        )}
         {check === 'no' && (
           <div className="errbox" style={{ marginTop: 8, padding: '10px 12px', fontSize: 13 }}>
             {PROVS[pick].n} rejected this key: invalid or revoked. Nothing was saved.
