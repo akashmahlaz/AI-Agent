@@ -1,4 +1,6 @@
 import "@/app/ui-kit/kit.css";
+import { route } from "@/app/org/routes";
+import { Link } from "@tanstack/react-router";
 import "./environments.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -38,10 +40,11 @@ const snap = (r: Env) => JSON.stringify([r.cmds, r.services]);
 type Repo = string;
 
 export function EnvironmentsPage() {
+  // Outside development nothing starts from the design's sample.
   const [envs, setEnvs] = useState<Record<Repo, Env>>(() =>
-    structuredClone(ENVS),
+    import.meta.env.DEV ? structuredClone(ENVS) : {},
   );
-  const [cur, setCur] = useState<Repo>("kirana-app");
+  const [cur, setCur] = useState<Repo>(import.meta.env.DEV ? "kirana-app" : "");
   const env = envs[cur] ?? ENVS["kirana-app"];
   const [saved, setSaved] = useState(() => snap(ENVS["kirana-app"]));
   const [note, setNote] = useState(RECIPE_NOTE);
@@ -50,7 +53,7 @@ export function EnvironmentsPage() {
   const [speed, setSpeed] = useState(6);
   const [testing, setTesting] = useState(false);
   const [dim, setDim] = useState(false);
-  const [secrets, setSecrets] = useState<Secret[]>(SECRETS);
+  const [secrets, setSecrets] = useState<Secret[]>(import.meta.env.DEV ? SECRETS : []);
   const [flash, setFlash] = useState<string | null>(null);
   const [dlg, setDlg] = useState<{ open: boolean; editing: Secret | null }>({
     open: false,
@@ -72,8 +75,8 @@ export function EnvironmentsPage() {
     () => Object.fromEntries((eq.data?.repos ?? []).map((r) => [r.name, r.repo])) as Record<string, string>,
     [eq.data],
   );
-  const repoList: string[] = live ? Object.keys(full) : [...ENV_REPOS];
-  const groupNames = live && gq.data ? gq.data.groups.map((g: { name: string }) => g.name) : GROUPS.map((g) => g.n);
+  const repoList: string[] = live ? Object.keys(full) : import.meta.env.DEV ? [...ENV_REPOS] : [];
+  const groupNames = live && gq.data ? gq.data.groups.map((g: { name: string }) => g.name) : import.meta.env.DEV ? GROUPS.map((g) => g.n) : [];
   const refetch = useCallback(() => void qc.invalidateQueries({ queryKey: ["environments", ws] }), [qc, ws]);
   /** A server call behind a change already shown; a refusal says why and reloads. */
   const send = useCallback(
@@ -117,7 +120,7 @@ export function EnvironmentsPage() {
 
   // The first visit replays the last setup (the sample until the server answers).
   useEffect(() => {
-    if (!ws) void replay.play("kirana-app", ENVS["kirana-app"], 6);
+    if (!ws && import.meta.env.DEV) void replay.play("kirana-app", ENVS["kirana-app"], 6);
   }, [replay.play, ws]);
   useEffect(() => {
     if (focusCmd.current == null) return;
@@ -241,6 +244,45 @@ export function EnvironmentsPage() {
   const none = env.status === "none";
   const dirty = snap(env) !== saved;
 
+  // Outside development: the workspace's own repositories, or a plain
+  // loading, error or "nothing yet" page.
+  if (!import.meta.env.DEV && (!eq.data || !envs[cur]))
+    return (
+      <SetupFrame page="environments" top={<SetupTop title="Environments" sub={`${wsNow?.name ?? ""} · Setup`} />}>
+        <div className="shead">
+          <h1>Environments</h1>
+          <p>
+            Every task starts in a fresh sandbox built from its repository's
+            recipe. Setup may reach the addresses you allow. Then the network
+            closes, and the agents work offline.
+          </p>
+        </div>
+        {eq.isError ? (
+          <div className="errbox" role="alert">
+            <span className="sp">Environments didn{"\u2019"}t load. Nothing has changed; try again in a moment.</span>
+            <button type="button" className="btn sm" onClick={() => void eq.refetch()}>
+              Try again
+            </button>
+          </div>
+        ) : !eq.data ? (
+          <div className="sk" style={{ height: 220, borderRadius: 14 }} aria-label="Loading" />
+        ) : (
+          <div className="card">
+            <div className="emptybox">
+              <b>No repositories yet</b>
+              <p>Connect a repository and its environment shows up here, ready for a recipe.</p>
+              <div className="btns">
+                <Link className="btn pri" to={route("/repos")}>
+                  Connect a repository
+                </Link>
+              </div>
+            </div>
+          </div>
+        )}
+        {toastNode}
+      </SetupFrame>
+    );
+
   return (
     <SetupFrame
       page="environments"
@@ -249,7 +291,7 @@ export function EnvironmentsPage() {
           title="Environments"
           sub={
             <>
-              {wsNow?.name ?? WORKSPACE.name} · Setup ·{" "}
+              {wsNow?.name ?? (import.meta.env.DEV ? WORKSPACE.name : "")} · Setup ·{" "}
               <span className="mono" style={{ fontSize: 11.5 }}>
                 {cur}
               </span>
