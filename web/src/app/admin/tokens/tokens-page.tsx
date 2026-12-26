@@ -15,7 +15,7 @@ import { errText, groupsQuery, rolesQuery, short } from '@/app/org/api'
 import { route } from '@/app/org/routes'
 import { useWorkspaceId, useWorkspaces } from '@/app/org/workspace'
 import { reducedMotion } from '@/app/ui-kit/cx'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { AdminTop, useAdminScroller } from '../shell'
 import { AccountDetail, AccountList } from './accounts'
@@ -51,9 +51,9 @@ export function TokensPage() {
   // What is drawn. The first time Filled opens it shows Loading for a moment.
   const [view, setView] = useState<View>(state === 'filled' ? 'loading' : state)
   const loaded = useRef(false)
-  const [accounts, setAccounts] = useState<ServiceAccount[]>(freshAccounts)
+  const [accounts, setAccounts] = useState<ServiceAccount[]>(DESIGN_TOOLS ? freshAccounts : [])
   const [cur, setCur] = useState<string | null>('ci-bot')
-  const [tokens, setTokens] = useState<PersonalToken[]>(PERSONAL_TOKENS)
+  const [tokens, setTokens] = useState<PersonalToken[]>(DESIGN_TOOLS ? PERSONAL_TOKENS : [])
   const [gone, setGone] = useState<number[]>([])
   const [rotId, setRotId] = useState<string | null>(null)
   const [revId, setRevId] = useState<string | null>(null)
@@ -84,7 +84,8 @@ export function TokensPage() {
   }, [live, aQ.data, aQ.isError, pQ.data, colour])
 
   useEffect(() => {
-    if (live) return
+    // Outside development the page waits for the live workspace; it never draws the sample.
+    if (live || !DESIGN_TOOLS) return
     if (state === 'filled' && !loaded.current) {
       loaded.current = true
       show('loading')
