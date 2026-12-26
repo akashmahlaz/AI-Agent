@@ -417,8 +417,19 @@ async fn board_comments_reassign_shares_and_inbox_undo() {
     let mut live = crate::live::subscribe(ws);
     let Json(c) = board::add_comment(State(st.clone()), h(&owner.token), Path((ws, task)), j(json!({ "body": "@Priya can you look at the rounding?" }))).await.unwrap();
     assert_eq!(c["mentioned"], json!([priya.id]));
-    let frame = live.recv().await.unwrap();
-    assert!(frame.contains("comment.created"));
+    // The first frame for Priya is her own inbox item; the comment is the
+    // task's, so only people who may open the task get it.
+    let mut frames = Vec::new();
+    while let Ok(f) = live.try_recv() {
+        frames.push(f);
+    }
+    let comment = frames.iter().find(|f| f.text.contains("comment.created")).expect("comment frame");
+    let owner_view = crate::live::Viewer { user: owner.id, all: false, repos: vec![] };
+    let priya_view = crate::live::Viewer { user: priya.id, all: false, repos: vec![] };
+    assert!(owner_view.sees(&comment.scope));
+    assert!(!priya_view.sees(&comment.scope), "a member who can't open the task doesn't hear its comments");
+    let inbox_frame = frames.iter().find(|f| f.text.contains("inbox.created")).expect("inbox frame");
+    assert!(priya_view.sees(&inbox_frame.scope) && !owner_view.sees(&inbox_frame.scope));
     let Json(pi) = board::inbox(State(st.clone()), h(&priya.token), Path(ws), Query(Default::default())).await.unwrap();
     let mention = pi["items"][0].clone();
     assert!(mention["text"].as_str().unwrap().contains("mentioned you"));

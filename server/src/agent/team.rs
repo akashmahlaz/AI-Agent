@@ -389,7 +389,7 @@ pub async fn set_state(db: &PgPool, conversation: Uuid, state: &str, step: Optio
     .context("setting task state")?;
     let ws = ws.flatten();
     if let Some(ws) = ws {
-        crate::live::publish(ws, "task.updated", json!({ "id": conversation, "state": state, "step": step }));
+        crate::live::publish_task(db, ws, conversation, "task.updated", json!({ "id": conversation, "state": state, "step": step })).await;
     }
     Ok(ws)
 }
@@ -408,7 +408,7 @@ pub async fn set_agent(db: &PgPool, conversation: Uuid, key: &str, state: &str) 
     if let Some(r) = row {
         if let Some(ws) = r.try_get::<Option<Uuid>, _>("workspace_id")? {
             let agents: Value = r.try_get("team_state")?;
-            crate::live::publish(ws, "task.updated", json!({ "id": conversation, "agents": agents }));
+            crate::live::publish_task(db, ws, conversation, "task.updated", json!({ "id": conversation, "agents": agents })).await;
         }
     }
     Ok(())
@@ -437,7 +437,7 @@ pub async fn set_step(db: &PgPool, conversation: Uuid, workspace: Option<Uuid>, 
         .execute(db)
         .await;
     if let Some(ws) = workspace {
-        crate::live::publish(ws, "task.step", json!({ "id": conversation, "step": line }));
+        crate::live::publish_task(db, ws, conversation, "task.step", json!({ "id": conversation, "step": line })).await;
     }
 }
 
@@ -507,7 +507,7 @@ pub async fn finish(db: &PgPool, conversation: Uuid, root: &Path, has_repo: bool
                 .bind(json!([{ "label": "Open review", "say": null, "to": format!("/review/{conversation}") }]))
                 .execute(db)
                 .await?;
-                crate::live::publish(ws, "inbox.created", json!({ "id": id, "userId": owner, "kind": "review" }));
+                crate::live::publish_to(ws, owner, "inbox.created", json!({ "id": id, "userId": owner, "kind": "review" }));
             }
         }
     }
@@ -670,8 +670,8 @@ pub async fn store_question(
         .bind("Tell the agent what to do")
         .execute(db)
         .await?;
-        crate::live::publish(ws, "inbox.created", json!({ "id": item, "userId": owner, "kind": "agent" }));
-        crate::live::publish(ws, "task.needs_person", json!({ "id": conversation, "agent": agent_key, "question": question, "options": options }));
+        crate::live::publish_to(ws, owner, "inbox.created", json!({ "id": item, "userId": owner, "kind": "agent" }));
+        crate::live::publish_task(db, ws, conversation, "task.needs_person", json!({ "id": conversation, "agent": agent_key, "question": question, "options": options })).await;
     }
     Ok(id)
 }
@@ -701,7 +701,8 @@ pub async fn record_answer(db: &PgPool, question: Uuid, answer: &str, by: Option
         .await?;
         for r in rows {
             let ws: Uuid = r.try_get("workspace_id")?;
-            crate::live::publish(ws, "inbox.resolved", json!({ "id": r.try_get::<Uuid, _>("id")?, "userId": r.try_get::<Uuid, _>("user_id")? }));
+            let who: Uuid = r.try_get("user_id")?;
+            crate::live::publish_to(ws, who, "inbox.resolved", json!({ "id": r.try_get::<Uuid, _>("id")?, "userId": who }));
         }
     }
     Ok(done)
@@ -762,7 +763,7 @@ pub async fn dispatch(c: &Caller<'_>, tool: &str, input: &Value) -> Result<(Valu
             .fetch_one(c.db)
             .await?;
             if let Some(ws) = c.workspace {
-                crate::live::publish(ws, "task.plan", json!({ "id": c.conversation, "plan": plan }));
+                crate::live::publish_task(c.db, ws, c.conversation, "task.plan", json!({ "id": c.conversation, "plan": plan })).await;
             }
             Ok((json!({ "saved": true, "plan": plan }), Some(json!({ "type": "plan", "data": plan }))))
         }
@@ -807,7 +808,7 @@ pub async fn dispatch(c: &Caller<'_>, tool: &str, input: &Value) -> Result<(Valu
                 .execute(c.db)
                 .await?;
             if let Some(ws) = c.workspace {
-                crate::live::publish(ws, "task.updated", json!({ "id": c.conversation, "checks": checks }));
+                crate::live::publish_task(c.db, ws, c.conversation, "task.updated", json!({ "id": c.conversation, "checks": checks })).await;
             }
             Ok((json!({ "recorded": true, "id": id, "handBack": hand_back }), Some(json!({ "type": "checks", "data": checks }))))
         }
@@ -882,7 +883,7 @@ pub async fn dispatch(c: &Caller<'_>, tool: &str, input: &Value) -> Result<(Valu
                 .execute(c.db)
                 .await?;
             if let Some(ws) = c.workspace {
-                crate::live::publish(ws, "task.updated", json!({ "id": c.conversation, "review": review }));
+                crate::live::publish_task(c.db, ws, c.conversation, "task.updated", json!({ "id": c.conversation, "review": review })).await;
             }
             Ok((json!({ "saved": true }), Some(json!({ "type": "review", "data": review }))))
         }
