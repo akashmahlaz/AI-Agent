@@ -19,6 +19,7 @@ mod pull_request;
 mod perm;
 mod security;
 mod session;
+mod sso;
 mod tokens;
 pub(crate) mod settings;
 mod uploads;
@@ -52,10 +53,10 @@ pub fn spawn_jobs(state: &AppState) {
     state.mailer.spawn_worker(state.db.clone());
     auth::spawn_jobs(state.db.clone());
     security::spawn_jobs(state.clone());
+    sso::spawn_jobs(state.clone());
 }
 
 pub fn router(state: AppState) -> Router {
-    let _ = security::POOL.set(state.db.clone());
     let router = Router::new()
         .route("/healthz", get(health::healthz))
         .route("/readyz", get(health::readyz))
@@ -170,10 +171,11 @@ pub fn router(state: AppState) -> Router {
         .merge(audit_dest::routes())
         .merge(tokens::routes())
         .merge(security::routes())
+        .merge(sso::routes())
         // API tokens: scope, workspace and call counting on every route.
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), tokens::guard))
         // The caller's address, for workspaces that list where people may sign in from.
-        .route_layer(axum::middleware::from_fn(security::remember_ip))
+        .route_layer(axum::middleware::from_fn_with_state(state.clone(), security::remember_ip))
         // Compress API JSON (conversations with tool output can be large).
         // The default predicate skips SSE, so streamed tokens flush at once.
         .route_layer(CompressionLayer::new())

@@ -114,15 +114,16 @@ impl Range {
 }
 
 tokio::task_local! {
-    /// The caller's address for this request, as client_ip reads it.
-    pub static CLIENT_IP: Option<IpAddr>;
+    /// The caller's address for this request, as client_ip reads it, and
+    /// the pool the gate reads lists with.
+    pub static CLIENT_IP: (Option<IpAddr>, PgPool);
 }
 
 /// Middleware: keeps the caller's address for the request, so the gate can
 /// check it wherever a workspace is reached.
-pub async fn remember_ip(req: Request, next: Next) -> Response {
+pub async fn remember_ip(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let ip = session::client_ip(req.headers());
-    CLIENT_IP.scope(ip, next.run(req)).await
+    CLIENT_IP.scope((ip, state.db.clone()), next.run(req)).await
 }
 
 /// Each workspace's list while it's on, for a short while.
@@ -154,18 +155,12 @@ async fn list_for(db: &PgPool, ws: Uuid) -> AppResult<Option<Vec<Range>>> {
     Ok(list)
 }
 
-/// The pool the gate reads lists with, for callers that hold only a
-/// transaction (perm::member). Set when the router is built.
-pub static POOL: std::sync::OnceLock<PgPool> = std::sync::OnceLock::new();
-
-/// `ip_gate` with the shared pool; nothing to check outside a request.
+/// `ip_gate` for callers that hold only a transaction (perm::member):
+/// the request's own pool; nothing to check outside a request.
 pub async fn ip_gate_pool(ws: Uuid, user_id: Uuid) -> AppResult<()> {
-    if CLIENT_IP.try_with(|_| ()).is_err() {
-        return Ok(());
-    }
-    match POOL.get() {
-        Some(db) => ip_gate(db, ws, user_id).await,
-        None => Ok(()),
+    match CLIENT_IP.try_with(|c| c.1.clone()) {
+        Ok(db) => ip_gate(&db, ws, user_id).await,
+        Err(_) => Ok(()),
     }
 }
 
@@ -176,7 +171,7 @@ static NOTED: LazyLock<DashMap<(Uuid, Uuid, Option<IpAddr>), Instant>> = LazyLoc
 /// Outside a request (jobs, tests calling handlers) there's no address to
 /// check, and nothing is refused.
 pub async fn ip_gate(db: &PgPool, ws: Uuid, user_id: Uuid) -> AppResult<()> {
-    let Ok(ip) = CLIENT_IP.try_with(|ip| *ip) else { return Ok(()) };
+    let Ok(ip) = CLIENT_IP.try_with(|c| c.0) else { return Ok(()) };
     let Some(list) = list_for(db, ws).await? else { return Ok(()) };
     if ip.is_some_and(|ip| list.iter().any(|r| r.contains(ip))) {
         return Ok(());

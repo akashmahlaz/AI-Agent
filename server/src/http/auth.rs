@@ -45,7 +45,7 @@ type HmacSha256 = Hmac<Sha256>;
 
 /// One shared client for OAuth token exchanges. Redirects are off, as the
 /// oauth2 crate asks, so a token endpoint can't bounce us elsewhere.
-static OAUTH_HTTP: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+pub(crate) static OAUTH_HTTP: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(20))
@@ -55,7 +55,7 @@ static OAUTH_HTTP: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::n
 
 /// Adapter so oauth2's `request_async` can use reqwest 0.13 (oauth2 5.0's
 /// built-in client feature targets reqwest 0.12).
-async fn oauth_http(request: oauth2::HttpRequest) -> Result<oauth2::HttpResponse, reqwest::Error> {
+pub(crate) async fn oauth_http(request: oauth2::HttpRequest) -> Result<oauth2::HttpResponse, reqwest::Error> {
     let request = reqwest::Request::try_from(request)?;
     let response = OAUTH_HTTP.execute(request).await?;
     let mut builder = oauth2::http::Response::builder().status(response.status());
@@ -1241,4 +1241,26 @@ pub async fn login_two_step(State(state): State<AppState>, headers: HeaderMap, J
     let out = issue_auth_response(&state, user_from_row(row)?, &headers, "password").await?;
     audit::write(&state.db, Audit::person(uid, "auth.signed_in").after(serde_json::json!({ "method": "password", "twoStep": true })).req(&headers)).await?;
     Ok(out)
+}
+
+
+/// Signs in someone their company's identity provider vouched for: the
+/// account for that email (made, verified, if it's new), a session marked
+/// single sign-on, and the web app's landing link.
+pub(crate) async fn sso_session(state: &AppState, headers: &HeaderMap, email: &str, name: Option<&str>, workspace_id: Uuid) -> AppResult<String> {
+    let row = sqlx::query(
+        "insert into users (id, email, display_name, email_verified_at) values ($1, lower($2), $3, now())
+         on conflict (email) do update set email_verified_at = coalesce(users.email_verified_at, now())
+         returning id, email, display_name, avatar_url, password_hash",
+    )
+    .bind(Uuid::now_v7())
+    .bind(email.trim())
+    .bind(name.map(str::trim).filter(|n| !n.is_empty()))
+    .fetch_one(&state.db)
+    .await?;
+    let user = user_from_row(row)?;
+    let id = user.id;
+    let auth = issue_bearer_token(state, user, Some(headers), "oidc").await?;
+    audit::write(&state.db, Audit::person(id, "auth.signed_in").workspace(workspace_id).after(serde_json::json!({ "method": "oidc" })).req(headers)).await?;
+    Ok(web_callback(state, &auth))
 }
