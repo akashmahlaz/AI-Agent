@@ -32,6 +32,7 @@ use sha2::Sha256;
 use sqlx::{Error as SqlxError, Row};
 use uuid::Uuid;
 
+use super::audit::{self, Audit};
 use crate::{
     http::error::{AppError, AppResult},
     state::AppState,
@@ -201,13 +202,17 @@ fn google_match(linked: bool, existing_email_verified: Option<bool>) -> GoogleMa
 }
 
 #[derive(Serialize, Deserialize)]
-struct Claims {
-    sub: Uuid,
+pub(crate) struct Claims {
+    pub(crate) sub: Uuid,
     email: String,
     iss: String,
     aud: String,
     exp: usize,
-    iat: usize,
+    pub(crate) iat: usize,
+    /// The sign-in session (auth_sessions.id). Tokens made before sessions
+    /// existed have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sid: Option<Uuid>,
 }
 
 struct UserRecord {
@@ -220,6 +225,7 @@ struct UserRecord {
 
 pub async fn signup(
     State(state): State<AppState>,
+    req_headers: HeaderMap,
     Json(payload): Json<SignupRequest>,
 ) -> AppResult<(HeaderMap, Json<AuthResponse>)> {
     validate_email_password(&payload.email, &payload.password)?;
@@ -246,11 +252,15 @@ pub async fn signup(
     };
 
     let user = user_from_row(row)?;
-    issue_auth_response(&state, user)
+    let id = user.id;
+    let out = issue_auth_response(&state, user, &req_headers, "password").await?;
+    audit::write(&state.db, Audit::person(id, "auth.signed_up").after(serde_json::json!({ "method": "password" })).req(&req_headers)).await?;
+    Ok(out)
 }
 
 pub async fn login(
     State(state): State<AppState>,
+    req_headers: HeaderMap,
     Json(payload): Json<LoginRequest>,
 ) -> AppResult<(HeaderMap, Json<AuthResponse>)> {
     validate_email(&payload.email)?;
@@ -262,7 +272,10 @@ pub async fn login(
         .ok_or(AppError::Unauthorized)?;
     verify_password(password_hash, &payload.password)?;
 
-    issue_auth_response(&state, user)
+    let id = user.id;
+    let out = issue_auth_response(&state, user, &req_headers, "password").await?;
+    audit::write(&state.db, Audit::person(id, "auth.signed_in").after(serde_json::json!({ "method": "password" })).req(&req_headers)).await?;
+    Ok(out)
 }
 
 /// GET /auth/methods: which sign-in buttons this server can honour, so the
@@ -275,7 +288,14 @@ pub async fn methods(State(state): State<AppState>) -> Json<serde_json::Value> {
     }))
 }
 
-pub async fn logout() -> AppResult<(HeaderMap, Json<serde_json::Value>)> {
+pub async fn logout(State(state): State<AppState>, req_headers: HeaderMap) -> AppResult<(HeaderMap, Json<serde_json::Value>)> {
+    // Ends this session for good, so the token can't be used again.
+    if let Some(claims) = token_from_headers(&req_headers).and_then(|t| decode_claims(&state, t).ok()) {
+        if let Some(sid) = claims.sid {
+            super::session::revoke(&state, claims.sub, sid).await?;
+        }
+        audit::write(&state.db, Audit::person(claims.sub, "auth.signed_out").req(&req_headers)).await?;
+    }
     let mut headers = HeaderMap::new();
     headers.insert(
         header::SET_COOKIE,
@@ -367,7 +387,7 @@ pub async fn google_oauth_callback(
     if !profile.email_verified {
         return Ok((out, to_login("unverified")));
     }
-    match google_sign_in(&state, &profile).await? {
+    match google_sign_in(&state, &profile, &headers).await? {
         Some(url) => Ok((out, Redirect::temporary(&url))),
         None => Ok((out, to_login("exists"))),
     }
@@ -378,7 +398,7 @@ pub async fn google_oauth_callback(
 /// has verified that email; password sign-up doesn't, so someone else
 /// could have registered the address first. Gives back `None` when the
 /// email belongs to an account that can't be joined.
-async fn google_sign_in(state: &AppState, profile: &GoogleUserInfo) -> AppResult<Option<String>> {
+async fn google_sign_in(state: &AppState, profile: &GoogleUserInfo, headers: &HeaderMap) -> AppResult<Option<String>> {
     let linked = sqlx::query(
         "select u.id, u.email, u.display_name, u.avatar_url, u.password_hash
              from oauth_accounts o join users u on u.id = o.user_id
@@ -433,7 +453,9 @@ async fn google_sign_in(state: &AppState, profile: &GoogleUserInfo) -> AppResult
             user
         }
     };
-    let auth = issue_bearer_token(state, user)?;
+    let id = user.id;
+    let auth = issue_bearer_token(state, user, Some(headers), "google").await?;
+    audit::write(&state.db, Audit::person(id, "auth.signed_in").after(serde_json::json!({ "method": "google" })).req(headers)).await?;
     Ok(Some(web_callback(state, &auth)))
 }
 
@@ -473,6 +495,7 @@ fn web_callback(state: &AppState, auth: &AuthResponse) -> String {
 /// back `None` when the email already belongs to another account.
 pub(crate) async fn github_sign_in(
     state: &AppState,
+    headers: &HeaderMap,
     github_id: i64,
     login: &str,
     name: Option<&str>,
@@ -525,7 +548,8 @@ pub(crate) async fn github_sign_in(
         }
     };
     let id = user.id;
-    let auth = issue_bearer_token(state, user)?;
+    let auth = issue_bearer_token(state, user, Some(headers), "github").await?;
+    audit::write(&state.db, Audit::person(id, "auth.signed_in").after(serde_json::json!({ "method": "github" })).req(headers)).await?;
     Ok(Some((id, web_callback(state, &auth))))
 }
 
@@ -555,7 +579,7 @@ pub async fn github_oauth_start(
         .as_deref()
         .or_else(|| token_from_headers(&headers))
         .ok_or(AppError::Unauthorized)?;
-    let user_id = decode_claims_public(&state, token)?;
+    let user_id = super::session::check(&state, token).await?.user_id;
     let (cookie, url) = super::github_app::start(&state, user_id)?;
     Ok((cookie, Redirect::temporary(&url)))
 }
@@ -610,7 +634,10 @@ pub async fn internal_exchange(
     .await?;
 
     let user = user_from_row(row)?;
-    Ok(Json(issue_bearer_token(&state, user)?))
+    let id = user.id;
+    let out = issue_bearer_token(&state, user, Some(&headers), "internal").await?;
+    audit::write(&state.db, Audit::new(audit::Actor::System, Some(id), "auth.signed_in").after(serde_json::json!({ "method": "internal" })).req(&headers)).await?;
+    Ok(Json(out))
 }
 
 fn google_oauth_client(state: &AppState) -> AppResult<GoogleClient> {
@@ -651,11 +678,10 @@ pub async fn me(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<Json<UserResponse>> {
-    let token = token_from_headers(&headers).ok_or(AppError::Unauthorized)?;
-    let claims = decode_claims(&state, token)?;
+    let auth = super::perm::authed(&state, &headers).await?;
 
     let row = sqlx::query("select id, email, display_name, avatar_url, password_hash from users where id = $1")
-        .bind(claims.sub)
+        .bind(auth.user_id)
         .fetch_optional(&state.db)
         .await?
         .ok_or(AppError::Unauthorized)?;
@@ -716,10 +742,11 @@ fn user_from_row(row: sqlx::postgres::PgRow) -> AppResult<UserRecord> {
     })
 }
 
-fn issue_auth_response(
-    state: &AppState,
-    user: UserRecord,
-) -> AppResult<(HeaderMap, Json<AuthResponse>)> {
+/// Starts a session for a sign-in: the person's personal workspace (made if
+/// missing), an auth_sessions row, and a token that names that session.
+async fn issue_bearer_token(state: &AppState, user: UserRecord, headers: Option<&HeaderMap>, method: &str) -> AppResult<AuthResponse> {
+    super::workspaces::ensure_personal(&state.db, user.id).await?;
+    let sid = super::session::create(state, user.id, headers, method, state.config.access_token_ttl_seconds).await?;
     let now = Utc::now();
     let expires_at = now + Duration::seconds(state.config.access_token_ttl_seconds);
     let claims = Claims {
@@ -729,41 +756,7 @@ fn issue_auth_response(
         aud: state.config.jwt_audience.clone(),
         iat: now.timestamp() as usize,
         exp: expires_at.timestamp() as usize,
-    };
-    let token = encode_claims(&state.config.jwt_secret, &claims)?;
-
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::SET_COOKIE,
-        access_cookie_header(
-            &token,
-            state.config.access_token_ttl_seconds,
-            state.config.cookie_secure,
-        )?
-        .parse()
-        .map_err(|_| AppError::Internal("internal error".into()))?,
-    );
-
-    Ok((
-        headers,
-        Json(AuthResponse {
-            user: user_response(user),
-            access_token: token,
-            expires_at: expires_at.timestamp(),
-        }),
-    ))
-}
-
-fn issue_bearer_token(state: &AppState, user: UserRecord) -> AppResult<AuthResponse> {
-    let now = Utc::now();
-    let expires_at = now + Duration::seconds(state.config.access_token_ttl_seconds);
-    let claims = Claims {
-        sub: user.id,
-        email: user.email.clone(),
-        iss: "operon".to_owned(),
-        aud: state.config.jwt_audience.clone(),
-        iat: now.timestamp() as usize,
-        exp: expires_at.timestamp() as usize,
+        sid: Some(sid),
     };
     let token = encode_claims(&state.config.jwt_secret, &claims)?;
     Ok(AuthResponse {
@@ -771,6 +764,27 @@ fn issue_bearer_token(state: &AppState, user: UserRecord) -> AppResult<AuthRespo
         access_token: token,
         expires_at: expires_at.timestamp(),
     })
+}
+
+async fn issue_auth_response(
+    state: &AppState,
+    user: UserRecord,
+    req_headers: &HeaderMap,
+    method: &str,
+) -> AppResult<(HeaderMap, Json<AuthResponse>)> {
+    let auth = issue_bearer_token(state, user, Some(req_headers), method).await?;
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::SET_COOKIE,
+        access_cookie_header(
+            &auth.access_token,
+            state.config.access_token_ttl_seconds,
+            state.config.cookie_secure,
+        )?
+        .parse()
+        .map_err(|_| AppError::Internal("internal error".into()))?,
+    );
+    Ok((headers, Json(auth)))
 }
 
 fn user_response(user: UserRecord) -> UserResponse {
@@ -783,7 +797,7 @@ fn user_response(user: UserRecord) -> UserResponse {
     }
 }
 
-fn decode_claims(state: &AppState, token: &str) -> AppResult<Claims> {
+pub(crate) fn decode_claims(state: &AppState, token: &str) -> AppResult<Claims> {
     let (version, claims_part, signature_part) = parse_token(token)?;
     if version != TOKEN_VERSION {
         return Err(AppError::Unauthorized);
@@ -845,14 +859,6 @@ fn parse_token(token: &str) -> AppResult<(&str, &str, &str)> {
 /// Bearer header → cookie (no query-string fallback for security).
 pub fn token_from_request(headers: &HeaderMap) -> Option<&str> {
     token_from_headers(headers)
-}
-
-/// Verify token + return the user id (`sub` claim).
-pub fn decode_claims_public(
-    state: &AppState,
-    token: &str,
-) -> AppResult<Uuid> {
-    Ok(decode_claims(state, token)?.sub)
 }
 
 fn token_from_headers(headers: &HeaderMap) -> Option<&str> {

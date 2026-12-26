@@ -233,6 +233,9 @@ pub struct AgentContext {
     pub work_branch: Option<String>,
     /// The conversation (task) this run belongs to.
     pub conversation_id: Option<Uuid>,
+    /// In a team workspace, the repositories (lower-case owner/name) the
+    /// starter's groups allow; the GitHub tools reach no others.
+    pub allowed_repos: Option<Vec<String>>,
 }
 
 impl AgentContext {
@@ -254,6 +257,7 @@ impl AgentContext {
             repo: None,
             work_branch: None,
             conversation_id: None,
+            allowed_repos: None,
         }
     }
 
@@ -860,6 +864,11 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
             let token = ctx.github_token.as_deref().ok_or_else(|| {
                 anyhow!("GitHub is not connected for this user. Ask the user to connect GitHub from Dashboard > Settings > Providers.")
             })?;
+            if let Some(allowed) = &ctx.allowed_repos {
+                if let Some(answer) = team_repo_guard(allowed, name, input)? {
+                    return Ok(answer);
+                }
+            }
             dispatch_github(&ctx.http, token, name, input).await
         }
         other => {
@@ -996,6 +1005,29 @@ fn search_score(name: &str, description: &str, query: &str) -> i32 {
     }
 
     score
+}
+
+/// In a team workspace the agent works only in the repositories of the
+/// starter's groups. Refuses a call on any other, and answers the repo list
+/// itself. `Ok(Some(v))` is the answer to give instead of calling GitHub.
+fn team_repo_guard(allowed: &[String], tool: &str, input: &Value) -> Result<Option<Value>> {
+    let named = |owner: Option<&str>, repo: Option<&str>| match (owner, repo) {
+        (Some(o), Some(r)) => Some(format!("{o}/{r}").to_ascii_lowercase()),
+        (None, Some(r)) if r.contains('/') => Some(r.to_ascii_lowercase()),
+        _ => None,
+    };
+    match tool {
+        "github_list_repos" => Ok(Some(json!({ "repos": allowed, "note": "Only the repositories your groups can open in this workspace." }))),
+        "github_create_repo" => bail!("New repositories are connected by a workspace admin; ask them to add it to one of your groups."),
+        _ => {
+            let repo = named(input.get("owner").and_then(Value::as_str), input.get("repo").and_then(Value::as_str));
+            match repo {
+                Some(r) if allowed.iter().any(|a| *a == r) => Ok(None),
+                Some(r) => bail!("{r} isn't one of the repositories your groups can open in this workspace."),
+                None => bail!("Name one of your groups' repositories (owner and repo) for this call."),
+            }
+        }
+    }
 }
 
 async fn dispatch_github(client: &Client, token: &str, tool: &str, input: &Value) -> Result<Value> {
@@ -1427,6 +1459,21 @@ async fn publish_changes(ctx: &AgentContext, input: &Value) -> Result<Value> {
         title,
     )
     .await?;
+    let ws: Option<Uuid> = sqlx::query_scalar("select workspace_id from conversations where id = $1")
+        .bind(conversation_id)
+        .fetch_optional(&ctx.db)
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+    crate::http::audit::write_logged(
+        &ctx.db,
+        crate::http::audit::Audit::agent(ctx.user_id, "agent.pushed")
+            .workspace_opt(ws)
+            .target("task", conversation_id, Some(&pushed.repo))
+            .after(json!({ "branch": pushed.branch, "base": pushed.started_from })),
+    )
+    .await;
     Ok(json!({
         "pushed": true,
         "repo": pushed.repo,

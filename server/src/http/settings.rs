@@ -4,6 +4,7 @@ use serde_json::json;
 use sqlx::Row;
 use uuid::Uuid;
 
+use super::audit::{self, Audit};
 use crate::{http::error::{AppError, AppResult}, state::AppState};
 
 #[derive(Deserialize)]
@@ -26,16 +27,15 @@ pub struct WorkspaceFileRequest {
     content: String,
 }
 
-fn require_user(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
-    let token = super::token_from_request(headers).ok_or(AppError::Unauthorized)?;
-    super::decode_claims_public(state, token)
+async fn require_user(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
+    Ok(super::perm::authed(state, headers).await?.user_id)
 }
 
 pub async fn providers(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let user_id = require_user(&state, &headers).await?;
     let rows = sqlx::query(
         "select id, provider, models, default_model, base_url, updated_at from provider_profiles where user_id = $1 order by updated_at desc",
     )
@@ -95,7 +95,7 @@ pub async fn update_provider(
     headers: HeaderMap,
     Json(payload): Json<ProviderRequest>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let user_id = require_user(&state, &headers).await?;
     let provider = payload.provider.unwrap_or_else(|| "openai".to_owned());
     let action = payload.action.unwrap_or_else(|| "connect".to_owned());
 
@@ -114,6 +114,7 @@ pub async fn update_provider(
         .bind(&provider_for_model)
         .execute(&state.db)
         .await?;
+        audit::write(&state.db, Audit::person(user_id, "provider.default_set").target_named("provider", &provider).after(json!({ "model": model })).req(&headers)).await?;
         return Ok(Json(json!({ "ok": true, "defaultModel": model })));
     }
 
@@ -177,6 +178,8 @@ pub async fn update_provider(
     let persisted_default: Option<String> = row.try_get("default_model")?;
     let updated_at: chrono::DateTime<chrono::Utc> = row.try_get("updated_at")?;
     let models = persisted_models.as_array().cloned().unwrap_or_default();
+    // The key itself never goes in the log.
+    audit::write(&state.db, Audit::person(user_id, "provider.connected").target_named("provider", &provider).after(json!({ "action": action, "baseUrl": base_url, "models": persisted_models })).req(&headers)).await?;
     Ok(Json(json!({
         "ok": true,
         "models": models.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>(),
@@ -248,12 +251,13 @@ pub async fn delete_provider_profile(
     headers: HeaderMap,
     Path((provider, _profile_id)): Path<(String, String)>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let user_id = require_user(&state, &headers).await?;
     sqlx::query("delete from provider_profiles where user_id = $1 and provider = $2")
         .bind(user_id)
-        .bind(provider)
+        .bind(&provider)
         .execute(&state.db)
         .await?;
+    audit::write(&state.db, Audit::person(user_id, "provider.removed").target_named("provider", &provider).req(&headers)).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -343,7 +347,7 @@ pub async fn load_instructions(db: &sqlx::PgPool, user_id: Uuid) -> String {
 
 /// GET /persona: the user's standing instructions.
 pub async fn persona(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<serde_json::Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let user_id = require_user(&state, &headers).await?;
     let instructions = load_instructions(&state.db, user_id).await;
     Ok(Json(json!({ "instructions": instructions })))
 }
@@ -354,7 +358,7 @@ pub async fn save_persona(
     headers: HeaderMap,
     Json(payload): Json<PersonaRequest>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let user_id = require_user(&state, &headers).await?;
     let instructions = payload.instructions.trim();
     if instructions.len() > MAX_INSTRUCTIONS {
         return Err(AppError::BadRequest(format!("instructions must be under {MAX_INSTRUCTIONS} characters")));
@@ -368,12 +372,13 @@ pub async fn save_persona(
     .bind(json!({ "instructions": instructions }))
     .execute(&state.db)
     .await?;
+    audit::write(&state.db, Audit::person(user_id, "settings.instructions_saved").after(json!({ "characters": instructions.chars().count() })).req(&headers)).await?;
     Ok(Json(json!({ "instructions": instructions })))
 }
 
 /// GET /memory: what the agent has saved with `memory_store`, newest first.
 pub async fn memory(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<serde_json::Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let user_id = require_user(&state, &headers).await?;
     let rows = sqlx::query(
         "select id, scope, content, updated_at from memories where user_id = $1 order by updated_at desc limit 300",
     )
@@ -400,16 +405,20 @@ pub async fn delete_memory(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let user_id = require_user(&state, &headers).await?;
     let done = sqlx::query("delete from memories where id = $1 and user_id = $2")
         .bind(id)
         .bind(user_id)
         .execute(&state.db)
         .await?;
+    if done.rows_affected() == 1 {
+        audit::write(&state.db, Audit::person(user_id, "memory.deleted").target("memory", id, None).req(&headers)).await?;
+    }
     Ok(Json(json!({ "ok": done.rows_affected() == 1 })))
 }
 
-pub async fn workspace_files() -> AppResult<Json<serde_json::Value>> {
+pub async fn workspace_files(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<serde_json::Value>> {
+    super::perm::authed(&state, &headers).await?;
     Ok(Json(json!({
         "files": {
             "bootstrap": "",
@@ -419,6 +428,7 @@ pub async fn workspace_files() -> AppResult<Json<serde_json::Value>> {
     })))
 }
 
-pub async fn save_workspace_file(Json(payload): Json<WorkspaceFileRequest>) -> AppResult<Json<serde_json::Value>> {
+pub async fn save_workspace_file(State(state): State<AppState>, headers: HeaderMap, Json(payload): Json<WorkspaceFileRequest>) -> AppResult<Json<serde_json::Value>> {
+    super::perm::authed(&state, &headers).await?;
     Ok(Json(json!({ "ok": true, "kind": payload.kind, "size": payload.content.len() })))
 }

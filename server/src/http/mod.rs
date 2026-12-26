@@ -1,6 +1,7 @@
 mod admin;
 mod agent;
 mod agent_skills;
+pub(crate) mod audit;
 mod auth;
 mod codex;
 mod conversations;
@@ -9,17 +10,23 @@ mod files;
 mod github_app;
 mod health;
 mod integrations;
+mod invites;
 mod logs;
 mod meta;
 mod pull_request;
+mod perm;
+mod session;
 pub(crate) mod settings;
 mod uploads;
+pub(crate) mod workspaces;
+#[cfg(test)]
+mod tests_db;
 
 use axum::{
     Router,
     extract::DefaultBodyLimit,
     http::{HeaderValue, Method, header},
-    routing::{delete, get, patch, post},
+    routing::{delete, get, patch, post, put},
 };
 use tower_http::cors::CorsLayer;
 use tower_http::compression::CompressionLayer;
@@ -28,7 +35,7 @@ use tower_http::set_header::SetResponseHeader;
 
 use crate::state::AppState;
 
-pub use auth::{decode_claims_public, token_from_request};
+pub use auth::token_from_request;
 
 pub fn router(state: AppState) -> Router {
     let router = Router::new()
@@ -47,6 +54,45 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/oauth/github/callback", get(github_app::callback))
         .route("/auth/oauth/github/login", get(github_app::login))
         .route("/auth/internal/exchange", post(auth::internal_exchange))
+        .route("/auth/sessions", get(session::list))
+        .route("/auth/sessions/revoke-all", post(session::sign_out_all))
+        .route("/auth/sessions/{id}", delete(session::sign_out_one))
+        .route("/workspaces", get(workspaces::list).post(workspaces::create))
+        .route("/workspaces/slug-available", get(workspaces::slug_available))
+        .route("/workspaces/{id}", get(workspaces::get).patch(workspaces::update))
+        .route("/workspaces/{id}/me", get(workspaces::me))
+        .route("/workspaces/{id}/switch", post(workspaces::switch))
+        .route("/workspaces/{id}/open", post(workspaces::open))
+        .route("/workspaces/{id}/overview", get(workspaces::overview))
+        .route("/workspaces/{id}/audit", get(workspaces::audit_recent))
+        .route("/workspaces/{id}/members", get(workspaces::members))
+        .route("/workspaces/{id}/members.csv", get(workspaces::members_csv))
+        .route("/workspaces/{id}/members/role", post(workspaces::set_roles))
+        .route("/workspaces/{id}/members/suspend", post(workspaces::suspend))
+        .route("/workspaces/{id}/members/restore", post(workspaces::restore))
+        .route("/workspaces/{id}/members/remove", post(workspaces::remove))
+        .route("/workspaces/{id}/members/{uid}", patch(workspaces::set_role).delete(workspaces::remove_one))
+        .route("/workspaces/{id}/members/{uid}/sessions/revoke", post(workspaces::revoke_sessions))
+        .route("/workspaces/{id}/groups", get(workspaces::groups).post(workspaces::create_group))
+        .route("/workspaces/{id}/groups/{gid}", patch(workspaces::update_group))
+        .route("/workspaces/{id}/groups/{gid}/members", post(workspaces::add_to_group))
+        .route("/workspaces/{id}/groups/{gid}/members/remove", post(workspaces::remove_group_members))
+        .route("/workspaces/{id}/groups/{gid}/members/{uid}", delete(workspaces::leave_group))
+        .route("/workspaces/{id}/roles", get(workspaces::roles).post(workspaces::create_role))
+        .route("/workspaces/{id}/roles/{rid}", get(workspaces::role).patch(workspaces::update_role))
+        .route("/workspaces/{id}/roles/{rid}/members", put(workspaces::set_role_members))
+        .route("/workspaces/{id}/ownership/transfer", post(workspaces::transfer))
+        .route("/ownership/confirm", post(workspaces::confirm_transfer))
+        .route("/workspaces/{id}/invites", get(invites::list).post(invites::create))
+        .route("/workspaces/{id}/invites/resend", post(invites::resend_all))
+        .route("/workspaces/{id}/invites/{iid}", patch(invites::fix).delete(invites::revoke))
+        .route("/workspaces/{id}/invites/{iid}/resend", post(invites::resend))
+        .route("/workspaces/{id}/invites/{iid}/restore", post(invites::restore))
+        .route("/workspaces/{id}/invites/{iid}/link", get(invites::copy_link))
+        .route("/invites/{token}", get(invites::show))
+        .route("/invites/{token}/accept", post(invites::accept))
+        .route("/invites/{token}/request-new", post(invites::request_new))
+        .route("/enterprise", get(workspaces::enterprise).post(workspaces::create_enterprise))
         .route("/agent/runs", post(agent::create_run))
         .route("/agent/runs/{id}/sse", get(agent::sse_run))
         .route("/agent/runs/{id}/cancel", post(agent::cancel_run))
@@ -139,7 +185,7 @@ fn cors(state: AppState) -> CorsLayer {
 
     CorsLayer::new()
         .allow_origin(origin)
-        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE, Method::OPTIONS])
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE, Method::OPTIONS])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT])
         .allow_credentials(true)
 }

@@ -4,20 +4,19 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::{
-    http::error::{AppError, AppResult},
+    http::error::AppResult,
     state::AppState,
 };
 
-fn require_user(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
-    let token = super::token_from_request(headers).ok_or(AppError::Unauthorized)?;
-    super::decode_claims_public(state, token)
+async fn require_user(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
+    Ok(super::perm::authed(state, headers).await?.user_id)
 }
 
 pub async fn list_agent_skills(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let user_id = require_user(&state, &headers).await?;
     tracing::debug!(user_id = %user_id, "agent_skills_list_start");
 
     let rows = sqlx::query(
