@@ -54,6 +54,10 @@ pub struct RunRequest {
     /// publishes. Empty: the agent picks `operon/<chat id>`.
     #[serde(default)]
     pub work_branch: Option<String>,
+    /// An agent @mentioned in the composer (key, name or handle): it works
+    /// this message alone instead of the whole team.
+    #[serde(default)]
+    pub agent: Option<String>,
 }
 
 /// One attachment from the chat UI (uploaded via /uploads, stored in S3, etc.).
