@@ -97,9 +97,15 @@ function PlanCard({ plan, yearly }: { plan: Plan; yearly: boolean }) {
         )}
       </div>
       <div className="billed">{yearly ? plan.billed.y : plan.billed.m}</div>
-      <Link className={plan.cta.ghost ? 'btn ghost' : 'btn'} to={plan.cta.to}>
-        {plan.cta.label}
-      </Link>
+      {plan.cta.trial ? (
+        <Link className={plan.cta.ghost ? 'btn ghost' : 'btn'} to="/workspace/new" search={{ plan: 'trial' }}>
+          {plan.cta.label}
+        </Link>
+      ) : (
+        <Link className={plan.cta.ghost ? 'btn ghost' : 'btn'} to={plan.cta.to}>
+          {plan.cta.label}
+        </Link>
+      )}
       <div className="team-row" aria-label={plan.teamLabel}>
         {(['P', 'C', 'T', 'R'] as const).map((l) => (
           <span key={l} className={plan.team.includes(l) ? `agent ${AGENT_CLASS[l]}` : 'agent off'}>

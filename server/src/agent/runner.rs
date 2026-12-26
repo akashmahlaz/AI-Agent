@@ -553,6 +553,7 @@ fn system_message(spec: &RunnerSpec) -> String {
             Some(base) => format!(" The work starts from the branch `{base}`."),
             None => String::new(),
         };
+        let coder_pushes = spec.role() == "coder" && spec.team.as_deref().is_some_and(TeamConfig::coder_publishes);
         let publish = match spec.role() {
             "solo" | "reviewer" => format!(
                 " When the change is done, call `publish_changes` once with a \
@@ -560,6 +561,8 @@ fn system_message(spec: &RunnerSpec) -> String {
                  request and you can't open one: the person opens it from the review page. Then reply with what \
                  changed, how you tested it, and that the work is on `{work}`, ready for review."
             ),
+            "coder" if coder_pushes => format!(" When the change is done, call `publish_changes` once with a short commit message; it pushes this task's own branch `{work}` and never opens a pull request (the person opens it from the review page)."),
+            _ if spec.team.as_deref().is_some_and(TeamConfig::coder_publishes) => format!(" The Coder pushes the task's own branch `{work}` when the change is done; the person opens the pull request."),
             _ => format!(" The Reviewer pushes the task's own branch `{work}` when it approves; the person opens the pull request."),
         };
         text.push_str(&format!(
@@ -866,7 +869,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 (spec.repo.is_some() || name != "publish_changes")
                     && (name != "hand_off" || can_hand_off)
                     && (name != "spawn_subagent" || role == "solo")
-                    && team::allowed(role, name)
+                    && (team::allowed(role, name)
+                        || (name == "publish_changes" && role == "coder" && spec.team.as_deref().is_some_and(TeamConfig::coder_publishes)))
             });
         }
 
