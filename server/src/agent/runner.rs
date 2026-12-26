@@ -1296,10 +1296,22 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                     root: spec.workspace.root(),
                 };
                 let r = match team::dispatch(&caller, &tc.function.name, &parsed_input).await {
-                    Ok((value, event)) => {
+                    Ok((mut value, event)) => {
                         if let Some(event) = event {
                             handle.emit(&event).await?;
                             assistant_parts.push(event);
+                        }
+                        // The guard on big plans: over the workspace's limit, a
+                        // person approves the plan before the work is handed on.
+                        if tc.function.name == "update_plan" {
+                            if let (Some(limit), Some(lines)) = (spec.team.as_ref().and_then(|t| t.guards.plan_lines), parsed_input.get("estimated_lines").and_then(Value::as_i64)) {
+                                let approved = value.pointer("/plan/approved").and_then(Value::as_bool).unwrap_or(false);
+                                if lines > i64::from(limit) && !approved {
+                                    value["note"] = json!(format!(
+                                        "This plan is about {lines} lines, over this workspace's limit of {limit}. Ask the person to approve it with ask_user before you hand work to the Coder."
+                                    ));
+                                }
+                            }
                         }
                         Ok(value)
                     }

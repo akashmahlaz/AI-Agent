@@ -12,7 +12,7 @@ what grew and by how much.
 |---|---|---|
 | Web build | `scripts/perf/web-size.mjs` | Main script (the one the shell loads on every page), main CSS, largest chunk, total JS and CSS (gzip), whole `dist/client` |
 | Server build | `scripts/perf/server-size.mjs` | Release binary size |
-| Server under load | `scripts/perf/load.mjs` | Idle memory; memory per open keep-alive connection (2,000 open); memory per open SSE stream (2,000 viewers of one live run); requests per second and p50/p95 for `/healthz`, `/readyz`, `/auth/me`, `/agent/conversations` at 64 connections; a burst of 2,000 connections; memory after all of it |
+| Server under load | `scripts/perf/load.mjs` | Idle memory; memory per open keep-alive connection (2,000 open); memory per open SSE stream (2,000 viewers of one live run); memory per viewer of one workspace's live channel (2,000 viewers) and how long one event takes to reach them all; requests per second and p50/p95 for `/healthz`, `/readyz`, `/auth/me`, `/agent/conversations` at 64 connections; a burst of 2,000 connections; memory after all of it |
 | First page load | `scripts/perf/pages.mjs` | `/` and `/chat` in headless Chrome, empty cache, emulated Fast 4G: bytes downloaded, requests, first and largest contentful paint, JS heap, script time (best of three) |
 
 The load test needs no paid service. It uses Node's own HTTP client on a few
@@ -28,10 +28,11 @@ answer so a run stays open, and a server started on a fresh Postgres by
 | Main CSS | 38.3 KB (9.1 KB gzip) | 40 KB (9.8 KB gzip) |
 | Largest chunk (code editor) | 326.6 KB (103 KB gzip) | 337 KB (107 KB gzip) |
 | All JS, gzip | 1.26 MB | 1.32 MB |
-| Server binary | 19.0 MB | 20.0 MB (raised Dec 26: workspaces, members, groups, roles, invites, sessions and the audit writer, about 45 endpoints, added 1.2 MB) |
+| Server binary | 20.2 MB | 20.9 MB (raised Dec 26: workspaces, members, groups, roles, invites, sessions and the audit writer, about 45 endpoints, added 1.2 MB; raised again Dec 26: the team of separate agents, questions, plans, checks and reviews, the board, inbox, share links, analytics, the agents' settings and AGENTS.md, the GitHub webhook and the workspace live channel, about 35 endpoints, added 1.2 MB) |
 | Server idle memory | 12 MB | 19 MB |
 | Memory per open connection | 12 KB | 24 KB |
 | Memory per open SSE stream | 30–38 KB | 64 KB |
+| Memory per viewer of a workspace's live channel (2,000 viewers) | 17 KB; one event reached all 2,000 in 28 ms | 64 KB; ≤ 2 s |
 | `/healthz` | 50k req/s, p95 2.4 ms | ≥ 20k req/s, p95 ≤ 8 ms |
 | `/auth/me` | 19k req/s, p95 6.4 ms | ≥ 7k req/s, p95 ≤ 20 ms |
 | `/agent/conversations` | 12k req/s, p95 7.9 ms | ≥ 4.5k req/s, p95 ≤ 25 ms |

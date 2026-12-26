@@ -59,7 +59,26 @@ export function ReviewPanel(props: {
   }, [props.focus])
   const current = files.find((f) => f.path === sel) ?? files[0]
   const summary = useMemo(() => lastSummary(props.messages), [props.messages])
-  const test = useMemo(() => lastTest(props.messages), [props.messages])
+  // The team's own record: the Reviewer's line notes and verdict, the Tester's checks.
+  const notesQ = useQuery({
+    queryKey: ['review-notes', id],
+    queryFn: () => api<{ comments: PanelNote[] }>(`/agent/conversations/${id}/review-comments`).then((r) => r.comments),
+    enabled: open,
+  })
+  const teamQ = useQuery({
+    queryKey: ['team', id],
+    queryFn: () => api<{ checkRuns: { passed: number; failed: number; status: string }[]; review: { verdict?: string } | null }>(`/agent/conversations/${id}/team`),
+    enabled: open,
+  })
+  const notes = useMemo(() => (notesQ.data ?? []).filter((n) => n.author === 'agent' && n.state !== 'resolved'), [notesQ.data])
+  const test = useMemo(() => {
+    const runs = teamQ.data?.checkRuns ?? []
+    if (!runs.length) return lastTest(props.messages)
+    const passed = runs[0]!.passed
+    const failed = runs[0]!.failed
+    return { ok: runs[0]!.status === 'passed', text: failed ? `${failed} of ${passed + failed} tests failed` : `${passed} tests passed` }
+  }, [teamQ.data, props.messages])
+  const reviewed = teamQ.data?.review ? teamQ.data.review.verdict === 'approve' : !!summary
   const shown = all || files.length <= SHOWN + 1 ? files : files.slice(0, SHOWN)
   const rest = files.slice(shown.length)
 
@@ -114,7 +133,8 @@ export function ReviewPanel(props: {
                   key={current.path}
                   conversationId={id}
                   file={current}
-                  note={current === files[0] ? summary : null}
+                  note={notes.length ? null : current === files[0] ? summary : null}
+                  lineNotes={notes.filter((n) => n.path === current.path)}
                 />
               )}
               {data.truncated && <p className="pnote">The diff is too long to show in full.</p>}
@@ -135,7 +155,7 @@ export function ReviewPanel(props: {
                 </svg>
               )}
               {test.text}
-              {summary && ' · reviewed'}
+              {reviewed && ' · reviewed'}
             </>
           ) : (
             'No tests run yet'
@@ -159,7 +179,17 @@ function Counts({ f }: { f: FileEntry }) {
   )
 }
 
-function FileDiff({ conversationId, file, note }: { conversationId: string; file: FileEntry; note: string | null }) {
+interface PanelNote {
+  path: string
+  line: number
+  side: string
+  body: string
+  agent: string | null
+  author: string
+  state: string
+}
+
+function FileDiff({ conversationId, file, note, lineNotes = [] }: { conversationId: string; file: FileEntry; note: string | null; lineNotes?: PanelNote[] }) {
   // A new file has no diff: show its contents as added lines.
   const { data, isLoading, error } = useQuery({
     queryKey: ['new-file', conversationId, file.path],
@@ -207,6 +237,17 @@ function FileDiff({ conversationId, file, note }: { conversationId: string; file
               </div>
             </div>
           )}
+          {l.kind !== 'hunk' &&
+            lineNotes
+              .filter((x) => x.line === l.n && (x.side === 'LEFT') === (l.kind === 'del'))
+              .map((x, k) => (
+                <div key={k} className="note">
+                  <AgentTag role="reviewer" />
+                  <div>
+                    <b style={{ fontWeight: 500 }}>Reviewer</b> · {x.body}
+                  </div>
+                </div>
+              ))}
         </Fragment>
       ))}
       {lines.length > MAX_LINES && <div className="fn">… {lines.length - MAX_LINES} more lines</div>}
