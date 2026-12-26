@@ -184,6 +184,7 @@ pub async fn switch(State(state): State<AppState>, headers: HeaderMap, Path(ws):
     let (auth, _m) = in_ws(&state, &headers, ws).await?;
     sqlx::query("update users set current_workspace_id = $2 where id = $1").bind(auth.user_id).bind(ws).execute(&state.db).await?;
     audit::write(&state.db, Audit::person(auth.user_id, "workspace.switched").workspace(ws).req(&headers)).await?;
+    perm::changed();
     Ok(Json(json!({ "ok": true, "currentId": ws })))
 }
 
@@ -557,6 +558,7 @@ pub async fn open(State(state): State<AppState>, headers: HeaderMap, Path(ws): P
     if first {
         audit::write(&state.db, Audit::person(auth.user_id, "workspace.opened").workspace(ws).after(json!({ "invitesSent": held.len() })).req(&headers)).await?;
     }
+    perm::changed();
     Ok(Json(json!({ "ok": true, "invitesSent": held.len(), "currentId": ws })))
 }
 
@@ -749,6 +751,7 @@ async fn change_roles(state: &AppState, headers: &HeaderMap, ws: Uuid, ids: &[Uu
         audit::write(&mut *tx, Audit::person(auth.user_id, "member.role_changed").workspace(ws).target("member", *id, Some(name)).before(before).after(json!({ "role": to.key() })).req(headers)).await?;
     }
     tx.commit().await?;
+    perm::changed();
     Ok(Json(json!({ "ok": true, "role": to.key(), "changed": people.len() })))
 }
 
@@ -826,6 +829,7 @@ async fn set_status(state: &AppState, headers: &HeaderMap, ws: Uuid, ids: &[Uuid
         audit::write(&mut *tx, Audit::person(auth.user_id, kind).workspace(ws).target("member", *id, Some(name)).before(json!({ "status": from })).after(json!({ "status": to })).req(headers)).await?;
     }
     tx.commit().await?;
+    perm::changed();
     let stopped = if to == "active" { 0 } else { stop_runs(state, ws, ids).await? };
     Ok(Json(json!({ "ok": true, "status": to, "changed": people.len(), "runsStopped": stopped })))
 }
@@ -1390,6 +1394,7 @@ pub async fn create_role(State(state): State<AppState>, headers: HeaderMap, Path
         None => 0,
     };
     tx.commit().await?;
+    perm::changed();
     let mut out = load_role(&state.db, ws, id).await?;
     out["given"] = json!(given);
     Ok(Json(out))
@@ -1436,6 +1441,7 @@ pub async fn update_role(State(state): State<AppState>, headers: HeaderMap, Path
         None => 0,
     };
     tx.commit().await?;
+    perm::changed();
     let mut out = load_role(&state.db, ws, rid).await?;
     out["given"] = json!(given);
     Ok(Json(out))
@@ -1451,6 +1457,7 @@ pub async fn set_role_members(State(state): State<AppState>, headers: HeaderMap,
     let mut tx = state.db.begin().await?;
     let n = assign_role(&mut tx, &headers, auth.user_id, ws, rid, role["name"].as_str().unwrap_or(""), ends, &p.ids).await?;
     tx.commit().await?;
+    perm::changed();
     Ok(Json(json!({ "ok": true, "changed": n })))
 }
 
@@ -1539,6 +1546,7 @@ pub async fn confirm_transfer(State(state): State<AppState>, headers: HeaderMap,
     sqlx::query("update ownership_transfers set confirmed_at = now() where id = $1").bind(t.try_get::<Uuid, _>("id")?).execute(&mut *tx).await?;
     audit::write(&mut *tx, Audit::person(auth.user_id, "workspace.ownership_transferred").workspace(ws).target("member", to, Some(&target.3)).before(json!({ "owner": from })).after(json!({ "owner": to })).req(&headers)).await?;
     tx.commit().await?;
+    perm::changed();
     Ok(Json(json!({ "ok": true, "owner": to, "ownerName": target.3, "workspaceId": ws })))
 }
 

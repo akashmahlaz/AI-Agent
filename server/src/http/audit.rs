@@ -136,8 +136,13 @@ impl Audit {
     }
 }
 
-/// Writes one row.
-pub async fn write<'e, E: PgExecutor<'e>>(db: E, a: Audit) -> AppResult<()> {
+/// Writes one row. The work is boxed so the many callers share one copy of
+/// it instead of each carrying its own (this keeps the binary small).
+pub fn write<'e, E: PgExecutor<'e> + 'e>(db: E, a: Audit) -> futures::future::BoxFuture<'e, AppResult<()>> {
+    Box::pin(write_row(db, a))
+}
+
+async fn write_row<'e, E: PgExecutor<'e>>(db: E, a: Audit) -> AppResult<()> {
     sqlx::query(
         "insert into audit_logs (id, user_id, action, subject_type, subject_id, metadata, workspace_id, actor_kind,
                                  actor_label, target_label, before, after, ip_address, device, request_id)
@@ -164,7 +169,7 @@ pub async fn write<'e, E: PgExecutor<'e>>(db: E, a: Audit) -> AppResult<()> {
 
 /// Writes a row and only logs a failure: for changes that already happened
 /// outside the database (a pushed branch), where refusing now helps no one.
-pub async fn write_logged<'e, E: PgExecutor<'e>>(db: E, a: Audit) {
+pub async fn write_logged<'e, E: PgExecutor<'e> + 'e>(db: E, a: Audit) {
     let kind = a.kind.clone();
     if let Err(err) = write(db, a).await {
         tracing::error!(kind, "could not write audit row: {err}");

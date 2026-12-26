@@ -585,6 +585,7 @@ pub async fn accept(State(state): State<AppState>, headers: HeaderMap, Path(toke
     sqlx::query("update users set current_workspace_id = $2 where id = $1").bind(auth.user_id).bind(f.ws).execute(&mut *tx).await?;
     audit::write(&mut *tx, Audit::person(auth.user_id, "member.joined").workspace(f.ws).target("member", auth.user_id, Some(&name)).after(json!({ "role": f.role, "groups": f.groups, "invitedBy": f.invited_by, "invite": f.id })).req(&headers)).await?;
     tx.commit().await?;
+    perm::changed();
     let d = details(&state, &f).await?;
     Ok(Json(json!({ "ok": true, "workspaceId": f.ws, "name": name, "invite": d })))
 }

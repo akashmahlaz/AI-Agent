@@ -4,7 +4,7 @@
 // expired and wrong-account cases. Opened from an invite link it is live:
 // the server's invite, and joining accepts it for the signed-in address.
 // With ?state= it previews the design's sample.
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ApiError, api, apiFetch, clearSession, getUser, post } from '@/lib/api'
@@ -95,6 +95,7 @@ export function InvitePage() {
     enabled: live,
     retry: false,
   })
+  const qc = useQueryClient()
   const [liveState, setLiveState] = useState<State | null>(null)
   /** Joined for real (not picked in the preview): the workspace opens by itself. */
   const [real, setReal] = useState(false)
@@ -131,7 +132,13 @@ export function InvitePage() {
   const ops: LiveOps | undefined = live && token
     ? {
         signedIn: !!signedIn,
-        accept: () => post<{ workspaceId: string }>(`/invites/${token}/accept`, {}),
+        accept: () =>
+          post<{ workspaceId: string }>(`/invites/${token}/accept`, {}).then((r) => {
+            // The joined workspace is now the current one: the sidebar and tasks follow.
+            void qc.invalidateQueries({ queryKey: ['workspaces'] })
+            void qc.invalidateQueries({ queryKey: ['conversations'] })
+            return r
+          }),
         requestNew: () => post(`/invites/${token}/request-new`, {}),
         signIn: () => `/login?next=${encodeURIComponent('/invite/' + token)}`,
         signOut: async () => {
