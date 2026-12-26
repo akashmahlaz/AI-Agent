@@ -35,12 +35,12 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [login](login.md) | 17 | 13 | 3 | 0 | 1 | 1 | 35 |
 | [members](members.md) | 61 | 32 | 10 | 2 | 3 | 0 | 108 |
 | [mobile](mobile.md) | 3 | 14 | 26 | 12 | 11 | 0 | 66 |
-| [onboarding](onboarding.md) | 34 | 34 | 0 | 0 | 0 | 5 | 73 |
+| [onboarding](onboarding.md) | 35 | 34 | 0 | 0 | 0 | 4 | 73 |
 | [org-billing](org-billing.md) | 3 | 26 | 32 | 17 | 4 | 0 | 82 |
 | [org-providers](org-providers.md) | 5 | 22 | 30 | 21 | 2 | 0 | 80 |
 | [org-security](org-security.md) | 38 | 17 | 8 | 7 | 3 | 0 | 73 |
 | [org](org.md) | 38 | 19 | 22 | 8 | 0 | 6 | 93 |
-| [palette](palette.md) | 43 | 37 | 0 | 0 | 1 | 3 | 84 |
+| [palette](palette.md) | 42 | 37 | 0 | 0 | 1 | 4 | 84 |
 | [policies](policies.md) | 4 | 34 | 43 | 16 | 3 | 0 | 100 |
 | [pricing](pricing.md) | 19 | 24 | 1 | 0 | 8 | 8 | 60 |
 | [privacy](privacy.md) | 38 | 9 | 0 | 0 | 12 | 2 | 61 |

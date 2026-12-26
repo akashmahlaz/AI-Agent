@@ -67,13 +67,13 @@ What the server does today for these steps: GitHub is real (GitHub App install v
 | onboarding-059 | 4 First task | Pick an idea | Fills the task and focuses the box | real (client only) | nothing |
 | onboarding-060 | 4 First task | Too short | Start disabled under 8 characters; pressing it shows "Add a little more detail, even one sentence helps." | real (client only) | nothing |
 | onboarding-061 | 4 First task | Keyboard start | ⌘/Ctrl + Enter starts the task | real (client only) | nothing |
-| onboarding-062 | 4 First task | What happens next | P plans → C writes → T tests → R reviews → you open the PR | differs (one agent runs; the agent opens the PR) | Real agent roles on the server; person-triggered PR endpoint |
+| onboarding-062 | 4 First task | What happens next | P plans → C writes → T tests → R reviews → you open the PR | real | nothing (Planner, Coder, Tester and Reviewer run as separate agent runs; the Reviewer pushes the task's branch and the person opens the pull request from the review page) |
 | onboarding-063 | 4 First task | Start the task | Spinner "Starting", Back disabled; task, repo, branch and mode kept (lc-first-task); the app opens with the task running | real | nothing (POST /agent/runs with prompt, repo, base branch, work branch and effort, then the task opens at /chat/<id> with its run) |
 | onboarding-064 | Preview | Heading | "What should the team build today?" → "What should the team build in <repo>?" on step 4 | real (client only) | nothing |
 | onboarding-065 | Preview | Composer text and send | Mirrors the task text; send arrow lights at 8+ characters | real (client only) | nothing |
 | onboarding-066 | Preview | Run state | On start: title (cut at 46), team avatars appear with the Planner busy, "Running" list gets the task "<repo> · 4 agents", the thread shows your message and "Planner · Thinking… Ns" counting up | real (client only) | "4 agents" needs real agent roles |
 | onboarding-067 | Preview | Empty states | "No tasks yet", "Connect GitHub to see them", "Your account · GitHub not connected", "Connect a repository to begin." | real (client only) | nothing |
-| onboarding-068 | Preview | Hint | "Nothing reaches your repository until you open the pull request." | differs (the agent opens the PR) | Person-triggered PR endpoint |
+| onboarding-068 | Preview | Hint | "Nothing reaches your repository until you open the pull request." | differs ("Nothing reaches your repository until you open the pull request": the Reviewer's publish_changes pushes the task's own branch to the repository before any pull request) | copy to say the work arrives on its own branch and nothing reaches the default branch until you merge, or hold the push until the person opens the pull request |
 | onboarding-069 | Preview | Label | "Your workspace, as you set it up" | real | nothing |
 | onboarding-070 | Flow | Who sees setup | New accounts land here after verifying | real | nothing (email sign-up arrives after verifying; GitHub and Google sign-up arrive here while users.onboarded_at is empty) |
 | onboarding-071 | Flow | Signed-in only | (implied) | real (redirects to /login?next= when signed out) | nothing |
@@ -92,4 +92,4 @@ What the server does today for these steps: GitHub is real (GitHub App install v
 - Real separate agent roles
 
 ## Counts
-real: 34 · real (client only): 34 · sample: 0 · simulated: 0 · missing: 0 · differs: 5 · total: 73
+real: 35 · real (client only): 34 · sample: 0 · simulated: 0 · missing: 0 · differs: 4 · total: 73
