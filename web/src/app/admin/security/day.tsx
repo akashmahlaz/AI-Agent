@@ -5,8 +5,9 @@
 import { useState } from 'react'
 import { Avatar } from '@/app/ui-kit/avatar'
 import { cx } from '@/app/ui-kit/cx'
-import { DAYS, H1, IDLES, LENGTHS, PEOPLE, dur, hm, pct, simulate } from './security.data'
-import { secApi, useLive } from './security.api'
+import { useQuery } from '@tanstack/react-query'
+import { DAYS, H1, IDLES, LENGTHS, PEOPLE, dayFrom, dur, hm, pct, simulate, type Day } from './security.data'
+import { daysQuery, secApi, useLive } from './security.api'
 import { errText } from '@/app/org/api'
 
 const AXIS = [8, 10, 12, 14, 16, 18, 20, 22]
@@ -20,13 +21,21 @@ export function DayUnderRules({ loading, fresh, toast }: { loading: boolean; fre
         idle: IDLES.find(([h]) => Math.round(h * 60) === live.data.sessions.idleMinutes)?.[0] ?? 4,
       }
     : { len: fresh ? 168 : 12, idle: fresh ? 4 : 1 }
-  const [who, setWho] = useState('Meera Iyer')
+  // Live: the three most active people's latest real day.
+  const dQ = useQuery({ ...daysQuery(live?.ws ?? ''), enabled: !!live })
+  const liveDays: Record<string, Day & { weekday: string }> | null = live
+    ? Object.fromEntries((dQ.data ?? []).map((p) => [p.name, { ...dayFrom(p.acts), role: [p.role[0]!.toUpperCase() + p.role.slice(1), p.groups].filter(Boolean).join(' · ') }]))
+    : null
+  const people = liveDays ? Object.keys(liveDays) : PEOPLE
+  const [pick, setWho] = useState('Meera Iyer')
+  const who = people.includes(pick) ? pick : (people[0] ?? '')
   const [len, setLen] = useState(start.len)
   const [idle, setIdle] = useState(start.idle)
   const [saved, setSaved] = useState(start)
 
-  const d = DAYS[who]!
-  const { asks, outs } = simulate(who, len, idle)
+  const empty: Day & { weekday: string } = { role: '', note: live && dQ.isPending ? '' : 'Nobody has done anything here in the last two weeks yet. Days show up once people start tasks and review work.', acts: [], gaps: [], weekday: 'day' }
+  const d = liveDays ? (liveDays[who] ?? empty) : { ...DAYS[who]!, weekday: 'Tuesday' }
+  const { asks, outs } = simulate(who, len, idle, d)
   const n = asks.length
   const extra = asks.filter((a) => a[1] !== 'first')
   const dirty = len !== saved.len || idle !== saved.idle
@@ -38,13 +47,13 @@ export function DayUnderRules({ loading, fresh, toast }: { loading: boolean; fre
         <div className="tx">
           <h2 id="hDay">A day under these rules</h2>
           <p>
-            Every security setting is a trade between how often people are interrupted and how long an open laptop stays useful to someone else. See it on a real Tuesday before you
+            Every security setting is a trade between how often people are interrupted and how long an open laptop stays useful to someone else. See it on {live ? 'a real day from your team' : 'a real Tuesday'} before you
             save it.
           </p>
         </div>
         <div className="people" role="group" aria-label="Whose day">
           {!loading &&
-            PEOPLE.map((p) => (
+            people.map((p) => (
               <button key={p} type="button" className="pp" aria-pressed={p === who} onClick={() => setWho(p)}>
                 <Avatar name={p} />
                 {p.split(' ')[0]}
@@ -59,7 +68,7 @@ export function DayUnderRules({ loading, fresh, toast }: { loading: boolean; fre
       <div style={{ fontSize: 13.5, color: 'var(--soft)' }}>
         {!loading && (
           <>
-            <b style={{ fontWeight: 500, color: 'var(--ink)' }}>{who}'s Tuesday.</b> {d.note}
+            {who && <b style={{ fontWeight: 500, color: 'var(--ink)' }}>{`${who}\u2019s ${d.weekday}.`}</b>} {d.note}
           </>
         )}
       </div>

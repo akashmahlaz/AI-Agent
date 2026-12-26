@@ -82,6 +82,20 @@ export const sessionsQuery = (ws: string) => ({
   queryFn: () => api<{ sessions: ApiSession[] }>(`/workspaces/${ws}/sessions`).then((r) => r.sessions),
 })
 
+/** A real person's latest day of actions (GET /workspaces/{id}/security/days). */
+export interface ApiDay {
+  id: string
+  name: string
+  role: string
+  groups: string | null
+  acts: { at: string; action: string; device: string | null }[]
+}
+export const daysQuery = (ws: string) => ({
+  queryKey: ['workspace', ws, 'security-days'] as const,
+  queryFn: () => api<{ people: ApiDay[] }>(`/workspaces/${ws}/security/days`).then((r) => r.people),
+  staleTime: 5 * 60_000,
+})
+
 const send = <T>(method: string, path: string, body?: unknown) =>
   api<T>(path, {
     method,

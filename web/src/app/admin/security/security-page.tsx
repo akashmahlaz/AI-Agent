@@ -12,7 +12,7 @@ import { Link } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useWorkspaceId, useWorkspaces } from '@/app/org/workspace'
 import { getUser } from '@/lib/api'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { PreviewBar, usePreview, DESIGN_TOOLS } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { route } from '@/app/org/routes'
@@ -46,13 +46,13 @@ const JUMP: [string, string][] = [
 export function SecurityPage() {
   const [state, setState] = usePreview(STATES)
   const [mode, setMode] = useState<Mode>('loading')
-  const [feed, setFeed] = useState<FeedItem[]>(() => seedFeed('filled'))
+  const [feed, setFeed] = useState<FeedItem[]>(() => (DESIGN_TOOLS ? seedFeed('filled') : []))
   const [toastNode, toast] = useToast()
   const scroller = useAdminScroller()
   const loaded = useRef(false)
   const qc = useQueryClient()
   const wsId = useWorkspaceId()
-  const wsName = useWorkspaces().current?.name ?? 'Kirana Labs'
+  const wsName = useWorkspaces().current?.name ?? (DESIGN_TOOLS ? 'Kirana Labs' : '')
   const isLive = state === 'filled' && !!wsId
   const ws = wsId ?? ''
   const sQ = useQuery({ ...securityQuery(ws), enabled: isLive })
@@ -92,7 +92,8 @@ export function SecurityPage() {
   // Draw a state, as the design's setState does. The first Filled view
   // shows the loading skeleton for a moment, as the design does.
   useEffect(() => {
-    if (isLive) return
+    // Outside development the page waits for the live workspace; it never draws the sample.
+    if (isLive || !DESIGN_TOOLS) return
     const draw = (m: Mode) => {
       setMode(m)
       setFeed(seedFeed(m))
@@ -182,7 +183,7 @@ export function SecurityPage() {
           loading={loading}
           fresh={fresh}
           toast={toast}
-          onSignedOutAll={(n) => setFeed((f) => [['r', 'Sign out everywhere', `Used by ${live ? 'you' : 'Akashdeep'}. ${n ?? 63} sessions ended.`, 'Now'], ...f])}
+          onSignedOutAll={(n) => setFeed((f) => [['r', 'Sign out everywhere', `Used by ${live ? 'you' : 'Akashdeep'}. ${n ?? (live ? 0 : 63)} sessions ended.`, 'Now'], ...f])}
         />
         <TwoStep key={'t' + mode + (live ? 'L' : '')} loading={loading} fresh={fresh} toast={toast} />
         {/* Customer-managed keys aren't built: the live workspace shows the default keys. */}
