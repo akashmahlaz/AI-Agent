@@ -12,7 +12,9 @@ export function CompanyPolicies({
   one,
   loading,
   onMode,
+  ent = 'Kirana Group',
 }: {
+  ent?: string
   wss: Workspace[]
   modes: Record<RuleKey, Mode>
   /** The account holds one workspace (Kirana Labs). */
@@ -34,7 +36,7 @@ export function CompanyPolicies({
         <div className="inh">
           <div className="arrow">
             <span>
-              <b style={{ fontWeight: 500, color: 'var(--ink)' }}>Kirana Group</b>
+              <b style={{ fontWeight: 500, color: 'var(--ink)' }}>{ent}</b>
             </span>
             <ArrowRight />
             <span>
@@ -84,7 +86,7 @@ export function CompanyPolicies({
                       </Tag>
                     ) : (
                       <Tag tone="ok" dot>
-                        {layer.length > 1 ? `All ${layer.length} follow` : 'Kirana Labs follows'}
+                        {layer.length > 1 ? `All ${layer.length} follow` : `${layer[0]?.n ?? 'Kirana Labs'} follows`}
                       </Tag>
                     )}
                   </span>

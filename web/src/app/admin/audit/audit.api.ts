@@ -6,6 +6,14 @@ import { short } from '@/app/org/api'
 import { H, START, type Actor, type AuditEvent, type Change, type ColId, type DestId, type Seg, type TypeId } from './audit.data'
 import type { Filters } from './audit.logic'
 
+/**
+ * The company audit log (?scope=enterprise, from the enterprise account's
+ * "Company audit log"): the same page over every workspace of the company
+ * account, read from /enterprise/audit.
+ */
+export const companyScope = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('scope') === 'enterprise'
+const base = (ws: string) => (companyScope() ? '/enterprise/audit' : `/workspaces/${ws}/audit`)
+
 export interface ApiAudit {
   id: string
   at: string
@@ -81,7 +89,7 @@ export async function loadWindow(ws: string, days: number): Promise<ApiAudit[]> 
   const out: ApiAudit[] = []
   let cursor: string | null = null
   for (let i = 0; i < 10; i++) {
-    const p: Page = await api<Page>(`/workspaces/${ws}/audit/events?days=${days}&limit=500${cursor ? '&cursor=' + cursor : ''}`)
+    const p: Page = await api<Page>(`${base(ws)}/events?days=${days}&limit=500${cursor ? '&cursor=' + cursor : ''}`)
     out.push(...p.events)
     cursor = p.next
     if (!cursor) break
@@ -89,13 +97,15 @@ export async function loadWindow(ws: string, days: number): Promise<ApiAudit[]> 
   return out
 }
 
-export const loadEvent = (ws: string, id: string) => api<{ event: ApiAudit; thread: ApiAudit[] }>(`/workspaces/${ws}/audit/events/${id}`)
+export const loadEvent = (ws: string, id: string) => api<{ event: ApiAudit; thread: ApiAudit[] }>(`${base(ws)}/events/${id}`)
 
 /**
  * New events as they're written. Calls `onEvent` for each; resolves when
  * the stream ends (`onDrop` says it ended by itself) or `signal` aborts.
  */
 export async function follow(ws: string, onEvent: (e: ApiAudit) => void, signal: AbortSignal): Promise<'aborted' | 'dropped'> {
+  // The company log has no live stream of its own: it waits until the page leaves.
+  if (companyScope()) return new Promise((done) => signal.addEventListener('abort', () => done('aborted'), { once: true }))
   try {
     const res = await fetch(`${API_URL}/workspaces/${ws}/audit/stream`, { headers: { Authorization: `Bearer ${getToken() ?? ''}`, Accept: 'text/event-stream' }, signal })
     if (!res.ok || !res.body) return 'dropped'

@@ -41,6 +41,8 @@ export interface Workspace {
   /** The workspace you are in: its row opens its admin console. */
   you?: boolean
   groups: string[]
+  /** Live: each group's id, in the order of `groups`. */
+  gids?: string[]
   repos: string[]
   /** The rules that apply in it, for the move preview. */
   eff: { parallel: number; time: number; review: string }
@@ -111,6 +113,8 @@ export const plain = (r: Rich) => r.map((x) => (typeof x === 'string' ? x : x.em
 
 /** Someone who can move between workspaces. */
 export interface Mover {
+  /** Live: the person's id. */
+  id?: string
   n: string
   ws: WsId
   g: string
@@ -153,6 +157,8 @@ export const GROUP_REPOS: Record<string, string[]> = {
 
 export type MoveKind = 'person' | 'repo'
 export interface Move {
+  /** Live: the move's id (for Undo). */
+  id?: string
   kind: MoveKind
   n: string
   from: string
@@ -177,7 +183,37 @@ export interface World {
   people: Mover[]
   repos: MovingRepo[]
   moves: Move[]
+  /** Live: the repositories a group starts tasks in, by "workspace id/group name". */
+  groupRepos?: Record<string, string[]>
+  /** Live: the company rules' sentences, from the server. */
+  rules?: Pick<Rule, 'k' | 's' | 'h' | 'short'>[]
+  /** Live: the company account's name. */
+  ent?: string
+  po?: string
+  billedTo?: { name: string; email: string | null }
+  rates?: { seat: number; pool: number; extra: number }
 }
+
+/** The design's rule sentences, kept so the preview states can go back to them. */
+const SAMPLE_TEXT = RULES.map((r) => ({ s: r.s, h: r.h }))
+
+/**
+ * Puts the server's rule sentences on RULES (every component reads the
+ * rules from there), or the design's back when `list` is undefined.
+ */
+export function applyRuleText(list?: Pick<Rule, 'k' | 's' | 'h'>[]) {
+  RULES.forEach((r, i) => {
+    const x = list?.find((y) => y.k === r.k)
+    Object.assign(r, x ? { s: x.s, h: x.h } : SAMPLE_TEXT[i])
+  })
+}
+
+/** The repositories a group starts tasks in. */
+export const groupRepos = (w: World, ws: WsId, g: string) => (w.groupRepos ? (w.groupRepos[ws + '/' + g] ?? []) : (GROUP_REPOS[g] ?? []))
+
+/** This month's name and the next bill's day ("December", "January 1"). */
+export const MONTH = new Date().toLocaleString('en-US', { month: 'long' })
+export const NEXT_BILL = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1).toLocaleString('en-US', { month: 'long', day: 'numeric' })
 
 export const freshWorld = (): World => structuredClone({
   wss: WORKSPACES,

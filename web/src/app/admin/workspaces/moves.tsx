@@ -4,13 +4,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Avatar } from '@/app/ui-kit/avatar'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
 import { ArrowRight, Book, Lock, Square, Svg } from './bits'
-import { GROUP_REPOS, type MoveKind, type Mover, type MovingRepo, type World, type Workspace, type WsId } from './workspaces.data'
+import { groupRepos, NEXT_BILL, type MoveKind, type Mover, type MovingRepo, type World, type Workspace, type WsId } from './workspaces.data'
 
 export interface MoveRequest {
   kind: MoveKind
   index: number
   to: WsId
   group: string
+  when: 'now' | 'jan'
 }
 
 const ICON: Record<string, ReactNode> = {
@@ -76,12 +77,12 @@ function pickTo(kind: MoveKind, from: WsId, prev: WsId | '', wss: Workspace[]): 
   return opts[0]!.id
 }
 
-export function Moves({ world, loading, onMove }: { world: World; loading?: boolean; onMove: (m: MoveRequest) => void }) {
+export function Moves({ world, loading: loadingProp, onMove }: { world: World; loading?: boolean; onMove: (m: MoveRequest) => void }) {
   const { wss } = world
-  const WS = (id: WsId) => wss.find((w) => w.id === id)!
+  const WS = (id: WsId) => wss.find((w) => w.id === id) ?? wss[0]!
   const [kind, setKind] = useState<MoveKind>('person')
   const [who, setWho] = useState(0)
-  const [to, setTo] = useState<WsId>(() => pickTo('person', world.people[0]!.ws, '', wss))
+  const [to, setTo] = useState<WsId>(() => pickTo('person', (world.people[0] ?? world.repos[0])?.ws ?? wss[0]!.id, '', wss))
   const [group, setGroup] = useState(() => groupOptions('person', WS(to))[0]!)
   const [when, setWhen] = useState<'now' | 'jan'>('now')
   const [busy, setBusy] = useState(false)
@@ -89,7 +90,9 @@ export function Moves({ world, loading, onMove }: { world: World; loading?: bool
   useEffect(() => () => clearTimeout(timer.current), [])
 
   const list: (Mover | MovingRepo)[] = kind === 'person' ? world.people : world.repos
-  const x = list[who] ?? list[0]!
+  // Nobody to move (only owners, or no repositories): the form waits like it does while loading.
+  const loading = loadingProp || !list.length
+  const x: Mover | MovingRepo = list[who] ?? list[0] ?? { n: '', ws: wss[0]!.id, g: '', running: 0 }
 
   // Choose what moves: the destination and group follow, as the design's form does.
   const choose = (k: MoveKind, i: number, prevTo: WsId | '', l: (Mover | MovingRepo)[] = k === 'person' ? world.people : world.repos) => {
@@ -102,15 +105,15 @@ export function Moves({ world, loading, onMove }: { world: World; loading?: bool
 
   const from = WS(x.ws)
   const dest = WS(to)
-  const whenText = when === 'jan' ? 'from January 1' : 'from today'
+  const whenText = when === 'jan' ? 'from ' + NEXT_BILL : 'from today'
   let title: ReactNode
   let items: ReactNode
   let label: string
   if (kind === 'person') {
     const p = x as Mover
     const first = p.n.split(' ')[0]!
-    const lose = GROUP_REPOS[p.g] ?? []
-    const gain = GROUP_REPOS[group] ?? []
+    const lose = groupRepos(world, p.ws, p.g)
+    const gain = groupRepos(world, to, group)
     const rc: string[] = []
     if (dest.eff.parallel !== from.eff.parallel) rc.push(`up to ${dest.eff.parallel} tasks at once (was ${from.eff.parallel})`)
     if (dest.eff.review !== from.eff.review) rc.push(`${dest.eff.review} approve before a pull request opens`)
@@ -134,7 +137,7 @@ export function Moves({ world, loading, onMove }: { world: World; loading?: bool
         ) : (
           <Li icon="same" h="No running tasks" s={`Past tasks and pull requests stay in ${from.n}.`} />
         )}
-        <Li icon="lock" h="Sign-in stays the same" s="Okta covers every workspace in Kirana Group." />
+        <Li icon="lock" h="Sign-in stays the same" s={world.ent ? `${world.ent}’s sign-in rule covers every workspace.` : 'Okta covers every workspace in Kirana Group.'} />
       </>
     )
     label = `Move ${first}`
@@ -169,7 +172,7 @@ export function Moves({ world, loading, onMove }: { world: World; loading?: bool
     timer.current = setTimeout(
       () => {
         setBusy(false)
-        onMove({ kind, index: who, to, group })
+        onMove({ kind, index: who, to, group, when })
         // The form starts again from the first in the list, keeping the destination when it fits.
         const l = kind === 'person' ? world.people : world.repos
         const moved = { ...l[who]!, ws: to }
@@ -268,7 +271,7 @@ export function Moves({ world, loading, onMove }: { world: World; loading?: bool
               <label htmlFor="mvWhen">When</label>
               <select className="sel" id="mvWhen" value={when} onChange={(e) => setWhen(e.target.value as 'now' | 'jan')}>
                 <option value="now">Now, after running tasks finish</option>
-                <option value="jan">On January 1, with the new bill</option>
+                <option value="jan">On {NEXT_BILL}, with the new bill</option>
               </select>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
@@ -301,7 +304,7 @@ export function Moves({ world, loading, onMove }: { world: World; loading?: bool
           <small>Recent moves</small>
         </div>
         <div className="moves">
-          {!loading &&
+          {!loadingProp &&
             (world.moves.length ? (
               world.moves.map((m, i) => (
                 <div key={i + m.n + m.when} className="mvr">

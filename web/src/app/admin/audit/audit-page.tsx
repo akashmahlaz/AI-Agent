@@ -19,7 +19,7 @@ import { ALL_TYPES, COLS, H, LIVE, MIN, NOW0, T, emptyLog, plain, seedLog, setCl
 import { agoS, hm, match, searchWords, setGroupNames, type ChipKey, type Filters, type Tz } from './audit.logic'
 import { groupsQuery, membersQuery, errText, short } from '@/app/org/api'
 import { useWorkspaceId } from '@/app/org/workspace'
-import { destApi, downloadCsv, follow, loadEvent, loadWindow, newSigningSecret, params, toEvent, type ApiAudit, type ApiDest } from './audit.api'
+import { companyScope, destApi, downloadCsv, follow, loadEvent, loadWindow, newSigningSecret, params, toEvent, type ApiAudit, type ApiDest } from './audit.api'
 import { Svg } from './bits'
 import { Timeline } from './timeline'
 import { FilterBar, Chips } from './filters'
@@ -68,7 +68,7 @@ export function AuditPage() {
   const live = state === 'filled' && !!wsId
   const ws = wsId ?? ''
   const winDays = F.days > 7 ? 30 : 7
-  const winKey = ['workspace', ws, 'audit-window', winDays] as const
+  const winKey = ['workspace', ws, 'audit-window', winDays, companyScope() ? 'company' : 'workspace'] as const
   const wQ = useQuery({ queryKey: winKey, queryFn: () => loadWindow(ws, winDays), enabled: live, staleTime: Infinity })
   const mQ = useQuery({ ...membersQuery(ws), enabled: live })
   const gQ = useQuery({ ...groupsQuery(ws), enabled: live })

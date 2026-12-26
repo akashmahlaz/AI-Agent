@@ -996,6 +996,8 @@ pub async fn save(State(state): State<AppState>, headers: HeaderMap, Path(ws): P
     for c in b.changes.iter().filter(|c| c.scope != "ws" || c.rule == "review") {
         validate(&pol, &wsv, c).map_err(AppError::BadRequest)?;
     }
+    // The company account's modes: Locked rules stay, May-only-tighten rules don't loosen.
+    super::enterprise::guard(&state.db, ws, &pol, &b.changes).await?;
     let version = current + 1;
     for c in &b.changes {
         let (scope, scope_name, before) = if c.scope == "ws" {

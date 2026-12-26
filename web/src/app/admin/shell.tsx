@@ -88,7 +88,8 @@ export function AdminShell() {
           <div ref={setSlot} style={{ display: 'contents' }} />
         </div>
         <div className="sbody" ref={setScroller}>
-          <AdminTabs active={tab.id} members={ws?.members} />
+          {/* The enterprise account has its own tab bar in place of the 14 (design: body tab "enterprise"). */}
+          {tab.id !== 'workspaces' && <AdminTabs active={tab.id} members={ws?.members} />}
           {allowed && <Outlet />}
         </div>
       </div>
