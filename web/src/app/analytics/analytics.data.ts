@@ -26,7 +26,7 @@ export const G: Record<string, GroupStats> = {
   Data: { o: 18, m: 15, h: 110, pass: [83, 13, 4], flow: [5, 16, 12, 2, 120], repos: ['data-pipelines'] },
   Security: { o: 13, m: 8, h: 80, pass: [62, 30, 8], flow: [7, 15, 9, 6, 260], repos: ['billing-api', 'ride-share-server'] },
 }
-export const GROUP_NAMES = Object.keys(G)
+export let GROUP_NAMES = Object.keys(G)
 
 /** [repository, merged in 30 days, pass rate %, minutes to merged]. */
 export const REPO_STATS: [string, number, number, number][] = [
@@ -84,10 +84,20 @@ export function rng(seed: number) {
   }
 }
 
-export type Totals = { o: number; m: number; h: number; pass: number[]; flow: number[] }
+export type Totals = {
+  o: number
+  m: number
+  h: number
+  pass: number[]
+  flow: number[]
+  /** Real numbers: change against the period before (% for counts, points for the pass rate). */
+  d?: { o: number; m: number; pass: number; ttm: number }
+  live?: boolean
+}
 
 /** The headline numbers for a group (or 'all') and range. */
 export function totals(grp: string, r: Range): Totals {
+  if (LIVE.totals) return LIVE.totals
   const keys = grp === 'all' ? GROUP_NAMES : [grp]
   const f = RF[r]
   const t: Totals = { o: 0, m: 0, h: 0, pass: [0, 0, 0], flow: [0, 0, 0, 0, 0] }
@@ -118,6 +128,7 @@ export type Point = { d: Date; v: number }
 
 /** Pull requests opened and merged per day (per week for a quarter), adding up to the totals. */
 export function series(t: Totals, grp: string, r: Range) {
+  if (LIVE.series) return LIVE.series
   const n = r === 90 ? 13 : r
   const R = rng(r * 31 + grp.length * 7)
   const o: Point[] = []
@@ -139,3 +150,89 @@ export function series(t: Totals, grp: string, r: Range) {
 }
 
 export const dlabel = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+
+// ---------- the server's numbers ----------
+
+/** What GET /workspaces/{id}/analytics answers. */
+export interface ApiTot {
+  o: number
+  m: number
+  h: number
+  pass: [number, number, number]
+  toMerge: number
+  wait: number
+}
+export interface ApiAnalytics {
+  range: number
+  totals: ApiTot
+  prev: ApiTot
+  series: { d: string; o: number; m: number }[]
+  groups: Record<string, ApiTot>
+  /** [repository, merged, hours, opened, pass rate %, minutes to merged] */
+  repos: [string, number, number, number, number, number][]
+  agents: Record<string, { ms: number; runs: number }>
+  people: { id: string; who: string; group: string; merged: number; hours: number; reviews: number; shipped: string[] }[]
+  names: Record<string, { name: string; initial: string; tone: string; group: string }>
+  tasks: number
+}
+
+/** The real view, when the page shows the server's numbers. */
+export const LIVE: { totals?: Totals; series?: { o: Point[]; m: Point[] } } = {}
+
+const SAMPLE = { G: structuredClone(G), names: [...GROUP_NAMES], repos: structuredClone(REPO_STATS), people: structuredClone(PEOPLE_STATS), rf: { ...RF } }
+
+const pct = (p: [number, number, number]): [number, number, number] => {
+  const n = p[0] + p[1] + p[2]
+  return n ? [(p[0] / n) * 100, (p[1] / n) * 100, (p[2] / n) * 100] : [0, 0, 0]
+}
+const change = (now: number, before: number) => (before ? Math.round(((now - before) / before) * 100) : 0)
+
+/**
+ * Puts the server's numbers on the page: `all` is the whole workspace (the
+ * groups card), `view` the group shown (the same answer when it's everyone).
+ * With no argument, the sample comes back.
+ */
+export function setLive(d?: { all: ApiAnalytics; view: ApiAnalytics; grp: string }) {
+  if (!d) {
+    delete LIVE.totals
+    delete LIVE.series
+    for (const k of Object.keys(G)) delete G[k]
+    Object.assign(G, structuredClone(SAMPLE.G))
+    GROUP_NAMES = [...SAMPLE.names]
+    REPO_STATS.splice(0, REPO_STATS.length, ...structuredClone(SAMPLE.repos))
+    PEOPLE_STATS.splice(0, PEOPLE_STATS.length, ...structuredClone(SAMPLE.people))
+    Object.assign(RF, SAMPLE.rf)
+    return
+  }
+  // Average minutes per agent step, from the agents' runs.
+  const mins = (k: string) => {
+    const a = d.view.agents[k]
+    return a && a.runs ? a.ms / a.runs / 60000 : 0
+  }
+  const agentFlow: [number, number, number, number] = [mins('P'), mins('C'), mins('T'), mins('R')]
+  const stats = (t: ApiTot, repos: string[]): GroupStats => ({ o: t.o, m: t.m, h: t.h, pass: pct(t.pass), flow: [agentFlow[0], agentFlow[1], agentFlow[2], agentFlow[3], t.wait], repos })
+  for (const k of Object.keys(G)) delete G[k]
+  for (const [k, t] of Object.entries(d.all.groups)) G[k] = stats(t, [])
+  if (d.grp !== 'all' && G[d.grp]) G[d.grp]!.repos = d.view.repos.map((r) => r[0])
+  GROUP_NAMES = Object.keys(G).sort()
+  for (const k of Object.keys(RF) as unknown as Range[]) RF[k] = 1
+  REPO_STATS.splice(0, REPO_STATS.length, ...d.view.repos.map((r): [string, number, number, number] => [r[0], r[1], r[4], r[5]]))
+  PEOPLE_STATS.splice(0, PEOPLE_STATS.length, ...d.view.people.map((p) => ({ who: p.id, group: p.group, merged: p.merged, hours: p.hours, reviews: p.reviews, shipped: p.shipped })))
+  const t = d.view.totals
+  const now = pct(t.pass)
+  const before = pct(d.view.prev.pass)
+  LIVE.totals = {
+    o: t.o,
+    m: t.m,
+    h: Math.round(t.h),
+    pass: now,
+    // The agents' part, then waiting for a person, so they add up to request-to-merged.
+    flow: [...agentFlow, Math.max(t.wait, t.toMerge - agentFlow.reduce((a, b) => a + b, 0))],
+    d: { o: change(t.o, d.view.prev.o), m: change(t.m, d.view.prev.m), pass: Math.round(now[0] - before[0]), ttm: change(t.toMerge, d.view.prev.toMerge) },
+    live: true,
+  }
+  LIVE.series = {
+    o: d.view.series.map((x) => ({ d: new Date(x.d), v: x.o })),
+    m: d.view.series.map((x) => ({ d: new Date(x.d), v: x.m })),
+  }
+}
