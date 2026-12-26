@@ -39,6 +39,8 @@ export interface ApiBilling {
   plan: string
   interval: 'month' | 'year'
   price: number
+  priceMonthly: number
+  priceYearly: number
   seats: number
   invited: number
   hoursPerSeat: number

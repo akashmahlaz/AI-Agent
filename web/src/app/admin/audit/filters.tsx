@@ -4,7 +4,7 @@ import { forwardRef, useEffect, useRef, useState } from 'react'
 import { GROUPS, REPOS, type GroupId } from '@/app/org/data'
 import { FilterChip } from '@/app/ui-kit/chips'
 import { cx } from '@/app/ui-kit/cx'
-import { chipsOf, type ChipKey, type Filters, type Tz } from './audit.logic'
+import { chipsOf, type ChipKey, type Filters, type Tz, LOCAL_TZ, zoneShort } from './audit.logic'
 import { Svg } from './bits'
 
 export const FilterBar = forwardRef<
@@ -84,10 +84,7 @@ export const FilterBar = forwardRef<
       <span className="sp" />
       <div className="seg" role="group" aria-label="Time zone">
         {(
-          [
-            ['Asia/Kolkata', 'IST'],
-            ['UTC', 'UTC'],
-          ] as const
+          (LOCAL_TZ === 'UTC' ? [['UTC', 'UTC']] : [[LOCAL_TZ, zoneShort(LOCAL_TZ)], ['UTC', 'UTC']]) as [Tz, string][]
         ).map(([k, l]) => (
           <button key={k} type="button" aria-pressed={tz === k} onClick={() => onTz(k)}>
             {l}

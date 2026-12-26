@@ -11,12 +11,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
 import { AdminTop, useAdminScroller } from '../shell'
 import { ALL_TYPES, COLS, H, LIVE, MIN, NOW0, T, emptyLog, plain, seedLog, setClock, setLiveGroups, withPlace, type AuditEvent, type ColId, type Log, type TypeId } from './audit.data'
-import { agoS, hm, match, searchWords, setGroupNames, type ChipKey, type Filters, type Tz } from './audit.logic'
+import { agoS, hm, match, searchWords, setGroupNames, type ChipKey, type Filters, type Tz, LOCAL_TZ, zoneShort } from './audit.logic'
 import { groupsQuery, membersQuery, errText, short } from '@/app/org/api'
 import { useWorkspaceId } from '@/app/org/workspace'
 import { companyScope, destApi, downloadCsv, follow, loadEvent, loadWindow, newSigningSecret, params, toEvent, type ApiAudit, type ApiDest } from './audit.api'
@@ -47,7 +47,7 @@ export function AuditPage() {
   const [ev, setEv] = useState<AuditEvent[]>([])
   const [now, setNow] = useState(NOW0)
   const [F, setF] = useState<Filters>(fresh0)
-  const [tz, setTz] = useState<Tz>('Asia/Kolkata')
+  const [tz, setTz] = useState<Tz>(LOCAL_TZ)
   const [loading, setLoading] = useState(state === 'loading')
   const [story, setStory] = useState(false)
   const [shown, setShown] = useState(60)
@@ -142,9 +142,9 @@ export function AuditPage() {
     setLiveOn(true)
     setClock(live ? Date.now() : null)
     setNow(NOW0)
-    log.current = live ? null : state === 'empty' ? emptyLog() : seedLog()
+    log.current = live || !DESIGN_TOOLS ? null : state === 'empty' ? emptyLog() : seedLog()
     setEv(log.current ? [...log.current.events].sort((a, b) => b.t - a.t) : [])
-    setLoading(state === 'loading' || live)
+    setLoading(state === 'loading' || live || !DESIGN_TOOLS)
     if (state === 'loading') later(() => setLoading(false), 1600)
     if (state === 'empty') {
       setStory(true)
@@ -195,7 +195,7 @@ export function AuditPage() {
   useEffect(() => {
     if (!live || !dQ.data) return
     const d: ApiDest | undefined = dQ.data.destinations[0]
-    const zone = tz === 'UTC' ? 'UTC' : 'IST'
+    const zone = zoneShort(tz)
     setStreaming(
       d
         ? {
@@ -432,7 +432,7 @@ export function AuditPage() {
             <path d="M8 6.5v3M8 11.6v.1" />
           </Svg>
           <span className="sp">
-            Live updates stopped. Events are still being recorded; you’re seeing everything up to {live ? `${hm(tz, upTo || now)} ${tz === 'UTC' ? 'UTC' : 'IST'}` : '10:31 IST'}.
+            Live updates stopped. Events are still being recorded; you’re seeing everything up to {live ? `${hm(tz, upTo || now)} ${zoneShort(tz)}` : '10:31 IST'}.
           </span>
           <button
             type="button"

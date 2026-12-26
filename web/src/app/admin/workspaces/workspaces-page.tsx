@@ -16,7 +16,7 @@ import { route } from '@/app/org/routes'
 import { enterpriseQuery, type EntWs } from '@/app/org/api'
 import { planLabel, useWorkspace, useWorkspaceId } from '@/app/org/workspace'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { AdminTop, useAdminScroller } from '../shell'
 import { Svg } from './bits'
@@ -83,7 +83,7 @@ export function WorkspacesPage() {
   const root = useRef<HTMLDivElement>(null)
 
   // What is drawn: the preview state, with a short load on the first Filled.
-  const [phase, setPhase] = useState<State>(state)
+  const [phase, setPhase] = useState<State>(DESIGN_TOOLS ? state : 'loading')
   const [rise, setRise] = useState(0)
   const loaded = useRef(false)
   const risen = useRef(false)
@@ -128,7 +128,8 @@ export function WorkspacesPage() {
     apply(freshWorld())
     setRetrying(false)
     risen.current = false
-    if (state === 'filled' && live) {
+    // Outside development the page waits for the live workspace; it never draws the sample.
+    if (state === 'filled' && (live || !DESIGN_TOOLS)) {
       loaded.current = true
       setPhase('loading')
     } else if (state === 'filled' && !loaded.current) {

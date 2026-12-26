@@ -11,7 +11,7 @@ import './providers.css'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { Switch } from '@/app/ui-kit/controls'
@@ -54,8 +54,8 @@ export function ProvidersPage() {
   // What is drawn: the preview state, except that "Check again" in the
   // error state brings the page back to normal without changing the preview.
   const [mode, setMode] = useState<Mode>('loading')
-  const [keys, setKeys] = useState<CompanyKey[]>(seedKeys)
-  const [pins, setPins] = useState<string[]>(SEED_PINS)
+  const [keys, setKeys] = useState<CompanyKey[]>(DESIGN_TOOLS ? seedKeys : [])
+  const [pins, setPins] = useState<string[]>(DESIGN_TOOLS ? SEED_PINS : [])
   const [failed, setFailed] = useState<string[]>([])
   const [how, setHow] = useState<FailHow>('credit')
   const [drilling, setDrilling] = useState(false)
@@ -150,7 +150,8 @@ export function ProvidersPage() {
   }, [isLive, live, apply, clear, place, setLog])
 
   useEffect(() => {
-    if (isLive) return
+    // Outside development the page waits for the live workspace; it never draws the sample.
+    if (isLive || !DESIGN_TOOLS) return
     if (state === 'filled' && !loaded.current) {
       loaded.current = true
       apply('loading')

@@ -9,7 +9,7 @@ import './policies.css'
 // states keep the design's sample.
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { route } from '@/app/org/routes'
 import { useWorkspaceId } from '@/app/org/workspace'
@@ -46,7 +46,7 @@ export function PoliciesPage() {
   const [dirty, setDirty] = useState<Record<string, true>>({})
   const [X, setX] = useState<Exception[]>(() => clone(EXCEPTIONS))
   const [solo, setSolo] = useState(false)
-  const [loading, setLoading] = useState(state === 'loading')
+  const [loading, setLoading] = useState(state === 'loading' || !DESIGN_TOOLS)
   const [loadErr, setLoadErr] = useState<'' | 'shown' | 'retrying'>('')
   const [scope, setScopeState] = useState('Workspace')
   const [scopeLoading, setScopeLoading] = useState(false)
@@ -113,6 +113,8 @@ export function PoliciesPage() {
       later(() => runCheck(), reducedMotion() ? 0 : 500)
       return
     }
+    // Outside development the page waits for the live workspace; it never draws the sample.
+    if (!DESIGN_TOOLS) return setLoading(true)
     applySample()
     const empty = state === 'empty'
     setEd(null)

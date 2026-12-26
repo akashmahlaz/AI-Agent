@@ -4,7 +4,7 @@
 import { Drawer } from '@/app/ui-kit/drawer'
 import { cx } from '@/app/ui-kit/cx'
 import { T, plain, type AuditEvent } from './audit.data'
-import { agoS, eventJson, fmtT, hm, type Tz } from './audit.logic'
+import { agoS, eventJson, fmtT, hm, type Tz, LOCAL_TZ, zoneShort } from './audit.logic'
 import { ActorBadge, Sentence, Svg } from './bits'
 
 const dt = (tz: string, t: number) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, dateStyle: 'medium', timeStyle: 'medium' }).format(t)
@@ -130,7 +130,7 @@ function Body({ e, all, now, tz, json, onGo }: { e: AuditEvent; all: AuditEvent[
       <div className="kv">
         <span>When</span>
         <span>
-          {dt('Asia/Kolkata', e.t)} IST
+          {dt(LOCAL_TZ, e.t)} {zoneShort(LOCAL_TZ)}
           <br />
           <span style={{ color: 'var(--faint)' }}>
             {dt('UTC', e.t)} UTC · {agoS(now, e.t)}
