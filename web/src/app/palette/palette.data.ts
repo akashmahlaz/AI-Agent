@@ -3,7 +3,7 @@
 // The user's own tasks from the server are added to these (see palette.tsx).
 // When the server can search a workspace, these become one query of the
 // same shape. People are the board's, so names and avatar colours agree.
-import { PEOPLE as BOARD_PEOPLE } from '@/app/board/board.data'
+import { SAMPLE_PEOPLE as BOARD_PEOPLE } from '@/app/board/board.data'
 import type { IconKey } from './icons'
 
 /** A sample task's state; `mine` is one of the user's own tasks from the server. */
