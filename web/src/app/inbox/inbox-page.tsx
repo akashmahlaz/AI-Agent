@@ -394,6 +394,10 @@ export function InboxPage() {
 
   const retry = () => {
     setRetrying(true)
+    if (realRef.current) {
+      void Promise.all([oq.refetch(), dq.refetch()]).finally(() => setRetrying(false))
+      return
+    }
     later(() => {
       setRetrying(false)
       setOpen(all())

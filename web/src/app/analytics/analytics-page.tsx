@@ -204,6 +204,10 @@ export function AnalyticsPage() {
             className="btn pri"
             onClick={() => {
               setMode('loading')
+              if (real) {
+                void Promise.all([allQ.refetch(), view.grp === 'all' ? null : grpQ.refetch()])
+                return
+              }
               later(() => {
                 setMode('live')
                 bump()
@@ -261,9 +265,11 @@ export function AnalyticsPage() {
             {real ? wsNow?.name : 'Kirana Labs'} · {view.grp === 'all' ? 'all groups' : view.grp} · {RNAME[view.r]}
           </small>
         </div>
-        <span className="tag warn samp" title="These numbers are made up for the design">
-          Sample data
-        </span>
+        {!real && (
+          <span className="tag warn samp" title="These numbers are made up for the design">
+            Sample data
+          </span>
+        )}
         <button type="button" className="btn sm ghost" onClick={exportCsv}>
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
             <path d="M8 2.5v8M4.5 7L8 10.5 11.5 7M3 13.5h10" />

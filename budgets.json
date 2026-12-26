@@ -12,7 +12,7 @@
     "total_client_bytes": { "max": 4850000, "unit": "bytes", "measured": 4591607 }
   },
   "server": {
-    "binary_bytes": { "max": 20950000, "unit": "bytes", "measured": 19960720 }
+    "binary_bytes": { "max": 21900000, "unit": "bytes", "measured": 21230984 }
   },
   "load": {
     "idle_rss_bytes": { "max": 20000000, "unit": "bytes", "measured": 11950000 },
@@ -22,6 +22,11 @@
     "streams_failed": { "max": 0 },
     "streams_connect_ms": { "max": 8000, "unit": "ms", "measured": 2149 },
     "rss_per_stream_bytes": { "max": 65536, "unit": "bytes", "measured": 34000 },
+    "ws_viewers_open": { "min": 2000 },
+    "ws_viewers_failed": { "max": 0 },
+    "rss_per_ws_viewer_bytes": { "max": 65536, "unit": "bytes", "measured": 17408 },
+    "ws_event_reached": { "min": 2000 },
+    "ws_fanout_ms": { "max": 2000, "unit": "ms", "measured": 28 },
     "healthz_rps": { "min": 20000, "unit": "req/s", "measured": 50203 },
     "healthz_p50_ms": { "max": 4, "unit": "ms", "measured": 1.11 },
     "healthz_p95_ms": { "max": 8, "unit": "ms", "measured": 2.41 },

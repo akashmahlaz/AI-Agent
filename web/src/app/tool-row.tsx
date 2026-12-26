@@ -79,6 +79,12 @@ function labelOf(b: ToolBlock): ReactNode {
   return (b.label || b.name).split(/`([^`]+)`/).map((p, i) => (i % 2 ? <b key={i}>{p}</b> : p))
 }
 
+/** A command's tail with its passes in green, as the design colours "✓" and "Tests 212 passed". */
+function PassTail({ text }: { text: string }) {
+  const parts = text.split(/(✓|✔|\bTests?\s+\d+\s+passed\b|\b\d+\s+passed\b)/)
+  return <>{parts.map((p, i) => (i % 2 ? <span key={i} className="pass">{p}</span> : p))}</>
+}
+
 function ToolIcon({ name }: { name: string }) {
   if (/write|patch|edit|create_file/.test(name)) return <Ic.Pencil className="ic" />
   if (/exec|run|shell|command|task|checks/.test(name)) return <Ic.Term className="ic" />
@@ -110,7 +116,7 @@ function Row(props: {
         <Ic.ChevR className="chev" />
       </button>
       {!props.open && props.error && <div className="tail err">{props.error}</div>}
-      {!props.open && props.tail && <div className="tail">{props.tail}</div>}
+      {!props.open && props.tail && <div className="tail">{typeof props.tail === 'string' ? <PassTail text={props.tail} /> : props.tail}</div>}
       {props.open && props.children}
     </div>
   )

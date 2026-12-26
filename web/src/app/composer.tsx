@@ -56,6 +56,12 @@ export function Composer(props: ComposerProps) {
   const picker = useRef<HTMLInputElement>(null)
   const c = props.conversation
   const { data: gh, isLoading: ghLoading } = useQuery({ ...githubQuery, enabled: !c })
+  // New task opens with the box focused, as the design does.
+  useEffect(() => {
+    if (!c) ref.current?.focus()
+    // Only when the page opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   useEffect(() => {
     if (!props.seed) return
     setText(props.seed.text)
