@@ -11,7 +11,7 @@ What the server's auth does today: POST /auth/login checks email + argon2 passwo
 | login-003 | Form | Heading and sub | "Welcome back." / "Your team kept working while you were away. Log in to see what's ready." | real | nothing |
 | login-004 | Form | GitHub sign-in notes (not in design) | Built shows a notice for ?github=exists ("That email already has an account here. Log in with your password, then connect GitHub from the chat.") and ?github=error | real | nothing |
 | login-005 | OAuth | Continue with GitHub | Click disables both buttons, label "Opening GitHub…", the night jumps to morning, "Opening your workspace…", then the app | differs (shown only when GET /auth/methods says it's set up; real sign-in via GET /auth/oauth/github/login → /auth/callback → /chat) | nothing for sign-in; see signup.md for new-account routing |
-| login-006 | OAuth | Continue with Google | Same as GitHub | differs (shown only when configured; real via GET /auth/oauth/google, but the server doesn't check Google's state value, so a forged callback can sign you in to someone else's account; lands on /chat) | Signed state cookie checked in /auth/oauth/google/callback |
+| login-006 | OAuth | Continue with Google | Same as GitHub | real (shown only when configured; signed state value in a cookie, checked on /auth/oauth/google/callback; Google accounts link by `sub`, and join an existing account only when its email_verified_at is set, otherwise /login?google=exists; lands on /chat) | nothing |
 | login-007 | OAuth | Buttons disabled while opening | Both disabled after one is pressed | differs (aria-disabled only; a second click still navigates) | Client: ignore clicks while opening |
 | login-008 | OAuth | "or with email" divider | Divider | real (client only) | nothing (hidden with the buttons when no provider is set up) |
 | login-009 | Form | Email field | Label "Email", autocomplete username | real | nothing |
@@ -44,7 +44,7 @@ What the server's auth does today: POST /auth/login checks email + argon2 passwo
 
 ## Server work this page needs
 - Rate limiting / lockout on /auth/login
-- Google OAuth state check
+- Done Dec 26: Google OAuth state check
 - Revocable sessions (auth_sessions table) for sign-out and password reset
 - Decide login rule for unverified emails
 - Optional: GET /activity/since for a real after-sign-in overnight summary

@@ -37,7 +37,7 @@ One long-form article, "Why we gave our agents a reviewer", built to be read: a 
 | blog-post-031 | Article | Section 6 text | Cost: 2–4 minutes and a modest share of model usage | real | nothing (content; should be checked once the reviewer exists) |
 | blog-post-032 | Figure 3 | "Sample data, internal testing, for illustration" tag | | real | nothing |
 | blog-post-033 | Figure 3 | Bars | Tester 46, Reviewer 31, Coder's checks 15, Human review 8; grow when 40% visible (at once with reduced motion) | real (client only) | nothing (labelled sample) |
-| blog-post-034 | Article | Section 7 takeaways | 4 numbered lessons; "Nothing reaches the repository until a person opens the pull request" | differs | Not true today: the agent opens the PR (publish_changes). Needs a user-pressed PR |
+| blog-post-034 | Article | Section 7 takeaways | 4 numbered lessons; "Nothing reaches the repository until a person opens the pull request" | differs | Partly true: the pull request opens only from the review page (POST /agent/conversations/{id}/pull-request), but the agent's publish_changes can still push the task's own branch before you press (never the default branch, the starting branch or a branch that was on GitHub before the task) |
 | blog-post-035 | Article | Link to docs #agents | | real | nothing |
 | blog-post-036 | Article | End note | Figures are examples | real | nothing |
 | blog-post-037 | Related | "Keep reading" big card | "A team, not a bot" (design links to blog.html) | real | nothing (built links to its slug) |

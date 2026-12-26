@@ -10,7 +10,7 @@ What the server's auth does today: POST /auth/signup takes email, password (12+ 
 | signup-002 | Bar | Log in link | "Have an account? Log in" | real | nothing |
 | signup-003 | Form | Heading and sub | "Meet your team." and "four agents are ready for the first task: one plans it, one writes it, one breaks it, one reads every line" | real | nothing |
 | signup-004 | OAuth | Continue with GitHub | Always shown; click disables both buttons, label "Opening GitHub…", then goes straight to setup (the provider already confirmed the email) | differs (shown only when GET /auth/methods says GitHub is set up; real sign-up via GET /auth/oauth/github/login; afterwards lands on /chat, not setup; an email already used here sends you to /login?github=exists) | Callback tells the web app whether the account is new (or users.onboarded_at is null) so /auth/callback sends new users to /onboarding |
-| signup-005 | OAuth | Continue with Google | Same as GitHub, label "Opening Google…" | differs (shown only when configured; real via GET /auth/oauth/google; lands on /chat; the server does not check Google's state value, and it joins an existing account with the same email although sign-up emails are never verified, so whoever registered that email with a password keeps access) | Signed state cookie checked in /auth/oauth/google/callback; link to an existing account only if its email_verified_at is set; new users → /onboarding |
+| signup-005 | OAuth | Continue with Google | Same as GitHub, label "Opening Google…" | differs (shown only when configured; real via GET /auth/oauth/google with a checked state value, joining an existing account only if its email is verified; lands on /chat) | new users → /onboarding |
 | signup-006 | OAuth | Buttons disabled while opening | Both buttons disabled after one is pressed | differs (links only get aria-disabled; a second click still navigates) | Client: ignore clicks while opening |
 | signup-007 | OAuth | "or with email" divider | Divider between OAuth and the form | real (client only) | nothing (built hides it and the buttons when no provider is set up) |
 | signup-008 | Form | Work email field | Label "Work email", placeholder you@company.com, autocomplete email | real | nothing |
@@ -40,7 +40,7 @@ What the server's auth does today: POST /auth/signup takes email, password (12+ 
 | signup-032 | Art | Four agents | Planner "Splits the work into parts", Coder, Tester "Breaks it on purpose", Reviewer "Reads every line" | differs (the server runs one agent; the four roles are labels in the app) | Real separate agent roles on the server (planner, coder(s), tester, reviewer runs) as the product promises everywhere |
 | signup-033 | Art | Composer mock | "Your first task goes here, once you're in.", dashed Repository chip, Auto chip, send arrow | real (client only) | nothing |
 | signup-034 | Art | Promise: own private cloud workspace | "Every task runs in its own private cloud workspace." | differs (shared server, per-task sandbox) | Per-task microVM runner (security.md security-031) |
-| signup-035 | Art | Promise: nothing reaches your repo until you open the PR | Second promise line | differs (agent opens the PR) | POST /agent/conversations/{id}/pull-request; restrict publish_changes |
+| signup-035 | Art | Promise: nothing reaches your repo until you open the PR | Second promise line | differs | Partly true: the pull request opens only from the review page (POST /agent/conversations/{id}/pull-request), but the agent's publish_changes can still push the task's own branch before you press (never the default branch, the starting branch or a branch that was on GitHub before the task) |
 | signup-036 | Art | Promise: work keeps going when your laptop is closed | Third promise line | real (runs are spawned on the server and keep going without the browser) | nothing |
 | signup-037 | Route | Signed-in visitors | (not in design) | real | nothing (built sends signed-in visitors to /chat) |
 | signup-038 | Layout | Responsive | ≤980 px form above the art; ≤520 px compact bar, crew status words and Auto chip hidden | real (client only) | nothing |
@@ -48,7 +48,7 @@ What the server's auth does today: POST /auth/signup takes email, password (12+ 
 
 ## Server work this page needs
 - Email verification at sign-up: email_codes table (hash, expiry 10 min, attempts), send on POST /auth/signup, POST /auth/verify-email, POST /auth/verify-email/resend; email provider
-- Google OAuth: check signed state; merge only into verified-email accounts
+- Done Dec 26: Google OAuth checks a signed state and joins only verified-email accounts
 - Callback flags new accounts so the web app opens /onboarding
 - Server-side password rules (easy list, email in password) and email format
 - Rate limiting on /auth/signup

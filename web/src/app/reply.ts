@@ -73,10 +73,13 @@ function* blocksBackwards(messages: Message[]) {
   }
 }
 
-/** The chat's latest pull request, if it opened one. */
+/** Tool blocks that carry a pull request link. */
+export const PR_TOOLS = new Set(['publish_changes', 'open_pull_request'])
+
+/** The chat's latest pull request, if it has one. */
 export function findPr(messages: Message[]): PrInfo | null {
   for (const b of blocksBackwards(messages)) {
-    if (b.kind === 'tool' && b.name === 'publish_changes') {
+    if (b.kind === 'tool' && PR_TOOLS.has(b.name)) {
       const pr = prLink(b.result)
       if (pr) return pr
     }

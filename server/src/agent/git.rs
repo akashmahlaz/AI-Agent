@@ -3,7 +3,9 @@
 //! The server talks to GitHub; the agent never does. A conversation's repo
 //! is cloned into its workspace before the agent starts, the agent edits
 //! and tests it inside the sandbox with no network, and `publish` turns its
-//! work into a branch and a pull request.
+//! work into commits on the task's own branch on GitHub. Which branch that
+//! may be is decided in `publish.rs`; the pull request is opened only when
+//! the person asks for it.
 //!
 //! The workspace is under the agent's control, so the server never runs git
 //! inside it: a planted hook or config entry there would run on the host.
@@ -18,12 +20,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use base64ct::{Base64, Encoding};
-use reqwest::Client;
-use serde_json::{Value, json};
 use tokio::process::Command;
 use tokio::time::timeout;
 
-use super::github;
 use super::sandbox;
 
 const GIT: &str = "/usr/bin/git";
@@ -67,6 +66,10 @@ async fn run(mut cmd: Command, what: &str, secs: u64) -> Result<String> {
 /// Where repos are cloned from and pushed to. `OPERON_GIT_REMOTE_BASE`
 /// overrides it, for a local remote in tests.
 fn remote_url(repo: &str) -> String {
+    #[cfg(test)]
+    if let Some(base) = tests::REMOTE.with(|r| r.borrow().clone()) {
+        return format!("{base}/{repo}.git");
+    }
     static BASE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         std::env::var("OPERON_GIT_REMOTE_BASE")
             .ok()
@@ -111,17 +114,10 @@ pub async fn ensure_checkout(root: &Path, repo: &str, branch: Option<&str>, toke
     Ok(Some(base))
 }
 
-/// Commit the workspace's changes on `branch`, push it and open a pull
-/// request (or return the one already open for that branch).
-pub async fn publish(
-    http: &Client,
-    root: &Path,
-    repo: &str,
-    token: &str,
-    branch: &str,
-    title: &str,
-    body: Option<&str>,
-) -> Result<Value> {
+/// Commit the workspace's changes on `branch` and push it. Returns the
+/// branch the clone started from. Never opens a pull request, and pushes
+/// only `branch` (no other ref, never with force).
+pub async fn publish(root: &Path, repo: &str, token: &str, branch: &str, message: &str) -> Result<String> {
     if !sandbox::available() {
         bail!("publishing needs the sandbox, which is not available on this server");
     }
@@ -144,7 +140,7 @@ pub async fn publish(
          git bundle create -q {bundle} \"origin/$base..{br}\"\n\
          echo \"$base\"",
         br = q(branch),
-        msg = q(title),
+        msg = q(message),
         bundle = BUNDLE,
     );
     let out = timeout(Duration::from_secs(120), sandbox::shell(&script, root, root).output())
@@ -156,7 +152,7 @@ pub async fn publish(
     }
     let base = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if base.is_empty() || !base.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/')) {
-        bail!("could not tell which branch to open the pull request against");
+        bail!("could not tell which branch the work started from");
     }
 
     // 2. Copy the bundle out. It must be a plain file: the agent could have
@@ -167,24 +163,13 @@ pub async fn publish(
         bail!("the bundle is not a regular file of a reasonable size");
     }
     let work = scratch_dir("publish")?;
-    let result = push_bundle(http, &work, &bundle_path, repo, token, branch, &base, title, body).await;
+    let result = push_bundle(&work, &bundle_path, repo, token, branch).await;
     std::fs::remove_dir_all(&work).ok();
     std::fs::remove_file(&bundle_path).ok();
-    result
+    result.map(|()| base)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn push_bundle(
-    http: &Client,
-    work: &Path,
-    bundle_src: &Path,
-    repo: &str,
-    token: &str,
-    branch: &str,
-    base: &str,
-    title: &str,
-    body: Option<&str>,
-) -> Result<Value> {
+async fn push_bundle(work: &Path, bundle_src: &Path, repo: &str, token: &str, branch: &str) -> Result<()> {
     let bundle = work.join("changes.bundle");
     std::fs::copy(bundle_src, &bundle).context("copying the bundle")?;
     let bare = work.join("repo.git");
@@ -211,36 +196,15 @@ async fn push_bundle(
         .arg(format!("refs/heads/{branch}:refs/heads/{branch}"));
     run(unbundle, "reading the bundle", 120).await?;
 
+    // Exactly one ref, and no `+`: GitHub refuses it unless it only adds
+    // commits on top of what the branch already has.
     let mut push = host_git(work, Some(token));
     push.arg("-C")
         .arg(&bare)
         .args(["push", "--quiet", &remote_url(repo)])
         .arg(format!("refs/heads/{branch}:refs/heads/{branch}"));
     run(push, "git push", 300).await?;
-
-    let (owner, name) = repo.split_once('/').ok_or_else(|| anyhow!("bad repo name"))?;
-    match github::create_pull_request(http, token, owner, name, title, branch, base, body, false).await {
-        Ok(pr) => Ok(json!({
-            "pushed": true,
-            "branch": branch,
-            "base": base,
-            "pr_url": pr.get("html_url"),
-            "pr_number": pr.get("number"),
-        })),
-        // A pull request for this branch already exists: the push updated it.
-        Err(err) if err.to_string().contains("already exists") => {
-            let open = github::list_pull_requests_for_head(http, token, owner, name, branch).await?;
-            Ok(json!({
-                "pushed": true,
-                "branch": branch,
-                "base": base,
-                "pr_url": open.get("html_url"),
-                "pr_number": open.get("number"),
-                "updated_existing": true,
-            }))
-        }
-        Err(err) => Err(err),
-    }
+    Ok(())
 }
 
 /// Commit ids the bundle builds on: header lines that start with `-`.
@@ -272,6 +236,73 @@ fn scratch_dir(kind: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// A local remote for this test thread, in place of github.com.
+        pub(super) static REMOTE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new(GIT)
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    /// The push carries only the task's branch: the agent's local commits
+    /// on main and any other branch it made stay in the workspace.
+    #[tokio::test]
+    async fn publish_pushes_only_the_task_branch() {
+        if !sandbox::available() {
+            eprintln!("bwrap not available; skipping");
+            return;
+        }
+        let dir = scratch_dir("test-publish").unwrap();
+        let remotes = dir.join("remotes");
+        let seed = dir.join("seed");
+        std::fs::create_dir_all(remotes.join("o")).unwrap();
+        std::fs::create_dir_all(&seed).unwrap();
+        git(&remotes.join("o"), &["init", "-q", "--bare", "r.git"]);
+        git(&seed, &["init", "-q"]);
+        std::fs::write(seed.join("a.txt"), "one\n").unwrap();
+        git(&seed, &["add", "a.txt"]);
+        git(&seed, &["commit", "-q", "-m", "first"]);
+        git(&seed, &["push", "-q", remotes.join("o/r.git").to_str().unwrap(), "main"]);
+        let bare = remotes.join("o/r.git");
+        let main_before = git(&bare, &["rev-parse", "refs/heads/main"]);
+        REMOTE.with(|r| *r.borrow_mut() = Some(format!("file://{}", remotes.display())));
+
+        let ws = dir.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        assert_eq!(ensure_checkout(&ws, "o/r", None, "token").await.unwrap().as_deref(), Some("main"));
+        // The agent commits on main and makes a branch of its own.
+        std::fs::write(ws.join("a.txt"), "two\n").unwrap();
+        git(&ws, &["commit", "-q", "-am", "on main"]);
+        git(&ws, &["branch", "evil"]);
+        std::fs::write(ws.join("b.txt"), "new\n").unwrap();
+
+        let started = publish(&ws, "o/r", "token", "operon/abc12345", "Add b").await.unwrap();
+        assert_eq!(started, "main");
+        let heads = git(&bare, &["for-each-ref", "--format=%(refname)", "refs/heads"]);
+        assert_eq!(heads.lines().collect::<Vec<_>>(), vec!["refs/heads/main", "refs/heads/operon/abc12345"]);
+        assert_eq!(git(&bare, &["rev-parse", "refs/heads/main"]), main_before);
+        let files = git(&bare, &["ls-tree", "--name-only", "refs/heads/operon/abc12345"]);
+        assert!(files.contains("b.txt"), "{files}");
+
+        // Nothing new: the push is refused before it reaches the remote.
+        std::fs::remove_dir_all(&ws).ok();
+        std::fs::create_dir_all(&ws).unwrap();
+        ensure_checkout(&ws, "o/r", None, "token").await.unwrap();
+        assert!(publish(&ws, "o/r", "token", "operon/other", "Nothing").await.is_err());
+        REMOTE.with(|r| *r.borrow_mut() = None);
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn reads_bundle_prerequisites() {
