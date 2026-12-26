@@ -5,8 +5,9 @@ import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react'
 import { Avatar } from '@/app/ui-kit/avatar'
 import { cx } from '@/app/ui-kit/cx'
 import { ago, type OrgRole } from '@/app/org/data'
-import { EMPTY_FACES, MAX_HOURS, type GroupMap, type Person, type StatusFilter } from './members.data'
+import { EMPTY_FACES, type GroupMap, type Person, type StatusFilter } from './members.data'
 import { GitHub, More, Okta, SearchIcon, SortArrow, Warn, X } from './icons'
+import { useMembersCtx } from './members-ctx'
 
 export type FilterKey = 'group' | 'role' | 'status'
 export interface Filters {
@@ -193,6 +194,8 @@ export function MembersTable({
 }) {
   const all = useRef<HTMLInputElement>(null)
   const pickable = rows.filter((m) => m.role !== 'Owner')
+  // The hours bars are drawn against the busiest person shown.
+  const maxHrs = Math.max(1, ...rows.map((m) => m.hrs))
   const n = pickable.filter((m) => selected.has(m.id)).length
   const allOn = n > 0 && n === pickable.length
   useEffect(() => {
@@ -258,7 +261,7 @@ export function MembersTable({
         ) : (
           <>
             {rows.map((m) => (
-              <Row key={m.id} m={m} gm={gm} picked={selected.has(m.id)} onPick={onPick} onOpen={onOpen} />
+              <Row key={m.id} m={m} gm={gm} maxHrs={maxHrs} picked={selected.has(m.id)} onPick={onPick} onOpen={onOpen} />
             ))}
             {view === 'empty' && !filtered && (
               <div className="noresult" style={{ borderTop: '1px solid var(--line)', padding: '40px 20px 44px' }}>
@@ -281,7 +284,8 @@ export function MembersTable({
   )
 }
 
-function Row({ m, gm, picked, onPick, onOpen }: { m: Person; gm: GroupMap; picked: boolean; onPick: (id: number, on: boolean) => void; onOpen: (id: number) => void }) {
+function Row({ m, gm, maxHrs, picked, onPick, onOpen }: { m: Person; gm: GroupMap; maxHrs: number; picked: boolean; onPick: (id: number, on: boolean) => void; onOpen: (id: number) => void }) {
+  const ctx = useMembersCtx()
   const gh = m.signin === 'github'
   const open = (e: MouseEvent) => {
     if ((e.target as HTMLElement).closest('.cbw')) return
@@ -330,16 +334,23 @@ function Row({ m, gm, picked, onPick, onOpen }: { m: Person; gm: GroupMap; picke
         ))}
       </span>
       <span className="c-sg">
-        <span className={cx('sgn', gh && 'gh')} title={gh ? 'Signs in with GitHub only. Okta is required from January 6.' : 'Signs in through Okta'}>
-          {gh ? <GitHub /> : <Okta />}
-          {gh ? 'GitHub' : 'Okta'}
-        </span>
+        {m.via ? (
+          <span className={cx('sgn', gh && 'gh')} title={`Signs in with ${m.via}${gh && ctx.enforceDay && ctx.idp ? `. ${ctx.idp} is required from ${ctx.enforceDay}.` : ''}`}>
+            {gh && <GitHub />}
+            {m.via}
+          </span>
+        ) : (
+          <span className={cx('sgn', gh && 'gh')} title={gh ? 'Signs in with GitHub only. Okta is required from January 6.' : 'Signs in through Okta'}>
+            {gh ? <GitHub /> : <Okta />}
+            {gh ? 'GitHub' : 'Okta'}
+          </span>
+        )}
       </span>
       <span className={cx('last c-last', m.last < 15 && m.status !== 'suspended' && 'now')}>{m.status === 'new' ? 'Joined today' : ago(m.last)}</span>
       <span className="hrs r c-hr">
         {m.hrs}
         <small>
-          <i style={{ width: `${Math.round((m.hrs / MAX_HOURS) * 100)}%` }} />
+          <i style={{ width: `${Math.round((m.hrs / Math.max(1, maxHrs)) * 100)}%` }} />
         </small>
       </span>
       <button type="button" className="more" aria-label={`Open ${m.n}`}>

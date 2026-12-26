@@ -287,6 +287,7 @@ export function toPerson(m: ApiMember) {
     groups: m.groups,
     last: minutesSince(m.lastActiveAt),
     signin,
+    via: m.signIn === 'google' ? 'Google' : m.signIn === 'password' ? 'Email' : 'GitHub',
     status,
     hrs: Math.round(m.hours),
     tasks: m.tasks,
