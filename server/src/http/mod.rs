@@ -23,6 +23,7 @@ mod security;
 pub(crate) mod status;
 mod subscribe;
 mod session;
+mod spa;
 mod sso;
 mod tokens;
 pub(crate) mod settings;
@@ -48,7 +49,7 @@ use axum::{
 };
 use tower_http::cors::CorsLayer;
 use tower_http::compression::CompressionLayer;
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeader;
 
 use crate::state::AppState;
@@ -245,7 +246,9 @@ pub fn router(state: AppState) -> Router {
             );
             // Everything else (the shell and a few files in public/) is
             // checked with the server on every load, so a deploy shows at once.
-            let shell = ServeFile::new(dir.join("_shell.html"));
+            // Paths that aren't files get the app's shell: 200 for the app's
+            // own routes, 404 for anything else (spa.rs).
+            let shell = axum::handler::Handler::with_state(spa::shell, spa::Spa::load(&dir));
             let rest = SetResponseHeader::overriding(
                 ServeDir::new(dir).precompressed_br().precompressed_gzip().fallback(shell),
                 header::CACHE_CONTROL,

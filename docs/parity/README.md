@@ -4,7 +4,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 
 | Page | Real | Client only | Sample | Simulated | Missing | Differs | Total |
 |---|---|---|---|---|---|---|---|
-| [404](404.md) | 7 | 21 | 0 | 0 | 1 | 1 | 30 |
+| [404](404.md) | 8 | 21 | 0 | 0 | 1 | 0 | 30 |
 | [about](about.md) | 13 | 19 | 0 | 0 | 1 | 9 | 42 |
 | [acceptable-use](acceptable-use.md) | 24 | 9 | 0 | 0 | 6 | 1 | 40 |
 | [agents](agents.md) | 36 | 35 | 4 | 3 | 2 | 0 | 80 |
@@ -22,7 +22,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [cookies](cookies.md) | 20 | 15 | 0 | 0 | 7 | 5 | 47 |
 | [customers](customers.md) | 24 | 17 | 0 | 0 | 1 | 0 | 42 |
 | [docs](docs.md) | 22 | 24 | 1 | 0 | 11 | 11 | 69 |
-| [download](download.md) | 18 | 21 | 0 | 0 | 3 | 2 | 44 |
+| [download](download.md) | 19 | 21 | 0 | 0 | 3 | 1 | 44 |
 | [dpa](dpa.md) | 31 | 9 | 0 | 0 | 14 | 5 | 59 |
 | [emails](emails.md) | 23 | 12 | 20 | 4 | 10 | 0 | 69 |
 | [enterprise](enterprise.md) | 19 | 17 | 1 | 0 | 14 | 12 | 63 |
@@ -62,7 +62,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 13 | 18 | 26 | 10 | 2 | 2 | 71 |
-| **All** | 1316 | 1246 | 531 | 331 | 226 | 197 | 3847 |
+| **All** | 1318 | 1246 | 531 | 331 | 226 | 195 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 
