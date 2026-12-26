@@ -14,7 +14,7 @@ import { conversationQuery, conversationsQuery, runsQuery, type Conversation, ty
 import { ago } from '@/lib/time'
 import { findPr, type PrInfo } from './reply'
 import { changesQuery, type Changes } from './review-panel'
-import { WORKSPACE } from './org/data'
+import { ORG_ROLE } from './org/api'
 import { TeamNav, WorkspaceSwitcher } from './org/team-sidebar'
 import { useWorkspace } from './org/workspace'
 import { usePalette } from './palette/host'
@@ -23,8 +23,6 @@ const ACTIVE = new Set(['queued', 'running'])
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 // Billing is not wired to the server yet: the plan line is the design's.
 const PLAN_LINE = 'Pro · 3 agents free'
-// In the team workspace the line is the person's role there, as designed.
-const TEAM_LINE = `${WORKSPACE.myRole} · ${WORKSPACE.name}`
 
 type Kind = 'running' | 'ready' | 'earlier'
 
@@ -42,8 +40,10 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
   // Search is the ⌘K palette (it finds tasks, repositories, people,
   // settings and commands); the list here shows every task.
   const palette = usePalette()
-  const [ws, setWs] = useWorkspace()
-  const team = ws === WORKSPACE.id
+  const [ws, setWs, wsList] = useWorkspace()
+  const team = ws?.kind === 'team'
+  // In a team workspace the line is the person's role there, as designed.
+  const teamLine = ws ? `${ORG_ROLE[ws.role]} · ${ws.name}` : ''
 
   // The server sends the list newest first; search filters it in memory,
   // so typing never hits the server.
@@ -123,7 +123,7 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <WorkspaceSwitcher ws={ws} onSwitch={setWs} onClose={onClose} initial={initialOf(getUser())} />
+      <WorkspaceSwitcher ws={ws} list={wsList} onSwitch={setWs} onClose={onClose} initial={initialOf(getUser())} />
       <Link to="/chat" className="newtask">
         <Ic.Plus />
         New task
@@ -177,7 +177,7 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </nav>
-      <Me line={team ? TEAM_LINE : PLAN_LINE} />
+      <Me line={team ? teamLine : PLAN_LINE} />
     </>
   )
 }

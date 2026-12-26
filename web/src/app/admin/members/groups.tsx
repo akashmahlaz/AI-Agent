@@ -3,7 +3,8 @@
 import { useState } from 'react'
 import { Avatar } from '@/app/ui-kit/avatar'
 import { Dialog } from '@/app/ui-kit/dialog'
-import { REPOS } from '@/app/org/data'
+import { short } from '@/app/org/api'
+import { useMembersCtx } from './members-ctx'
 import type { PGroup, Person } from './members.data'
 import { Folder, Person1, Plus } from './icons'
 
@@ -69,7 +70,7 @@ export function GroupsPanel({ view, groups, members, onEdit }: { view: string; g
                   </div>
                   <div className="rp">
                     {g.repos.map((r) => (
-                      <code key={r}>{r}</code>
+                      <code key={r}>{short(r)}</code>
                     ))}
                   </div>
                   <div className="gf">
@@ -110,6 +111,7 @@ export function GroupDialog({
   const pool = group ? members.filter((m) => m.groups.includes(group.id)) : members.filter((m) => m.role !== 'Viewer')
   const [lead, setLead] = useState(group ? group.lead : '')
   const [repos, setRepos] = useState<string[]>(group ? group.repos : [])
+  const { repos: REPOS } = useMembersCtx()
   return (
     <Dialog
       open
@@ -167,7 +169,7 @@ export function GroupDialog({
           {REPOS.map((r) => (
             <label className="repo" style={{ cursor: 'pointer' }} key={r}>
               <input type="checkbox" className="cb" value={r} checked={repos.includes(r)} onChange={(e) => setRepos((rs) => (e.target.checked ? [...rs, r] : rs.filter((x) => x !== r)))} />
-              <code>{r}</code>
+              <code>{short(r)}</code>
               <small>
                 {groups
                   .filter((x) => x.repos.includes(r) && x.id !== group?.id)

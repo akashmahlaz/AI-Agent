@@ -17,7 +17,6 @@ import { conversationsQuery } from '@/lib/queries'
 import { getUser } from '@/lib/api'
 import { ago } from '@/lib/time'
 import { route } from '@/app/org/routes'
-import { PERSONAL, WORKSPACE } from '@/app/org/data'
 import { useWorkspace } from '@/app/org/workspace'
 import { KitLayer } from '@/app/ui-kit/layer'
 import { reducedMotion } from '@/app/ui-kit/cx'
@@ -44,7 +43,7 @@ type Props = {
 export default function Palette({ open, onOpen, onClose, preview, onPreview }: Props) {
   const navigate = useNavigate()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
-  const [ws, setWs] = useWorkspace()
+  const [ws, setWs, wsList] = useWorkspace()
   const [q, setQ] = useState('')
   const [scope, setScope] = useState<Scope>('all')
   const [sel, setSel] = useState(0)
@@ -104,7 +103,7 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
     return [...sample, ...own, ...REPOS, ...PEOPLE, ...SETTINGS, ...CMDS]
   }, [convs])
 
-  const teamWs = ws === WORKSPACE.id ? 'team' : 'personal'
+  const teamWs = ws?.kind === 'team' ? 'team' : 'personal'
   const lines = useMemo(() => build({ q, scope, page, offline, loadingOnly, all, ws: teamWs }), [q, scope, page, offline, loadingOnly, all, teamWs])
   const items = useMemo(() => lines.filter(isRow), [lines])
   const cur = Math.max(0, Math.min(sel, items.length - 1))
@@ -190,7 +189,8 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
     if (r.type === 'task') return r.mine ? (onClose(), void navigate({ to: '/chat/$id', params: { id: r.mine } })) : go(r.href)
     if (r.type === 'wsrow') {
       if (r.cur) return onClose()
-      setWs(r.ws === 'team' ? WORKSPACE.id : PERSONAL.id)
+      const to = wsList.find((w) => w.kind === r.ws)
+      if (to) void setWs(to.id).catch(() => {})
       return go(r.ws === 'team' ? '/board' : '/chat')
     }
     if (r.type === 'cmd') {

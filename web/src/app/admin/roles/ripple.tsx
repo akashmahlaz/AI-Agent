@@ -4,8 +4,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Avatar } from '@/app/ui-kit/avatar'
 import { cx } from '@/app/ui-kit/cx'
-import { MEMBERS } from '@/app/org/data'
-import { roleOf, shortLabel, type Draft } from './roles.data'
+import { people, roleOf, shortLabel, type Draft } from './roles.data'
 import { Warn, X } from './icons'
 
 export interface Diff {
@@ -57,7 +56,7 @@ export function Ripple({
   const warns: ReactNode[] = []
   const lostRoles = rows.filter((r) => r.x.l.includes('m.roles')).map((r) => r.n)
   if (lostRoles.length) {
-    const others = MEMBERS.filter((m) => ['Owner', 'Admin'].includes(m.role) && !d.people.includes(m.n)).length
+    const others = people().filter((m) => ['Owner', 'Admin'].includes(m.role) && !d.people.includes(m.n)).length
     warns.push(
       <>
         <b>{lostRoles.map((n) => n.split(' ')[0]).join(', ')}</b> would lose <b>Change roles and groups</b>
@@ -180,7 +179,7 @@ function AddPerson({ className, taken, onAdd }: { className?: string; taken: str
     return () => document.removeEventListener('click', close)
   }, [open])
   const s = q.trim().toLowerCase()
-  const found = MEMBERS.filter((m) => m.role !== 'Owner' && m.status !== 'suspended' && !taken.includes(m.n) && (!s || m.n.toLowerCase().includes(s))).slice(0, 7)
+  const found = people().filter((m) => m.role !== 'Owner' && m.status !== 'suspended' && !taken.includes(m.n) && (!s || m.n.toLowerCase().includes(s))).slice(0, 7)
   const buttons = () => [...(list.current?.querySelectorAll('button') ?? [])]
   const onListKey = (e: KeyboardEvent) => {
     const b = buttons()
