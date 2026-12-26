@@ -28,7 +28,7 @@ answer so a run stays open, and a server started on a fresh Postgres by
 | Main CSS | 38.3 KB (9.1 KB gzip) | 40 KB (9.8 KB gzip) |
 | Largest chunk (code editor) | 326.6 KB (103 KB gzip) | 337 KB (107 KB gzip) |
 | All JS, gzip | 1.26 MB | 1.32 MB |
-| Server binary | 19.0 MB | 20.0 MB (raised Dec 26: workspaces, members, groups, roles, invites, sessions and the audit writer, about 45 endpoints, added 1.2 MB) |
+| Server binary | 23.1 MB | 24.1 MB (raised Dec 26 again: the audit log reader and stream, API tokens, the email outbox with Resend and its templates, security settings with two-step sign-in and alerts, and single sign-on with DNS checks, about 60 endpoints, added 4.1 MB) |
 | Server idle memory | 12 MB | 19 MB |
 | Memory per open connection | 12 KB | 24 KB |
 | Memory per open SSE stream | 30–38 KB | 64 KB |
