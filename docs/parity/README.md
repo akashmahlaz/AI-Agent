@@ -49,7 +49,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [review](review.md) | 48 | 39 | 1 | 1 | 1 | 9 | 99 |
 | [roles](roles.md) | 24 | 28 | 5 | 2 | 1 | 0 | 60 |
 | [runners](runners.md) | 41 | 19 | 4 | 8 | 2 | 0 | 74 |
-| [security](security.md) | 17 | 19 | 0 | 1 | 18 | 23 | 78 |
+| [security](security.md) | 18 | 19 | 0 | 1 | 17 | 23 | 78 |
 | [settings](settings.md) | 69 | 25 | 3 | 6 | 4 | 10 | 117 |
 | [share](share.md) | 42 | 17 | 0 | 1 | 0 | 0 | 60 |
 | [signup](signup.md) | 16 | 18 | 0 | 0 | 0 | 5 | 39 |
@@ -62,7 +62,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 50 | 18 | 0 | 2 | 1 | 0 | 71 |
-| **All** | 2081 | 1225 | 119 | 93 | 147 | 182 | 3847 |
+| **All** | 2082 | 1225 | 119 | 93 | 146 | 182 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 47.
 

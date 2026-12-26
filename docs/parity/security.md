@@ -49,7 +49,7 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 | security-041 | 03 Secrets | Short-lived GitHub tokens | Installation token under 1 h, used by the control plane; push "when you choose" | differs (token real; the PR opens when you press, but the agent can push the task's own branch earlier) | security-004 |
 | security-042 | 03 Secrets | "Model keys are sealed" | Encrypted with a key unique to your account, decrypted only in memory | differs (AES-256-GCM with one server key, not per account) | security-048 |
 | security-043 | 03 Secrets | "Keys are write-only to you" | Saved keys can be replaced or deleted but never shown again | real (GET /providers returns no key) | nothing |
-| security-044 | 03 Secrets | "Secrets are kept out of transcripts" | Values that look like keys or tokens are masked in threads and logs | missing (built says "Planned") | Redaction pass on stored messages, tool output and /logs (patterns for sk-, ghp_, github_pat_, AKIA, PEM blocks, high-entropy strings) |
+| security-044 | 03 Secrets | "Secrets are kept out of transcripts" | Values that look like keys or tokens are masked in threads and logs | real | nothing (agent/redact.rs: key and token shapes and the run's own secrets become [sealed] in saved messages and the live stream) |
 | security-045 | 04 Encryption | In transit | TLS 1.2+, 1.3 preferred, HSTS on all domains | real | nothing (HTTPS through Cloudflare; the server sends Strict-Transport-Security for a year when it is served over HTTPS) |
 | security-046 | 04 Encryption | At rest | AES-256 for databases, backups, workspace disks, transcripts | missing (only model keys encrypted) | Encrypted Postgres volume/backups and encrypted task disks (cloud disk encryption or LUKS) |
 | security-047 | 04 Encryption | Key management | Managed key service, yearly rotation, keys apart from data | missing | KMS (e.g. AWS KMS) holding the key-encryption key; rotation job |
@@ -99,4 +99,4 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 - Business/BLOCKED: SOC 2, pen test, counsel-reviewed DPA, written policy PDFs, staffed security inbox, operational access controls
 
 ## Counts
-real: 17 · real (client only): 19 · sample: 0 · simulated: 1 · missing: 18 · differs: 23 · total: 78
+real: 18 · real (client only): 19 · sample: 0 · simulated: 1 · missing: 17 · differs: 23 · total: 78
