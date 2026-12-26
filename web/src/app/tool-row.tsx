@@ -7,6 +7,7 @@ import { patchFiles } from '@/lib/diff'
 import { duration } from '@/lib/time'
 import { Elapsed } from './elapsed'
 import { argsOf, outputText, readPath, tailOf, type ToolBlock } from './reply'
+import { agentOfKey } from './team'
 
 // How long a tool took is known only while it streams; kept for the visit.
 const toolMs = new Map<string, number>()
@@ -35,8 +36,37 @@ function editAsCode(b: ToolBlock): string | null {
 
 /** "Ran `npm test`" with the code part in bold, as the design writes it. */
 function labelOf(b: ToolBlock): ReactNode {
+  const a = argsOf(b)
+  const run = b.state === 'running'
+  const s = (x: unknown) => (typeof x === 'string' ? x : '')
+  switch (b.name) {
+    case 'hand_off': {
+      const who = s(a.agent)
+      const name = agentOfKey(who).name !== who ? agentOfKey(who).name : who
+      return (
+        <>
+          {run ? 'Handing' : 'Handed'} work to <b>{name || 'an agent'}</b>
+        </>
+      )
+    }
+    case 'report_checks':
+      return (
+        <>
+          Ran <b>{s(a.command) || 'the checks'}</b>
+        </>
+      )
+    case 'read_diff':
+      return run ? 'Reading the change' : 'Read the change'
+    case 'add_review_note':
+      return (
+        <>
+          Left a note on <b>{s(a.path)}{typeof a.line === 'number' ? `:${a.line}` : ''}</b>
+        </>
+      )
+    case 'submit_review':
+      return a.verdict === 'approve' ? 'Approved the change' : 'Asked for changes'
+  }
   if (b.name === 'apply_patch') {
-    const a = argsOf(b)
     const files = typeof a.diff === 'string' ? patchFiles(a.diff) : []
     if (files.length)
       return (
@@ -51,7 +81,7 @@ function labelOf(b: ToolBlock): ReactNode {
 
 function ToolIcon({ name }: { name: string }) {
   if (/write|patch|edit|create_file/.test(name)) return <Ic.Pencil className="ic" />
-  if (/exec|run|shell|command|task/.test(name)) return <Ic.Term className="ic" />
+  if (/exec|run|shell|command|task|checks/.test(name)) return <Ic.Term className="ic" />
   if (/search|find|grep/.test(name)) return <Ic.SearchIc s={15} className="ic" />
   if (/list|dir|contents/.test(name)) return <Ic.Folder className="ic" />
   if (/read|file/.test(name)) return <Ic.Doc className="ic" />

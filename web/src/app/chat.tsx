@@ -8,12 +8,13 @@ import { useThrottler } from '@tanstack/react-pacer'
 import { preloadMarkdown } from '@/components/markdown'
 import { queryClient } from '@/lib/query'
 import { conversationsQuery, githubQuery, githubReposQuery, providersQuery, type ConversationDetail, type MessagePart } from '@/lib/queries'
-import { applyParts, cancelRun, createRun, emptyStream, followRun, uploadFile, type StreamState } from '@/lib/stream'
-import { post } from '@/lib/api'
+import { agentRef, applyParts, contextLines, cancelRun, createRun, emptyStream, followRun, respondRun, uploadFile, type StreamState } from '@/lib/stream'
+import { api, post } from '@/lib/api'
 import { reasoningFor, type ReasoningLevel } from '@/lib/reasoning'
 import { Composer, type Attachment } from './composer'
 import { EmptyState } from './empty-state'
-import { ChatList, liveTurns, type ChatActions } from './thread'
+import { ChatList, liveTurns, type AnswerFn, type ChatActions } from './thread'
+import { learnAgent, mentionedAgent, type Role } from './team'
 import { TopBar, type ChangeCounts } from './top-bar'
 import { REPO_RE } from './pickers'
 import { findPr } from './reply'
@@ -29,6 +30,11 @@ export interface ChatProps {
   counts?: ChangeCounts | null
   /** The side panels: review and files. */
   panel?: { open: boolean; onReview: (path?: string) => void; onFiles: () => void; onPreload?: () => void }
+}
+
+interface TeamView {
+  state: string
+  question: { id: string; runId: string; agent: string | null; question: string; options: string[]; context: unknown } | null
 }
 
 const loadLevel = (): ReasoningLevel => {
@@ -77,6 +83,10 @@ export function Chat({ conversation, runId, extra, counts = null, panel }: ChatP
       const events = buffer.current
       if (events.length === 0) return
       buffer.current = []
+      for (const e of events) {
+        const a = agentRef(e.agent)
+        if (a) learnAgent(a)
+      }
       setStream((s) => applyParts(s ?? emptyStream(), events))
     },
     { wait: 32, leading: true, trailing: true },
@@ -173,6 +183,8 @@ export function Chat({ conversation, runId, extra, counts = null, panel }: ChatP
         branch: chosenRepo ? base || undefined : undefined,
         work_branch: chosenRepo ? workBranch || undefined : undefined,
         channel: 'coding',
+        // "@Tester run the suite again" asks that agent alone.
+        agent: conversationId ? mentionedAgent(prompt) : undefined,
         attachments: attached.length ? attached.map((f) => ({ url: f.url!, mimeType: f.type || undefined, name: f.name })) : undefined,
       })
       setFiles([])
@@ -221,7 +233,41 @@ export function Chat({ conversation, runId, extra, counts = null, panel }: ChatP
     // Sent, and the run is starting: the Planner picks it up.
     return busy ? liveTurns(emptyStream(), true) : null
   }, [stream, busy])
-  const working = busy ? (live?.[live.length - 1]?.role ?? 'planner') : null
+  // Who works now: every agent the server says is busy (several at once),
+  // or, for a reply without agent tags, whoever is speaking.
+  const working = useMemo<Role[] | null>(() => {
+    if (!busy) return null
+    const tagged = Object.entries(stream?.agents ?? {})
+      .filter(([, st]) => st === 'busy')
+      .map(([r]) => r as Role)
+    if (tagged.length) return tagged
+    return [live?.[live.length - 1]?.role ?? 'planner']
+  }, [busy, stream, live])
+
+  // The task's team state: a question still waiting after a reload, and
+  // while the team works on without this page following its stream, the
+  // thread refreshes as the agents save their steps.
+  const teamQ = useQuery({
+    queryKey: ['team', conversationId],
+    queryFn: () => api<TeamView>(`/agent/conversations/${conversationId}/team`),
+    enabled: !!conversationId,
+    refetchInterval: (q) => (!activeRun && q.state.data?.state === 'running' ? 3000 : false),
+  })
+  const teamAt = teamQ.dataUpdatedAt
+  useEffect(() => {
+    if (conversationId && teamAt && !activeRun && teamQ.data?.state === 'running') void queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+  }, [teamAt, activeRun, conversationId, teamQ.data?.state])
+  const openQuestion = !activeRun && teamQ.data?.question ? { ...teamQ.data.question, context: contextLines(teamQ.data.question.context) } : null
+  const answer = useMemo<AnswerFn>(
+    () => async (q, a) => {
+      await respondRun(q.runId, a, q.id)
+      if (conversationId) {
+        void queryClient.invalidateQueries({ queryKey: ['team', conversationId] })
+        void queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+      }
+    },
+    [conversationId],
+  )
   const [seed, setSeed] = useState<{ text: string; n: number }>()
 
   const composer = (
@@ -307,6 +353,8 @@ export function Chat({ conversation, runId, extra, counts = null, panel }: ChatP
               busy={busy}
               error={error}
               actions={busy ? undefined : actions}
+              onAnswer={answer}
+              question={openQuestion}
               onReview={conversation?.repo ? panel?.onReview : undefined}
             />
           </div>
