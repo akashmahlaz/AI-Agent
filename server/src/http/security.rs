@@ -61,6 +61,7 @@ pub fn routes() -> Router<AppState> {
         .route("/me/two-step/setup", post(setup))
         .route("/me/two-step/enable", post(enable))
         .route("/me/two-step/disable", post(disable))
+        .route("/me/two-step/recovery-codes", post(recovery_codes))
 }
 
 // ---------------------------------------------------------------------------
@@ -799,25 +800,48 @@ pub async fn enable(State(state): State<AppState>, headers: HeaderMap, Json(b): 
     if !check_code(&state.db, auth.user_id, &b.code).await? {
         return Err(AppError::Detail(StatusCode::BAD_REQUEST, "wrong_code", "That code doesn't match. Check the time on your phone and try the newest one.".into(), json!({})));
     }
-    let mut codes = Vec::with_capacity(10);
     let mut tx = state.db.begin().await?;
-    sqlx::query("delete from two_step_recovery where user_id = $1").bind(auth.user_id).execute(&mut *tx).await?;
+    let codes = new_recovery_codes(&mut tx, auth.user_id).await?;
+    sqlx::query("update user_two_step set enabled_at = now() where user_id = $1").bind(auth.user_id).execute(&mut *tx).await?;
+    audit::write(&mut *tx, Audit::person(auth.user_id, "auth.two_step_enabled").req(&headers)).await?;
+    tx.commit().await?;
+    Ok(Json(json!({ "enabled": true, "recoveryCodes": codes })))
+}
+
+/// Ten new recovery codes (the old ones stop working), shown once.
+async fn new_recovery_codes(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user: Uuid) -> AppResult<Vec<String>> {
+    let mut codes = Vec::with_capacity(10);
+    sqlx::query("delete from two_step_recovery where user_id = $1").bind(user).execute(&mut **tx).await?;
     for _ in 0..10 {
         let mut raw = [0u8; 7];
         aws_lc_rs::rand::fill(&mut raw).map_err(|_| AppError::Internal("no randomness available".into()))?;
         let code: String = base32(&raw).to_lowercase().chars().take(10).collect();
         sqlx::query("insert into two_step_recovery (id, user_id, code_hash) values ($1, $2, $3)")
             .bind(Uuid::now_v7())
-            .bind(auth.user_id)
-            .bind(super::workspaces::hash_token(&format!("{}:{code}", auth.user_id)))
-            .execute(&mut *tx)
+            .bind(user)
+            .bind(super::workspaces::hash_token(&format!("{user}:{code}")))
+            .execute(&mut **tx)
             .await?;
         codes.push(format!("{}-{}", &code[..5], &code[5..]));
     }
-    sqlx::query("update user_two_step set enabled_at = now() where user_id = $1").bind(auth.user_id).execute(&mut *tx).await?;
-    audit::write(&mut *tx, Audit::person(auth.user_id, "auth.two_step_enabled").req(&headers)).await?;
+    Ok(codes)
+}
+
+/// POST /me/two-step/recovery-codes {code}: ten new recovery codes for the
+/// break-glass sign-in (a current code proves it's them); the old ones stop.
+pub async fn recovery_codes(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<Code>) -> AppResult<Json<Value>> {
+    let auth = perm::authed(&state, &headers).await?;
+    if !is_on(&state.db, auth.user_id).await? {
+        return Err(AppError::BadRequest("Turn on two-step sign-in first.".into()));
+    }
+    if !check_code(&state.db, auth.user_id, &b.code).await? {
+        return Err(AppError::Detail(StatusCode::BAD_REQUEST, "wrong_code", "That code doesn't match. Check the time on your phone and try the newest one.".into(), json!({})));
+    }
+    let mut tx = state.db.begin().await?;
+    let codes = new_recovery_codes(&mut tx, auth.user_id).await?;
+    audit::write(&mut *tx, Audit::person(auth.user_id, "auth.recovery_codes_renewed").req(&headers)).await?;
     tx.commit().await?;
-    Ok(Json(json!({ "enabled": true, "recoveryCodes": codes })))
+    Ok(Json(json!({ "recoveryCodes": codes })))
 }
 
 /// POST /me/two-step/disable {code}: turns it off (a current code or a
