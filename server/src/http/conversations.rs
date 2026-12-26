@@ -56,6 +56,18 @@ pub struct ConversationSummary {
     pub created_at: DateTime<Utc>,
     #[serde(rename = "updatedAt")]
     pub updated_at: DateTime<Utc>,
+    /// Where the task stands (running, needs_you, ready_for_review,
+    /// pr_open, merged, closed, idle), its change totals and pull request.
+    #[serde(rename = "taskState", skip_serializing_if = "Option::is_none")]
+    pub task_state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed: Option<i32>,
+    #[serde(rename = "prNumber", skip_serializing_if = "Option::is_none")]
+    pub pr_number: Option<i32>,
+    #[serde(rename = "prState", skip_serializing_if = "Option::is_none")]
+    pub pr_state: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -67,6 +79,12 @@ pub struct MessageRow {
     pub parts: Value,
     #[serde(rename = "createdAt")]
     pub created_at: DateTime<Utc>,
+    /// The agent that said it (P, C, T, R or a custom key), when the team
+    /// worked the task.
+    #[serde(rename = "agentKey", skip_serializing_if = "Option::is_none")]
+    pub agent_key: Option<String>,
+    #[serde(rename = "runId", skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -94,6 +112,9 @@ pub struct ConversationDetail {
 pub struct ListQuery {
     #[serde(default)]
     pub channel: Option<String>,
+    /// Search the titles and repositories.
+    #[serde(default)]
+    pub q: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -135,15 +156,17 @@ pub async fn list_conversations(
         .map(str::trim)
         .filter(|v| !v.is_empty());
     let rows = sqlx::query(
-        "select id, title, channel, repo, branch, work_branch, created_at, updated_at
+        "select id, title, channel, repo, branch, work_branch, created_at, updated_at, task_state, diff_added, diff_removed, pr_number, pr_state
              from conversations
              where workspace_id = $1 and user_id = $2 and ($3::text is null or channel = $3)
+               and ($4::text is null or title ilike $4 or repo ilike $4)
              order by updated_at desc
              limit 200",
     )
     .bind(member.workspace_id)
     .bind(auth.user_id)
     .bind(channel)
+    .bind(query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()).map(|q| format!("%{}%", q.replace(['%', '_'], ""))))
     .fetch_all(&state.db)
     .await?;
     let out = rows
@@ -158,6 +181,11 @@ pub async fn list_conversations(
         work_branch: row.try_get("work_branch")?,
                 created_at: row.try_get("created_at")?,
                 updated_at: row.try_get("updated_at")?,
+                task_state: row.try_get("task_state")?,
+                added: row.try_get("diff_added")?,
+                removed: row.try_get("diff_removed")?,
+                pr_number: row.try_get("pr_number")?,
+                pr_state: row.try_get("pr_state")?,
             })
         })
         .collect::<AppResult<Vec<_>>>()?;
@@ -208,6 +236,11 @@ pub async fn create_conversation(
         work_branch: row.try_get("work_branch")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
+        task_state: None,
+        added: None,
+        removed: None,
+        pr_number: None,
+        pr_state: None,
     }))
 }
 
@@ -264,7 +297,7 @@ pub async fn get_conversation(
     };
 
     let msg_rows = sqlx::query(
-        "select id, role, content, parts, created_at from messages
+        "select id, role, content, parts, created_at, agent_key, run_id from messages
              where conversation_id = $1 order by created_at asc",
     )
     .bind(id)
@@ -279,6 +312,8 @@ pub async fn get_conversation(
                 content: row.try_get("content")?,
                 parts: row.try_get("parts")?,
                 created_at: row.try_get("created_at")?,
+                agent_key: row.try_get("agent_key")?,
+                run_id: row.try_get("run_id")?,
             })
         })
         .collect::<AppResult<Vec<_>>>()?;
