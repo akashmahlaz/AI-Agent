@@ -11,7 +11,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [analytics](analytics.md) | 27 | 22 | 0 | 2 | 0 | 1 | 52 |
 | [app](app.md) | 75 | 27 | 3 | 0 | 0 | 7 | 112 |
 | [audit](audit.md) | 44 | 25 | 6 | 1 | 2 | 0 | 78 |
-| [automations](automations.md) | 10 | 27 | 27 | 11 | 11 | 0 | 86 |
+| [automations](automations.md) | 48 | 24 | 7 | 1 | 1 | 5 | 86 |
 | [blog-post](blog-post.md) | 21 | 15 | 1 | 0 | 3 | 4 | 44 |
 | [blog](blog.md) | 10 | 15 | 3 | 1 | 1 | 2 | 32 |
 | [board](board.md) | 49 | 27 | 0 | 0 | 0 | 1 | 77 |
@@ -30,7 +30,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [forgot](forgot.md) | 15 | 9 | 1 | 0 | 0 | 0 | 25 |
 | [inbox](inbox.md) | 32 | 28 | 5 | 8 | 1 | 1 | 75 |
 | [index](index.md) | 32 | 22 | 1 | 0 | 0 | 6 | 61 |
-| [integrations](integrations.md) | 13 | 25 | 29 | 12 | 3 | 0 | 82 |
+| [integrations](integrations.md) | 43 | 23 | 9 | 3 | 1 | 3 | 82 |
 | [invite](invite.md) | 27 | 7 | 5 | 6 | 0 | 0 | 45 |
 | [login](login.md) | 15 | 12 | 3 | 0 | 2 | 3 | 35 |
 | [members](members.md) | 61 | 32 | 10 | 2 | 3 | 0 | 108 |
@@ -62,7 +62,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 13 | 18 | 26 | 10 | 2 | 2 | 71 |
-| **All** | 1318 | 1233 | 555 | 307 | 223 | 211 | 3847 |
+| **All** | 1386 | 1228 | 515 | 288 | 211 | 219 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 

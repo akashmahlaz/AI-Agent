@@ -94,10 +94,12 @@ export const EV: Record<TrigId, { t: string; s: string; l: string | null; br: st
 export const RES: Record<RunResult, string> = { ok: 'Pull request ready', wait: 'Waiting for approval', fail: 'Setup failed', skip: 'Skipped: daily limit', run: 'Running' }
 
 /** A recent run: [when, item, who or why, result]. */
-export type RecentRun = [string, string, string, RunResult]
+export type RecentRun = [string, string, string, RunResult, task?: string, why?: string]
 
 export interface Automation {
   id: number
+  /** The server's id, once it is the workspace's own. */
+  uid?: string
   trig: TrigId
   p: string
   repo: string

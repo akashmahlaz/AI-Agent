@@ -29,13 +29,26 @@ function Sentence({ a }: { a: Automation }) {
 
 const RUN_LINK: Record<RunResult, string | null> = { ok: '/review/sample', wait: '/inbox', fail: '/environments', run: '/board', skip: null }
 
-function ResultLink({ r }: { r: RunResult }) {
+function ResultLink({ r, task, why }: { r: RunResult; task?: string; why?: string }) {
   const body: ReactNode = (
     <>
       {r === 'run' ? <span className="spin" /> : <i />}
-      {RES[r]}
+      {r === 'skip' && why ? `Skipped: ${why}` : RES[r]}
     </>
   )
+  // A real run links to its own task.
+  if (task && (r === 'ok' || r === 'wait'))
+    return (
+      <Link className={'res ' + r} to="/review/$id" params={{ id: task }}>
+        {body}
+      </Link>
+    )
+  if (task && r === 'run')
+    return (
+      <Link className={'res ' + r} to="/chat/$id" params={{ id: task }}>
+        {body}
+      </Link>
+    )
   const to = RUN_LINK[r]
   return to ? (
     <Link className={'res ' + r} to={route(to)}>
@@ -195,7 +208,7 @@ export function AutoCard({
                       </div>
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      <ResultLink r={r[3]} />
+                      <ResultLink r={r[3]} task={r[4]} why={r[5]} />
                     </td>
                   </tr>
                 ))}

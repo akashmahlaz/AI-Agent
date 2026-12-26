@@ -1,7 +1,12 @@
 import '@/app/ui-kit/kit.css'
 import { SetupFrame, SetupTop } from '@/app/setup-nav/setup-nav'
 import './automations.css'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useWorkspaces } from '@/app/org/workspace'
+import { groupsQuery } from '@/app/org/api'
+import { getUser } from '@/lib/api'
+import { autoApi, autosQuery, loadDry, setFacts, toAutos, toBody } from './live'
 import { NAME } from '@/lib/brand'
 import { WORKSPACE } from '@/app/org/data'
 import { useToast } from '@/app/ui-kit/toast'
@@ -14,7 +19,7 @@ import { SRC_ICON } from './icons'
 
 // /automations: tasks that start on their own when something happens in the
 // team's tools. The list, the sentence builder with its dry run, and the
-// delete dialog. Sample data; nothing is sent anywhere.
+// delete dialog. Live from the server (live.ts) once it answers.
 
 type Filter = 'all' | 'on' | 'paused' | 'attn'
 const FILTERS: [Filter, string][] = [
@@ -41,10 +46,42 @@ export function AutomationsPage() {
   const builderRef = useRef<HTMLElement>(null)
   const list = useRef<HTMLDivElement>(null)
 
+  // The workspace's real automations.
+  const qc = useQueryClient()
+  const { current: wsNow } = useWorkspaces()
+  const ws = wsNow?.id ?? ''
+  const aq = useQuery({ ...autosQuery(ws), enabled: !!ws })
+  const gq = useQuery({ ...groupsQuery(ws), enabled: !!ws && wsNow?.kind === 'team' })
+  const live = !!aq.data
+  const stats = useMemo(() => (aq.data ? { ...STATS, ...aq.data.stats } : STATS), [aq.data])
+  const me = getUser()
+  const myName = me?.display_name || me?.name || 'You'
+  const refetch = () => void qc.invalidateQueries({ queryKey: ['automations', ws] })
+  /** A change already shown; a refusal says why and reloads the server's version. */
+  const send = (p: Promise<unknown>, ok?: string) =>
+    p.then(
+      () => {
+        if (ok) toast(ok)
+        refetch()
+      },
+      (e: unknown) => {
+        toast(e instanceof Error ? e.message : 'Couldn’t save that')
+        refetch()
+      },
+    )
   useEffect(() => {
-    const t = setTimeout(() => setLoading(false), reducedMotion() ? 0 : 650)
+    if (!aq.data) return
+    setFacts(aq.data, gq.data?.repos ?? [...new Set(aq.data.automations.map((a) => a.repo).filter((r) => r !== '*'))])
+    const next = toAutos(aq.data)
+    setAutos(next)
+    setOpenId((o) => (o != null && next.some((a) => a.id === o) ? o : (next[0]?.id ?? null)))
+    setLoading(false)
+  }, [aq.data, gq.data])
+  useEffect(() => {
+    // The skeleton shows while the list loads (the design's 650 ms without a server).
+    const t = setTimeout(() => setLoading(false), ws ? 4000 : reducedMotion() ? 0 : 650)
     return () => clearTimeout(t)
-  }, [])
+  }, [ws])
 
   // Scroll the page body to the builder or to a saved automation.
   useEffect(() => {
@@ -88,7 +125,8 @@ export function AutomationsPage() {
   const act = async (a: Automation, k: 'edit' | 'dup' | 'del' | 'run' | 'reconnect') => {
     if (k === 'edit') openBuilder(a)
     if (k === 'dup') {
-      const c: Automation = { ...structuredClone(a), id: Date.now(), on: false, attn: false, by: 'Akashdeep', at: 'Just now', week: 0, runs: [], recent: [] }
+      if (live && a.uid) void send(autoApi.duplicate(a.uid))
+      const c: Automation = { ...structuredClone(a), uid: undefined, id: Date.now(), on: false, attn: false, by: myName, at: 'Just now', week: 0, runs: [], recent: [] }
       setAutos((l) => {
         const i = l.findIndex((x) => x.id === a.id)
         return [...l.slice(0, i + 1), c, ...l.slice(i + 1)]
@@ -99,8 +137,23 @@ export function AutomationsPage() {
     }
     if (k === 'del') setDel(a)
     if (k === 'run') {
-      patch(a.id, { recent: [['Just now', 'Weekly security updates', 'Started by Akashdeep', 'run'], ...a.recent] })
+      if (live && a.uid) {
+        try {
+          const r = await autoApi.run(a.uid)
+          if (r.skipped) return toast(`Skipped: ${r.skipped}.`), refetch()
+          if (r.failed) return toast(r.failed), refetch()
+        } catch (e) {
+          return toast(e instanceof Error ? e.message : 'Couldn’t start it')
+        }
+        refetch()
+      }
+      patch(a.id, { recent: [['Just now', TRIG[a.trig].short(a.p, NAME), `Started by ${myName}`, 'run'], ...a.recent] })
       toast('Started. Follow it on the board.')
+    }
+    if (k === 'reconnect' && live) {
+      // The tool is reconnected from Integrations; its events then run.
+      location.assign('/integrations')
+      return
     }
     if (k === 'reconnect') {
       setReconnecting(a.id)
@@ -190,6 +243,7 @@ export function AutomationsPage() {
           onToggleOpen={() => setOpenId((o) => (o === a.id ? null : a.id))}
           onSwitch={(v) => {
             patch(a.id, { on: v })
+            if (live && a.uid) void send(autoApi.toggle(a.uid, v))
             toast(v ? 'On. It starts with the next matching event.' : 'Paused. Events that arrive while it is paused are skipped, not queued.')
           }}
           onAct={(k) => void act(a, k)}
@@ -204,7 +258,7 @@ export function AutomationsPage() {
       top={
         <SetupTop
           title="Automations"
-          sub={`${WORKSPACE.name} · Setup · ${autos.length} automation${autos.length === 1 ? '' : 's'}`}
+          sub={`${wsNow?.name ?? WORKSPACE.name} · Setup · ${autos.length} automation${autos.length === 1 ? '' : 's'}`}
         >
           <button type="button" className="btn pri" onClick={() => openBuilder(null)}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
@@ -235,13 +289,13 @@ export function AutomationsPage() {
         <div className="stat">
           <small>Runs this week</small>
           <b>
-            {STATS.runs} <span>{STATS.skipped} skipped by limits</span>
+            {stats.runs} <span>{stats.skipped} skipped by limits</span>
           </b>
         </div>
         <div className="stat">
           <small>Pull requests opened</small>
           <b>
-            {STATS.prs} <span>by {STATS.people} people</span>
+            {stats.prs} <span>by {stats.people} people</span>
           </b>
         </div>
         <div className="stat">
@@ -259,16 +313,19 @@ export function AutomationsPage() {
           editing={!!builder.editing}
           start={builder.start}
           onClose={() => setBuilder(null)}
+          fetchDry={live ? loadDry : undefined}
           onSave={(rec) => {
             let id: number
             if (builder.editing) {
               id = builder.editing.id
               patch(id, rec)
-              toast('Saved. The next run uses these settings.')
+              if (live && builder.editing.uid) void send(autoApi.save(builder.editing.uid, toBody(rec)), 'Saved. The next run uses these settings.')
+              else toast('Saved. The next run uses these settings.')
             } else {
               id = Date.now()
-              setAutos((l) => [{ id, ...rec, on: true, runs: [], week: 0, by: 'Akashdeep', at: 'Just now', recent: [] }, ...l])
-              toast('On. It starts with the next matching event.')
+              setAutos((l) => [{ id, ...rec, on: true, runs: [], week: 0, by: myName, at: 'Just now', recent: [] }, ...l])
+              if (live) void send(autoApi.create(toBody(rec, true)), 'On. It starts with the next matching event.')
+              else toast('On. It starts with the next matching event.')
             }
             setBuilder(null)
             setOpenId(id)
@@ -309,6 +366,7 @@ export function AutomationsPage() {
         onSubmit={(v) => {
           if (v !== 'del' || !del) return
           setAutos((l) => l.filter((a) => a.id !== del.id))
+          if (live && del.uid) void send(autoApi.remove(del.uid))
           if (builder?.editing?.id === del.id) setBuilder(null)
           toast('Deleted.')
         }}

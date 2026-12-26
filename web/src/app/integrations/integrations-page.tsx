@@ -2,7 +2,15 @@ import '@/app/ui-kit/kit.css'
 import { SetupFrame, SetupTop } from '@/app/setup-nav/setup-nav'
 import './integrations.css'
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useWorkspaces } from '@/app/org/workspace'
+import { groupsQuery } from '@/app/org/api'
+import { githubReposQuery } from '@/lib/queries'
+import { listen } from '@/lib/live'
+import { getUser } from '@/lib/api'
+import { connectGitHub } from '@/lib/github'
+import { gateQuery, intApi, intsQuery, toGate, toList, type GateRow } from './live'
 import { NAME } from '@/lib/brand'
 import { WORKSPACE } from '@/app/org/data'
 import { route } from '@/app/org/routes'
@@ -16,7 +24,7 @@ import { ConnectDialog, DisconnectDialog, RequestDialog } from './dialogs'
 
 // /integrations: the tools the team works in, connected through one gate.
 // The live gate, the directory, the manage sheet and the connect flows.
-// Sample data; nothing is sent anywhere.
+// Live from the server (live.ts) once it answers; the design's sample until then.
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, reducedMotion() ? 0 : ms))
 
@@ -101,6 +109,31 @@ export function IntegrationsPage() {
   const [req, setReq] = useState<{ open: boolean; name: string }>({ open: false, name: '' })
   const [toastNode, toast] = useToast()
 
+  // The workspace's real tools, the gate's log, and new requests live.
+  const qc = useQueryClient()
+  const { current: wsNow } = useWorkspaces()
+  const ws = wsNow?.id ?? ''
+  const iq = useQuery({ ...intsQuery(ws), enabled: !!ws })
+  const lq = useQuery({ ...gateQuery(ws), enabled: !!ws })
+  const gq = useQuery({ ...groupsQuery(ws), enabled: !!ws && wsNow?.kind === 'team' })
+  const rq = useQuery({ ...githubReposQuery, enabled: !!ws && wsNow?.kind === 'personal' })
+  const live = !!iq.data
+  const repos = useMemo(() => (wsNow?.kind === 'team' ? (gq.data?.repos ?? []) : (rq.data?.repos ?? []).map((r) => r.full_name)), [wsNow?.kind, gq.data, rq.data])
+  useEffect(() => {
+    if (iq.data) setList(toList(iq.data, repos))
+  }, [iq.data, repos])
+  const gate = useMemo(() => (lq.data?.length ? toGate(lq.data) : undefined), [lq.data])
+  useEffect(() => {
+    if (!ws) return
+    return listen(ws, (e) => {
+      if (e.type !== 'gate.request' || !e.data) return
+      qc.setQueryData<GateRow[]>(['gate-log', ws], (l) => [e.data as unknown as GateRow, ...(l ?? [])].slice(0, 20))
+    })
+  }, [ws, qc])
+  const me = getUser()
+  const myName = me?.display_name || me?.name || 'you'
+  const refetch = () => void qc.invalidateQueries({ queryKey: ['integrations', ws] })
+
   const get = (id: string | null) => (id ? (list.find((x) => x.id === id) ?? null) : null)
   const patch = (id: string, p: Partial<Integration>) => setList((l) => l.map((x) => (x.id === id ? { ...x, ...p } : x)))
   const doFlash = (id: string) => setFlash((f) => ({ id, n: (f?.n ?? 0) + 1 }))
@@ -115,6 +148,7 @@ export function IntegrationsPage() {
     if (k === 'connect') setConId(x.id)
     if (k === 'soon') {
       patch(x.id, { notify: true })
+      if (live) void intApi.notify(x.id)
       toast(`We'll email you when ${x.n} is ready.`)
     }
   }
@@ -124,7 +158,7 @@ export function IntegrationsPage() {
     else
       patch(x.id, {
         st: 'on',
-        by: 'Connected by Akashdeep just now',
+        by: `Connected by ${myName} just now`,
         perms: x.perms || x.yes!.map((y, i) => perm(i ? 'out' : 'in', y, i ? 'You can turn this off' : 'Needed for this integration', true, i ? null : 'Always on')),
         never: x.never || x.no,
         scope: x.scope || {
@@ -144,7 +178,7 @@ export function IntegrationsPage() {
     <SetupFrame
       page="integrations"
       top={
-        <SetupTop title="Integrations" sub={`${WORKSPACE.name} · Setup · ${connected} connected`}>
+        <SetupTop title="Integrations" sub={`${wsNow?.name ?? WORKSPACE.name} · Setup · ${connected} connected`}>
           <button type="button" className="btn" onClick={() => setReq({ open: true, name: '' })}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
               <path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z" />
@@ -162,7 +196,7 @@ export function IntegrationsPage() {
         </p>
       </div>
 
-      <Gate />
+      <Gate script={gate?.script} seed={gate?.seed} />
 
       <div className="tools">
         <div className="seg" role="group" aria-label="Show">
@@ -225,13 +259,28 @@ export function IntegrationsPage() {
           if (!sheetX) return
           patch(sheetX.id, { perms: sheetX.perms!.map((p, i) => ({ ...p, on: perms[i]! })), scope: { ...sheetX.scope!, list: [...scope] } })
           doFlash(sheetX.id)
-          toast(`Saved. ${sheetX.n} follows these permissions from the next request.`)
+          if (live && sheetX.id in { github: 1, slack: 1, linear: 1, jira: 1 }) {
+            const full = sheetX.id === 'github' ? scope.map((s) => repos.find((r) => r.split('/')[1] === s) ?? s) : [...scope]
+            void intApi.save(sheetX.id, perms, full).then(
+              () => (toast(`Saved. ${sheetX.n} follows these permissions from the next request.`), refetch()),
+              (e: unknown) => (toast(e instanceof Error ? e.message : 'Couldn’t save that'), refetch()),
+            )
+          } else toast(`Saved. ${sheetX.n} follows these permissions from the next request.`)
         }}
         onDisconnect={() => setDisId(sheetId)}
         onReconnect={async () => {
           if (!sheetX) return
+          if (live && sheetX.id in { slack: 1, linear: 1, jira: 1 }) {
+            try {
+              location.assign((await intApi.oauth(sheetX.id)).url)
+            } catch (e) {
+              toast(e instanceof Error ? e.message : 'Couldn’t reconnect')
+            }
+            return
+          }
+          if (live && sheetX.id === 'github') return void connectGitHub()
           await wait(1400)
-          patch(sheetX.id, { st: 'on', by: 'Reconnected by Akashdeep just now' })
+          patch(sheetX.id, { st: 'on', by: `Reconnected by ${myName} just now` })
           doFlash(sheetX.id)
           toast('Jira is back. The 2 waiting events are running now.')
         }}
@@ -243,6 +292,7 @@ export function IntegrationsPage() {
           const x = get(disId)
           if (!x) return
           patch(x.id, { st: 'off' })
+          if (live && x.id in { github: 1, slack: 1, linear: 1, jira: 1, webhooks: 1 }) void intApi.disconnect(x.id).then(refetch, (e: unknown) => toast(e instanceof Error ? e.message : 'Couldn’t disconnect'))
           setSheetId(null)
           doFlash(x.id)
           toast(`${x.n} is disconnected.`)
@@ -256,8 +306,25 @@ export function IntegrationsPage() {
         onFailed={() => setTried(true)}
         onChoose={(x) => setSheetId(x.id)}
         onToast={toast}
+        doConnect={
+          live
+            ? async (x, hook) => {
+                if (hook) {
+                  const r = await intApi.webhook(hook.url, hook.events)
+                  refetch()
+                  return { status: r.status }
+                }
+                if (x.id === 'github') return void connectGitHub()
+                if (x.id in { slack: 1, linear: 1, jira: 1 }) {
+                  location.assign((await intApi.oauth(x.id)).url)
+                  return
+                }
+                throw new Error(`${x.n} isn't available to connect yet.`)
+              }
+            : undefined
+        }
       />
-      <RequestDialog open={req.open} name={req.name} onClose={() => setReq((r) => ({ ...r, open: false }))} />
+      <RequestDialog open={req.open} name={req.name} onClose={() => setReq((r) => ({ ...r, open: false }))} onSend={live ? intApi.request : undefined} />
       {toastNode}
     </SetupFrame>
   )
