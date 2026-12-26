@@ -8,7 +8,7 @@ import { useSidebar } from '@/lib/sidebar'
 import { G, GROUPS, WORKSPACE, type GroupId } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import { Dialog } from '@/app/ui-kit/dialog'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { REPOS_STATES, VIEW, langColor } from './repos.data'
@@ -99,6 +99,8 @@ export function ReposFrame({ home, children }: { home?: string; children: (api: 
   const [disc, setDisc] = useState<string | null>(null)
   const [req, setReq] = useState<string | null>(null)
   const owner = canManage(S)
+  // The GitHub organization the workspace's repositories live in.
+  const org = Object.values(S.live?.extra ?? {})[0]?.full.split('/')[0] ?? Object.values(S.live?.ncFull ?? {})[0]?.split('/')[0] ?? ''
   const qc = useQueryClient()
   const { current: wsNow } = useWorkspaces()
   const ws = wsNow?.id ?? ''
@@ -114,12 +116,14 @@ export function ReposFrame({ home, children }: { home?: string; children: (api: 
     if (ws) void qc.invalidateQueries({ queryKey: ['repos', ws] })
     if (ws && home) void qc.invalidateQueries({ queryKey: ['repo-home', ws] })
   }
-  const waiting = !!ws && !S.live && !q.isError
+  // Outside development the page waits for the server (and says so when it fails).
+  const waiting = (!!ws || !DESIGN_TOOLS) && !S.live && !q.isError
+  const failed = !S.live && q.isError && !DESIGN_TOOLS
   const loading = state === 'loading' || (state === 'filled' && (!S.loaded || waiting))
 
   // The first visit loads for a moment, then fills in.
   useEffect(() => {
-    if (state !== 'filled' || S.loaded || ws) return
+    if (state !== 'filled' || S.loaded || ws || !DESIGN_TOOLS) return
     const t = setTimeout(repoStore.setLoaded, reducedMotion() ? 0 : 600)
     return () => clearTimeout(t)
   }, [state, S.loaded, ws])
@@ -152,7 +156,7 @@ export function ReposFrame({ home, children }: { home?: string; children: (api: 
         <div className="title">
           <b>Repositories</b>
           <small>
-            {WORKSPACE.name} · {showHome ? home : `from the GitHub organization ${WORKSPACE.githubOrg}`}
+            {S.live || !DESIGN_TOOLS ? (wsNow?.name ?? '') : WORKSPACE.name} · {showHome ? home : S.live || !DESIGN_TOOLS ? (org ? `from the GitHub organization ${org}` : 'from GitHub') : `from the GitHub organization ${WORKSPACE.githubOrg}`}
           </small>
         </div>
         {!showHome && owner && (
@@ -165,7 +169,14 @@ export function ReposFrame({ home, children }: { home?: string; children: (api: 
         )}
       </div>
       <div className="sbody">
-        {api.state === 'empty' ? (
+        {failed ? (
+          <div className="errbox" role="alert" style={{ margin: 20 }}>
+            <span className="sp">Repositories didn{'\u2019'}t load. Nothing has changed; try again in a moment.</span>
+            <button type="button" className="btn sm" onClick={() => void q.refetch()}>
+              Try again
+            </button>
+          </div>
+        ) : api.state === 'empty' ? (
           <NoRepos
             onInstall={() => {
               const url = S.live?.manageUrl
