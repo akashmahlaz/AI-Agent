@@ -1,18 +1,49 @@
-// Usage: workspace hours this month and last, a bar chart per day with a
-// tooltip and a table view, splits by agent and repository, and limits.
-// Sample data, priced with the current plan.
+// Usage: agent hours this month and last from the workspace's own runs
+// (GET /me/usage), a bar chart per day with a tooltip and a table view,
+// splits by agent and repository, and limits. Prices and the included pool
+// follow the plan, which stays sample until billing exists.
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { AGENT_SHARES, PERIODS, PLANS, REPO_SHARES, sum, tasksOn, type PeriodId } from '../settings.data'
+import { api } from '@/lib/api'
+import { AGENT_SHARES, PERIODS, PLANS, REPO_SHARES, sum, tasksOn, type Period, type PeriodId } from '../settings.data'
 import s from '../settings.module.css'
 import { cx, fmt, money, n0, Sec, useActive, useStore } from '../store'
 
 const dayName = (month: number, d: number) => new Date(2026, month, d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 
+type LiveUsage = { days: number[]; daysInMonth: number; tasks: number; prs: number; tokens: number; byRepo: [string, number][]; byAgent: [string, number][] }
+const compact = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(n))
+const AGENT_ROW: Record<string, [string, string, string]> = { planner: ['P', 'Planner', 'p1'], coder: ['C', 'Coder', 'p2'], tester: ['T', 'Tester', 'p3'], reviewer: ['R', 'Reviewer', 'p4'] }
+
+/** The two months from the server, in the page's shapes; the design's sample until they load. */
+function useLivePeriods() {
+  const month = (back: number) => {
+    const d = new Date()
+    d.setUTCDate(1)
+    d.setUTCMonth(d.getUTCMonth() - back)
+    return d.toISOString().slice(0, 7)
+  }
+  const get = (m: string) => () => api<LiveUsage>(`/me/usage?month=${m}`)
+  const cur = useQuery({ queryKey: ['usage', month(0)], queryFn: get(month(0)), retry: 0 })
+  const prev = useQuery({ queryKey: ['usage', month(1)], queryFn: get(month(1)), retry: 0 })
+  const live = (base: Period, u: LiveUsage | undefined): Period => (u ? { ...base, data: u.days, days: u.daysInMonth, tasks: u.tasks, prs: u.prs, tokens: compact(u.tokens) } : base)
+  const periods: Record<PeriodId, Period> = { dec: live(PERIODS.dec, cur.data), nov: live(PERIODS.nov, prev.data) }
+  return { periods, cur: cur.data }
+}
+
 export function Usage() {
   const store = useStore()
   const [period, setPeriod] = useState<PeriodId>('dec')
   const [table, setTable] = useState(false)
-  const Pd = PERIODS[period]
+  const { periods, cur } = useLivePeriods()
+  const Pd = periods[period]
+  // Shares by agent and by repository, from the runs when known.
+  const total = cur ? Math.max(1e-9, sum(cur.byAgent.map((x) => x[1]))) : 1
+  const agentShares: [string, string, string, number][] = cur ? cur.byAgent.map(([k, h]) => [...(AGENT_ROW[k] ?? [k[0]!.toUpperCase(), k, 'p2']), h / total] as [string, string, string, number]) : AGENT_SHARES
+  const repoTotal = cur ? Math.max(1e-9, sum(cur.byRepo.map((x) => x[1]))) : 1
+  const repoShares: [string, number][] = cur ? cur.byRepo.map(([n, h]) => [n, h / repoTotal]) : REPO_SHARES
+  const maxAgent = Math.max(1e-9, ...agentShares.map((x) => x[3]))
+  const maxRepo = Math.max(1e-9, ...repoShares.map((x) => x[1]))
   const used = sum(Pd.data)
   const incl = Pd.incl ?? store.includedHours
   const rate = Pd.incl ? (Pd.extra ?? null) : PLANS[store.plan].extra
@@ -45,7 +76,7 @@ export function Usage() {
           value={period === 'dec' ? fmt(proj) : fmt(over)}
           sub={period === 'dec' ? projTxt : over ? `${money(Math.round(over * (rate ?? 0) * 100) / 100)} on the Dec 1 invoice` : 'Stayed within the plan'}
         />
-        <Tile label="Tasks run" value={n0(Pd.tasks)} sub={`${((used / Pd.tasks) * 60).toFixed(0)} workspace minutes each`} />
+        <Tile label="Tasks run" value={n0(Pd.tasks)} sub={Pd.tasks ? `${((used / Pd.tasks) * 60).toFixed(0)} workspace minutes each` : 'No tasks yet this month'} />
         <Tile label="Pull requests opened" value={n0(Pd.prs)} sub={`${Pd.tokens} tokens on your keys`} />
       </div>
       <div className={cx(s.card, s.chartcard)}>
@@ -59,7 +90,7 @@ export function Usage() {
             {table ? 'Hide table' : 'Show as table'}
           </button>
         </div>
-        <Chart period={period} incl={incl} />
+        <Chart period={period} incl={incl} data={Pd} />
         {table && (
           <div style={{ maxHeight: 260, overflow: 'auto', marginTop: 8 }}>
             <table className={s.tbl}>
@@ -85,7 +116,7 @@ export function Usage() {
         <div className={s.card}>
           <h3>By agent</h3>
           <div className={s.hbars}>
-            {AGENT_SHARES.map(([k, n, c, share]) => (
+            {agentShares.map(([k, n, c, share]) => (
               <HBar
                 key={k}
                 label={
@@ -94,7 +125,7 @@ export function Usage() {
                     {n}
                   </>
                 }
-                width={(share / 0.54) * 100}
+                width={(share / maxAgent) * 100}
                 value={`${fmt(used * share)} h`}
               />
             ))}
@@ -103,8 +134,8 @@ export function Usage() {
         <div className={s.card}>
           <h3>By repository</h3>
           <div className={s.hbars}>
-            {REPO_SHARES.map(([n, share]) => (
-              <HBar key={n} label={n} mono width={(share / 0.577) * 100} value={`${fmt(used * share)} h`} />
+            {repoShares.map(([n, share]) => (
+              <HBar key={n} label={n} mono width={(share / maxRepo) * 100} value={`${fmt(used * share)} h`} />
             ))}
           </div>
         </div>
@@ -188,8 +219,8 @@ const T = 14
 const B = 26
 
 /** Bars per day with an even-pace line; hover or focus a day for its numbers. */
-function Chart({ period, incl }: { period: PeriodId; incl: number }) {
-  const Pd = PERIODS[period]
+function Chart({ period, incl, data }: { period: PeriodId; incl: number; data: Period }) {
+  const Pd = data
   const active = useActive()
   const ref = useRef<SVGSVGElement>(null)
   const tipRef = useRef<HTMLDivElement>(null)

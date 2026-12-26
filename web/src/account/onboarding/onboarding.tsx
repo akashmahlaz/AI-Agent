@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { api } from '@/lib/api'
+import { api, post } from '@/lib/api'
 import { githubBranchesQuery, githubQuery, githubReposQuery, type GithubRepo } from '@/lib/queries'
+import { reasoningFor } from '@/lib/reasoning'
+import { createRun } from '@/lib/stream'
 import { AccountPage, AuBar } from '../au-bar'
 import { reducedMotion } from '../util'
 import { branchError, keyError, urlError } from './checks'
-import { DEFAULT_BRANCH, NEEDS_URL, STEPS, type Access, type KeyMode, type Mode } from './onboarding.data'
+import { DEFAULT_BRANCH, MODE_LEVEL, MODE_PREF, NEEDS_URL, STEPS, type Access, type KeyMode, type Mode, type RepoProfile } from './onboarding.data'
 import { Preview, type Bump } from './preview'
 import { StepGitHub } from './step-github'
 import { StepModels } from './step-models'
@@ -15,13 +17,15 @@ import { StepTask } from './step-task'
 import { useBumps, useScan, useSeconds } from './use-motion'
 import './onboarding.css'
 
-/** Where the chat composer picks up a note to prefill, once. */
-const DRAFT_KEY = 'operon:draft'
+/** Setup is finished or skipped: new-user routing stops sending them here. */
+const markOnboarded = () => post('/account/onboarded', {}).catch(() => {})
 
 /**
  * First-run setup in four steps: connect GitHub (the real GitHub App), pick
- * a repository and branch (the real list from GitHub), choose models, and
- * write the first task, which the chat opens with.
+ * a repository and branch (the real list from GitHub, read for its stack and
+ * ideas), choose models (a key is saved, the mode becomes the default), and
+ * write the first task, which really starts with that repository, branch
+ * and mode.
  */
 export function OnboardingPage() {
   const navigate = useNavigate()
@@ -39,6 +43,21 @@ export function OnboardingPage() {
   const gh = useQuery({ ...githubQuery, refetchInterval: waiting ? 3000 : false, refetchOnWindowFocus: true })
   const login = gh.data?.connected ? (gh.data.login ?? 'GitHub') : null
   const repos = useQuery({ ...githubReposQuery, enabled: login !== null })
+  // The access radio shows what GitHub actually has once it's connected;
+  // changing it then opens the app's settings on GitHub, where it's decided.
+  const selection = repos.data?.repositorySelection
+  useEffect(() => {
+    if (selection) setAccess(selection === 'all' ? 'all' : 'select')
+  }, [selection])
+  const chooseAccess = (a: Access) => {
+    setAccess(a)
+    const manage = gh.data?.manageUrl
+    if (login !== null && manage && selection && (selection === 'all') !== (a === 'all')) {
+      window.open(manage, '_blank', 'noopener')
+      setWaiting(true)
+      void repos.refetch()
+    }
+  }
 
   const wasConnected = useRef(false)
   useEffect(() => {
@@ -84,10 +103,23 @@ export function OnboardingPage() {
   const branchList = branches.data?.branches ?? (branches.isError && repo ? [repo.default_branch] : [])
   const defaultBranch = branches.data?.default ?? repo?.default_branch ?? 'main'
   const branchesKnown = branches.isSuccess || branches.isError
-  const scan = useScan(repo?.full_name ?? null, 3)
-  const scanned = !!repo && scan.done && branchesKnown
+  // The Planner's reading: languages, files, tests and CI from the repository itself.
+  const profile = useQuery({
+    queryKey: ['repo-profile', repo?.full_name],
+    queryFn: () => api<RepoProfile>(`/integrations/github/profile?repo=${encodeURIComponent(repo!.full_name)}`),
+    enabled: !!repo,
+    staleTime: 10 * 60_000,
+    retry: 0,
+  })
+  const prof = profile.data
+  const scan = useScan(repo?.full_name ?? null, prof ? Math.min(4, prof.stack.length) + 3 : 3)
+  const scanned = !!repo && scan.done && branchesKnown && (profile.isSuccess || profile.isError)
   const count = branches.data?.branches.length
-  const tags = repo ? [repo.private ? 'Private' : 'Public', `default branch ${defaultBranch}`, count === undefined ? 'reading branches' : `${count} branches`] : []
+  const tags = !repo
+    ? []
+    : prof
+      ? [...prof.stack, `${prof.files.toLocaleString('en-US')}${prof.filesExact ? '' : '+'} files`, prof.tests ? `${prof.tests} test files` : 'no tests yet', prof.ci ? `CI: ${prof.ci} workflow${prof.ci > 1 ? 's' : ''}` : 'no CI']
+      : [repo.private ? 'Private' : 'Public', `default branch ${defaultBranch}`, count === undefined ? 'reading branches' : `${count} branches`]
   const baseShown = base || defaultBranch
   const exShown = ex || defaultBranch
   const nbErr = repo && bm === 'new' ? branchError(nb, branchList) : ''
@@ -108,7 +140,7 @@ export function OnboardingPage() {
     lastBranch.current = branch
   }, [branch, bump])
 
-  // 3. Models. Checked in the page only; nothing is sent or kept.
+  // 3. Models. A key is saved on Continue (POST /providers); the mode is the default for new tasks.
   const [km, setKm] = useState<KeyMode>('included')
   const [prov, setProv] = useState('')
   const [urlRaw, setUrl] = useState('')
@@ -116,6 +148,14 @@ export function OnboardingPage() {
   const url = urlRaw.trim()
   const apiKey = keyRaw.trim()
   const [mode, setMode] = useState<Mode>('Auto')
+  const [saving, setSaving] = useState(false)
+  const [saveErr, setSaveErr] = useState('')
+  // Start from the mode already saved, if there is one.
+  useEffect(() => {
+    void api<{ defaultEffort?: string }>('/preferences')
+      .then((p) => setMode(p.defaultEffort === 'fast' ? 'Fast' : p.defaultEffort === 'deep' ? 'Deep' : 'Auto'))
+      .catch(() => {})
+  }, [])
   const [touched, setTouched] = useState({ key: false, url: false })
   const [show, setShow] = useState<false | true | 'all'>(false)
   const [provMissing, setProvMissing] = useState(false)
@@ -123,7 +163,7 @@ export function OnboardingPage() {
   const keyRef = useRef<HTMLInputElement>(null)
   const urlRef = useRef<HTMLInputElement>(null)
   const needsUrl = NEEDS_URL.includes(prov)
-  const keyErrShown = provMissing ? 'Choose a provider first.' : show && (touched.key || show === 'all') ? keyError(apiKey) : ''
+  const keyErrShown = provMissing ? 'Choose a provider first.' : show && (touched.key || show === 'all') ? keyError(apiKey) || saveErr : saveErr
   const urlErrShown = show && (touched.url || show === 'all') ? urlError(url, needsUrl) : ''
   const keyLabel = km === 'own' ? (apiKey.length >= 20 ? `· Your key ••${apiKey.slice(-4)}` : '· Your key') : '· Included'
   const modeChanged = useRef(false)
@@ -143,7 +183,9 @@ export function OnboardingPage() {
     }
     if (km === 'own') provRef.current?.focus()
   }, [km])
-  const next3 = () => {
+  const next3 = async () => {
+    if (saving) return
+    setSaveErr('')
     if (km === 'own') {
       if (!prov) {
         provRef.current?.focus()
@@ -156,7 +198,22 @@ export function OnboardingPage() {
         return
       }
     }
-    go(4)
+    setSaving(true)
+    try {
+      if (km === 'own') {
+        // Custom endpoints are saved under their host, like Settings does.
+        const provider = needsUrl ? 'custom-' + (new URL(url).host.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'endpoint') : prov
+        await post('/providers', { provider, apiKey, baseUrl: needsUrl ? url : undefined })
+      }
+      await api('/preferences', { method: 'PUT', body: JSON.stringify({ defaultEffort: MODE_PREF[mode] }) })
+      go(4)
+    } catch (e) {
+      setSaveErr(e instanceof Error && e.message ? e.message : "Couldn't save the key. Check it and try again.")
+      setShow('all')
+      keyRef.current?.focus()
+    } finally {
+      setSaving(false)
+    }
   }
 
   // 4. First task.
@@ -168,16 +225,30 @@ export function OnboardingPage() {
   useEffect(() => () => clearTimeout(startTimer.current), [])
   const t = task.trim()
   const title = t.length > 46 ? t.slice(0, 44) + '…' : t
-  const start = () => {
+  const start = async () => {
     if (t.length < 8) return setTaskErr('Add a little more detail, even one sentence helps.')
+    if (!repo) return setTaskErr('Pick a repository first.')
     setStarting(true)
     bump('task')
+    const began = Date.now()
     try {
-      sessionStorage.setItem(DRAFT_KEY, t)
-    } catch {
-      /* storage off: the chat opens empty */
+      // The run uses the default model; effort is sent only to models that take it.
+      const { defaultModel } = await api<{ defaultModel?: string }>('/providers').catch(() => ({ defaultModel: undefined }))
+      const run = await createRun({
+        prompt: t,
+        repo: repo.full_name,
+        branch: bm === 'new' ? baseShown : exShown,
+        work_branch: bm === 'new' ? nb : undefined,
+        reasoning_level: defaultModel ? reasoningFor(defaultModel, MODE_LEVEL[mode]) : undefined,
+      })
+      await markOnboarded()
+      // Let the preview's run play for a moment before the real thread opens.
+      const wait = Math.max(0, (reducedMotion() ? 600 : 2800) - (Date.now() - began))
+      startTimer.current = setTimeout(() => void navigate({ to: '/chat/$id', params: { id: run.conversation_id }, search: { run: run.run_id } }), wait)
+    } catch (e) {
+      setStarting(false)
+      setTaskErr(e instanceof Error && e.message ? e.message : "Couldn't start the task. Try again.")
     }
-    startTimer.current = setTimeout(() => void navigate({ to: '/chat' }), reducedMotion() ? 600 : 2800)
   }
 
   // Steps.
@@ -203,13 +274,14 @@ export function OnboardingPage() {
       : scanned
         ? 'Ready when you are.'
         : `The Planner is getting to know ${name}.`
-  const repoNames = useMemo(() => repos.data?.repos.map(repoName), [repos.data])
+  // The preview lists three repositories for "Only the ones I pick", five for "All".
+  const repoList = useMemo(() => repos.data?.repos.slice(0, access === 'all' ? 5 : 3).map((r) => ({ name: repoName(r), language: r.language })), [repos.data, access])
 
   return (
     <AccountPage
       bar={
         <AuBar>
-          <Link className="skip" to="/chat">
+          <Link className="skip" to="/chat" onClick={() => void markOnboarded()}>
             Skip for now
           </Link>
         </AuBar>
@@ -243,7 +315,7 @@ export function OnboardingPage() {
                 headingRef={heading}
                 nextRef={next1}
                 access={access}
-                onAccess={setAccess}
+                onAccess={chooseAccess}
                 login={login}
                 waiting={waiting}
                 error={installErr}
@@ -259,7 +331,7 @@ export function OnboardingPage() {
                 onFind={setFind}
                 repo={repo}
                 onPick={pick}
-                look={{ tags, shown: scan.shown, done: scanned, count }}
+                look={{ tags, shown: scan.shown, done: scanned, count, files: prof?.files }}
                 mode={bm}
                 onMode={setBm}
                 newBranch={nbRaw}
@@ -319,7 +391,7 @@ export function OnboardingPage() {
                 mode={mode}
                 onMode={setMode}
                 onBack={() => go(2)}
-                onNext={next3}
+                onNext={() => void next3()}
               />
             )}
             {step === 4 && (
@@ -336,7 +408,8 @@ export function OnboardingPage() {
                 error={taskErr}
                 starting={starting}
                 onBack={() => go(3)}
-                onStart={start}
+                onStart={() => void start()}
+                ideas={prof?.ideas}
               />
             )}
           </div>
@@ -344,9 +417,9 @@ export function OnboardingPage() {
 
         <Preview
           login={login}
-          repos={repoNames}
+          repos={repoList}
           repo={name}
-          tool={repo ? { done: scanned, count, defaultBranch } : null}
+          tool={repo ? { done: scanned, count, defaultBranch, files: prof?.files, stack: prof?.stack } : null}
           heading={done >= 3 && name ? `What should the team build in ${name}?` : 'What should the team build today?'}
           line={line}
           branch={branch}

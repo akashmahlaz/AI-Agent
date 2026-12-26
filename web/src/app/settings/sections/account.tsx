@@ -1,14 +1,15 @@
-// Account: the signed-in user's profile, preferences, sign-in methods and
-// sessions. The profile shows the real user; saving keeps it on this page
-// until the server has a profile endpoint.
-import { useQuery } from '@tanstack/react-query'
+// Account: the signed-in user's profile (PATCH /auth/me), preferences
+// (PUT /preferences), sign-in methods and sessions (/auth/sessions).
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type FormEvent } from 'react'
+import { api, ApiError, getUser, saveSession, getToken } from '@/lib/api'
 import { connectGitHub } from '@/lib/github'
 import { githubQuery } from '@/lib/queries'
 import { Device, GitHub, Passkey } from '../icons'
-import { AVATAR_GRADIENTS, SESSIONS, TIME_ZONES } from '../settings.data'
+import { AVATAR_GRADIENTS, SESSIONS, TIME_ZONES, type SignedIn } from '../settings.data'
 import s from '../settings.module.css'
 import { cx, emailOk, Sec, useStore, wait } from '../store'
+import { savePref } from '@/lib/prefs'
 
 type Theme = 'light' | 'dark' | 'system'
 
@@ -40,7 +41,7 @@ function useTheme() {
   }, [theme])
   const choose = (t: Theme) => {
     try {
-      localStorage.setItem('lc-theme', t)
+      savePref('lc-theme', t)
     } catch {
       /* private mode: the choice lasts for this page only */
     }
@@ -50,44 +51,150 @@ function useTheme() {
   return [theme, choose] as const
 }
 
+/** The five avatar colours, by the names the server keeps (PATCH /auth/me avatarColor). */
+const AVATAR_NAMES = ['sunrise', 'rose', 'violet', 'sky', 'mint'] as const
+
+type Me = { display_name?: string | null; email?: string; username?: string | null; avatarColor?: string | null; joinedAt?: string; email_verified?: boolean }
+type Prefs = { defaultEffort: 'auto' | 'fast' | 'deep'; timeZone: string | null; sendWithEnter: boolean }
+type Session = { id: string; device: string; ip: string | null; lastSeenAt: string; current: boolean }
+
+const ROLE_TITLE = { owner: 'Owner', admin: 'Admin', member: 'Member', viewer: 'Viewer' } as const
+const EFFORT_LABEL = { auto: 'Auto', fast: 'Fast', deep: 'Deep' } as const
+/** The composer's level for each effort (it shows them as Fast, Auto and Deep too). */
+const EFFORT_LEVEL = { auto: 'auto', fast: 'none', deep: 'high' } as const
+const zoneOf = (label: string) => label.split(' ')[0]!
+const browserZone = () => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone
+  } catch {
+    return 'UTC'
+  }
+}
+
+/** "Chrome on Mac" from the server, as the design's rows. */
+function sessionRow(x: Session): SignedIn & { id: string } {
+  const d = x.device.toLowerCase()
+  const device = /iphone|ipad|android|mobile/.test(d) ? 'phone' : /windows/.test(d) ? 'win' : 'mac'
+  const mins = (Date.now() - Date.parse(x.lastSeenAt)) / 60000
+  const seen = mins < 2 ? 'active now' : mins < 60 ? `${Math.round(mins)} minutes ago` : mins < 1440 ? `${Math.round(mins / 60)} hours ago` : `${Math.round(mins / 1440)} days ago`
+  const [browser, , os] = x.device.split(' ')
+  return { id: x.id, device, name: os ? `${os} · ${browser}` : x.device, where: [x.ip, x.current ? 'this device' : seen].filter(Boolean).join(' · '), current: x.current }
+}
+
 export function Account() {
   const store = useStore()
+  const qc = useQueryClient()
+  const meQ = useQuery({ queryKey: ['me'], queryFn: () => api<Me>('/auth/me') })
+  const me = meQ.data
   const initial = { name: store.me, user: store.workspace, mail: store.email, grad: 0 }
   const [saved, setSaved] = useState(initial)
   const [form, setForm] = useState(initial)
+  // The profile as the server has it, once it answers.
+  const [loaded, setLoaded] = useState(false)
+  if (me && !loaded) {
+    const real = { name: me.display_name || store.me, user: me.username || store.workspace, mail: me.email ?? store.email, grad: Math.max(0, AVATAR_NAMES.indexOf((me.avatarColor ?? 'sunrise') as (typeof AVATAR_NAMES)[number])) }
+    setLoaded(true)
+    setSaved(real)
+    setForm(real)
+  }
   const [bad, setBad] = useState({ name: false, mail: false })
+  const [userErr, setUserErr] = useState('')
+  const [saving, setSaving] = useState(false)
   const [mailNote, setMailNote] = useState('Verified. Task updates and invoices go here.')
   const dirty = form.name !== saved.name || form.user !== saved.user || form.mail !== saved.mail || form.grad !== saved.grad
   const [theme, setTheme] = useTheme()
-  const [passkeys, setPasskeys] = useState('MacBook Pro · added Oct 12')
-  const [adding, setAdding] = useState(false)
-  const [sessions, setSessions] = useState(SESSIONS)
   const { data: gh } = useQuery(githubQuery)
+  const prefsQ = useQuery({ queryKey: ['preferences'], queryFn: () => api<Prefs>('/preferences') })
+  const prefs = prefsQ.data
+  const sessionsQ = useQuery({ queryKey: ['auth-sessions'], queryFn: () => api<{ sessions: Session[] }>('/auth/sessions') })
+  const sessions = sessionsQ.data ? sessionsQ.data.sessions.map(sessionRow) : SESSIONS.map((x, i) => ({ ...x, id: String(i) }))
 
-  const save = (e: FormEvent) => {
+  const setPref = async (patch: Partial<Prefs>, label: string) => {
+    qc.setQueryData(['preferences'], (old: Prefs | undefined) => (old ? { ...old, ...patch } : old))
+    try {
+      const next = await api<Prefs>('/preferences', { method: 'PUT', body: JSON.stringify(patch) })
+      qc.setQueryData(['preferences'], next)
+      // The composer reads these in this browser.
+      if (patch.defaultEffort) savePref('lc-effort', EFFORT_LEVEL[patch.defaultEffort])
+      if (patch.sendWithEnter !== undefined) savePref('lc-send-enter', patch.sendWithEnter ? '1' : '0')
+      store.toast(label)
+    } catch (e) {
+      void qc.invalidateQueries({ queryKey: ['preferences'] })
+      store.toast(e instanceof Error ? e.message : 'Could not save that')
+    }
+  }
+
+  const save = async (e: FormEvent) => {
     e.preventDefault()
+    if (saving) return
     const n = form.name.trim()
     const m = form.mail.trim()
     const next = { name: !n, mail: !emailOk(m) }
     setBad(next)
+    setUserErr('')
     if (next.name || next.mail) return
-    setMailNote(m !== saved.mail ? `We sent a confirmation link to ${m}. The old address stays active until you confirm.` : 'Verified. Task updates and invoices go here.')
-    const s2 = { name: n, user: form.user.trim(), mail: m, grad: form.grad }
-    setSaved(s2)
-    setForm(s2)
-    store.toast('Profile saved')
+    const u = form.user.trim().toLowerCase()
+    const body: Record<string, string> = {}
+    if (n !== saved.name) body.displayName = n
+    if (u !== saved.user) body.username = u
+    if (form.grad !== saved.grad) body.avatarColor = AVATAR_NAMES[form.grad]!
+    if (m !== saved.mail) body.email = m
+    setSaving(true)
+    try {
+      const r = await api<{ pendingEmail?: string | null }>('/auth/me', { method: 'PATCH', body: JSON.stringify(body) })
+      setMailNote(r.pendingEmail ? `We sent a confirmation link to ${r.pendingEmail}. The old address stays active until you confirm.` : 'Verified. Task updates and invoices go here.')
+      // The email changes only once confirmed; the rest is saved now.
+      const s2 = { name: n, user: u, mail: r.pendingEmail ? saved.mail : m, grad: form.grad }
+      setSaved(s2)
+      setForm(s2)
+      const tok = getToken()
+      const user = getUser()
+      if (tok && user) saveSession({ access_token: tok, expires_at: Number(localStorage.getItem('operon_access_token_expires_at') ?? 0), user: { ...user, name: n, display_name: n } })
+      void qc.invalidateQueries({ queryKey: ['me'] })
+      store.toast('Profile saved')
+    } catch (err) {
+      const field = err instanceof ApiError ? err.detail?.field : undefined
+      const msg = err instanceof Error ? err.message : 'Could not save the profile'
+      if (field === 'name') setBad((b) => ({ ...b, name: true }))
+      else if (field === 'email') setBad((b) => ({ ...b, mail: true }))
+      else if (field === 'username') setUserErr(msg)
+      store.toast(msg)
+    } finally {
+      setSaving(false)
+    }
   }
   const reset = () => {
     setForm(saved)
     setBad({ name: false, mail: false })
+    setUserErr('')
   }
+  // Passkeys need WebAuthn on the server, which isn't built yet.
+  const passkeys = 'None yet'
+  const adding = false
   const addPasskey = async () => {
-    setAdding(true)
-    await wait(1600)
-    setPasskeys('MacBook Pro · added Oct 12 · This device · added today')
-    setAdding(false)
-    store.toast('Passkey added')
+    await wait(0)
+    store.toast("Passkeys aren't available yet. Use GitHub, Google or your password.")
   }
+  const signOut = async (x: SignedIn & { id: string }) => {
+    try {
+      await api(`/auth/sessions/${x.id}`, { method: 'DELETE' })
+      store.toast(`Signed out of ${x.name}`)
+    } catch (e) {
+      store.toast(e instanceof Error ? e.message : 'Could not sign that session out')
+    }
+    void qc.invalidateQueries({ queryKey: ['auth-sessions'] })
+  }
+  const signOutOthers = async () => {
+    try {
+      await api('/auth/sessions/revoke-all', { method: 'POST', body: JSON.stringify({ keepCurrent: true }) })
+      store.toast('Signed out everywhere else')
+    } catch (e) {
+      store.toast(e instanceof Error ? e.message : 'Could not sign the other sessions out')
+    }
+    void qc.invalidateQueries({ queryKey: ['auth-sessions'] })
+  }
+  const joined = me?.joinedAt ? new Date(me.joinedAt).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : null
+  const zones = prefs?.timeZone && !TIME_ZONES.some((z) => zoneOf(z) === prefs.timeZone) ? [prefs.timeZone, ...TIME_ZONES] : TIME_ZONES.some((z) => zoneOf(z) === browserZone()) ? TIME_ZONES : [browserZone(), ...TIME_ZONES]
 
   return (
     <Sec id="account" desc="How you appear to your team and on the pull requests the agents open for you.">
@@ -98,7 +205,9 @@ export function Account() {
           </span>
           <div className={s.meta}>
             <b>{form.name.trim() || 'Your name'}</b>
-            <small>Owner of the {store.workspace} workspace</small>
+            <small>
+              {store.current ? ROLE_TITLE[store.current.role] : 'Owner'} of the {store.current?.name ?? store.workspace} workspace{joined ? ` · joined ${joined}` : ''}
+            </small>
           </div>
           <div className={s.swatches} role="group" aria-label="Avatar colour">
             {AVATAR_GRADIENTS.map((g, i) => (
@@ -114,7 +223,8 @@ export function Account() {
           </div>
           <div className={s.fld}>
             <label htmlFor="fUser">Username</label>
-            <input className={cx(s.inp, 'mono')} id="fUser" autoComplete="username" value={form.user} onChange={(e) => setForm({ ...form, user: e.target.value })} />
+            <input className={cx(s.inp, 'mono', userErr && s.bad)} id="fUser" autoComplete="username" value={form.user} onChange={(e) => setForm({ ...form, user: e.target.value })} />
+            {userErr && <span className={s.err}>{userErr}</span>}
             <span className={s.hint}>
               Used in branch names like <span className="mono">lc/{form.user || 'you'}/…</span>
             </span>
@@ -131,7 +241,7 @@ export function Account() {
           <button className={s.btn} type="reset" disabled={!dirty}>
             Discard
           </button>
-          <button className={cx(s.btn, s.pri)} type="submit" disabled={!dirty}>
+          <button className={cx(s.btn, s.pri)} type="submit" disabled={!dirty || saving}>
             Save profile
           </button>
         </div>
@@ -161,7 +271,13 @@ export function Account() {
               <small>Used for new tasks. You can change it per task in the composer.</small>
             </div>
             <div className={s.rc}>
-              <select className={s.sel} style={{ width: 150 }} aria-label="Default effort" defaultValue="Deep">
+              <select
+                className={s.sel}
+                style={{ width: 150 }}
+                aria-label="Default effort"
+                value={EFFORT_LABEL[prefs?.defaultEffort ?? 'auto']}
+                onChange={(e) => void setPref({ defaultEffort: e.target.value.toLowerCase() as Prefs['defaultEffort'] }, `New tasks use ${e.target.value}`)}
+              >
                 <option>Auto</option>
                 <option>Fast</option>
                 <option>Deep</option>
@@ -174,9 +290,17 @@ export function Account() {
               <small>Times in tasks, quiet hours and invoices.</small>
             </div>
             <div className={s.rc}>
-              <select className={s.sel} style={{ width: 220 }} aria-label="Time zone">
-                {TIME_ZONES.map((z) => (
-                  <option key={z}>{z}</option>
+              <select
+                className={s.sel}
+                style={{ width: 220 }}
+                aria-label="Time zone"
+                value={prefs?.timeZone ?? browserZone()}
+                onChange={(e) => void setPref({ timeZone: e.target.value }, 'Time zone saved')}
+              >
+                {zones.map((z) => (
+                  <option key={z} value={zoneOf(z)}>
+                    {z}
+                  </option>
                 ))}
               </select>
             </div>
@@ -187,7 +311,13 @@ export function Account() {
               <small>Shift + Enter adds a new line. Turn off to send with ⌘ + Enter.</small>
             </div>
             <div className={s.rc}>
-              <input type="checkbox" className={s.sw} defaultChecked aria-label="Send with Enter" />
+              <input
+                type="checkbox"
+                className={s.sw}
+                checked={prefs?.sendWithEnter ?? true}
+                onChange={(e) => void setPref({ sendWithEnter: e.target.checked }, e.target.checked ? 'Enter sends' : '⌘ + Enter sends')}
+                aria-label="Send with Enter"
+              />
             </div>
           </div>
         </div>
@@ -256,17 +386,14 @@ export function Account() {
             type="button"
             className={cx(s.btn, s.sm)}
             disabled={sessions.length < 2}
-            onClick={() => {
-              setSessions((x) => x.slice(0, 1))
-              store.toast('Signed out everywhere else')
-            }}
+            onClick={() => void signOutOthers()}
           >
             Sign out everywhere else
           </button>
         </h2>
         <div className={s.card}>
-          {sessions.map((x, i) => (
-            <div key={x.name} className={s.row}>
+          {sessions.map((x) => (
+            <div key={x.id} className={s.row}>
               <span className={s.dev}>
                 <Device kind={x.device} />
               </span>
@@ -284,10 +411,7 @@ export function Account() {
                   <button
                     type="button"
                     className={cx(s.btn, s.sm)}
-                    onClick={() => {
-                      setSessions((all) => all.filter((_, j) => j !== i))
-                      store.toast(`Signed out of ${x.name}`)
-                    }}
+                    onClick={() => void signOut(x)}
                   >
                     Sign out
                   </button>

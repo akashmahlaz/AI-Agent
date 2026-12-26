@@ -19,6 +19,7 @@ import { RunStateCard } from './run-state'
 import { TopBar, type ChangeCounts } from './top-bar'
 import { REPO_RE } from './pickers'
 import { findPr } from './reply'
+import { savePref } from '@/lib/prefs'
 
 export interface ChatProps {
   /** The open task; absent on the New task page. */
@@ -284,7 +285,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel }: ChatP
       onLevel={(l) => {
         setLevel(l)
         try {
-          localStorage.setItem('lc-effort', l)
+          savePref('lc-effort', l)
         } catch {
           /* private mode: the choice lasts for this page only */
         }

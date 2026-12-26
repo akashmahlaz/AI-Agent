@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "build": "node scripts/highlight-css.mjs && vite build && node scripts/compress.mjs",
+    "build": "node scripts/highlight-css.mjs && vite build && node scripts/routes.mjs && node scripts/compress.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit"
   },

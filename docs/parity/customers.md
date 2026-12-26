@@ -44,7 +44,7 @@ Shows what different kinds of teams hand to the agents and what they get back, h
 | customers-038 | Page | Responsive | Stories stack, side panel under copy, timeline scrolls sideways | real (client only) | nothing |
 | customers-039 | Footer | Shared footer | Columns and copyright | real | nothing |
 | customers-040 | Footer | "Screen map" link | screens.html | missing | Design index only; decide whether it ships |
-| customers-041 | Footer | "All systems working" | Fixed text | sample | GET /status/summary (new, public) |
+| customers-041 | Footer | "All systems working" | Fixed text | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | customers-042 | Data | Real stories later | Page promises real stories only with written permission | real | nothing now; when real stories exist they become content files like the blog posts |
 
 ## Server work this page needs
@@ -52,4 +52,4 @@ Shows what different kinds of teams hand to the agents and what they get back, h
 - Nothing else: the page is content and client-side animation by design.
 
 ## Counts
-real: 23 · real (client only): 17 · sample: 1 · simulated: 0 · missing: 1 · differs: 0 · total: 42
+real: 24 · real (client only): 17 · sample: 0 · simulated: 0 · missing: 1 · differs: 0 · total: 42

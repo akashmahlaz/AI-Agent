@@ -1,17 +1,17 @@
 import { NAME } from '@/lib/brand'
 import { BranchIcon, Check, GitHubIcon, Plus, SendArrow } from '../icons'
 import { TEAM } from '../team'
-import { DOTS } from './onboarding.data'
+import { langColor } from './onboarding.data'
 
 export type Bump = 'me' | 'repo' | 'branch' | 'mode' | 'task'
 
 interface Props {
   login: string | null
   /** Repositories for the sidebar; undefined while loading. */
-  repos: string[] | undefined
+  repos: { name: string; language?: string | null }[] | undefined
   repo: string | null
   /** The Planner's tool row: reading the repo, then done. */
-  tool: { done: boolean; count?: number; defaultBranch: string } | null
+  tool: { done: boolean; count?: number; defaultBranch: string; files?: number; stack?: string[] } | null
   heading: string
   line: string
   branch: string
@@ -65,10 +65,10 @@ export function Preview(p: Props) {
             ) : p.repos === undefined ? (
               <div className="empty-t">Loading…</div>
             ) : (
-              p.repos.slice(0, 5).map((r, i) => (
-                <div key={r} className={r === p.repo ? 'tk rp sel' : 'tk rp'}>
-                  <i className="rdot" style={{ background: DOTS[i % DOTS.length] }} />
-                  <span>{r}</span>
+              p.repos.map((r, i) => (
+                <div key={r.name} className={r.name === p.repo ? 'tk rp sel' : 'tk rp'}>
+                  <i className="rdot" style={{ background: langColor(r.language, i) }} />
+                  <span>{r.name}</span>
                 </div>
               ))
             )}
@@ -105,12 +105,21 @@ export function Preview(p: Props) {
                     (p.tool.done ? (
                       <>
                         <Check size={13} stroke={2.2} className="okc" />
-                        Read <b>{p.tool.count ?? 0} branches</b> · default {p.tool.defaultBranch}
+                        {p.tool.files !== undefined ? (
+                          <>
+                            Read <b>{p.tool.files.toLocaleString('en-US')} files</b>
+                            {p.tool.stack?.length ? ` · ${p.tool.stack.slice(0, 2).join(', ')}` : ''}
+                          </>
+                        ) : (
+                          <>
+                            Read <b>{p.tool.count ?? 0} branches</b> · default {p.tool.defaultBranch}
+                          </>
+                        )}
                       </>
                     ) : (
                       <>
                         <span className="spinx" />
-                        Reading <b>branches</b> in {p.repo}
+                        Reading <b>files</b> in {p.repo}
                       </>
                     ))}
                 </span>

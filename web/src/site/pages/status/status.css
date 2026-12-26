@@ -131,3 +131,9 @@
 .site .pg-status .subs input::placeholder{color:#757575}
 .site .pg-status h1,.site .pg-status h2,.site .pg-status p{text-wrap:wrap}
 .site .pg-status ::before,.site .pg-status ::after{box-sizing:content-box}
+/* Live states: days before checks began, and the orb in each state. */
+.site .pg-status .bars span.none{background:var(--line);opacity:1}
+.site .pg-status .beat[data-level=deg] .orb{background:radial-gradient(circle at 35% 35%,#ffd98a,#f2b13a);box-shadow:0 0 0 8px #f2b13a1f}.site .pg-status .beat[data-level=deg] .orb::after{border-color:#f2b13a55}
+.site .pg-status .beat[data-level=part] .orb{background:radial-gradient(circle at 35% 35%,#ffc08f,#f08a3e);box-shadow:0 0 0 8px #f08a3e1f}.site .pg-status .beat[data-level=part] .orb::after{border-color:#f08a3e55}
+.site .pg-status .beat[data-level=maj] .orb{background:radial-gradient(circle at 35% 35%,#ff9e9c,#e0524f);box-shadow:0 0 0 8px #e0524f1f}.site .pg-status .beat[data-level=maj] .orb::after{border-color:#e0524f55}
+.site .pg-status .beat[data-level=mnt] .orb{background:radial-gradient(circle at 35% 35%,#c3cbff,#7a8cff);box-shadow:0 0 0 8px #7a8cff1f}.site .pg-status .beat[data-level=mnt] .orb::after{border-color:#7a8cff55}

@@ -69,7 +69,7 @@ Explains how one task travels from a sentence to a reviewed pull request. The sp
 | product-063 | Page | Reduced motion | Typing, log, replies appear instantly | real (client only) | nothing |
 | product-064 | Footer | Shared footer columns | Product / Resources / Company / Legal | real | nothing |
 | product-065 | Footer | "Screen map" link | Resources column links to screens.html | missing | Design index page only; decide whether it ships |
-| product-066 | Footer | "All systems working" | Fixed green status text | sample | GET /status/summary (new, public) |
+| product-066 | Footer | "All systems working" | Fixed green status text | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 
 ## Server work this page needs
 - Real role agents: planner (editable plan + approve), parallel coders sharing one workspace, tester with hand-back, reviewer with line comments (child runs via runs.parent_run_id).
@@ -83,4 +83,4 @@ Explains how one task travels from a sentence to a reviewed pull request. The sp
 - GET /status/summary for the footer.
 
 ## Counts
-real: 32 · real (client only): 17 · sample: 1 · simulated: 0 · missing: 2 · differs: 14 · total: 66
+real: 33 · real (client only): 17 · sample: 0 · simulated: 0 · missing: 2 · differs: 14 · total: 66

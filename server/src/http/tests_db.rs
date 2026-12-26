@@ -73,6 +73,9 @@ struct Person {
 async fn person(st: &AppState, name: &str) -> Person {
     let email = format!("{name}.{}@kirana.example", Uuid::now_v7().simple());
     let body = serde_json::from_value(json!({ "email": email, "password": "a long enough password", "display_name": name })).unwrap();
+    // These accounts all sign up from 203.0.113.9 (the sessions and audit
+    // checks read it), so the sign-up limit for that address starts over.
+    super::limit::clear("signup:ip:203.0.113.9");
     let (_, Json(res)) = auth::signup(State(st.clone()), h("x"), Json(body)).await.unwrap();
     let v = serde_json::to_value(&res).unwrap();
     Person { id: v["user"]["id"].as_str().unwrap().parse().unwrap(), email, token: v["access_token"].as_str().unwrap().to_owned() }

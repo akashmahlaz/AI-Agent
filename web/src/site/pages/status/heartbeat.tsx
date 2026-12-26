@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 
-/** The banner: overall state, live counters and the heartbeat line. */
-type Props = { ecg: string; running: number; rnd: () => number; reduce: boolean }
+import type { Summary } from '@/site/live'
 
-export function Heartbeat({ ecg, running: first, rnd, reduce }: Props) {
+/** The banner: overall state, live counters and the heartbeat line. */
+type Props = { ecg: string; running: number; rnd: () => number; reduce: boolean; status?: Summary }
+
+export function Heartbeat({ ecg, running: first, rnd, reduce, status }: Props) {
   // "Checked n seconds ago" counts to 30, and the running workspaces drift a little every 5 seconds.
   const [tick, setTick] = useState<{ since: number; running: number; clock: Date | null }>({ since: 5, running: first, clock: null })
   const live = useRef({ since: 5, running: first })
@@ -19,24 +21,27 @@ export function Heartbeat({ ecg, running: first, rnd, reduce }: Props) {
     return () => window.clearInterval(t)
   }, [rnd, reduce])
   const clock = tick.clock
+  // Live: seconds since the checker's last round, from the server's own time stamp.
+  const since = status?.checkedAt && clock ? Math.max(0, Math.floor((clock.getTime() - status.checkedAt) / 1000)) : tick.since
+  const checked = since < 2 ? 'Checked just now' : `Checked ${since} seconds ago`
 
   return (
-    <div className="beat glass" aria-labelledby="t-now">
+    <div className="beat glass" aria-labelledby="t-now" data-level={status?.state ?? 'ok'}>
       <div className="row">
         <span className="orb" aria-hidden="true" />
         <div>
-          <h1 id="t-now">All systems working</h1>
+          <h1 id="t-now">{status?.text ?? 'All systems working'}</h1>
           <p className="sub">
-            <span>{tick.since < 2 ? 'Checked just now' : `Checked ${tick.since} seconds ago`}</span> · every 30 seconds from 3 regions
+            <span>{status && !status.checkedAt ? 'Checks start in a moment' : checked}</span> · {status ? `every ${status.every} seconds` : 'every 30 seconds from 3 regions'}
           </p>
         </div>
         <div className="right">
           <div className="kpi">
-            <b>{tick.running.toLocaleString('en-US')}</b>
+            <b>{(status ? status.running : tick.running).toLocaleString('en-US')}</b>
             <span>workspaces running</span>
           </div>
           <div className="kpi">
-            <b>99.98%</b>
+            <b>{status ? (status.uptime ? `${status.uptime}%` : '—') : '99.98%'}</b>
             <span>uptime, 90 days</span>
           </div>
         </div>

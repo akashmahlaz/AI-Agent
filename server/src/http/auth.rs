@@ -71,6 +71,10 @@ pub struct SignupRequest {
     email: String,
     password: String,
     display_name: Option<String>,
+    /// "By creating an account you agree to the Terms": sent as true by the
+    /// page; only an explicit false refuses.
+    #[serde(default, alias = "acceptTerms")]
+    accept_terms: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -96,6 +100,17 @@ pub struct UserResponse {
     /// Whether the email is verified (on GET /auth/me).
     #[serde(skip_serializing_if = "Option::is_none")]
     email_verified: Option<bool>,
+    /// GET /auth/me only: setup finished, when they joined, profile extras.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    onboarded: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "joinedAt")]
+    joined_at: Option<chrono::DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "avatarColor")]
+    avatar_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "hasPassword")]
+    has_password: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -232,17 +247,27 @@ pub async fn signup(
     Json(payload): Json<SignupRequest>,
 ) -> AppResult<(HeaderMap, Json<AuthResponse>)> {
     validate_email_password(&payload.email, &payload.password)?;
+    if payload.accept_terms == Some(false) {
+        return Err(AppError::BadRequest("Accept the Terms to create an account.".into()));
+    }
+    // Ten new accounts an hour from one address, three tries per email.
+    let ip = super::limit::ip_key(&req_headers);
+    super::limit::check(&[
+        (&format!("signup:{ip}"), 10, std::time::Duration::from_secs(3600)),
+        (&format!("signup:{}", payload.email.trim().to_lowercase()), 3, std::time::Duration::from_secs(3600)),
+    ])?;
 
     let user_id = Uuid::now_v7();
     let password_hash = hash_password(&payload.password)?;
 
     let result = sqlx::query(
-        "insert into users (id, email, display_name, password_hash) values ($1, lower($2), $3, $4) returning id, email, display_name, avatar_url, password_hash",
+        "insert into users (id, email, display_name, password_hash, terms_version, terms_accepted_at) values ($1, lower($2), $3, $4, $5, now()) returning id, email, display_name, avatar_url, password_hash",
     )
     .bind(user_id)
     .bind(payload.email.trim())
     .bind(payload.display_name.as_deref().map(str::trim).filter(|value| !value.is_empty()))
     .bind(password_hash)
+    .bind(super::account::TERMS_VERSION)
     .fetch_one(&state.db)
     .await;
 
@@ -270,17 +295,31 @@ pub async fn login(
     Json(payload): Json<LoginRequest>,
 ) -> AppResult<(HeaderMap, Json<AuthResponse>)> {
     validate_email(&payload.email)?;
+    // Thirty tries in ten minutes from one address.
+    let ip = super::limit::ip_key(&req_headers);
+    super::limit::check(&[(&format!("login:{ip}"), 30, std::time::Duration::from_secs(600))])?;
 
     let user = find_user_by_email(&state, &payload.email).await?;
     let password_hash = user
         .password_hash
         .as_deref()
         .ok_or(AppError::Unauthorized)?;
+    // An account with ten wrong passwords in 15 minutes waits 15 minutes.
+    let locked: Option<f64> = sqlx::query_scalar("select extract(epoch from locked_until - now())::float8 from users where id = $1 and locked_until > now()")
+        .bind(user.id)
+        .fetch_optional(&state.db)
+        .await?
+        .flatten();
+    if let Some(left) = locked {
+        return Err(super::limit::too_many(left.ceil().max(1.0) as u64));
+    }
     if let Err(e) = verify_password(password_hash, &payload.password) {
         // Counted for the "10 failed sign-ins in 10 minutes" alert.
         audit::write(&state.db, Audit::person(user.id, "auth.sign_in_failed").failed().after(serde_json::json!({ "why": "wrong password" })).req(&req_headers)).await?;
+        failed_sign_in(&state, &user).await?;
         return Err(e);
     }
+    sqlx::query("update users set failed_logins = 0, locked_until = null where id = $1 and (failed_logins > 0 or locked_until is not null)").bind(user.id).execute(&state.db).await?;
     // Two-step sign-in: a short ticket now, the session after the code.
     if super::security::is_on(&state.db, user.id).await? {
         let exp = Utc::now().timestamp() + 300;
@@ -292,6 +331,41 @@ pub async fn login(
     let out = issue_auth_response(&state, user, &req_headers, "password").await?;
     audit::write(&state.db, Audit::person(id, "auth.signed_in").after(serde_json::json!({ "method": "password" })).req(&req_headers)).await?;
     Ok(out)
+}
+
+/// Wrong passwords in a row lock the account for 15 minutes at the tenth;
+/// its owner hears about it once.
+pub const LOCK_AFTER: i32 = 10;
+async fn failed_sign_in(state: &AppState, user: &UserRecord) -> AppResult<()> {
+    let r = sqlx::query(
+        "update users set
+            failed_logins = case when last_failed_login_at > now() - interval '15 minutes' then failed_logins + 1 else 1 end,
+            last_failed_login_at = now(),
+            locked_until = case when (case when last_failed_login_at > now() - interval '15 minutes' then failed_logins + 1 else 1 end) >= $2
+                                then now() + interval '15 minutes' else locked_until end
+          where id = $1 returning failed_logins",
+    )
+    .bind(user.id)
+    .bind(LOCK_AFTER)
+    .fetch_one(&state.db)
+    .await?;
+    let n: i32 = r.try_get("failed_logins")?;
+    if n == LOCK_AFTER {
+        let mail = crate::email::templates::simple(
+            "account_locked",
+            &user.email,
+            "Sign-ins to your account are paused".into(),
+            &[
+                format!("Someone entered the wrong password for your account {LOCK_AFTER} times in a row, so we paused password sign-ins for 15 minutes."),
+                "If it was you, wait and try again, or reset your password. If it wasn't, reset your password now.".into(),
+            ],
+            ("Reset my password", &format!("{}/forgot", web(state))),
+            None,
+        );
+        state.mailer.send(&state.db, mail).await.map_err(|e| AppError::Internal(e.to_string()))?;
+        audit::write(&state.db, Audit::person(user.id, "auth.locked").after(serde_json::json!({ "minutes": 15 }))).await?;
+    }
+    Ok(())
 }
 
 /// GET /auth/methods: which sign-in buttons this server can honour, so the
@@ -451,7 +525,7 @@ async fn google_sign_in(state: &AppState, profile: &GoogleUserInfo, headers: &He
             let mut tx = state.db.begin().await?;
             // Google verified the address, so the new account starts verified.
             let row = sqlx::query(
-                "insert into users (id, email, display_name, avatar_url, email_verified_at) values ($1, lower($2), $3, $4, now())
+                "insert into users (id, email, display_name, avatar_url, email_verified_at, terms_version, terms_accepted_at) values ($1, lower($2), $3, $4, now(), $5, now())
                      on conflict (email) do nothing
                      returning id, email, display_name, avatar_url, password_hash",
             )
@@ -459,6 +533,7 @@ async fn google_sign_in(state: &AppState, profile: &GoogleUserInfo, headers: &He
             .bind(profile.email.trim())
             .bind(name)
             .bind(picture)
+            .bind(super::account::TERMS_VERSION)
             .fetch_optional(&mut *tx)
             .await?;
             // Someone registered the email in the meantime.
@@ -537,7 +612,7 @@ pub(crate) async fn github_sign_in(
                 .unwrap_or_else(|| format!("{github_id}+{login}@users.noreply.github.com"));
             let mut tx = state.db.begin().await?;
             let row = sqlx::query(
-                "insert into users (id, email, display_name, avatar_url) values ($1, lower($2), $3, $4)
+                "insert into users (id, email, display_name, avatar_url, terms_version, terms_accepted_at) values ($1, lower($2), $3, $4, $5, now())
                      on conflict (email) do nothing
                      returning id, email, display_name, avatar_url, password_hash",
             )
@@ -545,6 +620,7 @@ pub(crate) async fn github_sign_in(
             .bind(&email)
             .bind(name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(login))
             .bind(avatar)
+            .bind(super::account::TERMS_VERSION)
             .fetch_optional(&mut *tx)
             .await?;
             let Some(row) = row else { return Ok(None) };
@@ -696,14 +772,29 @@ pub async fn me(
 ) -> AppResult<Json<UserResponse>> {
     let auth = super::perm::authed(&state, &headers).await?;
 
-    let row = sqlx::query("select id, email, display_name, avatar_url, password_hash, email_verified_at is not null as verified from users where id = $1")
-        .bind(auth.user_id)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or(AppError::Unauthorized)?;
+    let row = sqlx::query(
+        "select id, email, display_name, avatar_url, password_hash, email_verified_at is not null as verified,
+                onboarded_at is not null as onboarded, created_at, username, avatar_color
+           from users where id = $1",
+    )
+    .bind(auth.user_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(AppError::Unauthorized)?;
     let verified: bool = row.try_get("verified")?;
-    let mut out = user_response(user_from_row(row)?);
+    let onboarded: bool = row.try_get("onboarded")?;
+    let joined: chrono::DateTime<Utc> = row.try_get("created_at")?;
+    let username: Option<String> = row.try_get("username")?;
+    let avatar_color: Option<String> = row.try_get("avatar_color")?;
+    let user = user_from_row(row)?;
+    let has_password = user.password_hash.is_some();
+    let mut out = user_response(user);
     out.email_verified = Some(verified);
+    out.onboarded = Some(onboarded);
+    out.joined_at = Some(joined);
+    out.username = username;
+    out.avatar_color = avatar_color;
+    out.has_password = Some(has_password);
     Ok(Json(out))
 }
 
@@ -763,6 +854,16 @@ fn user_from_row(row: sqlx::postgres::PgRow) -> AppResult<UserRecord> {
 /// Starts a session for a sign-in: the person's personal workspace (made if
 /// missing), an auth_sessions row, and a token that names that session.
 async fn issue_bearer_token(state: &AppState, user: UserRecord, headers: Option<&HeaderMap>, method: &str) -> AppResult<AuthResponse> {
+    // A closed account comes back only from the restore link we emailed.
+    let closing: Option<chrono::DateTime<Utc>> = sqlx::query_scalar("select deletion_scheduled_at from users where id = $1").bind(user.id).fetch_optional(&state.db).await?.flatten();
+    if let Some(at) = closing {
+        return Err(AppError::Detail(
+            axum::http::StatusCode::FORBIDDEN,
+            "account_closed",
+            format!("This account was closed and will be deleted on {}. Restore it from the link in the email we sent.", at.format("%-d %B %Y")),
+            serde_json::json!({ "deleteOn": at }),
+        ));
+    }
     super::workspaces::ensure_personal(&state.db, user.id).await?;
     let sid = super::session::create(state, user.id, headers, method, state.config.access_token_ttl_seconds).await?;
     if let Some(h) = headers {
@@ -821,6 +922,11 @@ fn user_response(user: UserRecord) -> UserResponse {
         display_name: user.display_name,
         image: user.avatar_url,
         email_verified: None,
+        onboarded: None,
+        joined_at: None,
+        username: None,
+        avatar_color: None,
+        has_password: None,
     }
 }
 

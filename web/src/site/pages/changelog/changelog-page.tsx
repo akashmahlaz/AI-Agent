@@ -1,4 +1,6 @@
 import { Link } from '@tanstack/react-router'
+import { confirmedFromEmail, formError, sendForm, useFormTicket } from '@/site/live'
+import { Trap, trapValue } from '@/site/trap'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type RefObject } from 'react'
 import { useReveal } from '@/site/use-reveal'
 import { ALSO_LABEL, AREAS, RELEASES, areaColor, yearPct, type Area, type Release, type Rich } from './changelog.data'
@@ -71,7 +73,7 @@ export function ChangelogPage() {
         <div className="wrap">
           <span className="pill">
             <b />
-            Latest: 2.4, 18 December 2026
+            Latest: {LATEST.version.slice(1)}, {new Date(`${LATEST.date}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}
           </span>
           <h1 className="h1" style={{ marginTop: 24 }}>
             Every release, in the order we shipped it
@@ -197,19 +199,41 @@ function Also({ kind, text }: Release['also'][number]) {
   )
 }
 
+/** The newest release, and the one after it, from the releases content. */
+const LATEST = RELEASES[0]!
+const NEXT = (() => {
+  const [maj, min] = LATEST.version.slice(1).split('.').map(Number)
+  return `${maj}.${(min ?? 0) + 1}`
+})()
+
 function Subscribe() {
   const [email, setEmail] = useState('')
   const [error, setError] = useState('')
-  const [done, setDone] = useState(false)
+  // 'check': waiting for the confirmation link; 'yes': confirmed from the email.
+  const [done, setDone] = useState<false | 'check' | 'yes'>(() => (confirmedFromEmail() ? 'yes' : false))
+  const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
-  const submit = (e: FormEvent) => {
+  const ticket = useFormTicket()
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (busy) return
     if (!EMAIL.test(email.trim())) {
       setError('Please enter a valid email address.')
       input.current?.focus()
       return
     }
-    setDone(true)
+    const form = e.currentTarget
+    setBusy(true)
+    try {
+      await sendForm('/subscriptions/release-notes', { email: email.trim() }, await ticket(), trapValue(form))
+      setError('')
+      setDone('check')
+    } catch (err) {
+      setError(formError(err).message)
+      input.current?.focus()
+    } finally {
+      setBusy(false)
+    }
   }
   return (
     <section className={done ? 'sub wrap done' : 'sub wrap'} id="subscribe">
@@ -226,7 +250,8 @@ function Subscribe() {
               Work email
             </label>
             <input ref={input} className="input" id="subEmail" type="email" placeholder="you@company.com" autoComplete="email" style={{ background: '#fffd' }} value={email} onChange={(e) => setEmail(e.target.value)} />
-            <button className="btn" type="submit">
+            <Trap />
+            <button className="btn" type="submit" disabled={busy} aria-busy={busy || undefined}>
               Subscribe
             </button>
           </form>
@@ -234,7 +259,7 @@ function Subscribe() {
             {error}
           </p>
           <p className="ok" role="status">
-            ✓ You're on the list. The next notes arrive with 2.5.
+            {done === 'check' ? `✓ Check ${email.trim()} for a link to confirm. The next notes arrive with ${NEXT}.` : `✓ You're on the list. The next notes arrive with ${NEXT}.`}
           </p>
         </div>
       </div>

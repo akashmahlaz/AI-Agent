@@ -121,3 +121,5 @@
   .site main.pg-contact .receipt{padding:22px 18px}
   .site main.pg-contact th:nth-child(3),.site main.pg-contact td:nth-child(3){display:none}
 }
+.site main.pg-contact .before .st[data-level=deg],.site main.pg-contact .before .st[data-level=part]{color:#9a5a12}.site main.pg-contact .before .st[data-level=maj]{color:var(--del)}.site main.pg-contact .before .st[data-level=mnt]{color:#4456c7}
+.site main.pg-contact .before .st[data-level=deg] i{background:#f2b13a}.site main.pg-contact .before .st[data-level=part] i{background:#f08a3e}.site main.pg-contact .before .st[data-level=maj] i{background:#e0524f}.site main.pg-contact .before .st[data-level=mnt] i{background:#7a8cff}

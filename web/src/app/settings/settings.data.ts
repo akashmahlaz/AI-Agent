@@ -64,6 +64,9 @@ export interface Member {
   a?: string
   g: string
   pending?: boolean
+  /** The person's id, or the invite's, from the server. */
+  id?: string
+  inviteId?: string
 }
 /** The first member is replaced by the signed-in user. */
 export const MEMBERS: Member[] = [
@@ -125,7 +128,7 @@ export const API_KEYS: ApiKey[] = [
 export const SCOPES: [Scope, string][] = [
   ['Read only', 'List tasks, read diffs and usage'],
   ['Start tasks', 'Everything above, plus start and steer tasks. Cannot open pull requests.'],
-  ['Full access', 'Also open pull requests and change settings'],
+  ['Full access', 'Also comment on tasks and read the audit log. Pull requests are always opened by a person.'],
 ]
 
 export interface Invoice {

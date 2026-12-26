@@ -9,6 +9,7 @@ import { AGENT_ROUTES, type AgentRoute } from '../settings.data'
 import s from '../settings.module.css'
 import { cx, useActive, useStore } from '../store'
 import { providerPost, type Row } from './providers'
+import { savePref } from '@/lib/prefs'
 
 const ICONS = new Set(['openai', 'anthropic', 'google', 'openrouter', 'github', 'qwen', 'xai', 'mistral', 'groq', 'deepseek', 'cohere', 'fireworks', 'perplexity', 'together', 'nebius', 'minimax'])
 
@@ -78,7 +79,7 @@ export function RoutingMap({ connected, defaultModel, setDefault }: { connected:
     const next = { ...saved, [k]: v }
     setSaved(next)
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(next))
+      savePref(STORE_KEY, JSON.stringify(next))
     } catch {
       /* the routes last for this page only */
     }

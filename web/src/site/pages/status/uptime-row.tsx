@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { DAYS, LEVEL_COLOR, LEVEL_LABEL, dayLabel, history, type Component } from './status.data'
 
+const STATE = { ok: 'Working', deg: 'Degraded', part: 'Partial outage', maj: 'Major outage', mnt: 'Maintenance' } as const
+
 /** One component: its state, 90 days of uptime bars with a tooltip per day, and the uptime figure. */
 export function UptimeRow({ c }: { c: Component }) {
   const { days, uptime } = useMemo(() => history(c), [c])
@@ -44,8 +46,8 @@ export function UptimeRow({ c }: { c: Component }) {
         <b>{c.name}</b>
         <small>{c.about}</small>
         <span className="st">
-          <i />
-          Working
+          <i style={c.state && c.state !== 'ok' ? { background: `var(--${c.state})` } : undefined} />
+          {STATE[c.state ?? 'ok']}
         </span>
       </div>
       <div
@@ -53,7 +55,7 @@ export function UptimeRow({ c }: { c: Component }) {
         className="bars"
         tabIndex={0}
         role="group"
-        aria-label={`${c.name}: 90 days, ${uptime}% uptime. Use left and right arrow keys to read each day.`}
+        aria-label={`${c.name}: 90 days, ${uptime === null ? 'no data yet' : `${uptime}% uptime`}. Use left and right arrow keys to read each day.`}
         onMouseLeave={() => document.activeElement !== bars.current && show(-1)}
         onFocus={() => show(cur < 0 ? DAYS - 1 : cur)}
         onBlur={() => show(-1)}
@@ -72,12 +74,12 @@ export function UptimeRow({ c }: { c: Component }) {
         <div className={cur >= 0 ? 'tip on' : 'tip'} role="status" aria-live="polite" style={{ left: tip.left }}>
           {day && (
             <>
-              <b>{dayLabel(tip.day)}</b>
+              <b>{dayLabel(tip.day, c.end)}</b>
               <em>
                 <i style={{ background: LEVEL_COLOR[day.level] }} />
                 {LEVEL_LABEL[day.level]}
               </em>
-              <small>{day.title ? `${day.title} · ${day.minutes} min` : 'Every check passed'}</small>
+              <small>{day.level === 'none' ? 'Checks started later' : day.title ? `${day.title} · ${day.minutes} min` : 'Every check passed'}</small>
             </>
           )}
         </div>
@@ -86,7 +88,7 @@ export function UptimeRow({ c }: { c: Component }) {
         <span className="from90">90 days ago</span>
         <span className="from45">45 days ago</span>
         <span className="line" />
-        <b>{uptime}% uptime</b>
+        <b>{uptime === null ? 'No data yet' : `${uptime}% uptime`}</b>
         <span className="line" />
         <span>Today</span>
       </div>

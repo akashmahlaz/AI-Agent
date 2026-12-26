@@ -34,35 +34,35 @@ How the company collects, uses, shares and keeps personal data, and the rights p
 | privacy-028 | Body | Section 12 Children | Not for under 16 | real | nothing (text); its promises are the lines below |
 | privacy-029 | Body | Section 13 Changes to this policy | Email or in-app notice of material changes | real | nothing (text); its promises are the lines below |
 | privacy-030 | Body | Section 14 Contact | Contact page, Support, topic "Account and sign-in" | real | nothing (text); its promises are the lines below |
-| privacy-031 | Promise | In short: export or delete your data at any time | "You can access, correct, export or delete your data at any time." | missing | GET /account/export; PATCH /auth/me (name, email with re-verification); DELETE /account |
+| privacy-031 | Promise | In short: export or delete your data at any time | "You can access, correct, export or delete your data at any time." | real | nothing (PATCH /auth/me to correct, GET /account/export to export, POST /account/delete to delete) |
 | privacy-032 | Promise | Account details include organization and role (02) | Collected at sign-up or later | missing (no organization or role fields) | Organizations and memberships (shared with org screens) |
 | privacy-033 | Promise | Model keys stored encrypted, never shown again (02) | Write-only keys | real (AES-256-GCM; GET /providers returns no key) | nothing |
 | privacy-034 | Promise | Billing details via a payment processor, last four digits only (02) | Card data never touches us | missing (no billing) | BLOCKED: payment provider not chosen |
-| privacy-035 | Promise | Messages from support, sales, press forms and job applications (02) | Those forms send to us | simulated (contact and careers forms send nothing) | POST /contact/messages and POST /careers/applications |
+| privacy-035 | Promise | Messages from support, sales, press forms and job applications (02) | Those forms send to us | real | nothing (contact, careers and trust forms all send) |
 | privacy-036 | Promise | Usage and device data incl. IP and approximate location (02) | Collected automatically | missing (no usage events or IP logging today) | Decide what to log; if kept, an events table with IP and 30-day purge |
 | privacy-037 | Promise | Product news only if you opt in, unsubscribe any time (03) | Marketing opt-in | missing | users.marketing_opt_in + unsubscribe link endpoint GET /email/unsubscribe?token= |
 | privacy-038 | Promise | "GitHub, when you ask us to open a pull request" (06) | PRs only on request | real | nothing (PRs open only from the review page) |
-| privacy-039 | Promise | Subprocessor list on request through the trust center (06) | Request form on security page | simulated (security page form sends nothing) | POST /trust/document-requests; a real subprocessor list |
+| privacy-039 | Promise | Subprocessor list on request through the trust center (06) | Request form on security page | real (the trust request form sends) | A written subprocessor list to send |
 | privacy-040 | Promise | Enterprise customers choose the region (07) | Region choice for workspaces and stored content | missing | BLOCKED: one server today; needs a second region and per-org region routing |
 | privacy-041 | Promise | Retention: workspace 7 days after close or at once on delete (08) | Auto deletion | missing (task folders stay) | Workspace cleanup job + delete on chat delete |
 | privacy-042 | Promise | Retention: task threads while account open, deletable sooner (08) | Delete per chat | real (DELETE /agent/conversations/{id}) | nothing |
 | privacy-043 | Promise | Retention: model keys until removed (08) | Delete key | real | nothing |
 | privacy-044 | Promise | Retention: operational logs 30 days (08) | Log purge | missing | Purge job over logs, run_events, audit_logs |
 | privacy-045 | Promise | Retention: encrypted backups 35 days rolling (08) | Backups | missing (no backup policy documented in the repo) | Database backups with encryption and 35-day expiry |
-| privacy-046 | Promise | Retention: account data deleted within 30 days of closing (08) | Account closing | missing | DELETE /account + 30-day purge job |
+| privacy-046 | Promise | Retention: account data deleted within 30 days of closing (08) | Account closing | real | nothing (closed accounts are deleted by an hourly job 30 days after closing) |
 | privacy-047 | Promise | Retention: billing records per tax law (08) | Billing records | missing | BLOCKED with billing |
-| privacy-048 | Promise | Retention: job applications 12 months (08) | Applications purge | missing | careers-044 job |
+| privacy-048 | Promise | Retention: job applications 12 months (08) | Applications purge | real | nothing (careers purge job) |
 | privacy-049 | Promise | Protection claims: encryption at rest, staff can't read without a share (09) | As on security page | differs (only keys encrypted; no share-with-support control) | security-046 to security-048, security-061 |
 | privacy-050 | Promise | Breach notice to you and authorities as law requires (09) | Breach notification | missing | Incident process + email provider to notify affected users |
-| privacy-051 | Promise | Rights: most of this in account settings (10) | Self-serve rights | missing (Settings has no profile edit, export or delete account) | PATCH /auth/me, GET /account/export, DELETE /account + Settings UI |
+| privacy-051 | Promise | Rights: most of this in account settings (10) | Self-serve rights | real | nothing (profile edit, export and closing the account are in Settings) |
 | privacy-052 | Promise | Reply to requests within 30 days (10) | Staffed privacy inbox | missing | Business: someone answers contact messages with topic "Account and sign-in" (needs contact-033 delivery) |
 | privacy-053 | Promise | Analytics cookies only with consent (11) | Consent-gated analytics | real (there is no analytics at all) | Any future analytics must read the cookie choice first |
-| privacy-054 | Promise | Under-16s data deleted on request (12) | Delete on request | missing | DELETE /account or staff deletion tool |
+| privacy-054 | Promise | Under-16s data deleted on request (12) | Delete on request | real | nothing (closing the account deletes it after 30 days) |
 | privacy-055 | Promise | Material changes notified by email or in app (13) | Change notices | missing | Email broadcast + in-app notice (GET /notices) |
 | privacy-056 | End | Questions card | "Questions about this policy?" with Contact us → contact #support | real | nothing |
 | privacy-057 | End | Previous / Next | Previous: Terms of Service; Next: Cookie Policy (the five documents wrap) | real | nothing |
 | privacy-058 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop |
-| privacy-059 | Footer | Status pill | "All systems working" | sample | GET /status |
+| privacy-059 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | privacy-060 | Layout | Responsive | ≤680 px tighter padding; tables scroll inside .tbl | real (client only) | nothing |
 | privacy-061 | Meta | Title | "Privacy Policy · lovecode" | real | nothing |
 
@@ -76,4 +76,4 @@ How the company collects, uses, shares and keeps personal data, and the rights p
 - BLOCKED: billing provider, second region, counsel review
 
 ## Counts
-real: 29 · real (client only): 9 · sample: 1 · simulated: 2 · missing: 17 · differs: 3 · total: 61
+real: 38 · real (client only): 9 · sample: 0 · simulated: 0 · missing: 12 · differs: 2 · total: 61

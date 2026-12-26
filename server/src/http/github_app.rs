@@ -35,9 +35,9 @@ use crate::{
 };
 
 const LINK_COOKIE: &str = "operon_gh_link";
-const API: &str = "https://api.github.com";
+pub(crate) const API: &str = "https://api.github.com";
 
-fn http() -> &'static reqwest::Client {
+pub(crate) fn http() -> &'static reqwest::Client {
     static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
@@ -219,6 +219,7 @@ pub async fn repos(state: &AppState, user_id: Uuid) -> AppResult<Value> {
     if let (Some(cfg), Some((installation, _))) = (app_config(), linked_installation(state, user_id).await?) {
         let token = installation_token(cfg, installation).await?;
         let mut out = Vec::new();
+        let mut selection = Value::Null;
         for page in 1..=5 {
             let v: Value = http()
                 .get(format!("{API}/installation/repositories?per_page=100&page={page}"))
@@ -231,6 +232,9 @@ pub async fn repos(state: &AppState, user_id: Uuid) -> AppResult<Value> {
                 .json()
                 .await
                 .map_err(|e| AppError::ServiceUnavailable(format!("github repos: {e}")))?;
+            if let Some(sel) = v.get("repository_selection") {
+                selection = sel.clone();
+            }
             let batch = v.get("repositories").and_then(Value::as_array).cloned().unwrap_or_default();
             let done = batch.len() < 100;
             out.extend(batch.into_iter().map(|r| {
@@ -239,13 +243,17 @@ pub async fn repos(state: &AppState, user_id: Uuid) -> AppResult<Value> {
                     "private": r.get("private"),
                     "default_branch": r.get("default_branch"),
                     "updated_at": r.get("updated_at"),
+                    "pushed_at": r.get("pushed_at"),
+                    "language": r.get("language"),
+                    "description": r.get("description"),
                 })
             }));
             if done {
                 break;
             }
         }
-        return Ok(json!({ "repos": out }));
+        // "all" or "selected": what the person chose on GitHub's install page.
+        return Ok(json!({ "repos": out, "repositorySelection": selection }));
     }
     let Some(token) = token_for_user(state, user_id).await? else {
         return Ok(json!({ "repos": [] }));

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type MouseEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, githubSignInUrl, googleOAuthUrl } from '@/lib/api'
 import { GitHubIcon, GoogleIcon } from './icons'
@@ -25,7 +25,9 @@ export function useAuthMethods() {
  */
 export function OAuthButtons({ methods, onOpen }: { methods: AuthMethods; onOpen?: () => void }) {
   const [opening, setOpening] = useState<'GitHub' | 'Google' | null>(null)
-  const open = (which: 'GitHub' | 'Google') => () => {
+  // Once one is opening, a second press (on either) does nothing.
+  const open = (which: 'GitHub' | 'Google') => (e: MouseEvent) => {
+    if (opening) return e.preventDefault()
     setOpening(which)
     onOpen?.()
   }

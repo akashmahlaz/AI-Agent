@@ -95,6 +95,8 @@ pub(crate) async fn start_run(
     if prompt.is_empty() {
         return Err(AppError::BadRequest("prompt is required".into()));
     }
+    // An owner paused every agent, or the workspace is being deleted.
+    super::workspace_danger::refuse_if_paused(&state, user_id, payload.conversation_id).await?;
     let channel = payload
         .channel
         .as_deref()

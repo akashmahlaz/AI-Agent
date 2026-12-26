@@ -5,6 +5,8 @@ import { IDEAS } from './onboarding.data'
 import { Step } from './parts'
 
 interface Props {
+  /** Ideas drawn from the repository's own files, once read. */
+  ideas?: string[]
   headingRef: Ref<HTMLHeadingElement>
   repo: string
   branch: string
@@ -54,9 +56,9 @@ export function StepTask(p: Props) {
         <p className={p.error ? 'err on' : 'err'} id="taskErr" role="alert">
           {p.error}
         </p>
-        <div className="lab ideas-lab">Ideas to start with in {p.repo}</div>
+        <div className="lab ideas-lab">{p.ideas ? `Ideas from reading ${p.repo}` : `Ideas to start with in ${p.repo}`}</div>
         <div className="ideas">
-          {IDEAS.map((idea) => (
+          {(p.ideas ?? IDEAS).map((idea) => (
             <button
               key={idea}
               type="button"

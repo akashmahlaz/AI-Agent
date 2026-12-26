@@ -55,7 +55,7 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 | security-047 | 04 Encryption | Key management | Managed key service, yearly rotation, keys apart from data | missing | KMS (e.g. AWS KMS) holding the key-encryption key; rotation job |
 | security-048 | 04 Encryption | Per-account keys | Envelope encryption, a data key per account | missing | users.data_key_ciphertext (wrapped by KMS); re-encrypt provider keys per account |
 | security-049 | 05 Retention | Workspace disk row | 7 days after close; delete any time by deleting the task | missing | security-035 |
-| security-050 | 05 Retention | Task threads row | While account open; delete per task or all at once | differs (per chat delete exists via DELETE /agent/conversations/{id}; no "delete all") | New DELETE /agent/conversations (all of mine) |
+| security-050 | 05 Retention | Task threads row | While account open; delete per task or all at once | real | nothing (DELETE /agent/conversations/{id} per task, DELETE /agent/conversations for all of yours) |
 | security-051 | 05 Retention | Model keys row | Until removed, in Settings | real (DELETE /providers/{provider}/profiles/{id}) | nothing |
 | security-052 | 05 Retention | Logs, backups, closed accounts rows | Ops logs 30 days; backups 35 days rolling; account data deleted within 30 days of closing | missing (built shows one "Planned" row) | Log purge job (30 d) over logs/run_events/audit_logs; backup policy with 35-day expiry; DELETE /account + 30-day purge job |
 | security-053 | 06 GitHub | Permissions table | Contents rw (write only when you open a PR), Pull requests rw, Metadata r, Checks and statuses r, Issues r (optional) | differs (built: Issues rw "granted today… planned to drop"; "Checks and Actions" read) | Change the GitHub App's permissions to the design's set (Issues read only, add Checks/Statuses read) in the app settings |
@@ -78,10 +78,10 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 | security-070 | 11 Policies | Checkboxes and count | Picking updates "N documents selected"; clears any sent message | real (client only) | nothing |
 | security-071 | 11 Policies | No selection error | "Choose at least one document above." in red; focus first box | real (client only) | nothing |
 | security-072 | 11 Policies | Work email | "Enter a work email like name@company.com."; clears on input | real (client only) | nothing |
-| security-073 | 11 Policies | Request documents | Sends the request | simulated (no request) | New POST /trust/document-requests (email, documents[]) + email to the security inbox; optional NDA e-sign step (BLOCKED: signing provider) |
+| security-073 | 11 Policies | Request documents | Sends the request | real | nothing for the request (POST /trust/document-requests, to OPERON_INBOX_TRUST or the security inbox, with a receipt). The NDA e-sign step stays BLOCKED on a signing provider |
 | security-074 | 11 Policies | Received message | "We'll send N documents to <email> within one business day. Some need a signed NDA first"; focus moves to it | differs (built says "as soon as it is ready") and simulated | security-073 |
 | security-075 | Footer | Link columns | Four columns incl. "Screen map" | differs (no "Screen map" link) | Add /screens link or drop |
-| security-076 | Footer | Status pill | "All systems working" | sample | GET /status |
+| security-076 | Footer | Status pill | "All systems working" | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | security-077 | Layout | Responsive | ≤900 px body single column, disclosure steps 2×2 | real (client only) | nothing |
 | security-078 | Meta | Title | "Security and trust center · lovecode" | real | nothing |
 
@@ -99,4 +99,4 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 - Business/BLOCKED: SOC 2, pen test, counsel-reviewed DPA, written policy PDFs, staffed security inbox, operational access controls
 
 ## Counts
-real: 12 · real (client only): 19 · sample: 1 · simulated: 2 · missing: 18 · differs: 26 · total: 78
+real: 16 · real (client only): 19 · sample: 0 · simulated: 1 · missing: 18 · differs: 24 · total: 78

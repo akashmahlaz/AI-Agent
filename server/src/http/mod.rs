@@ -1,3 +1,4 @@
+mod account;
 mod admin;
 pub(crate) mod agent;
 pub(crate) mod automations;
@@ -18,6 +19,8 @@ pub(crate) mod hub;
 pub(crate) mod hooks;
 mod run_states;
 mod files;
+mod forms;
+pub(crate) mod limit;
 mod github_app;
 mod health;
 mod integrations;
@@ -25,13 +28,17 @@ mod invites;
 mod logs;
 mod meta;
 mod pull_request;
+mod repo_profile;
 mod perm;
 pub(crate) mod org_providers;
 pub(crate) mod policy;
 pub(crate) mod run_gate;
 pub(crate) mod runners;
 mod security;
+pub(crate) mod status;
+mod subscribe;
 mod session;
+mod spa;
 mod sso;
 pub(crate) mod support;
 mod tokens;
@@ -43,6 +50,7 @@ mod agents_md;
 mod tests_team;
 mod uploads;
 pub(crate) mod workspaces;
+mod workspace_danger;
 #[cfg(test)]
 mod tests_admin;
 #[cfg(test)]
@@ -51,6 +59,8 @@ mod tests_gov;
 mod tests_db;
 #[cfg(test)]
 mod tests_w5;
+#[cfg(test)]
+mod tests_w6;
 
 use axum::{
     Router,
@@ -60,7 +70,7 @@ use axum::{
 };
 use tower_http::cors::CorsLayer;
 use tower_http::compression::CompressionLayer;
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeader;
 
 use crate::state::AppState;
@@ -87,6 +97,11 @@ pub fn spawn_jobs(state: &AppState) {
     hooks::spawn_worker(state.db.clone());
     automations::spawn_jobs(state.clone());
     crate::notify::spawn(state.clone());
+    status::spawn_jobs(state.clone());
+    forms::spawn_jobs(state.db.clone());
+    limit::spawn_jobs();
+    account::spawn_jobs(state.db.clone());
+    workspace_danger::spawn_jobs(state.db.clone());
 }
 
 /// Starts a run again for each task a restart cut off, as the person who
@@ -127,7 +142,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/signup", post(auth::signup))
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
-        .route("/auth/me", get(auth::me))
+        .route("/auth/me", get(auth::me).patch(account::patch_me))
         .route("/auth/login/two-step", post(auth::login_two_step))
         .route("/auth/verify-email", post(auth::verify_email))
         .route("/auth/verify-email/resend", post(auth::resend_code))
@@ -212,7 +227,7 @@ pub fn router(state: AppState) -> Router {
         .route("/shares/{id}/request-new", post(board::request_share))
         .route("/integrations/github/webhook", post(board::github_webhook))
         .route("/repos/{owner}/{name}/agents-md", get(agents_md::get).post(agents_md::save))
-        .route("/agent/conversations", get(conversations::list_conversations).post(conversations::create_conversation))
+        .route("/agent/conversations", get(conversations::list_conversations).post(conversations::create_conversation).delete(account::delete_all_chats))
         .route("/agent/conversations/{id}", get(conversations::get_conversation).patch(conversations::update_conversation).delete(conversations::delete_conversation))
         .route("/agent/conversations/{id}/messages", post(conversations::append_message))
         .route("/agent/conversations/{id}/compact", post(conversations::compact_conversation))
@@ -236,6 +251,7 @@ pub fn router(state: AppState) -> Router {
         .route("/integrations/github/status", get(integrations::github_status))
         .route("/integrations/github/repos", get(integrations::github_repos))
         .route("/integrations/github/branches", get(integrations::github_branches))
+        .route("/integrations/github/profile", get(repo_profile::profile))
         .route("/integrations/github/connect", get(github_app::connect_url))
         .route("/integrations/github/disconnect", post(integrations::github_disconnect))
         .route("/integrations/whatsapp/onboarding", get(integrations::whatsapp_onboarding))
@@ -279,6 +295,11 @@ pub fn router(state: AppState) -> Router {
         .merge(hub::routes())
         .merge(repos::routes())
         .merge(notices::routes())
+        .merge(status::routes())
+        .merge(subscribe::routes())
+        .merge(forms::routes())
+        .merge(account::routes())
+        .merge(workspace_danger::routes())
         // API tokens: scope, workspace and call counting on every route.
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), tokens::guard))
         // The caller's address, for workspaces that list where people may sign in from.
@@ -286,6 +307,8 @@ pub fn router(state: AppState) -> Router {
         // Compress API JSON (conversations with tool output can be large).
         // The default predicate skips SSE, so streamed tokens flush at once.
         .route_layer(CompressionLayer::new())
+        // How long each API request takes, for the status page.
+        .route_layer(axum::middleware::from_fn(status::timing))
         .with_state(state.clone());
 
     // Optionally serve the web app (web/dist/client) from the same binary.
@@ -304,7 +327,9 @@ pub fn router(state: AppState) -> Router {
             );
             // Everything else (the shell and a few files in public/) is
             // checked with the server on every load, so a deploy shows at once.
-            let shell = ServeFile::new(dir.join("_shell.html"));
+            // Paths that aren't files get the app's shell: 200 for the app's
+            // own routes, 404 for anything else (spa.rs).
+            let shell = axum::handler::Handler::with_state(spa::shell, spa::Spa::load(&dir));
             let rest = SetResponseHeader::overriding(
                 ServeDir::new(dir).precompressed_br().precompressed_gzip().fallback(shell),
                 header::CACHE_CONTROL,

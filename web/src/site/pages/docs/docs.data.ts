@@ -120,7 +120,7 @@ export const LIMITS = [
   ['Disk', '30 GB', 'Your repository plus build output'],
   ['Network', 'None', 'Dependencies are installed before the run'],
   ['Active time', '6 hours per run', 'Paused time does not count'],
-  ['Parallel tasks', '3 on Pro, 10 on Team', 'More tasks wait in a queue'],
+  ['Parallel tasks', '3 on Pro, 6 per member on Team', 'More tasks wait in a queue'],
   ['Kept after finish', '14 days', 'Then the workspace is deleted'],
 ] as const
 
