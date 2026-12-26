@@ -2,6 +2,7 @@
 // request they opened, the last test they ran and their closing summary.
 import type { Message } from '@/lib/queries'
 import { applyParts, emptyStream, type Block, type StreamState } from '@/lib/stream'
+import { agentOfKey } from './team'
 import { patchFiles } from '@/lib/diff'
 
 export type ToolBlock = Extract<Block, { kind: 'tool' }>
@@ -15,8 +16,11 @@ const parsedCache = new WeakMap<Message, StreamState>()
 export function parsed(m: Message): StreamState {
   let s = parsedCache.get(m)
   if (!s) {
-    s = applyParts(emptyStream(), m.parts ?? [])
-    if (s.blocks.length === 0 && m.content) s = { ...s, blocks: [{ kind: 'text', text: m.content }] }
+    // A team reply step is tagged with its agent (and run, so one agent's
+    // steps share a turn).
+    const who = m.agentKey ? { ...agentOfKey(m.agentKey), id: m.runId ?? undefined } : undefined
+    s = applyParts(emptyStream(), m.parts ?? [], who)
+    if (s.blocks.length === 0 && m.content) s = { ...s, blocks: [{ kind: 'text', text: m.content, who }] }
     s.done = true
     parsedCache.set(m, s)
   }
@@ -157,6 +161,11 @@ export function tailOf(b: ToolBlock): string {
     return lastLines(a.contents)
       .map((l) => '+ ' + l)
       .join('\n')
+  if (b.name === 'report_checks') {
+    const tail = typeof a.output_tail === 'string' && a.output_tail.trim() ? a.output_tail : typeof a.summary === 'string' ? a.summary : ''
+    return lastLines(tail).join('\n')
+  }
+  if (b.name === 'hand_off' || b.name === 'add_review_note' || b.name === 'submit_review' || b.name === 'read_diff') return ''
   if (typeof b.result === 'string') return /read/.test(b.name) ? '' : lastLines(b.result).join('\n')
   const r = b.result as Record<string, unknown> | undefined
   if (r && typeof r === 'object' && SHELL_KEYS.some((k) => typeof r[k] === 'string')) return lastLines(outputText(r)).join('\n')

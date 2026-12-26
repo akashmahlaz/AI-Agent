@@ -80,7 +80,8 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
     for (const c of list) {
       const run = latestRun.get(c._id)
       const detail = details.get(c._id)
-      const pr = detail ? findPr(detail.messages) : undefined
+      const stored = c.prNumber ? { url: '', number: c.prNumber, updated: false } : undefined
+      const pr = (detail ? findPr(detail.messages) : undefined) ?? stored
       const ch = changes.get(c._id)
       const files = ch?.repo ? splitDiff(ch.diff) : []
       const counts = ch
@@ -95,9 +96,23 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
       // Running: a run is going. Ready for review: a repository task whose
       // work hasn't become a pull request, unless it is known to have no
       // changes. Earlier: everything else.
+      // The server keeps each task's state (and its pull request's, from
+      // GitHub); tasks from before that fall back to what is known here.
+      const st = c.taskState
       const kind: Kind =
-        run && ACTIVE.has(run.status) ? 'running' : c.repo && !pr && counts !== null && run?.status !== 'failed' ? 'ready' : 'earlier'
-      g[kind].push({ c, kind, run, pr, counts })
+        run && ACTIVE.has(run.status)
+          ? 'running'
+          : st === 'running' || st === 'needs_you'
+            ? 'running'
+            : st === 'ready_for_review' || st === 'pr_open'
+              ? 'ready'
+              : st === 'merged' || st === 'closed'
+                ? 'earlier'
+                : c.repo && !pr && counts !== null && run?.status !== 'failed'
+                  ? 'ready'
+                  : 'earlier'
+      const known = c.added != null && c.removed != null && c.added + c.removed > 0 ? { added: c.added, removed: c.removed, created: 0 } : undefined
+      g[kind].push({ c, kind, run, pr, counts: counts ?? known })
     }
     return [
       { label: 'Running', kind: 'running' as const, items: g.running },
@@ -185,13 +200,14 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
 function TaskIcon({ it }: { it: Item }) {
   if (it.kind === 'running') return <span className="spin" role="img" aria-label="Running" />
   if (it.kind === 'ready') return <span className="dotg" role="img" aria-label="Ready for review" />
-  if (it.pr) return <Ic.Merged className="merged" />
+  if (it.pr || it.c.taskState === 'merged') return <Ic.Merged className="merged" />
   return it.c.repo ? <Ic.Branch className="lead" /> : <Ic.Bubble className="lead" />
 }
 
 function TaskLine({ it }: { it: Item }) {
   const repo = it.c.repo?.split('/')[1]
-  const pr = it.pr ? (it.pr.number !== undefined ? `pull request #${it.pr.number}` : 'pull request') : null
+  const pr =
+    it.c.taskState === 'merged' ? 'merged' : it.pr ? (it.pr.number !== undefined ? `pull request #${it.pr.number}` : 'pull request') : null
   const line = [repo, pr].filter(Boolean).join(' · ')
   return line ? <small>{line}</small> : null
 }
