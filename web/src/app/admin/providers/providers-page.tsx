@@ -454,7 +454,7 @@ export function ProvidersPage() {
             <p>Measured from your own tasks' requests, not from each provider's status page.</p>
           </div>
         </div>
-        <HealthList mode={mode} keys={keys} failed={failed} />
+        <HealthList mode={mode} keys={keys} failed={failed} health={live?.health} />
       </section>
 
       <section className="sec" id="rules" aria-labelledby="hRules">

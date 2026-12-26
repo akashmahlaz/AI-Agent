@@ -37,11 +37,11 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [mobile](mobile.md) | 3 | 14 | 26 | 12 | 11 | 0 | 66 |
 | [onboarding](onboarding.md) | 22 | 33 | 0 | 0 | 2 | 16 | 73 |
 | [org-billing](org-billing.md) | 38 | 25 | 7 | 10 | 2 | 0 | 82 |
-| [org-providers](org-providers.md) | 5 | 22 | 30 | 21 | 2 | 0 | 80 |
+| [org-providers](org-providers.md) | 48 | 22 | 7 | 2 | 1 | 0 | 80 |
 | [org-security](org-security.md) | 38 | 17 | 8 | 7 | 3 | 0 | 73 |
 | [org](org.md) | 42 | 18 | 19 | 8 | 0 | 6 | 93 |
 | [palette](palette.md) | 8 | 41 | 24 | 4 | 1 | 6 | 84 |
-| [policies](policies.md) | 4 | 34 | 43 | 16 | 3 | 0 | 100 |
+| [policies](policies.md) | 57 | 34 | 6 | 2 | 1 | 0 | 100 |
 | [pricing](pricing.md) | 18 | 24 | 2 | 0 | 8 | 8 | 60 |
 | [privacy](privacy.md) | 29 | 9 | 1 | 2 | 17 | 3 | 61 |
 | [product](product.md) | 32 | 17 | 1 | 0 | 2 | 14 | 66 |
@@ -62,7 +62,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 13 | 18 | 26 | 10 | 2 | 2 | 71 |
-| **All** | 1287 | 1243 | 543 | 344 | 227 | 203 | 3847 |
+| **All** | 1383 | 1243 | 483 | 311 | 224 | 203 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 
