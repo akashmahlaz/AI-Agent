@@ -88,6 +88,7 @@ The workspace's front door: how long sign-ins last and when idle people are sign
 - Security alert rules and channels (email, Slack, PagerDuty); detectors for each event; recent alerts feed
 - Email service (new device, reminders, alerts)
 - Permission checks and audit rows for every change
+- Done Dec 26 (server only, page not wired yet): real sessions (auth_sessions row per sign-in, sid in the token, cached check, IP and device kept); GET /auth/sessions, DELETE /auth/sessions/{id}, POST /auth/sessions/revoke-all {keepCurrent}, POST /workspaces/{id}/members/{uid}/sessions/revoke; idle and longest-session limits per workspace (PATCH /workspaces/{id} {sessionIdleMinutes, sessionMaxHours}, needs Change single sign-on) end sessions on the next request.
 
 ## Counts
 real: 7 · real (client only): 21 · sample: 19 · simulated: 21 · missing: 5 · differs: 0 · total: 73
