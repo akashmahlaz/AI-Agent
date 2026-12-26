@@ -5,8 +5,9 @@ import './compliance.css'
 // those clocks (the special moment: the clock freezes where it is), how long
 // each kind of data lives, downloadable reports and an honest note on what
 // we can and can't show a reviewer.
-// Four preview states: Filled, Loading, Nothing open and Error. Sample data
-// until the server keeps requests and holds; nothing is sent anywhere.
+// Four preview states: Filled, Loading, Nothing open and Error. Filled is the
+// live workspace (requests, holds, exports and reports from the server); the
+// other states draw the sample.
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { G, MEMBERS } from '@/app/org/data'
@@ -14,7 +15,9 @@ import { route } from '@/app/org/routes'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
+import { useWorkspaceId } from '@/app/org/workspace'
 import { AdminTop } from '../shell'
+import { applyLive, applySample, complianceApi, toRequest, useLiveCompliance } from './compliance.api'
 import { addDays, AUDIT_MONTHS, daysBetween, fmtDay, freshHolds, freshRequests, LIFE, REPORTS, TODAY, type DeletionRequest, type Hold } from './compliance.data'
 import { HoldDialog, RequestDialog, RunDialog, type NewHold, type NewRequest } from './dialogs'
 import { ExportCard } from './export'
@@ -69,6 +72,12 @@ export function CompliancePage() {
   const [reqOpen, setReqOpen] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [toastNode, toast] = useToast()
+  const wsId = useWorkspaceId()
+  const isLive = state === 'filled' && !!wsId
+  const q = useLiveCompliance(wsId, isLive)
+  const live = isLive ? q.data : undefined
+  const [sizes, setSizes] = useState<{ ws: string; person: string } | undefined>()
+  const fail = useCallback((e: unknown) => toast(e instanceof Error ? e.message : 'That didn’t save. Try again.'), [toast])
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>())
   const later = useCallback((fn: () => void, ms: number) => {
     const t = setTimeout(() => {
@@ -96,7 +105,30 @@ export function CompliancePage() {
     }
   }, [])
 
+  // The live workspace's records fill the page.
   useEffect(() => {
+    if (!isLive) return
+    if (q.isError) return setView('error')
+    if (!live) return setView('loading')
+    const d = applyLive(live)
+    setReqs(d.reqs)
+    setHolds(d.holds)
+    setView('filled')
+  }, [isLive, live, q.isError])
+  useEffect(() => {
+    if (!isLive || !wsId) return
+    let on = true
+    const mb = (b: number) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : '<1 MB')
+    complianceApi.estimate(wsId).then((e) => on && setSizes((s) => ({ ws: mb(e.total), person: s?.person ?? mb(e.total / 20) })), () => {})
+    return () => {
+      on = false
+    }
+  }, [isLive, wsId])
+  const refresh = useCallback(() => q.refetch(), [q])
+
+  useEffect(() => {
+    if (isLive) return
+    applySample()
     if (state === 'filled' && !loaded.current) {
       loaded.current = true
       show('loading')
@@ -104,7 +136,7 @@ export function CompliancePage() {
       return () => clearTimeout(t)
     }
     show(state)
-  }, [state, show])
+  }, [state, show, isLive])
 
   const patch = (id: string, p: Partial<DeletionRequest>) => setReqs((rs) => rs.map((x) => (x.id === id ? { ...x, ...p } : x)))
 
@@ -129,6 +161,17 @@ export function CompliancePage() {
   }
 
   const place = (h: NewHold) => {
+    if (live && wsId) {
+      complianceApi.hold(wsId, h).then(async (res) => {
+        setHoldOpen(false)
+        const r = reqs.find((x) => res.frozen.includes(x.id))
+        const d = await q.refetch()
+        if (d.data) setHolds(applyLive(d.data).holds)
+        if (r) freeze(r, res.id)
+        else toast(`Hold placed on ${h.who}. Nothing it covers will be deleted until you lift it.`)
+      }, fail)
+      return
+    }
     const id = 'h' + Date.now()
     setHolds((x) => [{ id, kind: h.kind, who: h.who, matter: h.matter, by: 'Akashdeep', on: 'Dec 25', review: h.review, keeps: h.kind === 'repo' ? 'every task and audit event in it' : 'everything they started or wrote' }, ...x])
     setHoldOpen(false)
@@ -140,6 +183,13 @@ export function CompliancePage() {
   const lift = (hid: string) => {
     const h = holds.find((x) => x.id === hid)
     if (!h) return
+    if (live && wsId) {
+      complianceApi.lift(wsId, hid).then((res) => {
+        void refresh()
+        toast(res.thawed.length ? `Hold lifted. The paused clock runs again, with the paused days added back.` : `Hold lifted on ${h.who}. Normal retention applies again.`)
+      }, fail)
+      return
+    }
     const r = reqs.find((x) => x.hold === hid && x.st === 'held')
     setHolds((x) => x.filter((y) => y.id !== hid))
     let after: DeletionRequest | undefined
@@ -155,13 +205,36 @@ export function CompliancePage() {
   }
 
   const review = (id: string) => {
+    if (live && wsId) {
+      complianceApi.review(wsId, id).then((r) => {
+        patch(id, toRequest(r, live.holds))
+        toast('Matches checked. Ready to run.')
+      }, fail)
+      return
+    }
     patch(id, { st: 'ready', found: '', scope: [['Mentions in task transcripts', '2'], ['Copies in exports', '0']], note: 'We redact the number in both transcripts and keep the rest of each task.' })
     toast('Both matches checked. Ready to run.')
   }
 
-  const receipt = () => download('deletion-receipt-bruno-costa.csv', csv([['Receipt', 'Person', 'Requested', 'Deleted', 'Backups clear by'], ['del_3be01f77', 'Bruno Costa', 'Nov 12, 2026', 'Dec 8, 2026', 'Jan 7, 2027']]))
+  const receipt = (id?: string) => {
+    const r = reqs.find((x) => x.id === id) ?? reqs.find((x) => x.st === 'done')
+    if (live && wsId && r) return void complianceApi.receipt(wsId, r.id, r.who).catch(fail)
+    sampleReceipt()
+  }
+  const sampleReceipt = () => download('deletion-receipt-bruno-costa.csv', csv([['Receipt', 'Person', 'Requested', 'Deleted', 'Backups clear by'], ['del_3be01f77', 'Bruno Costa', 'Nov 12, 2026', 'Dec 8, 2026', 'Jan 7, 2027']]))
 
   const logRequest = (q: NewRequest) => {
+    if (live && wsId) {
+      complianceApi.log(wsId, q).then((r) => {
+        const x = toRequest(r, live.holds)
+        setReqs((rs) => [x, ...rs])
+        setReqOpen(false)
+        toast(`Clock started for ${q.who}. Due ${fmtDay(addDays(x.on, q.days))}.`)
+        // The search runs on the server; read what it found.
+        later(() => void refresh(), 2000)
+      }, fail)
+      return
+    }
     const id = 'r' + Date.now()
     const on = addDays(TODAY, -q.ago)
     setReqs((rs) => [{ id, who: q.who, what: q.what, sub: 'Logged by Akashdeep today', on, days: q.days, st: 'finding', found: 'searching transcripts, comments and audit events…' }, ...rs])
@@ -171,6 +244,10 @@ export function CompliancePage() {
   }
 
   const report = (i: number) => {
+    if (live && wsId) {
+      complianceApi.report(wsId, i, REPORTS[i]!.file).then(() => toast('Built from live data just now and saved to your computer.'), fail)
+      return
+    }
     const data = [
       () => [['Name', 'Email', 'Role', 'Groups', 'Signs in with', 'Status'], ...MEMBERS.map((m) => [m.n, m.e, m.role, m.groups.map((g) => G[g].n).join('; '), m.signin === 'okta' ? 'Okta' : 'GitHub', m.status])],
       () => [['Month', 'Sign-ins', 'Role changes', 'Policy changes', 'Keys and tokens'], ...AUDIT_MONTHS],
@@ -210,7 +287,7 @@ export function CompliancePage() {
 
       {(view === 'filled' || view === 'empty') && (
         <div>
-          <Strip reqs={reqs} holds={holds} />
+          <Strip reqs={reqs} holds={holds} live={live ? { days: Number(live.retention.days), groups: live.retention.groups.map((g) => `${g.days} for ${g.group}`).join(', '), events: live.audit.events } : undefined} />
 
           <div className="blk mt">
             <h2>
@@ -262,7 +339,15 @@ export function CompliancePage() {
             <div className="blk">
               <h2>Export data</h2>
               <div className="card">
-                <ExportCard toast={toast} />
+                <ExportCard
+                  key={live ? 'live' : 'sample'}
+                  toast={toast}
+                  live={
+                    live && wsId
+                      ? { start: (b) => complianceApi.startExport(wsId, b), status: (id) => complianceApi.exportStatus(wsId, id), download: complianceApi.download, sizes }
+                      : undefined
+                  }
+                />
                 <div className="cfoot">
                   <small>Secrets are never exported, only their names. The link works once, for 24 hours.</small>
                 </div>
@@ -306,6 +391,7 @@ export function CompliancePage() {
               className="btn sm"
               onClick={() => {
                 setRetrying(true)
+                if (isLive) return void q.refetch().finally(() => setRetrying(false))
                 later(() => setState('filled'), 800)
               }}
             >
@@ -328,6 +414,7 @@ export function CompliancePage() {
         open={runId != null}
         onClose={() => setRunId(null)}
         onDone={(id) => patch(id, { st: 'done', doneOn: TODAY })}
+        run={live && wsId ? async (id) => toRequest(await complianceApi.run(wsId, id), live.holds) : undefined}
       />
       <RequestDialog open={reqOpen} onClose={() => setReqOpen(false)} onLog={logRequest} />
       <PreviewBar states={STATES} value={state} onChange={setState} />

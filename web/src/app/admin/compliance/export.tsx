@@ -1,17 +1,29 @@
 // Export data: the whole workspace or one person, what to include and the
 // format; then the build runs step by step and ends with a one-time link.
-// The export is drawn in the page; nothing is built or sent.
+// On the live workspace the server builds it; elsewhere it's drawn in the page.
 import { useEffect, useRef, useState } from 'react'
-import { MEMBERS } from '@/app/org/data'
 import { Seg } from '@/app/ui-kit/controls'
 import { reducedMotion } from '@/app/ui-kit/cx'
-import { EXPORT_PARTS, EXPORT_STEPS } from './compliance.data'
+import { EXPORT_PARTS, EXPORT_PEOPLE, EXPORT_STEPS } from './compliance.data'
+import type { ApiExport } from './compliance.api'
+
+/** The live workspace: start a build, read its progress, open its one-time link. */
+export interface LiveExport {
+  start: (b: { person: string | null; include: string[]; csvOnly: boolean }) => Promise<{ id: string }>
+  status: (id: string) => Promise<ApiExport>
+  download: (link: string) => void
+  /** Size of the whole workspace and of one person's export, for the hint. */
+  sizes?: { ws: string; person: string }
+}
+const SERVER_PART: Record<string, string> = { autos: 'automations' }
+const mb = (b: number) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.max(1, Math.round(b / 1e6)) + ' MB' : '<1 MB')
 
 type Toast = (msg: string) => void
 
-export function ExportCard({ toast }: { toast: Toast }) {
+export function ExportCard({ toast, live }: { toast: Toast; live?: LiveExport }) {
   const [mode, setMode] = useState<'ws' | 'person'>('ws')
-  const [person, setPerson] = useState('Gabriel Silva')
+  const [person, setPerson] = useState(live ? (EXPORT_PEOPLE[0] ?? '') : 'Gabriel Silva')
+  const [done, setDone] = useState<ApiExport | null>(null)
   const [parts, setParts] = useState<string[]>(EXPORT_PARTS.map((p) => p[0]))
   const [format, setFormat] = useState<'both' | 'csv'>('both')
   // null: the form; 0–3 the step running; 4 ready.
@@ -26,6 +38,35 @@ export function ExportCard({ toast }: { toast: Toast }) {
     setRun({ who: mode === 'person' ? person : 'Kirana Labs', person: mode === 'person' })
     setUsed(false)
     setStep(0)
+    setDone(null)
+    if (live) {
+      live.start({ person: mode === 'person' ? person : null, include: parts.map((p) => SERVER_PART[p] ?? p), csvOnly: format === 'csv' }).then(
+        ({ id }) => {
+          const poll = () =>
+            live.status(id).then(
+              (x) => {
+                if (x.status === 'failed') {
+                  setStep(null)
+                  return toast(x.error ?? 'The export didn’t build. Try again.')
+                }
+                if (x.status === 'ready' || x.status === 'used') {
+                  setDone(x)
+                  return setStep(EXPORT_STEPS.length)
+                }
+                setStep(Math.min(EXPORT_STEPS.length - 1, Math.max(0, x.step - 1)))
+                timer.current = setTimeout(poll, 1000)
+              },
+              () => (timer.current = setTimeout(poll, 3000)),
+            )
+          poll()
+        },
+        (e: unknown) => {
+          setStep(null)
+          toast(e instanceof Error ? e.message : 'The export didn’t start. Try again.')
+        },
+      )
+      return
+    }
     const next = (k: number) => {
       timer.current = setTimeout(
         () => {
@@ -45,7 +86,8 @@ export function ExportCard({ toast }: { toast: Toast }) {
   }
 
   if (step != null && run) {
-    const name = (run.person ? run.who.toLowerCase().replace(/[^a-z]+/g, '-') : 'kirana-labs') + '-export-2026-12-25.zip'
+    const name = done?.file ?? (run.person ? run.who.toLowerCase().replace(/[^a-z]+/g, '-') : 'kirana-labs') + '-export-2026-12-25.zip'
+    const until = done?.expiresAt ? new Date(done.expiresAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false }) : '10:41'
     return (
       <div className="exp">
         <div style={{ fontSize: 13.5 }}>
@@ -80,14 +122,17 @@ export function ExportCard({ toast }: { toast: Toast }) {
                 <b className="mono" style={{ fontSize: 12.5 }}>
                   {name}
                 </b>
-                <small>{run.person ? '38 MB' : '1.7 GB'} · link works once, until tomorrow 10:41</small>
+                <small>
+                  {done ? mb(done.bytes ?? 0) : run.person ? '38 MB' : '1.7 GB'} · link works once, until tomorrow {until}
+                </small>
               </span>
               <button
                 type="button"
                 className="btn sm pri"
-                disabled={used}
+                disabled={used || (!!done && !done.link)}
                 onClick={() => {
                   setUsed(true)
+                  if (done?.link) return live?.download(done.link)
                   toast('In a real workspace the download starts here. The link is now spent.')
                 }}
               >
@@ -117,8 +162,8 @@ export function ExportCard({ toast }: { toast: Toast }) {
       <div className={mode === 'person' ? 'fld' : 'fld hidden'}>
         <label htmlFor="expPerson">Person</label>
         <select className="sel" id="expPerson" value={person} onChange={(e) => setPerson(e.target.value)}>
-          {MEMBERS.map((m) => (
-            <option key={m.id}>{m.n}</option>
+          {EXPORT_PEOPLE.map((m) => (
+            <option key={m}>{m}</option>
           ))}
         </select>
         <span className="hint">Everything they started, wrote or changed, plus their profile. Useful for a data request.</span>
@@ -151,7 +196,7 @@ export function ExportCard({ toast }: { toast: Toast }) {
           Build the export
         </button>
         <small className="muted" style={{ fontSize: 12.5 }}>
-          {mode === 'person' ? 'About 40 MB · usually ready in a minute' : 'About 1.8 GB · usually ready in a few minutes'}
+          {live?.sizes ? `About ${mode === 'person' ? live.sizes.person : live.sizes.ws} · usually ready in a minute` : mode === 'person' ? 'About 40 MB · usually ready in a minute' : 'About 1.8 GB · usually ready in a few minutes'}
         </small>
       </div>
     </div>
