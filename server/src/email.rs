@@ -9,6 +9,7 @@
 //! preview work end to end without a provider. Resend's signed webhooks
 //! report bounces and complaints back onto the email's row (resend.rs).
 
+pub mod notices;
 pub mod resend;
 pub mod templates;
 
@@ -31,6 +32,9 @@ pub struct Email {
     pub text: String,
     pub html: Option<String>,
     pub workspace_id: Option<Uuid>,
+    /// A notice's one-click unsubscribe link (RFC 8058), sent as the
+    /// List-Unsubscribe and List-Unsubscribe-Post headers.
+    pub list_unsubscribe: Option<String>,
 }
 
 /// Why a delivery failed, and whether trying again later can help.
@@ -125,8 +129,8 @@ impl Mailer {
     /// delivery happens in the background.
     pub async fn send(&self, db: &Pool<Postgres>, email: Email) -> anyhow::Result<()> {
         sqlx::query(
-            "insert into sent_emails (id, kind, to_address, subject, text_body, html_body, backend, workspace_id, status)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, 'queued')",
+            "insert into sent_emails (id, kind, to_address, subject, text_body, html_body, backend, workspace_id, status, list_unsubscribe)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, 'queued', $9)",
         )
         .bind(Uuid::now_v7())
         .bind(email.kind)
@@ -136,6 +140,7 @@ impl Mailer {
         .bind(email.html.as_deref())
         .bind(self.backend.name())
         .bind(email.workspace_id)
+        .bind(email.list_unsubscribe.as_deref())
         .execute(db)
         .await?;
         self.wake.notify_one();
@@ -153,7 +158,7 @@ impl Mailer {
                from (select id from sent_emails where status in ('queued', 'sending') and next_attempt_at <= now()
                       order by next_attempt_at limit 50 for update skip locked) due
               where s.id = due.id
-             returning s.id, s.kind, s.to_address, s.subject, s.text_body, s.html_body, s.workspace_id, s.attempts",
+             returning s.id, s.kind, s.to_address, s.subject, s.text_body, s.html_body, s.workspace_id, s.attempts, s.list_unsubscribe",
         )
         .fetch_all(db)
         .await?;
@@ -179,6 +184,7 @@ impl Mailer {
             text: r.try_get("text_body")?,
             html: r.try_get("html_body")?,
             workspace_id: r.try_get("workspace_id")?,
+            list_unsubscribe: r.try_get("list_unsubscribe")?,
         };
         match self.backend.deliver(&email, &id.to_string()).await {
             Ok(provider_id) => {

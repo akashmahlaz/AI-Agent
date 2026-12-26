@@ -694,3 +694,154 @@ async fn repositories_connect_access_requests_and_home() {
     let n: i64 = sqlx::query_scalar("select count(*) from audit_logs where workspace_id = $1 and action like 'repo.%'").bind(ws).fetch_one(&st.db).await.unwrap();
     assert!(n >= 6);
 }
+
+// ── notices: emails and web push ───────────────────────────────────────
+
+#[tokio::test]
+async fn notices_review_ask_answer_unsubscribe_weekly_and_budget() {
+    use super::notices;
+    let st = st!();
+    let owner = person(&st, "Owner").await;
+    let ws = team(&st, &owner, &[]).await;
+    let sent = |kind: &'static str, to: String| {
+        let db = st.db.clone();
+        async move {
+            sqlx::query("select subject, html_body, text_body, list_unsubscribe from sent_emails where kind = $1 and lower(to_address) = lower($2) order by created_at")
+                .bind(kind)
+                .bind(to)
+                .fetch_all(&db)
+                .await
+                .unwrap()
+        }
+    };
+
+    // Ready for review: one email to whoever started the task, with a real unsubscribe.
+    let task = Uuid::now_v7();
+    sqlx::query(
+        "insert into conversations (id, user_id, title, channel, repo, workspace_id, work_branch, diff_added, diff_removed, diff_files, changed_files, checks, team_state)
+         values ($1, $2, 'Add refund webhooks', 'coding', 'kirana-labs/billing-api', $3, 'lc/refund-webhooks', 278, 22, 4, $4, $5, $6)",
+    )
+    .bind(task)
+    .bind(owner.id)
+    .bind(ws)
+    .bind(json!([["src/webhooks/refunds.ts", 148, 0], ["src/orders/status.ts", 36, 22]]))
+    .bind(json!({ "passed": 46, "failed": 0 }))
+    .bind(json!({ "planner": "done", "coder": "done", "tester": "done", "reviewer": "done" }))
+    .execute(&st.db)
+    .await
+    .unwrap();
+    crate::agent::team::set_state(&st.db, task, "ready_for_review", None).await.unwrap();
+    crate::notify::run_due(&st).await.unwrap();
+    let rows = sent("review", owner.email.clone()).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get::<String, _>("subject"), "Ready for review: Add refund webhooks");
+    let html: String = rows[0].get("html_body");
+    assert!(html.contains("46 tests pass.") && html.contains("http://app.test/review/"));
+    let unsub: String = rows[0].get("list_unsubscribe");
+    assert!(unsub.starts_with("http://api.test/email/unsubscribe?t="));
+
+    // The unsubscribe link asks first, then turns review emails off in Settings.
+    let t = urlencoding::decode(unsub.split("t=").nth(1).unwrap()).unwrap().into_owned();
+    let page = notices::unsubscribe_page(Query(notices::T { t: t.clone() })).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    notices::unsubscribe(State(st.clone()), Query(notices::T { t: t.clone() })).await.unwrap();
+    let p = crate::notify::prefs(&st.db, owner.id).await.unwrap();
+    assert!(!p.wants(crate::notify::Event::Review, crate::notify::Channel::Email));
+    assert!(p.wants(crate::notify::Event::Question, crate::notify::Channel::Email));
+    // A forged token is refused.
+    let bad = notices::unsubscribe(State(st.clone()), Query(notices::T { t: r#"{"k":"unsub","e":"x@y","c":"weekly"}"#.into() })).await.unwrap();
+    assert_eq!(bad.status(), StatusCode::NOT_FOUND);
+    // Back to review: no second email now.
+    sqlx::query("update notify_queue set sent_at = now() - interval '1 hour' where ref_id = $1").bind(task).execute(&st.db).await.unwrap();
+    crate::agent::team::set_state(&st.db, task, "running", None).await.unwrap();
+    crate::agent::team::set_state(&st.db, task, "ready_for_review", None).await.unwrap();
+    crate::notify::run_due(&st).await.unwrap();
+    assert_eq!(sent("review", owner.email.clone()).await.len(), 1);
+    let outcome: String = sqlx::query_scalar("select outcome from notify_queue where ref_id = $1").bind(task).fetch_one(&st.db).await.unwrap();
+    assert_eq!(outcome, "nothing (off)");
+
+    // An agent asks; nobody looks for a while; the email carries one-click answers.
+    let run = Uuid::now_v7();
+    sqlx::query("insert into runs (id, user_id, conversation_id, status, model) values ($1, $2, $3, 'running', 'm')").bind(run).bind(owner.id).bind(task).execute(&st.db).await.unwrap();
+    let q = crate::agent::team::store_question(&st.db, run, task, Some(ws), owner.id, "coder", "Move to version 16?", &["Yes, move to 16".into(), "Keep 13".into()], &[])
+        .await
+        .unwrap();
+    crate::notify::run_due(&st).await.unwrap();
+    assert!(sent("ask", owner.email.clone()).await.is_empty(), "waits before emailing");
+    sqlx::query("update notify_queue set send_after = now() where ref_id = $1").bind(q).execute(&st.db).await.unwrap();
+    crate::notify::run_due(&st).await.unwrap();
+    let rows = sent("ask", owner.email.clone()).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get::<String, _>("subject"), "The Coder has a question about Add refund webhooks");
+    let text: String = rows[0].get("text_body");
+    let link = text.lines().find(|l| l.contains("/email/answer?t=")).unwrap().trim();
+    let t = urlencoding::decode(link.split("t=").nth(1).unwrap()).unwrap().into_owned();
+    let page = notices::answer_page(State(st.clone()), Query(notices::T { t: t.clone() })).await.unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    // The asked question isn't answered by opening the link.
+    let open: bool = sqlx::query_scalar("select answered_at is null from run_questions where id = $1").bind(q).fetch_one(&st.db).await.unwrap();
+    assert!(open);
+    // Waiting run: the answer reaches it directly.
+    let waiting = crate::agent::team::wait_for(q);
+    notices::answer(State(st.clone()), Query(notices::T { t: t.clone() })).await.unwrap();
+    assert_eq!(waiting.await.unwrap(), "Yes, move to 16");
+    let (answer, inbox): (String, String) = sqlx::query_as("select q.answer, i.state from run_questions q join inbox_items i on i.question_id = q.id where q.id = $1")
+        .bind(q)
+        .fetch_one(&st.db)
+        .await
+        .unwrap();
+    assert_eq!((answer.as_str(), inbox.as_str()), ("Yes, move to 16", "done"));
+    // The same link again changes nothing.
+    notices::answer(State(st.clone()), Query(notices::T { t })).await.unwrap();
+    let n: i64 = sqlx::query_scalar("select count(*) from run_questions where id = $1 and answer = 'Yes, move to 16'").bind(q).fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 1);
+    // A question answered in the app in time is never emailed.
+    let q2 = crate::agent::team::store_question(&st.db, run, task, Some(ws), owner.id, "tester", "Run the slow tests too?", &[], &[]).await.unwrap();
+    crate::agent::team::record_answer(&st.db, q2, "No", Some(owner.id)).await.unwrap();
+    sqlx::query("update notify_queue set send_after = now() where ref_id = $1").bind(q2).execute(&st.db).await.unwrap();
+    crate::notify::run_due(&st).await.unwrap();
+    assert_eq!(sent("ask", owner.email.clone()).await.len(), 1);
+
+    // The Monday summary: merged work, the reviewer who opened the most, who waits.
+    sqlx::query("update conversations set merged_at = now() - interval '1 day', pr_number = 7 where id = $1").bind(task).execute(&st.db).await.unwrap();
+    let n = crate::notify::weekly_for(&st, ws, "Kirana Labs", chrono::Utc::now() + chrono::Duration::hours(1), chrono::Utc::now().date_naive()).await.unwrap();
+    assert_eq!(n, 1);
+    let rows = sent("weekly", owner.email.clone()).await;
+    assert_eq!(rows[0].get::<String, _>("subject"), "Kirana Labs this week: 1 pull request merged");
+    assert!(rows[0].get::<String, _>("html_body").contains("Payments") || rows[0].get::<String, _>("html_body").contains("No group"));
+
+    // Budget alerts: once at 80%, once at 100%, never twice.
+    let group: Uuid = sqlx::query_scalar("select id from groups where workspace_id = $1").bind(ws).fetch_one(&st.db).await.unwrap();
+    assert!(!crate::notify::budget_alert(&st, ws, group, 70, 100).await.unwrap());
+    assert!(crate::notify::budget_alert(&st, ws, group, 81, 100).await.unwrap());
+    assert!(!crate::notify::budget_alert(&st, ws, group, 90, 100).await.unwrap());
+    assert!(crate::notify::budget_alert(&st, ws, group, 100, 100).await.unwrap());
+    let rows = sent("budget", owner.email.clone()).await;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].get::<String, _>("subject").split(" has used ").nth(1).unwrap().split('%').next().unwrap(), "81");
+
+    // Web push: only browser push services, valid keys, one's own devices.
+    let Json(k) = notices::push_key(State(st.clone())).await.unwrap();
+    assert_eq!(<base64ct::Base64UrlUnpadded as base64ct::Encoding>::decode_vec(k["publicKey"].as_str().unwrap()).unwrap().len(), 65);
+    let p256 = {
+        use aws_lc_rs::agreement::{ECDH_P256, PrivateKey};
+        let k = PrivateKey::generate(&ECDH_P256).unwrap();
+        <base64ct::Base64UrlUnpadded as base64ct::Encoding>::encode_string(k.compute_public_key().unwrap().as_ref())
+    };
+    let bad = notices::push_add(State(st.clone()), h(&owner.token), body(json!({ "endpoint": "https://evil.example/x", "keys": { "p256dh": p256, "auth": "BTBZMqHH6r4Tts7J_aSIgg" } }))).await;
+    assert_eq!(status(&bad.unwrap_err()), StatusCode::BAD_REQUEST);
+    let endpoint = format!("https://fcm.googleapis.com/fcm/send/{}", Uuid::now_v7());
+    let Json(a) = notices::push_add(State(st.clone()), h(&owner.token), body(json!({ "endpoint": endpoint, "keys": { "p256dh": p256, "auth": "BTBZMqHH6r4Tts7J_aSIgg" }, "label": "Chrome on Mac" }))).await.unwrap();
+    let Json(l) = notices::push_list(State(st.clone()), h(&owner.token)).await.unwrap();
+    assert_eq!(l["devices"][0]["label"], "Chrome on Mac");
+    assert_eq!(l["devices"][0]["service"], "fcm.googleapis.com");
+    let other = person(&st, "Other").await;
+    let id: Uuid = a["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(status(&notices::push_remove(State(st.clone()), h(&other.token), Path(id)).await.unwrap_err()), StatusCode::NOT_FOUND);
+    notices::push_remove(State(st.clone()), h(&owner.token), Path(id)).await.unwrap();
+
+    // The gallery's server renders need a sign-in.
+    assert!(notices::preview(State(st.clone()), HeaderMap::new(), Path("review".into())).await.is_err());
+    let r = notices::preview(State(st.clone()), h(&owner.token), Path("weekly".into())).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+}

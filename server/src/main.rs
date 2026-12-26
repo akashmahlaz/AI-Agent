@@ -6,6 +6,7 @@ mod email;
 mod env;
 mod http;
 mod live;
+mod notify;
 mod state;
 mod tools;
 
