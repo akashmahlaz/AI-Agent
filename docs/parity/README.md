@@ -26,7 +26,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [dpa](dpa.md) | 29 | 9 | 1 | 1 | 14 | 5 | 59 |
 | [emails](emails.md) | 23 | 12 | 20 | 4 | 10 | 0 | 69 |
 | [enterprise](enterprise.md) | 18 | 17 | 2 | 0 | 14 | 12 | 63 |
-| [environments](environments.md) | 12 | 51 | 20 | 27 | 3 | 2 | 115 |
+| [environments](environments.md) | 62 | 41 | 4 | 0 | 1 | 7 | 115 |
 | [forgot](forgot.md) | 15 | 9 | 1 | 0 | 0 | 0 | 25 |
 | [inbox](inbox.md) | 32 | 28 | 5 | 8 | 1 | 1 | 75 |
 | [index](index.md) | 32 | 22 | 1 | 0 | 0 | 6 | 61 |
@@ -62,7 +62,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 13 | 18 | 26 | 10 | 2 | 2 | 71 |
-| **All** | 1250 | 1243 | 571 | 351 | 229 | 203 | 3847 |
+| **All** | 1300 | 1233 | 555 | 324 | 227 | 208 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 

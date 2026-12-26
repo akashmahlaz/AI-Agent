@@ -1,0 +1,290 @@
+#![allow(unused_must_use)]
+//! Database tests for environments, run recovery, automations, the
+//! integrations gate, repositories, emails and web push. They use the
+//! Postgres in TEST_DATABASE_URL and are skipped when it isn't set.
+
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+};
+use serde_json::{Value, json};
+use sqlx::Row;
+use uuid::Uuid;
+
+use super::{auth, environments, error::AppError, workspaces};
+use crate::{agent::AgentRegistry, codex::CodexBridge, config::Config, email::Mailer, state::AppState};
+
+pub(super) async fn state() -> Option<AppState> {
+    let url = std::env::var("TEST_DATABASE_URL").ok()?;
+    let db = crate::db::connect(&url).await.expect("test database");
+    crate::db::migrate(&db).await.expect("migrations");
+    let config = Config {
+        bind_addr: "127.0.0.1:0".parse().unwrap(),
+        database_url: url,
+        jwt_secret: "test-secret".into(),
+        web_origin: "http://app.test".into(),
+        codex_command: "codex".into(),
+        access_token_ttl_seconds: 3600,
+        cookie_secure: false,
+        openai_api_key: None,
+        default_agent_model: "m".into(),
+        workspace_root: std::env::temp_dir().join("w5-tests"),
+        internal_secret: None,
+        jwt_audience: "operon".into(),
+        google_client_id: None,
+        google_client_secret: None,
+        oauth_redirect_base: "http://api.test".into(),
+        aws_region: None,
+        aws_bucket_name: None,
+        aws_access_key: None,
+        aws_secret_key: None,
+    };
+    crate::env::init(config.workspace_root.clone());
+    Some(AppState { codex: CodexBridge::new("codex"), agents: AgentRegistry::new(), config, db, mailer: Mailer::default() })
+}
+
+macro_rules! st {
+    () => {
+        match state().await {
+            Some(s) => s,
+            None => {
+                eprintln!("TEST_DATABASE_URL not set; skipping");
+                return;
+            }
+        }
+    };
+}
+
+pub(super) fn h(token: &str) -> HeaderMap {
+    let mut h = HeaderMap::new();
+    h.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
+    h.insert(header::USER_AGENT, HeaderValue::from_static("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0 Safari/537.36"));
+    h.insert("x-forwarded-for", HeaderValue::from_static("203.0.113.9"));
+    h
+}
+
+pub(super) struct Person {
+    pub id: Uuid,
+    pub email: String,
+    pub token: String,
+}
+
+pub(super) async fn person(st: &AppState, name: &str) -> Person {
+    let email = format!("{name}.{}@kirana.example", Uuid::now_v7().simple());
+    let body = serde_json::from_value(json!({ "email": email, "password": "a long enough password", "display_name": name })).unwrap();
+    let (_, Json(res)) = auth::signup(State(st.clone()), h("x"), Json(body)).await.unwrap();
+    let v = serde_json::to_value(&res).unwrap();
+    Person { id: v["user"]["id"].as_str().unwrap().parse().unwrap(), email, token: v["access_token"].as_str().unwrap().to_owned() }
+}
+
+pub(super) fn body<T: serde::de::DeserializeOwned>(v: Value) -> Json<T> {
+    Json(serde_json::from_value(v).unwrap())
+}
+
+pub(super) fn status(e: &AppError) -> StatusCode {
+    match e {
+        AppError::Unauthorized => StatusCode::UNAUTHORIZED,
+        AppError::Forbidden(_) => StatusCode::FORBIDDEN,
+        AppError::NotFound(_) => StatusCode::NOT_FOUND,
+        AppError::Conflict(_) => StatusCode::CONFLICT,
+        AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
+        AppError::Detail(s, _, _, _) => *s,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+/// A team workspace owned by `owner` on two repositories; `others` join it
+/// with the given roles and it becomes everyone's current workspace.
+pub(super) async fn team(st: &AppState, owner: &Person, others: &[(&Person, &str)]) -> Uuid {
+    let slug = format!("kirana-{}", &Uuid::now_v7().simple().to_string()[20..]);
+    let Json(v) = workspaces::create(
+        State(st.clone()),
+        h(&owner.token),
+        body(json!({
+            "name": "Kirana Labs", "slug": slug, "emailDomain": "kirana.example",
+            "groups": [{ "name": "Payments", "colour": "#ff8a5c", "emails": [], "repos": ["kirana-labs/billing-api"] }],
+            "repos": ["kirana-labs/billing-api", "kirana-labs/dukaan-web"], "plan": "trial"
+        })),
+    )
+    .await
+    .unwrap();
+    let ws: Uuid = v["id"].as_str().unwrap().parse().unwrap();
+    for (p, role) in others {
+        sqlx::query("insert into workspace_members (workspace_id, user_id, role) values ($1, $2, $3)").bind(ws).bind(p.id).bind(role).execute(&st.db).await.unwrap();
+    }
+    for p in std::iter::once(owner).chain(others.iter().map(|(p, _)| *p)) {
+        sqlx::query("update users set current_workspace_id = $1 where id = $2").bind(ws).bind(p.id).execute(&st.db).await.unwrap();
+    }
+    super::perm::changed();
+    ws
+}
+
+fn path2(repo: &str) -> Path<(String, String)> {
+    let (o, n) = repo.split_once('/').unwrap();
+    Path((o.to_owned(), n.to_owned()))
+}
+
+// ── environments ───────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn environment_recipe_hosts_cache_and_secrets() {
+    let st = st!();
+    let owner = person(&st, "Meera").await;
+    let viewer = person(&st, "Vik").await;
+    let ws = team(&st, &owner, &[(&viewer, "viewer")]).await;
+    let repo = "kirana-labs/billing-api";
+
+    // Nothing set up yet: both repositories listed, neither has a recipe.
+    let Json(v) = environments::list(State(st.clone()), h(&owner.token)).await.unwrap();
+    let repos = v["repos"].as_array().unwrap();
+    assert_eq!(repos.len(), 2);
+    assert!(repos.iter().all(|r| r["status"] == "none"));
+
+    // A viewer can't change anything; an unknown repository isn't found.
+    let e = environments::save(State(st.clone()), h(&viewer.token), path2(repo), body(json!({ "commands": ["echo hi"] }))).await.unwrap_err();
+    assert_eq!(status(&e), StatusCode::FORBIDDEN);
+    let e = environments::save(State(st.clone()), h(&owner.token), path2("someone/else"), body(json!({ "commands": ["echo hi"] }))).await.unwrap_err();
+    assert_eq!(status(&e), StatusCode::NOT_FOUND);
+    // An empty step is refused, as on the page.
+    let e = environments::save(State(st.clone()), h(&owner.token), path2(repo), body(json!({ "commands": ["echo hi", " "] }))).await.unwrap_err();
+    assert_eq!(status(&e), StatusCode::BAD_REQUEST);
+
+    environments::save(State(st.clone()), h(&owner.token), path2(repo), body(json!({ "commands": ["echo hi", "  printf x > made.txt  "], "services": ["Postgres 16"] }))).await.unwrap();
+    environments::save(State(st.clone()), h(&owner.token), path2(repo), body(json!({ "machine_size": "l", "cache_enabled": false }))).await.unwrap();
+
+    // Hosts: cleaned, checked, unique.
+    let Json(a) = environments::add_host(State(st.clone()), h(&owner.token), path2(repo), body(json!({ "host": "https://Registry.NPMJS.org/x" }))).await.unwrap();
+    assert_eq!(a["host"], "registry.npmjs.org");
+    assert_eq!(a["why"], "npm packages");
+    let e = environments::add_host(State(st.clone()), h(&owner.token), path2(repo), body(json!({ "host": "registry.npmjs.org" }))).await.unwrap_err();
+    assert_eq!(status(&e), StatusCode::CONFLICT);
+    let e = environments::add_host(State(st.clone()), h(&owner.token), path2(repo), body(json!({ "host": "192.168.1.4" }))).await.unwrap_err();
+    assert_eq!(status(&e), StatusCode::BAD_REQUEST);
+    environments::add_host(State(st.clone()), h(&owner.token), path2(repo), body(json!({ "host": "*.example.com" }))).await.unwrap();
+    environments::remove_host(State(st.clone()), h(&owner.token), Path(("kirana-labs".into(), "billing-api".into(), "*.example.com".into()))).await.unwrap();
+
+    let Json(v) = environments::list(State(st.clone()), h(&viewer.token)).await.unwrap();
+    let e = v["repos"].as_array().unwrap().iter().find(|r| r["repo"] == repo).unwrap().clone();
+    assert_eq!(e["status"], "ok");
+    assert_eq!(e["cmds"], json!(["echo hi", "printf x > made.txt"]));
+    assert_eq!(e["mach"], "l");
+    assert_eq!(e["cacheOn"], false);
+    assert_eq!(e["hosts"], json!([{ "h": "registry.npmjs.org", "why": "npm packages", "uses": 0 }]));
+    assert_eq!(v["canEdit"], false);
+
+    // Secrets: write-only, scoped, audited.
+    let e = environments::add_secret(State(st.clone()), h(&owner.token), body(json!({ "name": "bad-name", "value": "x", "exposure": "setup", "scope": "all" }))).await.unwrap_err();
+    assert_eq!(status(&e), StatusCode::BAD_REQUEST);
+    environments::add_secret(State(st.clone()), h(&owner.token), body(json!({ "name": "NPM_TOKEN", "value": "npm-123", "exposure": "setup", "scope": "all" }))).await.unwrap();
+    environments::add_secret(State(st.clone()), h(&owner.token), body(json!({ "name": "TEST_KEY", "value": "k-1", "exposure": "agents", "scope": "repos", "list": ["billing-api"] }))).await.unwrap();
+    environments::add_secret(State(st.clone()), h(&owner.token), body(json!({ "name": "GROUP_KEY", "value": "g-1", "exposure": "agents", "scope": "groups", "list": ["Payments"] }))).await.unwrap();
+    let e = environments::add_secret(State(st.clone()), h(&owner.token), body(json!({ "name": "NPM_TOKEN", "value": "again", "exposure": "setup", "scope": "all" }))).await.unwrap_err();
+    assert_eq!(status(&e), StatusCode::CONFLICT);
+    let e = environments::add_secret(State(st.clone()), h(&viewer.token), body(json!({ "name": "MINE", "value": "x", "exposure": "setup", "scope": "all" }))).await.unwrap_err();
+    assert_eq!(status(&e), StatusCode::FORBIDDEN);
+    let Json(s) = environments::secrets(State(st.clone()), h(&owner.token)).await.unwrap();
+    assert_eq!(s["secrets"].as_array().unwrap().len(), 3);
+    assert!(!s.to_string().contains("npm-123"));
+    let g = s["secrets"].as_array().unwrap().iter().find(|x| x["n"] == "GROUP_KEY").unwrap();
+    assert_eq!(g["list"], json!(["Payments"]));
+    let stored: String = sqlx::query_scalar("select ciphertext from secrets where workspace_id = $1 and name = 'NPM_TOKEN'").bind(ws).fetch_one(&st.db).await.unwrap();
+    assert!(!stored.contains("npm-123"));
+    // Setup gets every secret in scope; agents only theirs; another repository not the repo-scoped ones.
+    let setup = crate::env::secrets_for(&st.db, ws, repo, crate::env::Phase::Setup).await.unwrap();
+    assert_eq!(setup, vec![("GROUP_KEY".into(), "g-1".into()), ("NPM_TOKEN".into(), "npm-123".into()), ("TEST_KEY".into(), "k-1".into())]);
+    let agents = crate::env::secrets_for(&st.db, ws, repo, crate::env::Phase::Agents).await.unwrap();
+    assert_eq!(agents.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["GROUP_KEY", "TEST_KEY"]);
+    let other = crate::env::secrets_for(&st.db, ws, "kirana-labs/dukaan-web", crate::env::Phase::Agents).await.unwrap();
+    assert!(other.is_empty());
+    environments::replace_secret(State(st.clone()), h(&owner.token), Path("TEST_KEY".into()), body(json!({ "value": "k-2", "exposure": "agents", "scope": "all" }))).await.unwrap();
+    let other = crate::env::secrets_for(&st.db, ws, "kirana-labs/dukaan-web", crate::env::Phase::Agents).await.unwrap();
+    assert_eq!(other, vec![("TEST_KEY".into(), "k-2".into())]);
+    environments::delete_secret(State(st.clone()), h(&owner.token), Path("TEST_KEY".into())).await.unwrap();
+    let n: i64 = sqlx::query_scalar("select count(*) from audit_logs where workspace_id = $1 and action like 'secret.%'").bind(ws).fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 5);
+    let n: i64 = sqlx::query_scalar("select count(*) from audit_logs where workspace_id = $1 and action like 'environment.%'").bind(ws).fetch_one(&st.db).await.unwrap();
+    assert!(n >= 4);
+}
+
+/// A real setup in the sandbox: commands run with the setup secrets, a host
+/// off the allowlist is refused and named, the run is stored step by step
+/// and shows on the page; then the cache and the recipe drive the next one.
+#[tokio::test]
+async fn setup_runs_in_the_sandbox_and_is_stored() {
+    let st = st!();
+    let relay = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("server");
+    if !crate::agent::sandbox::available() || !relay.exists() || !std::path::Path::new("/usr/bin/curl").exists() {
+        eprintln!("sandbox, curl or the server binary missing; skipping");
+        return;
+    }
+    // SAFETY: the same value in every test that sets it.
+    unsafe { std::env::set_var("OPERON_RELAY_BIN", &relay) };
+    let owner = person(&st, "Rohan").await;
+    let ws = team(&st, &owner, &[]).await;
+    let repo = "kirana-labs/dukaan-web";
+    environments::save(State(st.clone()), h(&owner.token), path2(repo), body(json!({ "commands": ["echo \"token=$NPM_TOKEN\"", "test -f pnpm-lock.yaml && mkdir -p /cache/npm && echo cached > /cache/npm/x"] }))).await.unwrap();
+    environments::add_secret(State(st.clone()), h(&owner.token), body(json!({ "name": "NPM_TOKEN", "value": "npm-123", "exposure": "setup", "scope": "all" }))).await.unwrap();
+    let root = std::env::temp_dir().join(format!("w5-setup-{}", Uuid::now_v7().simple()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("pnpm-lock.yaml"), "lockfileVersion: 9").unwrap();
+    let run_once = |id: Uuid| {
+        let st = st.clone();
+        let root = root.clone();
+        async move {
+            let recipe = crate::env::recipe(&st.db, ws, repo).await.unwrap().unwrap();
+            crate::env::setup::run(&st.db, crate::env::setup::Input { run_id: id, workspace_id: ws, repo: repo.into(), kind: crate::env::setup::Kind::Test, conversation_id: None, title: "Test run".into(), started_by: Some(owner.id), root, recipe }, None).await.unwrap()
+        }
+    };
+    let first = Uuid::now_v7();
+    let o = run_once(first).await;
+    assert!(o.ok, "{o:?}");
+    assert_eq!(o.cache, "miss");
+    let r = sqlx::query("select status, steps, cache from setup_runs where id = $1").bind(first).fetch_one(&st.db).await.unwrap();
+    assert_eq!(r.get::<String, _>("status"), "ok");
+    let steps: Value = r.get("steps");
+    let names: Vec<&str> = steps.as_array().unwrap().iter().map(|s| s["n"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["Start sandbox", "Restore cache", "echo \"token=$NPM_TOKEN\"", "test -f", "Network closes"]);
+    assert!(steps.to_string().contains("token=npm-123"));
+    assert_eq!(steps[4]["gate"], true);
+    // The cache is measured after the run.
+    for _ in 0..50 {
+        let n: Option<i64> = sqlx::query_scalar("select size_bytes from env_caches where workspace_id = $1 and repo = $2").bind(ws).bind(repo).fetch_optional(&st.db).await.unwrap();
+        if n.unwrap_or(0) > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    // The same lockfile: a hit.
+    let o = run_once(Uuid::now_v7()).await;
+    assert_eq!(o.cache, "hit");
+
+    // A host off the allowlist stops setup and is listed as refused.
+    environments::save(State(st.clone()), h(&owner.token), path2(repo), body(json!({ "commands": ["curl -sS -m 5 https://proxy.golang.invalid/x"] }))).await.unwrap();
+    let failed = Uuid::now_v7();
+    let o = run_once(failed).await;
+    assert!(!o.ok);
+    assert_eq!(o.failed_host.as_deref(), Some("proxy.golang.invalid"));
+    assert!(o.failure_text().contains("couldn't reach proxy.golang.invalid"));
+    let Json(v) = environments::list(State(st.clone()), h(&owner.token)).await.unwrap();
+    let e = v["repos"].as_array().unwrap().iter().find(|r| r["repo"] == repo).unwrap().clone();
+    assert_eq!(e["status"], "fail");
+    assert_eq!(e["last"]["failedHost"], "proxy.golang.invalid");
+    assert_eq!(e["blocked"][0]["h"], "proxy.golang.invalid");
+    assert_eq!(e["hit"], 50);
+    assert_eq!(e["misses"], json!([true, false]));
+    // Keep it blocked: gone from the list.
+    environments::dismiss_blocked(State(st.clone()), h(&owner.token), Path(("kirana-labs".into(), "dukaan-web".into(), "proxy.golang.invalid".into()))).await.unwrap();
+    let Json(v) = environments::list(State(st.clone()), h(&owner.token)).await.unwrap();
+    assert!(v["repos"].as_array().unwrap().iter().find(|r| r["repo"] == repo).unwrap()["blocked"].as_array().unwrap().is_empty());
+    // The stored run replays as the live events.
+    let Json(r) = environments::run(State(st.clone()), h(&owner.token), Path(failed)).await.unwrap();
+    assert_eq!(r["status"], "fail");
+    // Clearing the cache makes the next run a miss.
+    environments::clear_cache(State(st.clone()), h(&owner.token), path2(repo)).await.unwrap();
+    environments::save(State(st.clone()), h(&owner.token), path2(repo), body(json!({ "commands": ["true"] }))).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let o = run_once(Uuid::now_v7()).await;
+    assert_eq!(o.cache, "miss");
+    std::fs::remove_dir_all(&root).ok();
+}

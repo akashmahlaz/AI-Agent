@@ -245,10 +245,12 @@ export function Cache({
 }) {
   const on = env.cacheOn !== false;
   const [asking, setAsking] = useState(false);
-  const hits = Array.from(
-    { length: 40 },
-    (_, i) => [7, 22, 31].includes(i) || (env.hit < 90 && i % 9 === 4),
-  );
+  const hits = env.misses
+    ? [...Array<boolean>(Math.max(0, 40 - env.misses.length)).fill(false), ...env.misses]
+    : Array.from(
+        { length: 40 },
+        (_, i) => [7, 22, 31].includes(i) || (env.hit < 90 && i % 9 === 4),
+      );
   return (
     <section className="blk" aria-labelledby="h-cache">
       <h2 id="h-cache">Dependency cache</h2>
@@ -276,7 +278,7 @@ export function Cache({
             <span>
               {env.cleared
                 ? "Rebuilds on the next task"
-                : "Last rebuilt Dec 21, when the lockfile changed"}
+                : (env.rebuilt ?? "Last rebuilt Dec 21, when the lockfile changed")}
             </span>
           </div>
           <div className="stat">
@@ -362,11 +364,13 @@ export function Machine({
   onImage,
   onSize,
   onVersion,
+  onDockerfile,
 }: {
   env: Env;
   onImage: (i: ImageId) => void;
   onSize: (s: SizeId) => void;
-  onVersion: () => void;
+  onVersion: (tool: string, version: string) => void;
+  onDockerfile?: (path: string) => void;
 }) {
   const z = SIZES.find((s) => s.id === env.mach)!;
   const docker = env.image === "docker";
@@ -418,8 +422,9 @@ export function Machine({
             <input
               className="inp mono"
               style={{ width: 260 }}
-              defaultValue=".lovecode/Dockerfile"
+              defaultValue={env.dockerfile ?? ".lovecode/Dockerfile"}
               aria-label="Dockerfile path"
+              onBlur={(e) => onDockerfile?.(e.target.value)}
             />
           </div>
         </div>
@@ -438,8 +443,8 @@ export function Machine({
                   className="sel"
                   style={{ width: 96 }}
                   aria-label={`${n} version`}
-                  defaultValue={v}
-                  onChange={onVersion}
+                  defaultValue={env.versions?.[n] ?? v}
+                  onChange={(e) => onVersion(n, e.target.value)}
                 >
                   {o.map((x) => (
                     <option key={x}>{x}</option>

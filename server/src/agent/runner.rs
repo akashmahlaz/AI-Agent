@@ -673,10 +673,15 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             .github_token
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("GitHub is not connected. Add a GitHub token in Settings to work on {repo}."))?;
-        if !spec.workspace.root().join(".git").exists() {
+        let fresh = !spec.workspace.root().join(".git").exists();
+        if fresh {
             handle.emit(&events::progress(&format!("Cloning {repo}…"))).await?;
             super::git::ensure_checkout(spec.workspace.root(), repo, spec.branch.as_deref(), token).await?;
             handle.emit(&events::progress_done(&format!("Cloned {repo}"))).await?;
+        }
+        // The repository's environment (setup on the allowlist, then offline).
+        if let (true, Some(ws)) = (spec.is_lead(), spec.workspace_id) {
+            crate::env::setup::before_agents(&spec.db, &handle, &spec.workspace, ws, repo, spec.conversation_id, spec.user_id, fresh).await?;
         }
     }
 

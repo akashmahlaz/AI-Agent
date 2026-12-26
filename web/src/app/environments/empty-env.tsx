@@ -13,17 +13,33 @@ export function EmptyEnv({
   name,
   onSuggested,
   onScratch,
+  suggest,
 }: {
   name: string;
-  onSuggested: () => void;
+  onSuggested: (result?: unknown) => void;
   onScratch: () => void;
+  /** Reads the repository on the server; the ticks follow what it read. */
+  suggest?: () => Promise<{ steps: string[]; result: unknown }>;
 }) {
   const [read, setRead] = useState<{ f: string; done: boolean }[] | null>(null);
   const alive = useRef(true);
   useEffect(() => () => void (alive.current = false), []);
   const detect = async () => {
     const out: { f: string; done: boolean }[] = [];
-    for (const f of DETECT_STEPS) {
+    let list: readonly string[] = DETECT_STEPS;
+    let result: unknown;
+    if (suggest) {
+      setRead([{ f: "Reading the repository", done: false }]);
+      try {
+        const r = await suggest();
+        list = r.steps;
+        result = r.result;
+      } catch (e) {
+        if (alive.current) setRead([{ f: e instanceof Error ? e.message : "Couldn’t read the repository", done: true }]);
+        return;
+      }
+    }
+    for (const f of list) {
       out.push({ f, done: false });
       setRead([...out]);
       await wait(520);
@@ -32,7 +48,7 @@ export function EmptyEnv({
       setRead([...out]);
     }
     await wait(300);
-    if (alive.current) onSuggested();
+    if (alive.current) onSuggested(result);
   };
   return (
     <div className="card">
