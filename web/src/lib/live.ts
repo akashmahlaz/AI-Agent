@@ -1,4 +1,4 @@
-import { API_URL, getToken } from './api'
+import { API_URL, api, getToken } from './api'
 
 // The workspace's live channel (GET /workspaces/{id}/events): one stream
 // per tab, however many parts of the page listen (the board, the inbox and
@@ -108,3 +108,9 @@ export function reconnect(ws: string) {
   channels.set(ws, next)
   void run(ws, next)
 }
+
+/** The sidebar badge: what waits on the person in the workspace. */
+export const inboxCountQuery = (ws: string) => ({
+  queryKey: ['inbox', ws, 'count'] as const,
+  queryFn: () => api<{ open: number; byKind: Record<string, number> }>(`/workspaces/${ws}/inbox/count`),
+})

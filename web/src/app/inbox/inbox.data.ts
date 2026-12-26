@@ -175,7 +175,16 @@ export const SECTION: Record<Kind, string> = {
 }
 
 /** Who a review can be passed to (keys of the board's PEOPLE). */
-export const PASS = ['chen', 'sara', 'aiko', 'tomas']
+export let PASS = ['chen', 'sara', 'aiko', 'tomas']
+
+// The live inbox swaps in the person's items and teammates (the components
+// read these), and puts the sample back when it closes.
+const SAMPLE_ITEMS = [...ITEMS]
+const SAMPLE_PASS = [...PASS]
+export function setItems(items?: Item[], pass?: string[]) {
+  ITEMS.splice(0, ITEMS.length, ...(items ?? SAMPLE_ITEMS))
+  PASS = pass ?? SAMPLE_PASS
+}
 
 export const SNOOZED = 'Snoozed until tomorrow, 9:00'
 
