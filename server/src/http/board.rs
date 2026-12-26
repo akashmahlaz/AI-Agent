@@ -117,9 +117,9 @@ pub async fn tasks(State(state): State<AppState>, headers: HeaderMap, Path(ws): 
         "select c.id, c.title, c.repo, c.work_branch, c.user_id, coalesce(c.assignee_id, c.user_id) as owner, c.task_state, c.current_step,
                 c.team_state, c.diff_added, c.diff_removed, c.diff_files, c.changed_files, c.checks, c.review, c.summary, c.pr_number,
                 coalesce(c.state_changed_at, c.updated_at) as moved, c.updated_at,
-                q.agent_key as q_agent, q.question as q_text, q.options as q_options, q.id as q_id
+                q.agent_key as q_agent, q.question as q_text, q.options as q_options, q.id as q_id, q.run_id as q_run
            from conversations c
-           left join lateral (select id, agent_key, question, options from run_questions
+           left join lateral (select id, run_id, agent_key, question, options from run_questions
                                where conversation_id = c.id and answered_at is null order by created_at desc limit 1) q on true
           where c.workspace_id = $1
             and c.task_state in ('running', 'needs_you', 'ready_for_review', 'pr_open', 'merged')
@@ -187,6 +187,7 @@ pub async fn tasks(State(state): State<AppState>, headers: HeaderMap, Path(ws): 
                 "si": 0,
                 "q": q_text.map(|t| json!([r.try_get::<Option<String>, _>("q_agent").ok().flatten().unwrap_or_else(|| "P".into()), t, r.try_get::<Option<Value>, _>("q_options").ok().flatten().unwrap_or(json!([]))])),
                 "qid": r.try_get::<Option<Uuid>, _>("q_id")?,
+                "qrun": r.try_get::<Option<Uuid>, _>("q_run")?,
                 "pr": r.try_get::<Option<i32>, _>("pr_number")?,
                 "ok": ok_line(checks.as_ref().unwrap_or(&Value::Null), review.as_ref().unwrap_or(&Value::Null)),
                 "sum": r.try_get::<Value, _>("summary")?,
@@ -246,7 +247,7 @@ pub(crate) async fn notify(state: &AppState, ws: Uuid, user: Uuid, kind: &str, t
     .bind(options)
     .execute(&state.db)
     .await?;
-    crate::live::publish(ws, "inbox.created", json!({ "id": id, "userId": user, "kind": kind }));
+    crate::live::publish_to(ws, user, "inbox.created", json!({ "id": id, "userId": user, "kind": kind }));
     Ok(id)
 }
 
@@ -277,7 +278,7 @@ pub async fn reassign(State(state): State<AppState>, headers: HeaderMap, Path((w
     if b.owner_id != auth.user_id {
         notify(&state, ws, b.owner_id, "mention", Some(id), Some(auth.user_id), &format!("{me} gave you “{title}”."), json!([{ "label": "Open task", "say": null, "to": format!("/chat/{id}") }])).await?;
     }
-    crate::live::publish(ws, "task.updated", json!({ "id": id, "own": b.owner_id }));
+    crate::live::publish_task(&state.db, ws, id, "task.updated", json!({ "id": id, "own": b.owner_id })).await;
     audit::write(&state.db, Audit::person(auth.user_id, "task.reassigned").workspace(ws).target("task", id, Some(&title)).after(json!({ "to": b.owner_id })).req(&headers)).await?;
     Ok(Json(json!({ "ok": true, "own": b.owner_id })))
 }
@@ -383,7 +384,7 @@ pub async fn add_comment(State(state): State<AppState>, headers: HeaderMap, Path
     .fetch_one(&state.db)
     .await?;
     let comment = comment_json(&row)?;
-    crate::live::publish(ws, "comment.created", json!({ "task": id, "comment": comment }));
+    crate::live::publish_task(&state.db, ws, id, "comment.created", json!({ "task": id, "comment": comment })).await;
     let me = name_of(&state, auth.user_id).await?;
     let title: String = sqlx::query_scalar("select title from conversations where id = $1").bind(id).fetch_one(&state.db).await?;
     for p in people.iter().filter(|p| **p != auth.user_id) {
@@ -437,7 +438,7 @@ async fn post_agent_reply(state: AppState, ws: Uuid, task: Uuid, run: Uuid, key:
     .await
     {
         if let Ok(c) = comment_json(&row) {
-            crate::live::publish(ws, "comment.created", json!({ "task": task, "comment": c }));
+            crate::live::publish_task(&state.db, ws, task, "comment.created", json!({ "task": task, "comment": c })).await;
         }
     }
 }
@@ -567,7 +568,8 @@ async fn my_item(state: &AppState, headers: &HeaderMap, id: Uuid) -> AppResult<(
 
 fn resolved(row: &sqlx::postgres::PgRow, id: Uuid) -> AppResult<()> {
     let ws: Uuid = row.try_get("workspace_id")?;
-    crate::live::publish(ws, "inbox.resolved", json!({ "id": id, "userId": row.try_get::<Uuid, _>("user_id")? }));
+    let who: Uuid = row.try_get("user_id")?;
+    crate::live::publish_to(ws, who, "inbox.resolved", json!({ "id": id, "userId": who }));
     Ok(())
 }
 
@@ -660,7 +662,8 @@ pub async fn inbox_undo(State(state): State<AppState>, headers: HeaderMap, Path(
     .execute(&state.db)
     .await?;
     let ws: Uuid = row.try_get("workspace_id")?;
-    crate::live::publish(ws, "inbox.created", json!({ "id": id, "userId": row.try_get::<Uuid, _>("user_id")? }));
+    let who: Uuid = row.try_get("user_id")?;
+    crate::live::publish_to(ws, who, "inbox.created", json!({ "id": id, "userId": who }));
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -702,7 +705,7 @@ pub async fn inbox_pass(State(state): State<AppState>, headers: HeaderMap, Path(
         .await?;
     tx.commit().await?;
     resolved(&row, id)?;
-    crate::live::publish(ws, "inbox.created", json!({ "id": new_id, "userId": b.to_user }));
+    crate::live::publish_to(ws, b.to_user, "inbox.created", json!({ "id": new_id, "userId": b.to_user }));
     audit::write(&state.db, Audit::person(auth.user_id, "inbox.passed").workspace(ws).target("inbox_item", id, None).after(json!({ "to": b.to_user })).req(&headers)).await?;
     Ok(Json(json!({ "ok": true, "id": new_id, "to": them })))
 }
@@ -1133,16 +1136,20 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
 
 /// GET /workspaces/{id}/events — the workspace's live channel (SSE).
 pub async fn events(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>) -> AppResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    let (_, m) = in_ws(&state, &headers, ws).await?;
+    let (auth, m) = in_ws(&state, &headers, ws).await?;
     m.require(Perm::TaskRead)?;
+    // What this person may see, read once: the API's own rules for tasks.
+    let viewer = crate::live::Viewer { user: auth.user_id, all: m.can(Perm::TaskAll), repos: perm::group_repos(&state.db, ws, auth.user_id).await? };
     let rx = crate::live::subscribe(ws);
     let hello = futures::stream::once(async { Ok(Event::default().data("{\"type\":\"hello\"}")) });
-    let live = tokio_stream::wrappers::BroadcastStream::new(rx).map(|item| {
-        Ok(match item {
-            Ok(frame) => Event::default().data(&*frame),
+    let live = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(move |item| {
+        let out = match item {
+            Ok(frame) if viewer.sees(&frame.scope) => Some(Ok(Event::default().data(&*frame.text))),
+            Ok(_) => None,
             // Fell behind: the client reloads what it shows.
-            Err(_) => Event::default().data("{\"type\":\"resync\"}"),
-        })
+            Err(_) => Some(Ok(Event::default().data("{\"type\":\"resync\"}"))),
+        };
+        std::future::ready(out)
     });
     Ok(Sse::new(hello.chain(live)).keep_alive(KeepAlive::new().interval(Duration::from_secs(20)).text("ping")))
 }
@@ -1174,7 +1181,7 @@ pub(crate) async fn apply_pr(state: &AppState, task: Uuid, pr_state: &str, merge
     if !matches!(current.as_str(), "running" | "needs_you") && current != next {
         team::set_state(&state.db, task, next, None).await.map_err(super::team::internal)?;
     } else if let Some(ws) = row.try_get::<Option<Uuid>, _>("workspace_id")? {
-        crate::live::publish(ws, "task.updated", json!({ "id": task, "prState": pr_state, "prChecks": checks }));
+        crate::live::publish_task(&state.db, ws, task, "task.updated", json!({ "id": task, "prState": pr_state, "prChecks": checks })).await;
     }
     Ok(())
 }
@@ -1255,7 +1262,8 @@ pub(crate) async fn jobs_once(state: &AppState) -> anyhow::Result<()> {
     .fetch_all(&state.db)
     .await?;
     for r in due {
-        crate::live::publish(r.try_get("workspace_id")?, "inbox.created", json!({ "id": r.try_get::<Uuid, _>("id")?, "userId": r.try_get::<Uuid, _>("user_id")? }));
+        let who: Uuid = r.try_get("user_id")?;
+        crate::live::publish_to(r.try_get("workspace_id")?, who, "inbox.created", json!({ "id": r.try_get::<Uuid, _>("id")?, "userId": who }));
     }
     let open = sqlx::query(
         "select id, user_id, repo, pr_number from conversations
