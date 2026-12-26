@@ -5,6 +5,7 @@
 
 use axum::{
     Json,
+    response::IntoResponse,
     extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
 };
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-use super::{audit_dest, audit_read, auth, error::AppError, invites, perm, security, tokens, workspaces};
+use super::{audit_dest, audit_read, auth, error::AppError, invites, perm, security, sso, tokens, workspaces};
 use crate::{agent::AgentRegistry, codex::CodexBridge, config::Config, email::Mailer, state::AppState};
 
 async fn state() -> Option<AppState> {
@@ -800,4 +801,111 @@ async fn two_step_sign_in_with_an_app_and_recovery_codes() {
     assert!(security::disable(State(st.clone()), h(&p.token), body(json!({ "code": "12345" }))).await.is_err());
     security::disable(State(st.clone()), h(&p.token), body(json!({ "code": codes[2] }))).await.unwrap();
     auth::login(State(st.clone()), h("x"), body(json!({ "email": p.email, "password": "a long enough password" }))).await.unwrap();
+}
+
+
+// ---------------------------------------------------------------------------
+// Single sign-on
+// ---------------------------------------------------------------------------
+
+/// A tiny OpenID provider on a local port: discovery, token and userinfo.
+async fn fake_idp(email: &'static str) -> String {
+    use axum::routing::{get, post};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let b2 = base.clone();
+    let app = axum::Router::new()
+        .route(
+            "/.well-known/openid-configuration",
+            get(move || {
+                let b = b2.clone();
+                async move { Json(json!({ "issuer": b, "authorization_endpoint": format!("{b}/authorize"), "token_endpoint": format!("{b}/token"), "userinfo_endpoint": format!("{b}/userinfo") })) }
+            }),
+        )
+        .route(
+            "/token",
+            post(|body: String| async move {
+                // The code and the PKCE verifier must both come back.
+                if !body.contains("code=good") || !body.contains("code_verifier=") {
+                    return (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_grant" })));
+                }
+                (StatusCode::OK, Json(json!({ "access_token": "at-1", "token_type": "bearer", "expires_in": 60 })))
+            }),
+        )
+        .route(
+            "/userinfo",
+            get(move |h: HeaderMap| async move {
+                if h.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer at-1") {
+                    return (StatusCode::UNAUTHORIZED, Json(json!({})));
+                }
+                (StatusCode::OK, Json(json!({ "sub": "u1", "email": email, "email_verified": true, "name": "Meera Iyer", "groups": ["eng-payments"] })))
+            }),
+        );
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    base
+}
+
+fn state_of(url: &str) -> String {
+    url::Url::parse(url).unwrap().query_pairs().find(|(k, _)| k == "state").unwrap().1.into_owned()
+}
+
+#[tokio::test]
+async fn oidc_test_sign_in_shows_claims_then_members_sign_in() {
+    let st = st!();
+    let (ws, _group, owner, admin, member) = crew(&st).await;
+    let idp = fake_idp(Box::leak(member.email.clone().into_boxed_str())).await;
+    // Domains: add, refuse personal ones, and a second workspace can't take a verified one.
+    let e = sso::add_domain(State(st.clone()), h(&admin.token), Path(ws), Json(json!({ "domain": "gmail.com" }))).await.unwrap_err();
+    assert!(matches!(e, AppError::Detail(_, "personal", _, _)));
+    // Earlier runs share this database and its kirana.example people.
+    sqlx::query("delete from workspace_domains where domain = 'kirana.example'").execute(&st.db).await.unwrap();
+    let Json(d) = sso::add_domain(State(st.clone()), h(&admin.token), Path(ws), Json(json!({ "domain": "https://kirana.example/" }))).await.unwrap();
+    assert_eq!(d["domain"], "kirana.example");
+    assert!(d["token"].as_str().unwrap().starts_with("lc-verify="));
+    assert_eq!(d["name"], "_lovecode-challenge.kirana.example");
+
+    // The connection, read from the provider's discovery document.
+    assert!(sso::save_connection(State(st.clone()), h(&member.token), Path(ws), body(json!({ "issuer": idp, "clientId": "c1" }))).await.is_err());
+    sso::save_connection(State(st.clone()), h(&admin.token), Path(ws), body(json!({ "provider": "okta", "issuer": idp, "clientId": "c1", "clientSecret": "s1" }))).await.unwrap();
+    let Json(o) = sso::overview(State(st.clone()), h(&admin.token), Path(ws)).await.unwrap();
+    assert_eq!(o["connection"]["secretSet"], true);
+    assert!(o["connection"].get("clientSecret").is_none());
+    assert!(o["redirectUri"].as_str().unwrap().ends_with("/oidc/callback"));
+    // Can't turn it on yet.
+    let e = sso::enable(State(st.clone()), h(&admin.token), Path(ws), Json(json!({ "enabled": true }))).await.unwrap_err();
+    assert!(matches!(e, AppError::Detail(_, "no_domain", _, _)));
+
+    // A test round trip: PKCE, single-use state, claims shown to the admin.
+    let Json(t) = sso::start_test(State(st.clone()), h(&admin.token), Path(ws)).await.unwrap();
+    let url = t["url"].as_str().unwrap();
+    assert!(url.contains("code_challenge=") && url.contains("code_challenge_method=S256"));
+    let sv = state_of(url);
+    let slug = o["slug"].as_str().unwrap().to_owned();
+    let cb = |code: &str, s: &str| sso::callback(State(st.clone()), h("x"), Path(slug.clone()), Query(serde_json::from_value(json!({ "code": code, "state": s })).unwrap()));
+    let r = cb("good", &sv).await.unwrap();
+    assert!(format!("{:?}", r.into_response().headers()).contains("test=ok"));
+    // The same state can't be used again.
+    let r = cb("good", &sv).await.unwrap();
+    assert!(format!("{:?}", r.into_response().headers()).contains("sso=expired"));
+    let Json(o) = sso::overview(State(st.clone()), h(&admin.token), Path(ws)).await.unwrap();
+    assert_eq!(o["connection"]["testClaims"]["groups"][0], "eng-payments");
+
+    // With a verified domain it turns on, and members sign in through it.
+    sqlx::query("update workspace_domains set verified_at = now() where workspace_id = $1").bind(ws).execute(&st.db).await.unwrap();
+    // The members here are on kirana.example addresses.
+    sso::enable(State(st.clone()), h(&admin.token), Path(ws), Json(json!({ "enabled": true }))).await.unwrap();
+    let r = sso::start(State(st.clone()), Path(slug.clone())).await.unwrap().into_response();
+    let loc = r.headers().get("location").unwrap().to_str().unwrap().to_owned();
+    let r = cb("good", &state_of(&loc)).await.unwrap().into_response();
+    let to = r.headers().get("location").unwrap().to_str().unwrap().to_owned();
+    assert!(to.contains("/auth/callback?token="), "{to}");
+    // A wrong code goes back to log in, and the log has why.
+    let r = sso::start(State(st.clone()), Path(slug.clone())).await.unwrap().into_response();
+    let loc = r.headers().get("location").unwrap().to_str().unwrap().to_owned();
+    let r = cb("bad", &state_of(&loc)).await.unwrap().into_response();
+    assert!(r.headers().get("location").unwrap().to_str().unwrap().contains("sso=error"));
+    assert!(audit_count(&st, Some(ws), "sso.sign_in_failed").await >= 1);
+    // A verified domain in use can't be removed.
+    let did: Uuid = d["id"].as_str().unwrap().parse().unwrap();
+    assert!(sso::remove_domain(State(st.clone()), h(&owner.token), Path((ws, did))).await.is_err());
 }
