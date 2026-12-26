@@ -48,6 +48,8 @@ pub fn spawn_jobs(state: &AppState) {
     audit_read::spawn_jobs(state.db.clone());
     audit_dest::spawn_worker(state.db.clone());
     tokens::spawn_jobs(state.clone());
+    state.mailer.spawn_worker(state.db.clone());
+    auth::spawn_jobs(state.db.clone());
 }
 
 pub fn router(state: AppState) -> Router {
@@ -60,6 +62,11 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
+        .route("/auth/verify-email", post(auth::verify_email))
+        .route("/auth/verify-email/resend", post(auth::resend_code))
+        .route("/auth/password-reset", post(auth::password_reset))
+        .route("/auth/password-reset/confirm", post(auth::password_reset_confirm))
+        .route("/webhooks/resend", post(crate::email::resend::webhook))
         .route("/auth/oauth/google", get(auth::google_oauth_start))
         .route("/auth/oauth/google/callback", get(auth::google_oauth_callback))
         .route("/auth/methods", get(auth::methods))

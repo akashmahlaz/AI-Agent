@@ -743,7 +743,7 @@ async fn tell_owner(state: &AppState, ws: Uuid, email_to: &str, token_name: &str
         email_to,
         format!("Your API token \u{201c}{token_name}\u{201d} was revoked"),
         &[format!("{by} revoked your personal API token \u{201c}{token_name}\u{201d}. Scripts that use it get a 401 from now on."), "You can make a new one in your settings.".to_owned()],
-        ("Open settings", &format!("{}/settings?section=tokens", state.config.web_origin.trim_end_matches('/'))),
+        ("Open settings", &format!("{}/settings", state.config.web_origin.trim_end_matches('/'))),
         Some(ws),
     );
     if let Err(err) = state.mailer.send(&state.db, mail).await {
@@ -904,7 +904,7 @@ pub async fn daily(state: &AppState) -> AppResult<()> {
     .fetch_all(&state.db)
     .await?;
     let web = state.config.web_origin.trim_end_matches('/').to_owned();
-    for (r, what, link) in due.iter().map(|r| (r, "service account", format!("{web}/admin/tokens"))).chain(personal.iter().map(|r| (r, "API token", format!("{web}/settings?section=tokens")))) {
+    for (r, what, link) in due.iter().map(|r| (r, "service account", format!("{web}/admin/tokens"))).chain(personal.iter().map(|r| (r, "API token", format!("{web}/settings")))) {
         let name: String = r.try_get("name")?;
         let at: DateTime<Utc> = r.try_get("expires_at")?;
         let mail = email::simple(
