@@ -1011,7 +1011,8 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
     // checks, and the group of its owner.
     let rows = sqlx::query(
         "with t as (
-            select c.id, c.repo, c.created_at, c.merged_at, c.task_state, c.checks, coalesce(c.assignee_id, c.user_id) as owner,
+            select c.id, c.title, c.repo, c.created_at, c.merged_at, c.task_state, c.checks, coalesce(c.assignee_id, c.user_id) as owner,
+                   (select max(r.completed_at) from runs r where r.conversation_id = c.id) as last_run,
                    (select g.name from group_members gm join groups g on g.id = gm.group_id
                      where gm.user_id = coalesce(c.assignee_id, c.user_id) and g.workspace_id = $1 order by g.name limit 1) as grp,
                    (select coalesce(sum(extract(epoch from (r.completed_at - r.started_at))), 0)::float8 from runs r
@@ -1038,12 +1039,16 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
         first: i64,
         fixed: i64,
         failed: i64,
+        /// Minutes from request to merged, and from the agents' last step to
+        /// merged (waiting for a person), summed over merged tasks.
+        to_merge: f64,
+        wait: f64,
     }
     let (mut cur, mut prev) = (Tot::default(), Tot::default());
     let mut flow = [0i64; 4];
     let mut by_group: HashMap<String, Tot> = HashMap::new();
     let mut by_repo: HashMap<String, Tot> = HashMap::new();
-    let mut by_person: HashMap<Uuid, (String, Tot)> = HashMap::new();
+    let mut by_person: HashMap<Uuid, (String, Tot, Vec<String>)> = HashMap::new();
     let buckets = if days == 7 { 7 } else if days == 30 { 30 } else { 13 };
     let width = chrono::Duration::days(days as i64) / buckets;
     let mut series_o = vec![0i64; buckets as usize];
@@ -1058,6 +1063,12 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
         let grp: Option<String> = r.try_get("grp")?;
         let repo: Option<String> = r.try_get("repo")?;
         let owner: Uuid = r.try_get("owner")?;
+        let last_run: Option<DateTime<Utc>> = r.try_get("last_run")?;
+        let to_merge = merged.map(|d| (d - created).num_seconds().max(0) as f64 / 60.0).unwrap_or(0.0);
+        let wait = match (merged, last_run) {
+            (Some(d), Some(l)) => (d - l).num_seconds().max(0) as f64 / 60.0,
+            _ => 0.0,
+        };
         let add = |t: &mut Tot, opened: bool, was_merged: bool| {
             if opened {
                 t.o += 1;
@@ -1074,6 +1085,8 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
             }
             if was_merged {
                 t.m += 1;
+                t.to_merge += to_merge;
+                t.wait += wait;
             }
         };
         let in_cur = created > start;
@@ -1085,8 +1098,11 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
             if let Some(repo) = &repo {
                 add(by_repo.entry(repo.rsplit('/').next().unwrap_or(repo).to_owned()).or_default(), in_cur, merged_cur);
             }
-            let e = by_person.entry(owner).or_insert_with(|| (grp.clone().unwrap_or_default(), Tot::default()));
+            let e = by_person.entry(owner).or_insert_with(|| (grp.clone().unwrap_or_default(), Tot::default(), Vec::new()));
             add(&mut e.1, in_cur, merged_cur);
+            if merged_cur && e.2.len() < 3 {
+                e.2.push(r.try_get::<String, _>("title")?);
+            }
             let st: String = r.try_get("task_state")?;
             match st.as_str() {
                 "running" => flow[0] += 1,
@@ -1118,21 +1134,33 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
     .iter()
     .map(|a| Ok((a.try_get::<String, _>("agent_key")?, json!({ "ms": a.try_get::<i64, _>("ms")?, "runs": a.try_get::<i64, _>("n")? }))))
     .collect::<AppResult<serde_json::Map<String, Value>>>()?;
-    let tot = |t: &Tot| json!({ "o": t.o, "m": t.m, "h": (t.h * 10.0).round() / 10.0, "pass": [t.first, t.fixed, t.failed] });
+    let avg = |sum: f64, n: i64| if n > 0 { (sum / n as f64).round() } else { 0.0 };
+    let tot = |t: &Tot| {
+        json!({ "o": t.o, "m": t.m, "h": (t.h * 10.0).round() / 10.0, "pass": [t.first, t.fixed, t.failed],
+                "toMerge": avg(t.to_merge, t.m), "wait": avg(t.wait, t.m) })
+    };
     let people_names = people(&state, ws).await?;
     let mut people: Vec<Value> = if m.is_admin() || m.can(Perm::BillingUsage) {
         by_person
             .iter()
-            .map(|(id, (g, t))| {
+            .map(|(id, (g, t, shipped))| {
                 json!({ "id": id, "who": people_names.get(&id.to_string()).and_then(|p| p.get("name")).cloned().unwrap_or(json!("")), "group": g,
-                        "merged": t.m, "hours": (t.h * 10.0).round() / 10.0, "reviews": 0, "shipped": [] })
+                        "merged": t.m, "hours": (t.h * 10.0).round() / 10.0, "reviews": 0, "shipped": shipped })
             })
             .collect()
     } else {
         Vec::new()
     };
     people.sort_by_key(|p| std::cmp::Reverse(p["merged"].as_i64().unwrap_or(0)));
-    let mut repos: Vec<Value> = by_repo.iter().map(|(r, t)| json!([r, t.m, (t.h * 10.0).round() / 10.0, t.o])).collect();
+    // [repository, merged, hours, opened, pass rate %, minutes to merged]
+    let mut repos: Vec<Value> = by_repo
+        .iter()
+        .map(|(r, t)| {
+            let judged = t.first + t.fixed + t.failed;
+            let pass = if judged > 0 { (t.first * 100 / judged) as i64 } else { 0 };
+            json!([r, t.m, (t.h * 10.0).round() / 10.0, t.o, pass, avg(t.to_merge, t.m)])
+        })
+        .collect();
     repos.sort_by_key(|r| std::cmp::Reverse(r[1].as_i64().unwrap_or(0)));
     let series: Vec<Value> = (0..buckets as usize)
         .map(|i| json!({ "d": start + width * i as i32, "o": series_o[i], "m": series_m[i] }))
@@ -1147,6 +1175,7 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
         "repos": repos,
         "agents": agents,
         "people": people,
+        "names": people_names,
         "tasks": rows.len(),
         "at": now,
     })))
