@@ -58,7 +58,7 @@ Explains how one task travels from a sentence to a reviewed pull request. The sp
 | product-052 | Review | Diff card with reviewer note | Lines 40–45 with add/del colours and an inline reviewer note | real | nothing (illustration) |
 | product-053 | Review | Gate line | "Still in the workspace. Your repository is unchanged." | differs | Same as product-014 |
 | product-054 | Review | Open in the app button | To the app | real | nothing |
-| product-055 | Review | Three promises | Ask for changes in words; comment on a line; you hold the merge | real | nothing for asking in words and line comments (…/review-comments, fed to the next run); the merge stays on GitHub, see product-034 |
+| product-055 | Review | Three promises | Ask for changes in words; comment on a line; you hold the merge | real | nothing for asking in words (a new run) and commenting on a line (…/review-comments); people's line comments aren't handed to the next run yet; the merge stays on GitHub, see product-034 |
 | product-056 | Review | Responsive | Side panel stacks above under 1060px | real (client only) | nothing |
 | product-057 | Setup | Heading | "Five minutes to your first task" | real | nothing |
 | product-058 | Setup | Step 1 Install the GitHub App | Chips GitHub / Only select repositories / 3 selected | real | nothing (GitHub App install exists: /integrations/github/connect) |
