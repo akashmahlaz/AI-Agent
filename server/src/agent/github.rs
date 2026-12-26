@@ -1,8 +1,8 @@
-//! Minimal GitHub REST client for the agent.
+//! Minimal GitHub REST client for the agent and the server.
 //!
-//! Read-only operations against `https://api.github.com`. The agent's
-//! `github_token` is taken from `oauth_accounts.access_token_ciphertext`
-//! (plaintext for local dev) when the user has connected GitHub.
+//! The agent's own GitHub tools only read. Writing happens in two places:
+//! the server pushes a task's own branch (`publish`), and opens a pull
+//! request only when the person presses the button on the review page.
 
 use anyhow::{Result, anyhow};
 use reqwest::{Client, header};
@@ -96,76 +96,6 @@ pub async fn create_repo(
     send_json(client, token, reqwest::Method::POST, &format!("{API_BASE}/user/repos"), &body).await
 }
 
-pub async fn create_branch(
-    client: &Client,
-    token: &str,
-    owner: &str,
-    repo: &str,
-    branch: &str,
-    from_branch: Option<&str>,
-) -> Result<Value> {
-    // Resolve the base SHA: use from_branch or repo default branch.
-    let base = match from_branch {
-        Some(b) => b.to_owned(),
-        None => {
-            let r = get_repo(client, token, owner, repo).await?;
-            r.get("default_branch").and_then(|x| x.as_str()).unwrap_or("main").to_owned()
-        }
-    };
-    let ref_url = format!("{API_BASE}/repos/{owner}/{repo}/git/ref/heads/{base}");
-    let base_ref = get_json(client, token, &ref_url).await?;
-    let sha = base_ref
-        .get("object")
-        .and_then(|o| o.get("sha"))
-        .and_then(|s| s.as_str())
-        .ok_or_else(|| anyhow!("could not resolve base branch sha"))?;
-    let body = json!({ "ref": format!("refs/heads/{branch}"), "sha": sha });
-    send_json(
-        client,
-        token,
-        reqwest::Method::POST,
-        &format!("{API_BASE}/repos/{owner}/{repo}/git/refs"),
-        &body,
-    )
-    .await
-}
-
-pub async fn write_file(
-    client: &Client,
-    token: &str,
-    owner: &str,
-    repo: &str,
-    path: &str,
-    contents: &str,
-    message: &str,
-    branch: Option<&str>,
-    sha: Option<&str>,
-) -> Result<Value> {
-    use base64ct::{Base64, Encoding};
-    let encoded = Base64::encode_string(contents.as_bytes());
-    let mut body = json!({ "message": message, "content": encoded });
-    if let Some(b) = branch { body["branch"] = json!(b); }
-    if let Some(s) = sha { body["sha"] = json!(s); }
-    let url = format!("{API_BASE}/repos/{owner}/{repo}/contents/{}", path.trim_start_matches('/'));
-    send_json(client, token, reqwest::Method::PUT, &url, &body).await
-}
-
-pub async fn delete_file(
-    client: &Client,
-    token: &str,
-    owner: &str,
-    repo: &str,
-    path: &str,
-    message: &str,
-    sha: &str,
-    branch: Option<&str>,
-) -> Result<Value> {
-    let mut body = json!({ "message": message, "sha": sha });
-    if let Some(b) = branch { body["branch"] = json!(b); }
-    let url = format!("{API_BASE}/repos/{owner}/{repo}/contents/{}", path.trim_start_matches('/'));
-    send_json(client, token, reqwest::Method::DELETE, &url, &body).await
-}
-
 pub async fn create_pull_request(
     client: &Client,
     token: &str,
@@ -185,6 +115,70 @@ pub async fn create_pull_request(
         reqwest::Method::POST,
         &format!("{API_BASE}/repos/{owner}/{repo}/pulls"),
         &body,
+    )
+    .await
+}
+
+/// The commit a branch points at on GitHub, or `None` when the branch
+/// doesn't exist (GitHub answers 404 for a missing ref).
+pub async fn branch_sha(client: &Client, token: &str, owner: &str, repo: &str, branch: &str) -> Result<Option<String>> {
+    let url = format!("{API_BASE}/repos/{owner}/{repo}/git/ref/heads/{branch}");
+    let resp = client
+        .get(&url)
+        .headers(auth_headers(token)?)
+        .send()
+        .await
+        .map_err(|e| anyhow!("github request failed: {e}"))?;
+    let status = resp.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(anyhow!("github error {status}: {body}"));
+    }
+    let v: Value = resp.json().await.map_err(|e| anyhow!("invalid github json: {e}"))?;
+    Ok(v.pointer("/object/sha").and_then(Value::as_str).map(str::to_owned))
+}
+
+/// Asks the given people to review a pull request.
+pub async fn request_reviewers(
+    client: &Client,
+    token: &str,
+    owner: &str,
+    repo: &str,
+    number: u64,
+    reviewers: &[String],
+) -> Result<Value> {
+    send_json(
+        client,
+        token,
+        reqwest::Method::POST,
+        &format!("{API_BASE}/repos/{owner}/{repo}/pulls/{number}/requested_reviewers"),
+        &json!({ "reviewers": reviewers }),
+    )
+    .await
+}
+
+/// Posts notes on lines of a pull request's diff as one review that only
+/// comments (it neither approves nor asks for changes). Each comment is
+/// `{path, line, side, body}`, `side` being LEFT for a removed line and
+/// RIGHT otherwise.
+pub async fn comment_review(
+    client: &Client,
+    token: &str,
+    owner: &str,
+    repo: &str,
+    number: u64,
+    body: &str,
+    comments: &[Value],
+) -> Result<Value> {
+    send_json(
+        client,
+        token,
+        reqwest::Method::POST,
+        &format!("{API_BASE}/repos/{owner}/{repo}/pulls/{number}/reviews"),
+        &json!({ "event": "COMMENT", "body": body, "comments": comments }),
     )
     .await
 }

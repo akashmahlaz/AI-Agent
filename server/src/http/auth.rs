@@ -96,20 +96,108 @@ pub struct UserResponse {
 
 #[derive(Deserialize)]
 pub struct OAuthCallbackQuery {
-    code: String,
-    // Google's state isn't checked yet; kept so the query still parses.
     #[serde(default)]
-    #[allow(dead_code)]
+    code: Option<String>,
+    #[serde(default)]
     state: Option<String>,
 }
 
+/// Google's OpenID Connect userinfo answer. `sub` is the account's
+/// lasting id; the email can change and is only trusted when verified.
 #[derive(Deserialize)]
 struct GoogleUserInfo {
+    sub: String,
     email: String,
+    #[serde(default)]
+    email_verified: bool,
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
     picture: Option<String>,
+}
+
+/// Cookie that ties a Google sign-in to the browser that started it.
+const GOOGLE_COOKIE: &str = "operon_google_state";
+/// How long a started Google sign-in may take.
+const GOOGLE_STATE_SECS: i64 = 10 * 60;
+
+#[derive(Serialize, Deserialize)]
+struct OAuthState {
+    /// Which sign-in the state belongs to, so one flow's value can't stand
+    /// in for another's.
+    purpose: String,
+    exp: i64,
+    nonce: String,
+}
+
+/// A signed, short-lived state value: `payload.signature`, both base64url.
+fn encode_oauth_state(secret: &str, purpose: &str, now: i64) -> AppResult<String> {
+    let payload = OAuthState {
+        purpose: purpose.to_owned(),
+        exp: now + GOOGLE_STATE_SECS,
+        nonce: Uuid::new_v4().simple().to_string(),
+    };
+    let json = serde_json::to_vec(&payload).map_err(|_| AppError::Internal("internal error".into()))?;
+    let b64 = Base64UrlUnpadded::encode_string(&json);
+    Ok(format!("{b64}.{}", sign(secret, format!("oauth-state.{b64}").as_bytes())?))
+}
+
+/// Whether `raw` is a state this server signed for `purpose` that hasn't
+/// expired.
+fn check_oauth_state(secret: &str, purpose: &str, raw: &str, now: i64) -> bool {
+    let Some((b64, sig)) = raw.split_once('.') else { return false };
+    let Ok(expected) = sign(secret, format!("oauth-state.{b64}").as_bytes()) else { return false };
+    if !constant_time_eq(expected.as_bytes(), sig.as_bytes()) {
+        return false;
+    }
+    let Some(payload) = Base64UrlUnpadded::decode_vec(b64)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<OAuthState>(&bytes).ok())
+    else {
+        return false;
+    };
+    payload.purpose == purpose && payload.exp >= now
+}
+
+fn google_cookie(value: &str, max_age: i64, secure: bool) -> AppResult<header::HeaderValue> {
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{GOOGLE_COOKIE}={value}; HttpOnly; SameSite=Lax; Path=/auth/oauth/google; Max-Age={max_age}{secure}")
+        .parse()
+        .map_err(|_| AppError::Internal("internal error".into()))
+}
+
+fn cookie_named<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v)
+}
+
+/// What a Google sign-in may do with the account that has its email.
+#[derive(Debug, PartialEq, Eq)]
+enum GoogleMatch {
+    /// This Google account is already linked to an account here.
+    Linked,
+    /// An account here has the same email and has verified it: link it.
+    VerifiedEmail,
+    /// An account here has the same email but never verified it, so whoever
+    /// registered it may not own the address: refuse.
+    UnverifiedEmail,
+    /// No account here has the email: make one.
+    New,
+}
+
+fn google_match(linked: bool, existing_email_verified: Option<bool>) -> GoogleMatch {
+    match (linked, existing_email_verified) {
+        (true, _) => GoogleMatch::Linked,
+        (false, Some(true)) => GoogleMatch::VerifiedEmail,
+        (false, Some(false)) => GoogleMatch::UnverifiedEmail,
+        (false, None) => GoogleMatch::New,
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -199,48 +287,171 @@ pub async fn logout() -> AppResult<(HeaderMap, Json<serde_json::Value>)> {
     Ok((headers, Json(serde_json::json!({ "ok": true }))))
 }
 
-pub async fn google_oauth_start(State(state): State<AppState>) -> AppResult<Redirect> {
+pub async fn google_oauth_start(State(state): State<AppState>) -> AppResult<(HeaderMap, Redirect)> {
     let client = google_oauth_client(&state)?;
+    let signed = encode_oauth_state(&state.config.jwt_secret, "google", Utc::now().timestamp())?;
+    let state_value = signed.clone();
     let (auth_url, _csrf_token) = client
-        .authorize_url(CsrfToken::new_random)
+        .authorize_url(move || CsrfToken::new(state_value))
         .add_scope(Scope::new("openid".to_owned()))
         .add_scope(Scope::new("email".to_owned()))
         .add_scope(Scope::new("profile".to_owned()))
         .url();
-    Ok(Redirect::temporary(auth_url.as_str()))
+    let mut headers = HeaderMap::new();
+    headers.insert(header::SET_COOKIE, google_cookie(&signed, GOOGLE_STATE_SECS, state.config.cookie_secure)?);
+    Ok((headers, Redirect::temporary(auth_url.as_str())))
 }
 
 pub async fn google_oauth_callback(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(query): Query<OAuthCallbackQuery>,
-) -> AppResult<Redirect> {
-    let client = google_oauth_client(&state)?;
-    let token = client
-        .exchange_code(AuthorizationCode::new(query.code))
-        .request_async(&oauth_http)
-        .await
-        .map_err(|err| AppError::ServiceUnavailable(format!("google oauth: {err}")))?;
-    let access_token = token.access_token().secret();
-    let profile = reqwest::Client::new()
-        .get("https://openidconnect.googleapis.com/v1/userinfo")
-        .bearer_auth(access_token)
-        .send()
-        .await
-        .map_err(|err| AppError::ServiceUnavailable(format!("google userinfo: {err}")))?
-        .json::<GoogleUserInfo>()
-        .await
-        .map_err(|err| AppError::ServiceUnavailable(format!("google profile: {err}")))?;
+) -> AppResult<(HeaderMap, Redirect)> {
+    let web = state.config.web_origin.trim_end_matches('/').to_owned();
+    // Every answer clears the cookie: a state value is good for one try.
+    let mut out = HeaderMap::new();
+    out.insert(header::SET_COOKIE, google_cookie("", 0, state.config.cookie_secure)?);
+    let to_login = |outcome: &str| Redirect::temporary(&format!("{web}/login?google={outcome}"));
 
-    validate_email(&profile.email)?;
-    let user = upsert_external_user(
-        &state,
-        &profile.email,
-        profile.name.as_deref(),
-        profile.picture.as_deref(),
+    // The state Google sends back must be the one this browser was given
+    // when it started, and one this server signed. Otherwise the callback
+    // could have been forged to sign this browser in to someone else's
+    // account.
+    let now = Utc::now().timestamp();
+    let started = cookie_named(&headers, GOOGLE_COOKIE).filter(|c| !c.is_empty());
+    let state_ok = match (started, query.state.as_deref()) {
+        (Some(cookie), Some(returned)) => {
+            constant_time_eq(cookie.as_bytes(), returned.as_bytes())
+                && check_oauth_state(&state.config.jwt_secret, "google", returned, now)
+        }
+        _ => false,
+    };
+    if !state_ok {
+        return Ok((out, to_login("error")));
+    }
+    // No code: the person said no on Google's screen, or Google refused.
+    let Some(code) = query.code else { return Ok((out, to_login("error"))) };
+
+    let client = google_oauth_client(&state)?;
+    let token = match client.exchange_code(AuthorizationCode::new(code)).request_async(&oauth_http).await {
+        Ok(token) => token,
+        Err(err) => {
+            tracing::warn!("google oauth code exchange failed: {err}");
+            return Ok((out, to_login("error")));
+        }
+    };
+    let access_token = token.access_token().secret();
+    let profile = async {
+        OAUTH_HTTP
+            .get("https://openidconnect.googleapis.com/v1/userinfo")
+            .bearer_auth(access_token)
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<GoogleUserInfo>()
+            .await
+    }
+    .await;
+    let profile = match profile {
+        Ok(p) => p,
+        Err(err) => {
+            tracing::warn!("google userinfo failed: {}", err.without_url());
+            return Ok((out, to_login("error")));
+        }
+    };
+
+    if profile.sub.is_empty() || validate_email(&profile.email).is_err() {
+        return Ok((out, to_login("error")));
+    }
+    // An address Google hasn't verified proves nothing about who owns it.
+    if !profile.email_verified {
+        return Ok((out, to_login("unverified")));
+    }
+    match google_sign_in(&state, &profile).await? {
+        Some(url) => Ok((out, Redirect::temporary(&url))),
+        None => Ok((out, to_login("exists"))),
+    }
+}
+
+/// Signs in, or creates, the account tied to one Google account (by its
+/// `sub`). An existing account with the same email is joined only when it
+/// has verified that email; password sign-up doesn't, so someone else
+/// could have registered the address first. Gives back `None` when the
+/// email belongs to an account that can't be joined.
+async fn google_sign_in(state: &AppState, profile: &GoogleUserInfo) -> AppResult<Option<String>> {
+    let linked = sqlx::query(
+        "select u.id, u.email, u.display_name, u.avatar_url, u.password_hash
+             from oauth_accounts o join users u on u.id = o.user_id
+             where o.provider = 'google' and o.provider_account_id = $1
+             order by o.created_at limit 1",
     )
+    .bind(&profile.sub)
+    .fetch_optional(&state.db)
     .await?;
-    let auth = issue_bearer_token(&state, user)?;
-    Ok(Redirect::temporary(&web_callback(&state, &auth)))
+    let existing = if linked.is_some() {
+        None
+    } else {
+        sqlx::query("select id, email, display_name, avatar_url, password_hash, email_verified_at from users where email = lower($1)")
+            .bind(profile.email.trim())
+            .fetch_optional(&state.db)
+            .await?
+    };
+    let existing_verified = existing
+        .as_ref()
+        .map(|r| r.try_get::<Option<chrono::DateTime<Utc>>, _>("email_verified_at").map(|v| v.is_some()))
+        .transpose()?;
+    let name = profile.name.as_deref().map(str::trim).filter(|v| !v.is_empty());
+    let picture = profile.picture.as_deref().map(str::trim).filter(|v| !v.is_empty());
+
+    let user = match google_match(linked.is_some(), existing_verified) {
+        GoogleMatch::Linked => user_from_row(linked.expect("linked row"))?,
+        GoogleMatch::UnverifiedEmail => return Ok(None),
+        GoogleMatch::VerifiedEmail => {
+            let user = user_from_row(existing.expect("existing row"))?;
+            link_google(&state.db, user.id, &profile.sub).await?;
+            user
+        }
+        GoogleMatch::New => {
+            let mut tx = state.db.begin().await?;
+            // Google verified the address, so the new account starts verified.
+            let row = sqlx::query(
+                "insert into users (id, email, display_name, avatar_url, email_verified_at) values ($1, lower($2), $3, $4, now())
+                     on conflict (email) do nothing
+                     returning id, email, display_name, avatar_url, password_hash",
+            )
+            .bind(Uuid::now_v7())
+            .bind(profile.email.trim())
+            .bind(name)
+            .bind(picture)
+            .fetch_optional(&mut *tx)
+            .await?;
+            // Someone registered the email in the meantime.
+            let Some(row) = row else { return Ok(None) };
+            let user = user_from_row(row)?;
+            link_google(&mut *tx, user.id, &profile.sub).await?;
+            tx.commit().await?;
+            user
+        }
+    };
+    let auth = issue_bearer_token(state, user)?;
+    Ok(Some(web_callback(state, &auth)))
+}
+
+async fn link_google<'e, E>(db: E, user_id: Uuid, sub: &str) -> AppResult<()>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    sqlx::query(
+        "insert into oauth_accounts (id, user_id, provider, provider_account_id)
+             values ($1, $2, 'google', $3)
+             on conflict (provider, provider_account_id) do nothing",
+    )
+    .bind(Uuid::now_v7())
+    .bind(user_id)
+    .bind(sub)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// The web app's sign-in landing link, carrying the new session.
@@ -423,29 +634,6 @@ fn google_oauth_client(state: &AppState) -> AppResult<GoogleClient> {
         .set_auth_uri(AuthUrl::new("https://accounts.google.com/o/oauth2/v2/auth".to_owned()).map_err(|_| AppError::Internal("internal error".into()))?)
         .set_token_uri(TokenUrl::new("https://oauth2.googleapis.com/token".to_owned()).map_err(|_| AppError::Internal("internal error".into()))?)
         .set_redirect_uri(redirect_url))
-}
-
-async fn upsert_external_user(
-    state: &AppState,
-    email: &str,
-    display_name: Option<&str>,
-    avatar_url: Option<&str>,
-) -> AppResult<UserRecord> {
-    let row = sqlx::query(
-        "insert into users (id, email, display_name, avatar_url) values ($1, lower($2), $3, $4)
-             on conflict (email) do update
-                 set display_name = coalesce(excluded.display_name, users.display_name),
-                     avatar_url = coalesce(excluded.avatar_url, users.avatar_url),
-                     updated_at = now()
-             returning id, email, display_name, avatar_url, password_hash",
-    )
-    .bind(Uuid::now_v7())
-    .bind(email.trim())
-    .bind(display_name.map(str::trim).filter(|value| !value.is_empty()))
-    .bind(avatar_url.map(str::trim).filter(|value| !value.is_empty()))
-    .fetch_one(&state.db)
-    .await?;
-    user_from_row(row)
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -699,4 +887,45 @@ fn clear_cookie_header() -> AppResult<String> {
     Ok(format!(
         "{ACCESS_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oauth_state_checks_signature_purpose_and_expiry() {
+        let now = 1_000_000;
+        let raw = encode_oauth_state("secret", "google", now).unwrap();
+        assert!(check_oauth_state("secret", "google", &raw, now));
+        assert!(check_oauth_state("secret", "google", &raw, now + GOOGLE_STATE_SECS));
+        // Expired, signed with another key, meant for another flow.
+        assert!(!check_oauth_state("secret", "google", &raw, now + GOOGLE_STATE_SECS + 1));
+        assert!(!check_oauth_state("other", "google", &raw, now));
+        assert!(!check_oauth_state("secret", "github", &raw, now));
+        // Forged or broken values.
+        let (b64, sig) = raw.split_once('.').unwrap();
+        let forged = Base64UrlUnpadded::encode_string(br#"{"purpose":"google","exp":9999999999,"nonce":"x"}"#);
+        assert!(!check_oauth_state("secret", "google", &format!("{forged}.{sig}"), now));
+        assert!(!check_oauth_state("secret", "google", b64, now));
+        assert!(!check_oauth_state("secret", "google", "", now));
+        // Each start gets its own value.
+        assert_ne!(raw, encode_oauth_state("secret", "google", now).unwrap());
+    }
+
+    #[test]
+    fn google_joins_only_verified_accounts() {
+        assert_eq!(google_match(true, None), GoogleMatch::Linked);
+        assert_eq!(google_match(false, Some(true)), GoogleMatch::VerifiedEmail);
+        assert_eq!(google_match(false, Some(false)), GoogleMatch::UnverifiedEmail);
+        assert_eq!(google_match(false, None), GoogleMatch::New);
+    }
+
+    #[test]
+    fn reads_the_state_cookie() {
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, "a=1; operon_google_state=abc.def; b=2".parse().unwrap());
+        assert_eq!(cookie_named(&h, GOOGLE_COOKIE), Some("abc.def"));
+        assert_eq!(cookie_named(&h, "missing"), None);
+    }
 }

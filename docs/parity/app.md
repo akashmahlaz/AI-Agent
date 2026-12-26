@@ -64,7 +64,7 @@ The heart of the product: a sidebar of running, ready and finished tasks; a task
 | app-056 | Run states | Warning | (not drawn) Amber line, e.g. output token limit | real | nothing (warning event) |
 | app-057 | Run states | Question card / waiting for an answer | (not drawn) Card with title, message and buttons | differs | Only the server's "Continue working?" (max steps) card exists; Continue sends "Continue from where you stopped."; Stop does nothing more. The agent cannot ask the user a question mid-run. Needs an `ask_user` tool that pauses the run (status 'paused'), emits confirmation, and POST /agent/runs/{id}/respond that resumes it (events.rs already names this endpoint; it does not exist) |
 | app-058 | Run states | Compaction | (not drawn) Fold button in the top bar after 12 messages; spinner while it runs; summary card "Summary of earlier messages" | real | POST /agent/conversations/{id}/compact?mode=llm (exists). Progress events are ignored (only the end result); show progress text |
-| app-059 | Run states | Pull request opened | (not drawn here) Card "Pull request opened #N · View" | real | nothing (publish_changes result) |
+| app-059 | Run states | Pull request opened | (not drawn here) Card "Pull request opened #N · View" | real | nothing (old tasks: publish_changes result; new: the server's data-pull-request note when the review page opens it) |
 | app-060 | Run states | Subagent | (not drawn) | missing | Server emits subagent-start/progress/result for spawn_subagent; applyParts ignores them. Draw as a nested turn |
 | app-061 | Run states | Reconnect | (not drawn) Stream resumes from last_seq after a dropped connection | real | nothing |
 | app-062 | Run states | Copy and retry | (not drawn) Copy reply, Retry on the last turn | real | nothing |
@@ -95,7 +95,7 @@ The heart of the product: a sidebar of running, ready and finished tasks; a task
 | app-087 | Composer | Team · 4 chip (team) | Chip (no handler in the design) | real (client only) | App opens a popover listing the four roles. Needs real per-task team choice (add/remove agents, pick models per agent) once agents are separate |
 | app-088 | Composer | Effort chip | "Auto · High effort" (no handler in the design) | real | App opens model + effort menu; choice saved in localStorage `lc-effort`; sent as model and reasoning_level |
 | app-089 | Composer | Attach | Paperclip (no handler in the design) | real | POST /uploads (exists). App adds drag-drop, paste of screenshots, upload spinner, remove |
-| app-090 | Composer | Hint line | "Agents work in a private cloud workspace for each task. Nothing reaches your repository until you open the pull request." | differs | The sentence is not fully true: `publish_changes` can push to any branch, main included, without the review page (server risk noted Dec 24). Needs publish_changes limited to the task's work branch, and push only from the review page |
+| app-090 | Composer | Hint line | "Agents work in a private cloud workspace for each task. Nothing reaches your repository until you open the pull request." | differs | Partly true: the pull request opens only from the review page (POST /agent/conversations/{id}/pull-request), but the agent's publish_changes can still push the task's own branch before you press (never the default branch, the starting branch or a branch that was on GitHub before the task) |
 | app-091 | Review panel | Slide open | Width animates to min(520px,42vw) | real (client only) | nothing |
 | app-092 | Review panel | Header | "Review changes · 9 files" and close | real | App adds a Files/editor button; fine |
 | app-093 | Review panel | File tree | Changed files with +/− in colour; selected file highlighted; click selects | real | GET /agent/conversations/{id}/changes (exists) |
@@ -131,7 +131,7 @@ The heart of the product: a sidebar of running, ready and finished tasks; a task
 - Per-run diff: GET /agent/runs/{id}/changes
 - Server task search: GET /agent/conversations?q=
 - Billing plan + free agent allowance: GET /billing/plan
-- Limit publish_changes to the task's work branch; never push to main/default
+- Done Dec 26: publish_changes pushes only the task's own branch, never the default, starting or a pre-existing branch
 - Web only: draw subagent-* events; green/red test tails; "Stopped by you" on cancel; compaction progress text; autofocus on New task; resolve ⌘K (palette vs New task)
 
 ## Counts
