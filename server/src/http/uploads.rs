@@ -18,9 +18,8 @@ const MAX_FILE_BYTES: usize = 100 * 1024 * 1024;
 pub const LOCAL_UPLOADS_DIR: &str = "./local_uploads";
 
 /// Get user ID from JWT without requiring auth (for optional auth like file uploads)
-fn get_optional_user(state: &AppState, headers: &HeaderMap) -> Option<Uuid> {
-    let token = super::token_from_request(headers)?;
-    super::decode_claims_public(state, token).ok()
+async fn get_optional_user(state: &AppState, headers: &HeaderMap) -> Option<Uuid> {
+    super::perm::authed(state, headers).await.ok().map(|a| a.user_id)
 }
 
 /// URL-encode every byte of an S3/local path segment that isn't an unreserved
@@ -81,7 +80,7 @@ pub async fn create_upload(
 
     // Only signed-in users can upload: anonymous uploads would let anyone
     // fill the server's disk or bucket.
-    let user_id = Some(get_optional_user(&state, &headers).ok_or(AppError::Unauthorized)?);
+    let user_id = Some(get_optional_user(&state, &headers).await.ok_or(AppError::Unauthorized)?);
 
     // --- extract file field + conversation_id --------------------------------
     let mut file_data: Option<(String, String, Vec<u8>)> = None;
@@ -126,6 +125,15 @@ pub async fn create_upload(
         AppError::BadRequest("No 'file' field found in multipart body".into())
     })?;
 
+    // A file attached to a task needs the right to change that task.
+    let task_ws = match (conversation_id, user_id) {
+        (Some(cid), Some(_)) => {
+            let auth = super::perm::authed(&state, &headers).await?;
+            Some(super::perm::task(&state, &auth, cid, super::perm::TaskAccess::Write).await?.workspace_id)
+        }
+        _ => None,
+    };
+
     // --- size validation -----------------------------------------------------
     let size = bytes.len();
     if size == 0 {
@@ -161,9 +169,9 @@ pub async fn create_upload(
 
     tracing::info!(has_s3 = has_s3, filename = %original_filename, size_bytes = size, "upload: deciding storage path");
 
-    if has_s3 {
+    let uploaded = if has_s3 {
         tracing::info!("upload: using S3 storage");
-        upload_to_s3(&state, &key, &original_filename, &content_type, bytes, size, user_id, conversation_id).await
+        upload_to_s3(&state, &key, &original_filename, &content_type, bytes, size, user_id, conversation_id).await?
     } else {
         tracing::warn!(
             "upload: AWS credentials not configured \
@@ -171,8 +179,12 @@ pub async fn create_upload(
              Falling back to local disk storage at {LOCAL_UPLOADS_DIR}. \
              Files will NOT persist across server restarts in production."
         );
-        upload_to_local(&state, &key, &original_filename, &content_type, bytes, size, user_id, conversation_id).await
+        upload_to_local(&state, &key, &original_filename, &content_type, bytes, size, user_id, conversation_id).await?
+    };
+    if let Some(uid) = user_id {
+        super::audit::write(&state.db, super::audit::Audit::person(uid, "file.uploaded").workspace_opt(task_ws).target_named("file", &original_filename).after(json!({ "bytes": size, "task": conversation_id })).req(&headers)).await?;
     }
+    Ok(uploaded)
 }
 
 // ---------------------------------------------------------------------------

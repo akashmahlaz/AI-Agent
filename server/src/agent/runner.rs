@@ -414,6 +414,9 @@ pub struct RunnerSpec {
     pub branch: Option<String>,
     /// Branch the work is pushed to; the agent's own if None.
     pub work_branch: Option<String>,
+    /// Repositories (lower-case owner/name) the starter's groups allow, in
+    /// a team workspace; None in a personal one.
+    pub allowed_repos: Option<Vec<String>>,
 }
 
 pub fn spawn(spec: RunnerSpec) -> RunHandle {
@@ -548,6 +551,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         spec.db.clone(),
     );
     agent_ctx.repo = spec.repo.clone();
+    agent_ctx.allowed_repos = spec.allowed_repos.clone();
     agent_ctx.work_branch = spec.work_branch.clone();
     agent_ctx.conversation_id = Some(spec.conversation_id);
 
@@ -1607,6 +1611,7 @@ async fn execute_subagent(
         repo: parent_spec.repo.clone(),
         branch: None,
         work_branch: parent_spec.work_branch.clone(),
+        allowed_repos: parent_spec.allowed_repos.clone(),
     };
 
     let child_handle = spawn(child_spec);

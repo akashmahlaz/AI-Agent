@@ -19,15 +19,18 @@ pub struct IntegrationAction {
     allow_from: Vec<String>,
 }
 
-pub async fn whatsapp_status() -> AppResult<Json<serde_json::Value>> {
+pub async fn whatsapp_status(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<serde_json::Value>> {
+    super::perm::authed(&state, &headers).await?;
     Ok(Json(json!({ "connected": false })))
 }
 
-pub async fn telegram_status() -> AppResult<Json<serde_json::Value>> {
+pub async fn telegram_status(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<serde_json::Value>> {
+    super::perm::authed(&state, &headers).await?;
     Ok(Json(json!({ "connected": false })))
 }
 
-pub async fn whatsapp_onboarding() -> AppResult<Json<serde_json::Value>> {
+pub async fn whatsapp_onboarding(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<serde_json::Value>> {
+    super::perm::authed(&state, &headers).await?;
     Ok(Json(json!({
         "phoneType": null,
         "dmPolicy": "pairing",
@@ -35,7 +38,8 @@ pub async fn whatsapp_onboarding() -> AppResult<Json<serde_json::Value>> {
     })))
 }
 
-pub async fn whatsapp_action(Json(payload): Json<IntegrationAction>) -> AppResult<Json<serde_json::Value>> {
+pub async fn whatsapp_action(State(state): State<AppState>, headers: HeaderMap, Json(payload): Json<IntegrationAction>) -> AppResult<Json<serde_json::Value>> {
+    super::perm::authed(&state, &headers).await?;
     let action = payload.action.as_deref().unwrap_or("status");
     let response = match action {
         "qr" => json!({
@@ -59,19 +63,40 @@ pub async fn github_status(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let token = super::token_from_request(&headers).ok_or(AppError::Unauthorized)?;
-    let user_id = super::decode_claims_public(&state, token)?;
+    let user_id = super::perm::authed(&state, &headers).await?.user_id;
     Ok(Json(super::github_app::status(&state, user_id).await?))
 }
 
-/// The user's repositories, most recently updated first, for the repo picker.
+#[derive(Deserialize, Default)]
+pub struct ReposQuery {
+    /// Every repository the GitHub account reaches, for someone who may
+    /// connect new ones (creating a workspace, choosing a group's repos).
+    #[serde(default)]
+    pub all: Option<String>,
+}
+
+/// The user's repositories, most recently updated first, for the repo
+/// picker. In a team workspace, only those their groups can open.
 pub async fn github_repos(
     State(state): State<AppState>,
     headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<ReposQuery>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let token = super::token_from_request(&headers).ok_or(AppError::Unauthorized)?;
-    let user_id = super::decode_claims_public(&state, token)?;
-    Ok(Json(super::github_app::repos(&state, user_id).await?))
+    let auth = super::perm::authed(&state, &headers).await?;
+    let member = super::perm::current(&state, &auth).await?;
+    let mut out = super::github_app::repos(&state, auth.user_id).await?;
+    let want_all = matches!(q.all.as_deref(), Some("1" | "true"));
+    let allowed = if want_all && (member.can(super::perm::Perm::RepoConnect) || member.kind == super::perm::Kind::Personal) {
+        None
+    } else {
+        super::perm::allowed_repos(&state, &member).await?
+    };
+    if allowed.is_some() {
+        if let Some(list) = out.get_mut("repos").and_then(|v| v.as_array_mut()) {
+            list.retain(|r| r.get("full_name").and_then(|n| n.as_str()).is_some_and(|n| super::perm::repo_in(&allowed, n)));
+        }
+    }
+    Ok(Json(out))
 }
 
 #[derive(Deserialize)]
@@ -84,8 +109,7 @@ pub async fn github_branches(
     headers: HeaderMap,
     axum::extract::Query(q): axum::extract::Query<BranchesQuery>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let token = super::token_from_request(&headers).ok_or(AppError::Unauthorized)?;
-    let user_id = super::decode_claims_public(&state, token)?;
+    let user_id = super::perm::authed(&state, &headers).await?.user_id;
     let repo = q.repo.trim();
     let ok = repo.split_once('/').is_some_and(|(o, n)| {
         let part = |s: &str| !s.is_empty() && s.len() <= 100 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
@@ -94,6 +118,9 @@ pub async fn github_branches(
     if !ok {
         return Err(AppError::BadRequest("repo must look like owner/name".into()));
     }
+    let auth = super::perm::Authed { user_id, session_id: None };
+    let member = super::perm::current(&state, &auth).await?;
+    super::perm::repo_allowed(&state, &member, repo).await?;
     Ok(Json(super::github_app::branches(&state, user_id, repo).await?))
 }
 
@@ -101,13 +128,13 @@ pub async fn github_disconnect(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let token = super::token_from_request(&headers).ok_or(AppError::Unauthorized)?;
-    let user_id = super::decode_claims_public(&state, token)?;
+    let user_id = super::perm::authed(&state, &headers).await?.user_id;
 
     sqlx::query("delete from oauth_accounts where user_id = $1 and provider in ('github', 'github_app')")
         .bind(user_id)
         .execute(&state.db)
         .await?;
+    super::audit::write(&state.db, super::audit::Audit::person(user_id, "integration.github_disconnected").target_named("integration", "github").req(&headers)).await?;
 
     Ok(Json(json!({ "ok": true, "connected": false })))
 }
