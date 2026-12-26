@@ -22,7 +22,9 @@ import { EVENTS, FIRST_EVENT, LINKS, type AuditEvent } from './overview.data'
 import { Tiles, type TileCounts, type TileHours } from './tiles'
 import { api } from '@/lib/api'
 import type { ApiBilling } from '../billing/billing.api'
-import { useLiveBoard } from './use-live-board'
+import { useLiveBoard, type Tick } from './use-live-board'
+import { listen } from '@/lib/live'
+import type { LaneGroup } from './live-board'
 
 const STATES = [
   ['filled', 'Filled'],
@@ -53,7 +55,12 @@ export function OverviewPage() {
   const bQ = useQuery({ queryKey: ['billing-summary', wsId], queryFn: () => api<ApiBilling>(`/workspaces/${wsId}/billing`), enabled: live, refetchOnWindowFocus: false, staleTime: 60_000 })
   const hours: TileHours | undefined = live && bQ.data ? tileHours(bQ.data) : undefined
   const [toastNode, toast] = useToast()
-  const { start, stop, say } = board
+  const { start, stop, say, load } = board
+  // Live: the workspace's real tasks in their groups' lanes.
+  const liveGroups: LaneGroup[] | undefined = o ? [...o.board.groups, { id: 'none', n: 'No group', c: '#9aa0ad', hours: 0 }] : undefined
+  const [feedDown, setFeedDown] = useState(false)
+  const pausedRef = useRef(board.paused)
+  pausedRef.current = board.paused
 
   useEffect(() => {
     if (state === 'filled') {
@@ -77,16 +84,49 @@ export function OverviewPage() {
     }
     setNeeds(ALL_NEEDS)
     if (view === 'error') return say(['Last updated 2 minutes ago.'])
+    if (live) return
     start()
-  }, [view, start, stop, say])
+  }, [view, start, stop, say, live])
+
+  // Live: draw the server's board whenever it's read again.
+  useEffect(() => {
+    if (view !== 'filled' || !o) return
+    load(o.board.tasks, [...o.board.groups.map((g) => g.id), 'none'], board.tasks.length ? undefined : `Watching every sandbox in ${o.workspace.name}.`)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, o, load])
+
+  // Live: the workspace's channel says what happened; the board is read again.
+  useEffect(() => {
+    if (!live || !wsId) return
+    const name = (id: unknown) => board.tasks.find((k) => k.uid === id)?.t
+    const stopListen = listen(wsId, (e) => {
+      if (e.type === 'lost') {
+        setFeedDown(true)
+        return say([`Last updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`])
+      }
+      if (e.type === 'open') return setFeedDown(false)
+      if (!e.type.startsWith('task.') && e.type !== 'resync') return
+      const t = name(e.data?.id)
+      const st = e.data?.state
+      const msg: Tick | null =
+        st === 'ready_for_review' ? [{ b: t ?? 'A task' }, ' is ready for review. The Reviewer agent signed off.']
+        : st === 'pr_open' ? ['A pull request opened for ', { b: t ?? 'a task' }, '. Its sandbox is wiped.']
+        : st === 'running' && !t ? ['A new task started. A fresh sandbox spun up for it with no network.']
+        : null
+      if (msg && !pausedRef.current) say(msg)
+      if (!pausedRef.current) void qc.invalidateQueries({ queryKey: ['workspace', wsId, 'overview'] })
+    })
+    return stopListen
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, wsId, qc, say])
 
   // The tiles and lane counts follow the live board while it runs.
   useEffect(() => {
-    if (view !== 'filled' || board.tasks.length === 0) return
+    if (view !== 'filled' || (!o && board.tasks.length === 0)) return
     const run = board.tasks.filter((k) => k.st === 'run').length
     const ready = board.tasks.filter((k) => k.st === 'ready').length
-    setCounts({ run, ready, bar: (run / (run + ready)) * 100 })
-  }, [board.tasks, view])
+    setCounts({ run, ready, bar: run + ready ? (run / (run + ready)) * 100 : 0, merged: o?.board.mergedThisMonth })
+  }, [board.tasks, view, o])
 
   // The count beside "Needs you" (left as it was while loading, as designed).
   useEffect(() => {
@@ -112,9 +152,17 @@ export function OverviewPage() {
     const days = Math.ceil((Date.parse(i.expiresAt) - Date.now()) / 86_400_000)
     return [i.email, days <= 1 ? 'Expires tomorrow' : `${days} days left`, days <= 1]
   })
-  const liveNeeds = o && o.pendingInvites.length === 0 ? needs.filter((n) => n !== 'inv') : needs
+  // Live: only what the server found (and an admin hasn't snoozed).
+  const liveNeeds = o ? needs.filter((n) => (n === 'inv' ? o.pendingInvites.length > 0 : !!o.needs[n])) : needs
   const events: AuditEvent[] | null = loading ? null : o ? o.events.map(toEvent) : empty ? [FIRST_EVENT] : EVENTS
-  const links = LINKS.map((l) => (o && l.to === '/admin/members' ? { ...l, status: `${memberCount} ${memberCount === 1 ? 'person' : 'people'} · ${groupCount} ${groupCount === 1 ? 'group' : 'groups'}` } : l))
+  const links = LINKS.map((l) => {
+    if (!o) return l
+    if (l.to === '/admin/members') return { ...l, status: `${memberCount} ${memberCount === 1 ? 'person' : 'people'} · ${groupCount} ${groupCount === 1 ? 'group' : 'groups'}` }
+    if (l.to === '/admin/sso') return { ...l, status: o.cards.sso }
+    if (l.to === '/admin/policies') return { ...l, status: o.cards.policies, warn: o.cards.policiesWarn }
+    if (l.to === '/admin/audit') return { ...l, status: o.cards.audit }
+    return l
+  })
   return (
     <div className="wrap pg-org">
       <AdminTop>
@@ -138,7 +186,13 @@ export function OverviewPage() {
 
       <Tiles empty={empty} sk={loading} counts={counts} seats={o ? { members: memberCount, invites: o.pendingInvites.length } : undefined} hours={hours} />
 
-      <LiveBoard view={view} board={board} run={counts.run} onRetry={() => setState('filled')} />
+      <LiveBoard
+        view={view === 'filled' && feedDown ? 'error' : view}
+        board={board}
+        run={counts.run}
+        groups={liveGroups}
+        onRetry={() => (live ? void oQ.refetch().then(() => setFeedDown(false)) : setState('filled'))}
+      />
 
       <div className="cols mt">
         <Needs
@@ -148,6 +202,8 @@ export function OverviewPage() {
           sk={loading}
           onDismiss={dismiss}
           invites={liveInvites}
+          live={o?.needs}
+          onSnooze={o && wsId ? (k) => api(`/workspaces/${wsId}/needs/${k}/snooze`, { method: 'POST' }).then(() => undefined) : undefined}
           onResend={
             o && wsId
               ? () =>

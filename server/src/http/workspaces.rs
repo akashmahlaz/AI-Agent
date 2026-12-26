@@ -1567,13 +1567,18 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap, Path(ws
         .fetch_one(&state.db)
         .await?;
     let invites = super::invites::rows(&state, ws, true).await?;
-    Ok(Json(json!({
+    let mut out = json!({
         "workspace": s,
         "hoursUsed": hours.round(),
         "running": runs.try_get::<i64, _>("running")?,
         "pendingInvites": invites,
         "events": recent_events(&state.db, ws, None, 6).await?,
-    })))
+    });
+    // The live board, what needs an admin and the cards' lines.
+    if let (Some(o), Value::Object(more)) = (out.as_object_mut(), super::overview::live_parts(&state, ws).await?) {
+        o.extend(more);
+    }
+    Ok(Json(out))
 }
 
 #[derive(Deserialize, Default)]

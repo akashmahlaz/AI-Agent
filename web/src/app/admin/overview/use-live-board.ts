@@ -5,12 +5,15 @@
 // motion slow or stop it. Sample data until the server streams real runs.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { reducedMotion } from '@/app/ui-kit/cx'
-import { GROUPS, type GroupId } from '@/app/org/data'
+import { GROUPS } from '@/app/org/data'
 import { NEXT, READY, RUNNING } from './overview.data'
 
 export interface LiveTask {
   id: number
-  g: GroupId
+  /** The group's key: a sample GroupId, or a live group's id ('none' for no group). */
+  g: string
+  /** Live: the task's id, for its links. */
+  uid?: string
   t: string
   r: string
   by: string
@@ -26,8 +29,21 @@ export interface LiveTask {
 /** What the ticker says: a message made of plain and bold parts. */
 export type Tick = (string | { b: string } | { mono: string })[]
 
-type Lanes = Record<GroupId, number[]>
-const emptyLanes = (): Lanes => Object.fromEntries(GROUPS.map((g) => [g.id, []])) as unknown as Lanes
+type Lanes = Record<string, number[]>
+const emptyLanes = (): Lanes => Object.fromEntries(GROUPS.map((g) => [g.id as string, []]))
+
+/** A task from the server's overview (GET /workspaces/{id}/overview → board). */
+export interface ServerTask {
+  id: string
+  t: string
+  r: string
+  by: string
+  g: string | null
+  m: number
+  st: 'run' | 'ready'
+  busy: string[]
+}
+const AGENT_I: Record<string, number> = { P: 0, C: 1, T: 2, R: 3 }
 const first = (name: string) => name.split(' ')[0]!
 
 export function useLiveBoard() {
@@ -70,7 +86,7 @@ export function useLiveBoard() {
       const runs = cur.filter((k) => k.st === 'run')
       const k = runs[(s * 7) % runs.length]
       if (!k) return
-      const lane = order[k.g].filter((id) => id !== k.id)
+      const lane = (order[k.g] ?? []).filter((id) => id !== k.id)
       commit(
         cur.map((x) => (x === k ? { ...x, st: 'ready' } : x)),
         { ...order, [k.g]: [...lane, k.id] },
@@ -88,7 +104,7 @@ export function useLiveBoard() {
         const { tasks: now, lanes: o } = live.current
         commit(
           now.filter((x) => x.id !== k.id),
-          { ...o, [k.g]: o[k.g].filter((id) => id !== k.id) },
+          { ...o, [k.g]: (o[k.g] ?? []).filter((id) => id !== k.id) },
         )
       }, 380)
       say([{ b: first(k.by) }, ` opened pull request #${480 + s} in `, { mono: k.r }, '. The sandbox for ', { b: k.t }, ' is wiped.'])
@@ -96,7 +112,7 @@ export function useLiveBoard() {
       const [g, t, r, by] = NEXT[nextI.current++ % NEXT.length]!
       const id = seq.current++
       const k: LiveTask = { id, g, t, r, by, m: 0, st: 'run', busy: seq.current % 4, phase: 'enter' }
-      const lane = order[g]
+      const lane = order[g] ?? []
       const firstReady = lane.findIndex((i) => cur.find((x) => x.id === i)?.st === 'ready')
       const nextLane = firstReady < 0 ? [...lane, id] : [...lane.slice(0, firstReady), id, ...lane.slice(firstReady)]
       commit([...cur, k], { ...order, [g]: nextLane })
@@ -125,17 +141,39 @@ export function useLiveBoard() {
       for (const [title, r, by, m] of RUNNING[g.id]) {
         const id = seq.current++
         t.push({ id, g: g.id, t: title, r, by, m, st: 'run', busy: seq.current % 4 })
-        l[g.id].push(id)
+        l[g.id]!.push(id)
       }
       for (const [title, r, by] of READY[g.id]) {
         const id = seq.current++
         t.push({ id, g: g.id, t: title, r, by, m: 30 + (seq.current % 20), st: 'ready', busy: NaN })
-        l[g.id].push(id)
+        l[g.id]!.push(id)
       }
     }
     commit(t, l)
     say(['Watching every sandbox in Kirana Labs.'])
     interval.current = setInterval(() => beatRef.current(), reducedMotion() ? 6000 : 3200)
+  }, [say])
+
+  /**
+   * Live: the workspace's real tasks in their groups' lanes; the story stops
+   * and the ticker says what the live channel reports (`say`).
+   */
+  const load = useCallback((list: ServerTask[], groups: string[], hello?: string) => {
+    clearInterval(interval.current)
+    const prev = new Map(live.current.tasks.filter((k) => k.uid).map((k) => [k.uid!, k.id]))
+    const t: LiveTask[] = []
+    const l: Lanes = Object.fromEntries(groups.map((g) => [g, []]))
+    for (const s of list) {
+      const g = s.g ?? 'none'
+      const id = prev.get(s.id) ?? seq.current++
+      const first = s.busy.map((k) => AGENT_I[k]).find((i) => i !== undefined)
+      t.push({ id, uid: s.id, g, t: s.t, r: s.r, by: s.by, m: s.m, st: s.st, busy: s.st === 'ready' || first === undefined ? NaN : first })
+      ;(l[g] ??= []).push(id)
+    }
+    // Working first, then ready, in each lane.
+    for (const g of Object.keys(l)) l[g]!.sort((a, b) => Number(t.find((x) => x.id === a)?.st === 'ready') - Number(t.find((x) => x.id === b)?.st === 'ready'))
+    commit(t, l)
+    if (hello) say([hello])
   }, [say])
 
   /** Stops the story (another state is showing). */
@@ -149,5 +187,5 @@ export function useLiveBoard() {
     }
   }, [])
 
-  return { tasks, lanes, tick, say, paused, setPaused, start, stop }
+  return { tasks, lanes, tick, say, paused, setPaused, start, stop, load }
 }

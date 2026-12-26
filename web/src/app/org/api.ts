@@ -173,6 +173,19 @@ export interface Overview {
   running: number
   pendingInvites: ApiInvite[]
   events: ApiEvent[]
+  /** The live board: groups with this month's hours, and tasks working or ready. */
+  board: {
+    groups: { id: string; n: string; c: string; hours: number }[]
+    tasks: { id: string; t: string; r: string; by: string; g: string | null; m: number; st: 'run' | 'ready'; busy: string[] }[]
+    mergedThisMonth: number
+  }
+  /** What needs an admin now (snoozed items left out). */
+  needs: {
+    net?: { repo: string; host: string }
+    rev?: { repos: string[] }
+    sso?: { count: number; provider: string | null }
+  }
+  cards: { sso: string; policies: string; policiesWarn: boolean; audit: string }
 }
 export const overviewQuery = (id: string) => ({
   queryKey: ['workspace', id, 'overview'] as const,
