@@ -101,7 +101,7 @@ fn shell_command(command_line: &str, ws: &Workspace, cwd: &Path) -> Result<Comma
         bail!("empty command");
     }
     if super::sandbox::available() {
-        return Ok(super::sandbox::shell(command_line, ws.root(), cwd));
+        return Ok(super::sandbox::shell_in(command_line, ws.root(), cwd, &ws.extra()));
     }
     let parts = shell_words::split(command_line).context("parsing command")?;
     let (program, rest) = parts.split_first().ok_or_else(|| anyhow!("empty command"))?;
@@ -136,6 +136,9 @@ const MAX_SEARCH_RESULTS: usize = 200;
 #[derive(Clone)]
 pub struct Workspace {
     root: Arc<PathBuf>,
+    /// The repository environment's secrets and cache for agent commands,
+    /// set once setup has run (shared by every clone of this workspace).
+    extra: Arc<std::sync::RwLock<Arc<super::sandbox::Extra>>>,
 }
 
 impl Workspace {
@@ -146,7 +149,18 @@ impl Workspace {
             .with_context(|| format!("canonicalizing workspace root {}", root.display()))?;
         Ok(Self {
             root: Arc::new(canonical),
+            extra: Default::default(),
         })
+    }
+
+    pub fn extra(&self) -> Arc<super::sandbox::Extra> {
+        self.extra.read().map(|e| e.clone()).unwrap_or_default()
+    }
+
+    pub fn set_extra(&self, extra: super::sandbox::Extra) {
+        if let Ok(mut e) = self.extra.write() {
+            *e = Arc::new(extra);
+        }
     }
 
     pub fn root(&self) -> &Path {

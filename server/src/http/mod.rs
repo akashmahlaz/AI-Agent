@@ -7,6 +7,7 @@ mod audit_read;
 mod auth;
 mod codex;
 mod conversations;
+mod environments;
 mod error;
 mod files;
 mod github_app;
@@ -33,6 +34,8 @@ pub(crate) mod workspaces;
 mod tests_admin;
 #[cfg(test)]
 mod tests_db;
+#[cfg(test)]
+mod tests_w5;
 
 use axum::{
     Router,
@@ -206,6 +209,7 @@ pub fn router(state: AppState) -> Router {
         .merge(tokens::routes())
         .merge(security::routes())
         .merge(sso::routes())
+        .merge(environments::routes())
         // API tokens: scope, workspace and call counting on every route.
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), tokens::guard))
         // The caller's address, for workspaces that list where people may sign in from.

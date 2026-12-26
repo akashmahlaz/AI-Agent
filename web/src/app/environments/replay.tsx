@@ -162,13 +162,20 @@ export const Replay = forwardRef<
               <path d="M8 4.8v3.6M8 10.8v.1" />
             </svg>
             <span>
-              <b>Setup stopped at “{foot.cmd}”.</b> It couldn't reach{" "}
-              <span className="mono">{foot.host}</span>, which isn't on the
-              allowlist. No agent started, and no hours were used.
+              <b>Setup stopped at “{foot.cmd}”.</b>{" "}
+              {foot.host ? (
+                <>
+                  It couldn't reach <span className="mono">{foot.host}</span>,
+                  which isn't on the allowlist.{" "}
+                </>
+              ) : null}
+              No agent started, and no hours were used.
             </span>
-            <button type="button" className="btn sm" onClick={onFix}>
-              Allow {foot.host} and test again
-            </button>
+            {foot.host && (
+              <button type="button" className="btn sm" onClick={onFix}>
+                Allow {foot.host} and test again
+              </button>
+            )}
           </div>
         )}
         {foot.k === "paused" && (

@@ -3,6 +3,7 @@ mod codex;
 mod config;
 mod db;
 mod email;
+mod env;
 mod http;
 mod live;
 mod state;
@@ -18,12 +19,22 @@ use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberI
 
 use crate::{agent::AgentRegistry, codex::CodexBridge, config::Config, state::AppState};
 
+fn main() -> Result<()> {
+    // Inside a setup sandbox this binary is only the network relay.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some(env::proxy::RELAY_ARG) {
+        env::proxy::relay_main(&args[2..]);
+    }
+    serve()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn serve() -> Result<()> {
     dotenvy::dotenv().ok();
     init_tracing();
 
     let config = Config::from_env()?;
+    env::init(config.workspace_root.clone());
     let pool = db::connect(&config.database_url).await?;
     // Opt-in so an existing database that was set up by hand isn't touched.
     if matches!(std::env::var("OPERON_MIGRATE").as_deref(), Ok("1" | "true")) {
