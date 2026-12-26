@@ -29,8 +29,8 @@ interface Props {
 }
 
 /**
- * Step 3: what powers the team. The key form checks itself in the page and
- * keeps nothing; keys are saved in Settings, which the note links to.
+ * Step 3: what powers the team. A key is checked in the page, then saved with
+ * POST /providers on Continue; the default mode is saved to preferences.
  */
 export function StepModels(p: Props) {
   return (
@@ -91,7 +91,7 @@ export function StepModels(p: Props) {
           <div className="lock">
             <Lock />
             <span>
-              Stored encrypted and never shown again. Agents use it only from inside a task's workspace. Remove it any time in{' '}
+              Stored encrypted and never shown again. Our servers use it for the team's model calls; it never enters a task's workspace. Remove it any time in{' '}
               <Link className="ulink" to="/settings" search={{ section: 'providers' }}>
                 Settings
               </Link>
