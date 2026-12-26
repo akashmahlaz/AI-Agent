@@ -27,7 +27,8 @@ function Sentence({ a }: { a: Automation }) {
   )
 }
 
-const RUN_LINK: Record<RunResult, string | null> = { ok: '/review/sample', wait: '/inbox', fail: '/environments', run: '/board', skip: null }
+// Without a task of its own a result links to the page that explains it (the sample review only in development).
+const RUN_LINK: Record<RunResult, string | null> = { ok: import.meta.env.DEV ? '/review/sample' : '/board', wait: '/inbox', fail: '/environments', run: '/board', skip: null }
 
 function ResultLink({ r, task, why }: { r: RunResult; task?: string; why?: string }) {
   const body: ReactNode = (

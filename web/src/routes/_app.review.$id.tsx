@@ -8,10 +8,10 @@ import { ReviewPage } from '@/app/review/review-page'
 import { buildSample } from '@/app/review/source'
 
 // /review/$id reviews a task's changes before its pull request opens.
-// /review/sample shows the design's sample task, where nothing is sent.
+// /review/sample shows the design's sample task in development, where nothing is sent.
 export const Route = createFileRoute('/_app/review/$id')({
   loader: ({ context, params }) => {
-    if (params.id === SAMPLE_ID) return
+    if (params.id === SAMPLE_ID && import.meta.env.DEV) return
     void context.queryClient.prefetchQuery(conversationQuery(params.id))
     void context.queryClient.prefetchQuery(changesQuery(params.id))
   },
@@ -21,7 +21,8 @@ export const Route = createFileRoute('/_app/review/$id')({
 
 function ReviewRoute() {
   const { id } = Route.useParams()
-  return id === SAMPLE_ID ? <SampleReview /> : <RealReview id={id} />
+  // The sample is a design tool: outside development "sample" is just an id the server doesn't know.
+  return id === SAMPLE_ID && import.meta.env.DEV ? <SampleReview /> : <RealReview id={id} />
 }
 
 function SampleReview() {

@@ -82,9 +82,12 @@ export function SharePage() {
   // picked. A link the server doesn't know (the design's sample) shows the sample.
   const { id } = useParams({ strict: false }) as { id?: string }
   const qc = useQueryClient()
-  const previewing = pick > 0 || (typeof location !== 'undefined' && new URLSearchParams(location.search).has('state'))
+  // Previews are a design tool: outside development every link is real.
+  const previewing = import.meta.env.DEV && (pick > 0 || (typeof location !== 'undefined' && new URLSearchParams(location.search).has('state')))
   const sq = useQuery({ ...shareQuery(id ?? ''), enabled: !!id && !previewing })
   const live = !previewing && !!id && !sq.data?.missing
+  // Outside development a link the server doesn't know reads as turned off, never as the sample.
+  const unknown = !import.meta.env.DEV && !!sq.data?.missing
   const shown = useMemo(() => {
     if (!live || !sq.data?.data) return null
     const v = fromServer(sq.data.data)
@@ -125,9 +128,9 @@ export function SharePage() {
     return () => clearTimeout(t)
   }, [state, pick, live])
 
-  const gate: GateKind | null = revoked ? 'revoked' : live ? (liveGate?.kind ?? null) : GATES.includes(state) ? (state as GateKind) : null
+  const gate: GateKind | null = revoked || unknown ? 'revoked' : live ? (liveGate?.kind ?? null) : GATES.includes(state) ? (state as GateKind) : null
   const owner = (live ? !!shown?.mine : state === 'owner') && !gate
-  const ready = live ? !!shown || !!liveGate : loaded
+  const ready = live ? !!shown || !!liveGate : unknown || loaded
 
   const copyLink = () => {
     toast(`Link copied. It opens for people in ${LINK.workspace} until it expires.`)
