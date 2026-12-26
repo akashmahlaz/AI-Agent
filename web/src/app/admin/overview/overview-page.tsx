@@ -19,7 +19,9 @@ import { Events } from './events'
 import { LiveBoard } from './live-board'
 import { ALL_NEEDS, Needs, type NeedId } from './needs'
 import { EVENTS, FIRST_EVENT, LINKS, type AuditEvent } from './overview.data'
-import { Tiles, type TileCounts } from './tiles'
+import { Tiles, type TileCounts, type TileHours } from './tiles'
+import { api } from '@/lib/api'
+import type { ApiBilling } from '../billing/billing.api'
 import { useLiveBoard } from './use-live-board'
 
 const STATES = [
@@ -47,6 +49,9 @@ export function OverviewPage() {
   const live = state === 'filled' && !!wsId
   const oQ = useQuery({ ...overviewQuery(wsId ?? ''), enabled: live })
   const o = live ? oQ.data : undefined
+  // The hours tile reads the billing summary: run time this month against the pool.
+  const bQ = useQuery({ queryKey: ['billing-summary', wsId], queryFn: () => api<ApiBilling>(`/workspaces/${wsId}/billing`), enabled: live, refetchOnWindowFocus: false, staleTime: 60_000 })
+  const hours: TileHours | undefined = live && bQ.data ? tileHours(bQ.data) : undefined
   const [toastNode, toast] = useToast()
   const { start, stop, say } = board
 
@@ -131,7 +136,7 @@ export function OverviewPage() {
         </div>
       </div>
 
-      <Tiles empty={empty} sk={loading} counts={counts} seats={o ? { members: memberCount, invites: o.pendingInvites.length } : undefined} />
+      <Tiles empty={empty} sk={loading} counts={counts} seats={o ? { members: memberCount, invites: o.pendingInvites.length } : undefined} hours={hours} />
 
       <LiveBoard view={view} board={board} run={counts.run} onRetry={() => setState('filled')} />
 
@@ -223,4 +228,11 @@ function LinkIcon({ icon }: { icon: (typeof LINKS)[number]['icon'] }) {
       )}
     </svg>
   )
+}
+
+function tileHours(b: ApiBilling): TileHours {
+  const now = new Date()
+  const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
+  const short = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' }).format(first)
+  return { used: b.used, pool: b.pool, pace: b.pace, extraHours: b.extraHours, month: new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' }).format(first), end: `${short} ${b.daysInMonth}` }
 }
