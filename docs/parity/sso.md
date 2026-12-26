@@ -6,11 +6,11 @@ Who can get into the workspace and how, as four steps on one page with a progres
 |---|---|---|---|---|---|
 | sso-001 | Top bar | Breadcrumb "Kirana Labs · Single sign-on" | Workspace and tab | real | nothing |
 | sso-002 | Top bar | "Setup guide" | Opens the docs | real (link to /docs) | an SSO setup page in the docs (content) |
-| sso-003 | Header | Title and explainer | "Who can get into Kirana Labs, and how. Prove you own your domain, connect your identity provider…" | sample (workspace name) | workspace name |
-| sso-004 | Path | Four step tiles | 1 Verify your domain, 2 Connect sign-in, 3 Provision with SCIM, 4 Enforce; each with a status line and done (tick), error (!), scheduled or plain look | real (client only) over sample state | GET /workspaces/{id}/sso (domains, connection, scim, enforcement) to compute it |
+| sso-003 | Header | Title and explainer | "Who can get into Kirana Labs, and how. Prove you own your domain, connect your identity provider…" | real | nothing |
+| sso-004 | Path | Four step tiles | 1 Verify your domain, 2 Connect sign-in, 3 Provision with SCIM, 4 Enforce; each with a status line and done (tick), error (!), scheduled or plain look | real | nothing (domains, connection, SCIM and rollout from the server) |
 | sso-005 | Path | Domains status | "kirana.example · 1 waiting", "Record has the wrong value", "Add a TXT record" | real | nothing |
 | sso-006 | Path | Connect status | "Okta · SAML", "Certificate changed in Okta", "Not connected" | real | nothing |
-| sso-007 | Path | SCIM status | "Synced 4 minutes ago", "Off", "Needs sign-in first" | sample | SCIM last sync time |
+| sso-007 | Path | SCIM status | "Synced 4 minutes ago", "Off", "Needs sign-in first" | real | nothing (when the provider last sent anything, from scim_events) |
 | sso-008 | Path | Enforce status | "Okta only", "Scheduled for January 6", "Not scheduled", "Needs sign-in first" | real | nothing (from the saved rollout: enforced, scheduled for its day, or not scheduled) |
 | sso-009 | Path | Jump to a step | Clicking a tile scrolls to its section and puts #domains/#connect/#scim/#enforce in the address; opening with a hash scrolls there after load | real (client only) | nothing |
 | sso-010 | Domains | Explainer | "Add a TXT record to your DNS to prove the domain is yours. People with a verified address can only join through your sign-in, and nobody else can claim it." | real (content) | the claim rule: people on a verified domain sign in through the workspace's provider once it's on; joining without an invite (just-in-time) isn't built |
@@ -51,18 +51,18 @@ Who can get into the workspace and how, as four steps on one page with a progres
 | sso-045 | Wizard · 5 | "Turn on for Kirana Labs" | Shown after a successful test of a new setup; makes the connection card show the provider "connected just now by Akashdeep", hides the wizard, unlocks SCIM and enforcement, toast "Okta sign-in is on. Password and GitHub still work until you enforce it." | real | nothing (only after a test that worked and with a verified domain) |
 | sso-046 | Wizard | Nobody else affected until on | "Nobody else is affected until you turn it on." | real (content) | nothing |
 | sso-047 | SCIM | Explainer | "Your identity provider adds people, updates names and groups, and removes leavers within minutes. Removed people lose their seat on the next invoice." | real (content) | SCIM server behaviour (sso-055) |
-| sso-048 | SCIM | On/Off switch | Off: section dims and stops responding, toast "SCIM is off. People who leave keep access until you remove them in Members." with Undo; On: toast "SCIM is on. Okta can add and remove people again." | simulated | LEFT: SCIM isn't built yet |
+| sso-048 | SCIM | On/Off switch | Off: section dims and stops responding, toast "SCIM is off. People who leave keep access until you remove them in Members." with Undo; On: toast "SCIM is on. Okta can add and remove people again." | real | nothing (PUT /workspaces/{id}/scim; the SCIM endpoints refuse while it is off) |
 | sso-049 | SCIM | Locked until SSO is connected | Blurred overlay "Connect single sign-on first. SCIM uses the same app in your identity provider."; switch disabled | real (client only) | nothing |
-| sso-050 | SCIM | Base URL | `https://lovecode.example/scim/v2/kirana-labs` with Copy | sample | real base URL from server config + workspace slug |
-| sso-051 | SCIM | Bearer token (masked) | "lcs_••••…7f2a"; "Created Sep 4 by Akashdeep · last used by Okta 4 minutes ago" | sample | LEFT: SCIM isn't built yet |
+| sso-050 | SCIM | Base URL | `https://lovecode.example/scim/v2/kirana-labs` with Copy | real | nothing (the server's address + /scim/v2/<workspace address>) |
+| sso-051 | SCIM | Bearer token (masked) | "lcs_••••…7f2a"; "Created Sep 4 by Akashdeep · last used by Okta 4 minutes ago" | real | nothing (scim_tokens: last four, who made it, when the provider last used it) |
 | sso-052 | SCIM | "Generate new token" | Confirm dialog "Generate a new SCIM token? The current token stops working straight away. Paste the new one into Okta right after, or provisioning pauses until you do." | real (client only) | nothing |
-| sso-053 | SCIM | New token shown once | Masked value updates, "Created just now by Akashdeep · not used yet", green box "Copy this now. It won't be shown again." with the token and Copy; toast "The old token has stopped working. Paste the new one into Okta." | simulated | LEFT: SCIM isn't built yet |
-| sso-054 | SCIM | Group push | eng-payments → Payments (10 people), eng-storefront, eng-platform, eng-mobile, eng-data, eng-security | sample | groups.okta_group + SCIM /Groups membership |
-| sso-055 | SCIM | SCIM 2.0 endpoints | Implied by the base URL, the log entries (POST /Users, PATCH /Users, PATCH /Groups, GET /Users) | missing | LEFT: SCIM isn't built yet |
-| sso-056 | SCIM | Sync log | Time, icon (ok / problem / info), text, detail, source request; e.g. "Created Neha Kapoor and added them to Payments", "Rejected ravi.kumar@mail.example · Not on a verified domain…", "Deactivated Gabriel Silva · Suspended here; seat frees on Jan 1.", "Full sync · Checked 48 people and 6 groups, no changes" | sample | `scim_events` table written by the SCIM server; GET /workspaces/{id}/scim/events |
+| sso-053 | SCIM | New token shown once | Masked value updates, "Created just now by Akashdeep · not used yet", green box "Copy this now. It won't be shown again." with the token and Copy; toast "The old token has stopped working. Paste the new one into Okta." | real | nothing (POST /workspaces/{id}/scim/token: shown once, the old one stops at once) |
+| sso-054 | SCIM | Group push | eng-payments → Payments (10 people), eng-storefront, eng-platform, eng-mobile, eng-data, eng-security | real | nothing (groups the provider pushed: groups.idp_group and their people) |
+| sso-055 | SCIM | SCIM 2.0 endpoints | Implied by the base URL, the log entries (POST /Users, PATCH /Users, PATCH /Groups, GET /Users) | real | nothing (/scim/v2/{slug}: ServiceProviderConfig, ResourceTypes, Users and Groups with GET, POST, PUT, PATCH, DELETE and eq filters) |
+| sso-056 | SCIM | Sync log | Time, icon (ok / problem / info), text, detail, source request; e.g. "Created Neha Kapoor and added them to Payments", "Rejected ravi.kumar@mail.example · Not on a verified domain…", "Deactivated Gabriel Silva · Suspended here; seat frees on Jan 1.", "Full sync · Checked 48 people and 6 groups, no changes" | real | nothing (scim_events, written by every SCIM request) |
 | sso-057 | SCIM | All / Problems filter | Segmented filter with the problem count; empty "No problems in the last 30 days." | real (client only) over sample log | nothing |
-| sso-058 | SCIM | "Sync now" | Spinner "Syncing", "Asking Okta for changes…" 1.4 s, then a new "Full sync" row slides in, "Last sync just now", filter back to All | simulated | SCIM is push-based; a "sync now" needs the IdP's API (Okta API token) or is reworded to "Re-check" — POST …/scim/sync |
-| sso-059 | SCIM | Last sync meta | "Last sync 4 minutes ago" | sample | last scim_events time |
+| sso-058 | SCIM | "Sync now" | Spinner "Syncing", "Asking Okta for changes…" 1.4 s, then a new "Full sync" row slides in, "Last sync just now", filter back to All | differs | SCIM is pushed by the provider, so "Sync now" reads the latest log again rather than asking the provider |
+| sso-059 | SCIM | Last sync meta | "Last sync 4 minutes ago" | real | nothing (the latest scim_events time) |
 | sso-060 | Enforce | Status badge | "Starts January 6" / "Not scheduled" / green "Enforced" | real | nothing (sso_enforcement: enforce_at, enforced_at) |
 | sso-061 | Enforce | Explainer | "Make Okta the only way into Kirana Labs for anyone with a verified address…" | real (content) | nothing |
 | sso-062 | Enforce | Locked until ready | Overlay "Verify a domain and connect single sign-on before you enforce it." or "Connect single sign-on before you enforce it."; break-glass card "Set up after single sign-on." | real (client only) | nothing |
@@ -107,4 +107,4 @@ Who can get into the workspace and how, as four steps on one page with a progres
 - Done Dec 26: server-side sessions (auth_sessions rows, sid in the token, cached check) with sign out one/everywhere and per-workspace idle and longest-session limits (workspaces.session_idle_minutes / session_max_hours via PATCH /workspaces/{id}); enforcement can now revoke sessions.
 
 ## Counts
-real: 40 · real (client only): 27 · sample: 12 · simulated: 7 · missing: 2 · differs: 0 · total: 88
+real: 51 · real (client only): 26 · sample: 5 · simulated: 4 · missing: 1 · differs: 1 · total: 88

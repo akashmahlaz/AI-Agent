@@ -21,13 +21,13 @@ The hand-off page between the agents and a pull request. It tells the story of t
 | review-011 | Contents rail | File tree | Grouped by folder, file name, open-note count badge, +/− | real | GET /agent/conversations/{id}/changes (exists) + new files read one by one (max 30) |
 | review-012 | Contents rail | File link | Jumps to the file card | real (client only) | nothing |
 | review-013 | Contents rail | Viewed progress | "Viewed 0 of 9" with a bar; viewed files dim in the tree | real (client only) | Viewed marks are lost on reload. Needs saved review state: review_file_views (conversation_id, user_id, path, viewed_at) or per-user localStorage keyed by task |
-| review-014 | Summary | State pill | "Ready for review · worked 13m 52s" | differs | "worked" is the task's age (updated − created), not working time. Needs summed run durations (runs.started_at/completed_at) |
+| review-014 | Summary | State pill | "Ready for review · worked 13m 52s" | real | nothing (the top-level runs' time) |
 | review-015 | Summary | Title | Task title | real | nothing |
 | review-016 | Summary | Lead | A written hand-off paragraph of what changed and what to look at | differs | Real task shows the first paragraph of the user's request. Needs an agent-written hand-off summary saved at run end (runs.summary or a `handoff` part) |
 | review-017 | Summary | Stat: files | "9 files" | real | nothing |
 | review-018 | Summary | Stat: +/− | "+412 −88"; updates after a fix (+4) | real | Refreshes after a live ask (invalidates /changes) |
 | review-019 | Summary | Stat: tests passed | "212 tests passed"; becomes 213 after the fix | real | nothing (the Tester's recorded checks, run_checks) |
-| review-020 | Summary | Stat: break attempts (team) | "6 break attempts" | missing | Hidden on a real task. Needs a Tester agent that records break attempts (break_attempts: run_id, title, text, test_name, fixed) |
+| review-020 | Summary | Stat: break attempts (team) | "6 break attempts" | real | nothing (the Tester's record_break_attempt tool, break_attempts) |
 | review-021 | Summary | Stat: open notes | "2 open notes", live as notes resolve | real (client only) | Count is right, but a real task starts with 0 notes (see review-048) |
 | review-022 | Summary | Relay: what each agent did (team) | Four entries P/C/T/R with time and first-person account | real | nothing (one entry per agent's turn, in its own name) |
 | review-023 | Summary | Worth your attention (team) | Reviewer's list: three items with file and line, "Open note ↓" / "See change ↓" | real | nothing (the Reviewer's submit_review items, linked to their lines) |
@@ -41,7 +41,7 @@ The hand-off page between the agents and a pull request. It tells the story of t
 | review-031 | Checks | Square hover/focus | Caption shows "suite · 14 tests passed in 0.9s" or the broken test's story | real (client only) | Needs review-030 data |
 | review-032 | Checks | Legend | Passed / Broke it first, then fixed | real | nothing |
 | review-033 | Checks | Fresh square | After the fix a new pink square pops into methods.test.ts and the suite count updates | real (client only) | Sample only; needs live test results pushed after a fix (SSE event checks-updated) |
-| review-034 | Checks | Broken list (team) | Six "tried to break it" items with bold titles | missing | Hidden on a real task. Needs break_attempts (review-020) |
+| review-034 | Checks | Broken list (team) | Six "tried to break it" items with bold titles | real | nothing (the attempts that broke the change, fixed or not yet) |
 | review-035 | Changes | Heading + sub | "Nine files, read line by line"; comment vs ask explained | real | Heading count follows the files |
 | review-036 | Changes | Unified / Split | Segmented switch re-renders every file | real (client only) | nothing |
 | review-037 | Changes | Split disabled when narrow | Under 760px Split is disabled with a tooltip and falls back to Unified | differs | App falls back to Unified; check the disabled state and tooltip match |
@@ -125,4 +125,4 @@ The hand-off page between the agents and a pull request. It tells the story of t
 - Done Dec 26: publish_changes pushes only the task's own branch and never opens a PR; PRs open only from this page
 
 ## Counts
-real: 45 · real (client only): 39 · sample: 1 · simulated: 1 · missing: 3 · differs: 10 · total: 99
+real: 48 · real (client only): 39 · sample: 1 · simulated: 1 · missing: 1 · differs: 9 · total: 99

@@ -47,7 +47,7 @@ One page for everything you set once: your account and sign-in, notifications an
 | settings-037 | Notifications | Quiet hours switch | On/off; hides the From/To row when off | real (saved with PUT /preferences quietHours) | nothing (the push sender holds notifications in quiet hours, in the saved time zone, and sends one summary when they end) |
 | settings-038 | Notifications | From / to | 21:00–23:00 → 06:00–08:00 selects | real (saved) | Same as settings-037 |
 | settings-039 | Notifications | Let urgent asks through | Switch | real (saved) | "agent is blocked" events and the push sender honouring this flag |
-| settings-040 | Team | Seats line | "4 members · 669.4 of 1,000 pooled hours used" with a meter; note "$40 per member… each new member adds 250 hours… once they accept"; pending invites counted | sample | Needs workspaces + members + usage metering (workspace hours) + plan (GET /workspaces/{id}/seats) |
+| settings-040 | Team | Seats line | "4 members · 669.4 of 1,000 pooled hours used" with a meter; note "$40 per member… each new member adds 250 hours… once they accept"; pending invites counted | real | nothing (members and invites, this month's hours from GET /me/usage, the pool from the plan) |
 | settings-041 | Team | Invite form | Email + role (Member/Admin/Viewer) + Send invite | real | nothing (POST /workspaces/{id}/invites with the role; invite email; accept at /invite/$token) |
 | settings-042 | Team | Invite errors | "Enter a valid email address."; "That person is already in the workspace."; on Free/Pro "… is for one person. Switch to Team to invite members."; error clears on typing | real (client only) | Server must check the same (duplicate, plan) |
 | settings-043 | Team | Invite sent | Row with an envelope avatar, "Invite sent" tag, Cancel invite; toast "Invite sent to …" | real | nothing (pending invites from GET /workspaces/{id}/invites) |
@@ -101,8 +101,8 @@ One page for everything you set once: your account and sign-in, notifications an
 | settings-091 | Billing | Payment method | "Visa ending 4242 · Expires 08/28 · charged on the 1st" | sample | BLOCKED: payment provider (saved payment method) |
 | settings-092 | Billing | Update card | Dialog: card details are entered on the processor's secure page; "Continue to secure page" | simulated | BLOCKED: payment provider hosted page (Checkout / customer portal) |
 | settings-093 | Billing | Billing details form | Company or name, Invoices go to (email check), GSTIN or VAT (optional), Country; Save details, toast | simulated | billing_details on the workspace + PUT /billing/details; tax number check (GSTIN format) |
-| settings-094 | Billing | Invoices table | Date, number, amount, Paid tag, View | sample | BLOCKED: payment provider invoices (GET /billing/invoices) |
-| settings-095 | Billing | Invoice dialog | Lines: plan × members, extra hours, "Model usage · Billed by your providers", total; Print | sample | Same; Print uses the browser (real client only) |
+| settings-094 | Billing | Invoices table | Date, number, amount, Paid tag, View | real | nothing (the workspace's drafted invoices, GET /workspaces/{id}/billing; "Not charged" until payments exist) |
+| settings-095 | Billing | Invoice dialog | Lines: plan × members, extra hours, "Model usage · Billed by your providers", total; Print | real | nothing (the invoice's own seats, prices and extra hours; Print uses the browser) |
 | settings-096 | Usage | Period switch | December / November; note "Dec 1 to today · resets January 1" / "closed" | real | nothing (this month and last from GET /me/usage?month=) |
 | settings-097 | Usage | Tile: hours used | "1,712.8 of 1,000 included" with a bar | real (hours from the workspace's runs, by the minute) | The included pool follows the plan, which is sample until billing exists |
 | settings-098 | Usage | Tile: projected / extra | Projected by month end with the overage cost, or extra hours billed last month | sample | Same + plan's extra-hour rate |
@@ -140,4 +140,4 @@ One page for everything you set once: your account and sign-in, notifications an
 - Usage metering: workspace hours per day from sandbox time, tasks, PRs, tokens per period, by repository (and by agent once agents are real); 80%/100% alerts, overage rule and spending cap enforced on POST /agent/runs
 
 ## Counts
-real: 66 · real (client only): 25 · sample: 6 · simulated: 6 · missing: 4 · differs: 10 · total: 117
+real: 69 · real (client only): 25 · sample: 3 · simulated: 6 · missing: 4 · differs: 10 · total: 117

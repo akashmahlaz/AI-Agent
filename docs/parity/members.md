@@ -6,12 +6,12 @@ Where an admin manages the people of a workspace: a seat strip that shows every 
 |---|---|---|---|---|---|
 | members-001 | Top bar | Breadcrumb "Kirana Labs · Members" | Workspace and tab | real | nothing |
 | members-002 | Top bar | "Invite people" (primary) | Opens the invite dialog | real (client only) | nothing (sending in members-096) |
-| members-003 | Header | Title and explainer | "Members · Roles decide what someone can change. Groups decide which repositories their agents can open. Everyone signs in through Okta." | sample (Okta named from sample) | SSO provider name from SSO settings |
+| members-003 | Header | Title and explainer | "Members · Roles decide what someone can change. Groups decide which repositories their agents can open. Everyone signs in through Okta." | real | nothing (the connected provider's name from GET /workspaces/{id}/sso; "until you turn on single sign-on" when none) |
 | members-004 | Header | "Export CSV" | Spinner "Preparing" for 0.9 s, then toast "kirana-labs-members.csv · 48 rows, with roles, groups and hours" | real | nothing (server builds the CSV with name, email, role, status, groups, sign-in, last active, joined, tasks, hours) |
 | members-005 | Seat strip | Seat count | "48 seats" (1 seat for just you) | real | nothing |
 | members-006 | Seat strip | Active / suspended | "46 active · 2 suspended" | real | nothing |
 | members-007 | Seat strip | Seat dots | One dot per member (suspended light grey), one hollow dot per pending invite; key below: Member seat / Suspended, still billed until removed / Invited, not billed yet | real | nothing |
-| members-008 | Seat strip | Monthly cost | "$1,920 a month" ($40 × seats) | sample | seat price from the plan — BLOCKED for real charging: payment provider not chosen |
+| members-008 | Seat strip | Monthly cost | "$1,920 a month" ($40 × seats) | real | nothing for showing it (seats × the seat price from GET /workspaces/{id}/billing); charging stays with payments |
 | members-009 | Seat strip | Pending note | "3 invites pending · billed once they accept" or "No invites pending" | real | nothing |
 | members-010 | Seat strip | Updates after changes | Redraws after invites, removals and suspensions | real | nothing |
 | members-011 | Tabs | People / Groups / Pending invites / Roles | Counts: People 48, Groups 6, Pending invites 5 (all invites incl. bounced/expired) | real | nothing |
@@ -29,7 +29,7 @@ Where an admin manages the people of a workspace: a seat strip that shows every 
 | members-023 | People · row | Person | Avatar, name, "You" badge for the signed-in owner, Suspended (red) or New (blue) tag, email | real | nothing |
 | members-024 | People · row | Role pill | Coloured pill with dot | real | nothing |
 | members-025 | People · row | Group chips | One chip per group with its colour | real | nothing |
-| members-026 | People · row | Sign-in | "Okta" with icon, or "GitHub" in orange with tooltip "Signs in with GitHub only. Okta is required from January 6." | sample | per-member sign-in method (oauth_accounts provider / SSO identity) + SSO enforcement date |
+| members-026 | People · row | Sign-in | "Okta" with icon, or "GitHub" in orange with tooltip "Signs in with GitHub only. Okta is required from January 6." | real | nothing (each person's own sign-in: Google, Email or GitHub; the provider's required day from the rollout) |
 | members-027 | People · row | Last active | "Now", "12 min ago", "3h ago", "Yesterday", "4 days ago", "2 weeks ago", "Over a month ago"; under 15 min highlighted; new members "Joined today" | real | nothing |
 | members-028 | People · row | Hours | Agent hours this month with a small bar scaled to the top member | real | nothing (hours = run time this month, from runs) |
 | members-029 | People · row | Open the drawer | Click a row (not its checkbox) or press Enter/Space on the focused row; "more" button too | real (client only) | nothing |
@@ -59,8 +59,8 @@ Where an admin manages the people of a workspace: a seat strip that shows every 
 | members-053 | Drawer | Role and "Change" | Role and its description; "Change" opens the role dialog (not for the owner) | real | nothing |
 | members-054 | Drawer | Groups toggles | "Click to add or remove"; toggling joins/leaves; can't leave the last group ("Everyone needs at least one group"); toasts "Meera joined Data. Their agents can open data-pipelines" / "Meera left Payments" with Undo | real | nothing |
 | members-055 | Drawer | Repositories their agents can open | Every workspace repo, reachable ones "via Payments, Security", others struck through "no group" | real | nothing (runs and the agent’s GitHub tools only reach the starter’s group repositories) |
-| members-056 | Drawer | Sign-in line | Okta: "Okta single sign-on · Provisioned by SCIM · 2 devices signed in"; GitHub: "GitHub only · Needs Okta from January 6. Reminder sent Dec 23." | sample | sign-in method, SCIM-provisioned flag, active session/device count, last reminder date |
-| members-057 | Drawer | "Remind" (GitHub-only) | Button turns "Reminded" (disabled), toast "Sent Meera a link to sign in with Okta" | simulated (nothing sent) | POST /workspaces/{id}/members/{uid}/sso-reminder → email — needs an email service |
+| members-056 | Drawer | Sign-in line | Okta: "Okta single sign-on · Provisioned by SCIM · 2 devices signed in"; GitHub: "GitHub only · Needs Okta from January 6. Reminder sent Dec 23." | real | nothing (how they sign in, and the provider and its required day when single sign-on is on) |
+| members-057 | Drawer | "Remind" (GitHub-only) | Button turns "Reminded" (disabled), toast "Sent Meera a link to sign in with Okta" | real | nothing (POST /workspaces/{id}/members/{uid}/sso-reminder sends the email) |
 | members-058 | Drawer | "Sign out everywhere" | Button turns "Signed out", toast "Meera is signed out on every device" | real | nothing |
 | members-059 | Drawer | Recent activity | Three recent actions with times; new members "Joined through an invite from Meera Iyer · today"; "Audit log" link | real | nothing |
 | members-060 | Drawer | Ownership (owner only) | "You own Kirana Labs · Billing and deleting the workspace are yours. Hand it to an admin if you leave." with "Transfer" → toast "Pick an admin in their profile, then confirm by email" | simulated | POST /workspaces/{id}/ownership/transfer {to} with email confirmation link |
@@ -72,7 +72,7 @@ Where an admin manages the people of a workspace: a seat strip that shows every 
 | members-066 | Group dialog | Title and name | Group name (or "New group"); name required: "Give the group a name." with red field and focus | real | nothing |
 | members-067 | Group dialog | Lead | Select from the group's members (new group: any non-viewer, "Choose a lead"); hint "Asked first when a pull request needs a second person." | real | nothing |
 | members-068 | Group dialog | Repositories | Checkbox per workspace repo, each noting which other groups have it ("no other group") | real | nothing |
-| members-069 | Group dialog | Synced from Okta | Okta group "eng-payments" with "Synced" tag; new group "Not linked yet" | sample | groups.okta_group (SCIM group push) + sync status |
+| members-069 | Group dialog | Synced from Okta | Okta group "eng-payments" with "Synced" tag; new group "Not linked yet" | real | nothing (the provider group SCIM keeps it in step with, groups.idp_group; hidden when none) |
 | members-070 | Group dialog | Save / Create | Save: toast "Payments saved"; Create: adds a grey group, toast "Data created. Add people from their profiles." | real | nothing |
 | members-071 | Group dialog | Delete a group | Not in the design | missing (design shows no delete) | nothing — list only; confirm whether a delete is wanted |
 | members-072 | Groups | Lead approves first | Policies that need a second person ask the group lead first | missing | approval routing in the review/PR flow using groups.lead |
@@ -96,8 +96,8 @@ Where an admin manages the people of a workspace: a seat strip that shows every 
 | members-090 | Invite dialog | Role choice | Member (default), Admin, Viewer with descriptions | real (client only) | nothing |
 | members-091 | Invite dialog | Groups choice | Group chips (toggle); hint lists the repositories their agents can open, or "Pick at least one group." | real | nothing |
 | members-092 | Invite dialog · seat counter | Seats if everyone accepts | "48 + 3 pending + 2 new"; dots: members, hollow pending, pulsing orange new (max 120) | real | nothing |
-| members-093 | Invite dialog · seat counter | Today → When all accept | "$1,920 a month" → "$2,120 a month · Team, $40 a seat"; the second figure bumps each time it changes | sample | plan price — BLOCKED for real charging: payment provider |
-| members-094 | Invite dialog · seat counter | Fine print | "Nothing is charged when you send. Each of the N who accept adds a prorated $9 for the rest of December, then $40 a month, and 250 hours to the shared pool (12,000 → 12,750 if all pending and new invites are accepted)." | sample | proration from billing period + pool size |
+| members-093 | Invite dialog · seat counter | Today → When all accept | "$1,920 a month" → "$2,120 a month · Team, $40 a seat"; the second figure bumps each time it changes | real | nothing for showing it (the seat price from GET /workspaces/{id}/billing); charging stays with payments |
+| members-094 | Invite dialog · seat counter | Fine print | "Nothing is charged when you send. Each of the N who accept adds a prorated $9 for the rest of December, then $40 a month, and 250 hours to the shared pool (12,000 → 12,750 if all pending and new invites are accepted)." | real | nothing (the prorated price for what is left of this month, from the real seat price) |
 | members-095 | Invite dialog | Send button | "Send N invites" (new + fresh links); disabled with no addresses or no group; footer "Pick a group first." / "Invites expire after 7 days." | real (client only) | nothing |
 | members-096 | Invite dialog | Send | Adds new pending invites (outside-domain marked), refreshes re-invites, redraws seats, switches to Pending invites, toast "Sent N invites. Seats bill as people accept." | real | nothing |
 | members-097 | Invite dialog | Opens from ?invite=1 | Overview's "Invite people" link opens the page with the dialog open | real (client only) | nothing |
@@ -130,4 +130,4 @@ Where an admin manages the people of a workspace: a seat strip that shows every 
 - Done Dec 26: workspace_members (role, status, joined), groups/group_members/group_repos, workspace_invites, GET/PATCH/bulk members, suspend/restore/remove (+ Undo), sign out everywhere, members.csv, groups CRUD and membership with the at-least-one rule, invites (create with checks, resend, resend all, fix, revoke, restore, copy link), audit rows for each; runs and the agent only reach the starter's group repositories. Left: ownership pick-an-admin control, merged PR counts, SSO/SCIM lines, seat price (BLOCKED).
 
 ## Counts
-real: 61 · real (client only): 32 · sample: 10 · simulated: 2 · missing: 3 · differs: 0 · total: 108
+real: 69 · real (client only): 32 · sample: 3 · simulated: 1 · missing: 3 · differs: 0 · total: 108

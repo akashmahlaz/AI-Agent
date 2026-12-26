@@ -23,7 +23,7 @@ The heart of the product: a sidebar of running, ready and finished tasks; a task
 | app-015 | Sidebar | Task click | Opens the task's thread; closes the phone drawer | real | nothing |
 | app-016 | Sidebar | Task list data | All task titles, repos, times | real | GET /agent/conversations (exists) |
 | app-017 | Sidebar | Live flip on finish | When the live run ends, the row's spinner becomes a green dot and its time becomes "now" | real | nothing (queries refetch when the run ends) |
-| app-018 | Sidebar | User row | Avatar initial, name "Akashdeep", plan line "Pro · 3 agents free" | sample | Name and initial are real (GET /auth/me). Plan line is hard-coded: needs billing plan + free agent allowance (GET /billing/plan) |
+| app-018 | Sidebar | User row | Avatar initial, name "Akashdeep", plan line "Pro · 3 agents free" | real | nothing (the workspace's plan; a team workspace shows your role and its name) |
 | app-019 | Sidebar | Settings link | Gear in the user row opens Settings | real | nothing |
 | app-020 | Sidebar | Scrolling list | Task list scrolls on its own; header and user row stay | real (client only) | nothing |
 | app-021 | Top bar | Title | Task title (ellipsis when long); "New task" on the empty state | real | GET /agent/conversations/{id} title |
@@ -135,4 +135,4 @@ The heart of the product: a sidebar of running, ready and finished tasks; a task
 - Web only: draw subagent-* events; green/red test tails; "Stopped by you" on cancel; compaction progress text; autofocus on New task; resolve ⌘K (palette vs New task)
 
 ## Counts
-real: 75 · real (client only): 27 · sample: 3 · simulated: 0 · missing: 0 · differs: 7 · total: 112
+real: 76 · real (client only): 27 · sample: 2 · simulated: 0 · missing: 0 · differs: 7 · total: 112
