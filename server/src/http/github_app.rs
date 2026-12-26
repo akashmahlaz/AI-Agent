@@ -122,14 +122,25 @@ fn app_jwt(cfg: &AppConfig) -> AppResult<String> {
 /// An installation token (valid an hour), cached until 5 minutes before it
 /// expires so each run doesn't ask GitHub again.
 async fn installation_token(cfg: &AppConfig, installation_id: i64) -> AppResult<String> {
-    static CACHE: std::sync::LazyLock<Mutex<HashMap<i64, (String, i64)>>> =
+    scoped_token(cfg, installation_id, None).await
+}
+
+/// An installation token that reaches only one repository (its name, no
+/// owner) when `repo` is given: the GitHub API's `repositories` list.
+async fn scoped_token(cfg: &AppConfig, installation_id: i64, repo: Option<&str>) -> AppResult<String> {
+    static CACHE: std::sync::LazyLock<Mutex<HashMap<(i64, String), (String, i64)>>> =
         std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
     let now = Utc::now().timestamp();
-    if let Some((token, exp)) = CACHE.lock().expect("token cache").get(&installation_id) {
+    let key = (installation_id, repo.unwrap_or("").to_ascii_lowercase());
+    if let Some((token, exp)) = CACHE.lock().expect("token cache").get(&key) {
         if *exp - 300 > now {
             return Ok(token.clone());
         }
     }
+    let body = match repo {
+        Some(r) => json!({ "repositories": [r] }),
+        None => json!({}),
+    };
     #[derive(Deserialize)]
     struct Minted {
         token: String,
@@ -140,6 +151,7 @@ async fn installation_token(cfg: &AppConfig, installation_id: i64) -> AppResult<
         .header(header::ACCEPT, "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
         .bearer_auth(app_jwt(cfg)?)
+        .json(&body)
         .send()
         .await
         .map_err(|e| AppError::ServiceUnavailable(format!("github app token: {e}")))?;
@@ -154,7 +166,7 @@ async fn installation_token(cfg: &AppConfig, installation_id: i64) -> AppResult<
     CACHE
         .lock()
         .expect("token cache")
-        .insert(installation_id, (minted.token.clone(), minted.expires_at.timestamp()));
+        .insert(key, (minted.token.clone(), minted.expires_at.timestamp()));
     Ok(minted.token)
 }
 
@@ -192,6 +204,19 @@ pub async fn token_for_user(state: &AppState, user_id: Uuid) -> AppResult<Option
     Ok(row
         .and_then(|r| r.try_get::<Option<String>, _>("access_token_ciphertext").ok().flatten())
         .filter(|t| !t.is_empty()))
+}
+
+/// The token for one task's GitHub work: through the app, it reaches only
+/// the task's repository (owner/name); a token linked the older way is
+/// what it is.
+pub async fn token_for_repo(state: &AppState, user_id: Uuid, repo: &str) -> AppResult<Option<String>> {
+    let name = repo.rsplit('/').next().unwrap_or(repo);
+    if let (Some(cfg), Some((installation, _))) = (app_config(), linked_installation(state, user_id).await?) {
+        if !name.is_empty() {
+            return scoped_token(cfg, installation, Some(name)).await.map(Some);
+        }
+    }
+    token_for_user(state, user_id).await
 }
 
 /// Whether the user has GitHub linked, and through what.

@@ -183,7 +183,8 @@ pub async fn open_pull_request(
         }
     }
 
-    let gh = super::github_app::token_for_user(&state, user_id)
+    // The token reaches only this task's repository.
+    let gh = super::github_app::token_for_repo(&state, user_id, &task.repo)
         .await?
         .ok_or_else(|| AppError::BadRequest("Connect GitHub first.".into()))?;
     let root = super::agent::workspace_path_for(&state, &user_id, &id, None)?;
