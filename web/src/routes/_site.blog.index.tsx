@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { NAME } from '@/lib/brand'
-import { isTopic, type Topic } from '@/site/pages/blog/blog.data'
+import { isTopic, type Topic } from '@/site/pages/blog/topics'
 import { BlogPage } from '@/site/pages/blog/blog-page'
 
 type BlogSearch = { topic?: Topic }
