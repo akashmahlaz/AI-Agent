@@ -5,7 +5,7 @@
 // workspace's own; the sample comes back for the other preview states.
 import { useQuery } from '@tanstack/react-query'
 import { api, apiFetch, ApiError, API_URL, post } from '@/lib/api'
-import { EXPORT_PEOPLE, HOLD_REPOS, LIFE, NAMES, PERSON_ID, REVIEW_DATES, TODAY, type DeletionRequest, type Hold } from './compliance.data'
+import { EXPORT_PARTS, EXPORT_PEOPLE, HOLD_REPOS, LIFE, NAMES, PERSON_ID, REVIEW_DATES, TODAY, type DeletionRequest, type Hold } from './compliance.data'
 
 export interface ApiRequest {
   id: string
@@ -72,7 +72,7 @@ const n = (v: number | undefined) => (v ?? 0).toLocaleString('en-US')
 const long = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
 const short = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
 
-const SAMPLE = { today: TODAY.getTime(), names: [...NAMES], exportPeople: [...EXPORT_PEOPLE], repos: [...HOLD_REPOS], life: LIFE.map((l) => ({ ...l })) }
+const SAMPLE = { today: TODAY.getTime(), names: [...NAMES], exportPeople: [...EXPORT_PEOPLE], repos: [...HOLD_REPOS], life: LIFE.map((l) => ({ ...l })), parts: EXPORT_PARTS.map((p) => p[2]) }
 
 export function applySample() {
   TODAY.setTime(SAMPLE.today)
@@ -81,6 +81,16 @@ export function applySample() {
   replace(HOLD_REPOS, SAMPLE.repos)
   for (const k of Object.keys(PERSON_ID)) delete PERSON_ID[k]
   SAMPLE.life.forEach((l, i) => Object.assign(LIFE[i]!, l))
+  SAMPLE.parts.forEach((v, i) => (EXPORT_PARTS[i]![2] = v))
+}
+
+const size = (b: number) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : '<1 MB')
+/** Real sizes beside each part of an export. */
+export function applyEstimate(sizes: Record<string, number>) {
+  for (const p of EXPORT_PARTS) {
+    const v = sizes[p[0] === 'autos' ? 'automations' : p[0]]
+    if (v != null) p[2] = size(v)
+  }
 }
 
 export function toHold(h: ApiHold): Hold {

@@ -17,7 +17,7 @@ import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { useWorkspaceId } from '@/app/org/workspace'
 import { AdminTop } from '../shell'
-import { applyLive, applySample, complianceApi, toRequest, useLiveCompliance } from './compliance.api'
+import { applyEstimate, applyLive, applySample, complianceApi, toRequest, useLiveCompliance } from './compliance.api'
 import { addDays, AUDIT_MONTHS, daysBetween, fmtDay, freshHolds, freshRequests, LIFE, REPORTS, TODAY, type DeletionRequest, type Hold } from './compliance.data'
 import { HoldDialog, RequestDialog, RunDialog, type NewHold, type NewRequest } from './dialogs'
 import { ExportCard } from './export'
@@ -119,7 +119,7 @@ export function CompliancePage() {
     if (!isLive || !wsId) return
     let on = true
     const mb = (b: number) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : '<1 MB')
-    complianceApi.estimate(wsId).then((e) => on && setSizes((s) => ({ ws: mb(e.total), person: s?.person ?? mb(e.total / 20) })), () => {})
+    complianceApi.estimate(wsId).then((e) => on && (applyEstimate(e.sizes), true) && setSizes({ ws: mb(e.total), person: '' }), () => {})
     return () => {
       on = false
     }
