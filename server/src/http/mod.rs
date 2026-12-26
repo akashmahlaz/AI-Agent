@@ -357,7 +357,17 @@ pub fn router(state: AppState) -> Router {
         }
         None => router,
     };
-    router.layer(cors(state))
+    // Browsers keep to HTTPS for a year once they've seen the site over it.
+    let https = state.config.web_origin.starts_with("https://");
+    let router = router.layer(cors(state));
+    if https {
+        router.layer(tower_http::set_header::SetResponseHeaderLayer::if_not_present(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        ))
+    } else {
+        router
+    }
 }
 
 fn cors(state: AppState) -> CorsLayer {

@@ -50,7 +50,7 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 | security-042 | 03 Secrets | "Model keys are sealed" | Encrypted with a key unique to your account, decrypted only in memory | differs (AES-256-GCM with one server key, not per account) | security-048 |
 | security-043 | 03 Secrets | "Keys are write-only to you" | Saved keys can be replaced or deleted but never shown again | real (GET /providers returns no key) | nothing |
 | security-044 | 03 Secrets | "Secrets are kept out of transcripts" | Values that look like keys or tokens are masked in threads and logs | missing (built says "Planned") | Redaction pass on stored messages, tool output and /logs (patterns for sk-, ghp_, github_pat_, AKIA, PEM blocks, high-entropy strings) |
-| security-045 | 04 Encryption | In transit | TLS 1.2+, 1.3 preferred, HSTS on all domains | differs (HTTPS via Cloudflare; the server sends no HSTS header) | Strict-Transport-Security header (server or Cloudflare setting) |
+| security-045 | 04 Encryption | In transit | TLS 1.2+, 1.3 preferred, HSTS on all domains | real | nothing (HTTPS through Cloudflare; the server sends Strict-Transport-Security for a year when it is served over HTTPS) |
 | security-046 | 04 Encryption | At rest | AES-256 for databases, backups, workspace disks, transcripts | missing (only model keys encrypted) | Encrypted Postgres volume/backups and encrypted task disks (cloud disk encryption or LUKS) |
 | security-047 | 04 Encryption | Key management | Managed key service, yearly rotation, keys apart from data | missing | KMS (e.g. AWS KMS) holding the key-encryption key; rotation job |
 | security-048 | 04 Encryption | Per-account keys | Envelope encryption, a data key per account | missing | users.data_key_ciphertext (wrapped by KMS); re-encrypt provider keys per account |
@@ -99,4 +99,4 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 - Business/BLOCKED: SOC 2, pen test, counsel-reviewed DPA, written policy PDFs, staffed security inbox, operational access controls
 
 ## Counts
-real: 16 · real (client only): 19 · sample: 0 · simulated: 1 · missing: 18 · differs: 24 · total: 78
+real: 17 · real (client only): 19 · sample: 0 · simulated: 1 · missing: 18 · differs: 23 · total: 78

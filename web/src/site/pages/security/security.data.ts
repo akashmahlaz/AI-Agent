@@ -162,7 +162,7 @@ export const SECRETS: Spec[] = [
 ]
 
 export const ENCRYPTION: Spec[] = [
-  { b: 'In transit', t: 'Every connection to the site and the app uses HTTPS.' },
+  { b: 'In transit', t: 'Every connection to the site and the app uses HTTPS, and browsers are told to use nothing else (HSTS).' },
   { b: 'Keys at rest', t: 'Model provider keys are encrypted with AES-256-GCM before they are saved.' },
   { b: 'Planned: everything at rest', t: 'Encryption at rest for the database, backups and task folders, beyond your keys, is planned.' },
   { b: 'Planned: per-account keys', t: 'A separate encryption key for each account, kept in a managed key service and rotated regularly, is planned.' },
