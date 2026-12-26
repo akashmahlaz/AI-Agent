@@ -69,3 +69,14 @@ alter table workspaces add column if not exists cost_center text;
 
 -- Runs of one repository (the moves check what's still running there).
 create index if not exists conversations_repo_idx on conversations(workspace_id, lower(repo)) where repo is not null;
+
+-- People who asked to hear when a maintenance window is done (states.html).
+create table if not exists maintenance_watchers (
+  incident_id uuid not null references status_incidents(id) on delete cascade,
+  user_id uuid not null references users(id) on delete cascade,
+  email text not null,
+  notified_at timestamptz,
+  created_at timestamptz not null default now(),
+  primary key (incident_id, user_id)
+);
+create index if not exists maintenance_watchers_due_idx on maintenance_watchers(incident_id) where notified_at is null;
