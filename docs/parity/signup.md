@@ -30,7 +30,7 @@ What the server's auth does today: POST /auth/signup takes email, password (12+ 
 | signup-022 | Form | Email inside password | "Leave your email out of your password." when the local part (over 3 letters) is in the password | real (client only) | Same check on the server |
 | signup-023 | Form | Password error clears | Clears once 12+ characters while typing | real (client only) | nothing |
 | signup-024 | Form | Focus first error | Email error focuses email, else password; aria-invalid set | real (client only) | nothing |
-| signup-025 | Form | Create account | Spinner "Creating your account", composer says "We sent a 6-digit code to <email>.", email kept in sessionStorage, then the verify screen | differs (POST /auth/signup creates the account and signs in at once, then goes to /onboarding; no code is sent and verify is skipped) | POST /auth/signup creates the user with email_verified_at null and emails a 6-digit code (email provider + email_codes table); web goes to /verify |
+| signup-025 | Form | Create account | Spinner "Creating your account", composer says "We sent a 6-digit code to <email>.", email kept in sessionStorage, then the verify screen | real | nothing |
 | signup-026 | Art | Composer line while creating | "We sent a 6-digit code to <email>." with the live style | differs (built: "Setting up the workspace for <email>.") | Restore once codes are sent |
 | signup-027 | Form | Email already registered (not in design) | Built shows "There's already an account for that email. Log in instead." on 409 | real | Decide: keep, or once verification exists show the normal flow and email the owner instead (avoids revealing which emails have accounts) |
 | signup-028 | Form | Other server errors (not in design) | Built shows the server message under the password | real | nothing |
@@ -57,4 +57,4 @@ What the server's auth does today: POST /auth/signup takes email, password (12+ 
 - Real separate agent roles; per-task microVM; person-triggered PR
 
 ## Counts
-real: 12 · real (client only): 17 · sample: 0 · simulated: 0 · missing: 1 · differs: 9 · total: 39
+real: 13 · real (client only): 17 · sample: 0 · simulated: 0 · missing: 1 · differs: 8 · total: 39

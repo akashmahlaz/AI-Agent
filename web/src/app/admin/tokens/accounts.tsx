@@ -2,11 +2,15 @@
 // the selection) and the chosen account's details on the right.
 import { Link } from '@tanstack/react-router'
 import type { KeyboardEvent, Ref } from 'react'
-import { G } from '@/app/org/data'
+import { G, type GroupId } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import { Tag } from '@/app/ui-kit/chips'
 import { Check, Lock, UseIconSvg } from './icons'
 import { CHART_DAYS, SCOPE_KEYS, SCOPES, type Rich, type ServiceAccount } from './tokens.data'
+
+/** The owning group's name and colour. */
+export const grp = (s: ServiceAccount) => (s.gn != null ? { n: s.gn, c: s.gc ?? 'var(--soft)' } : G[s.g as GroupId])
+const quietDays = (s: ServiceAccount) => s.quiet ?? 41
 
 function Spark({ a }: { a: number[] }) {
   const m = Math.max(...a, 1)
@@ -35,7 +39,7 @@ export function AccountList({ accounts, cur, onPick }: { accounts: ServiceAccoun
           <span>
             <b>{s.id}</b>
             <small>
-              {G[s.g].n} · {s.st === 'off' ? 'quiet for 41 days' : 'used ' + s.last}
+              {grp(s).n} · {s.st === 'off' ? `quiet for ${quietDays(s)} days` : 'used ' + s.last}
             </small>
           </span>
           <span className="sp">
@@ -60,7 +64,20 @@ export function RichText({ r }: { r: Rich }) {
   )
 }
 
-export function AccountDetail({ s, onRotate, onRevoke, detRef }: { s: ServiceAccount | undefined; onRotate: (id: string) => void; onRevoke: (id: string) => void; detRef: Ref<HTMLDivElement> }) {
+export function AccountDetail({
+  s,
+  onRotate,
+  onRevoke,
+  detRef,
+  days = CHART_DAYS,
+}: {
+  s: ServiceAccount | undefined
+  onRotate: (id: string) => void
+  onRevoke: (id: string) => void
+  detRef: Ref<HTMLDivElement>
+  /** The chart's day labels. */
+  days?: string[]
+}) {
   if (!s)
     return (
       <div className="det" ref={detRef} aria-live="polite">
@@ -68,7 +85,7 @@ export function AccountDetail({ s, onRotate, onRevoke, detRef }: { s: ServiceAcc
       </div>
     )
   const m = Math.max(...s.spark, 1)
-  const g = G[s.g]
+  const g = grp(s)
   return (
     <div className="det" ref={detRef} aria-live="polite">
       <div className="dtop">
@@ -77,7 +94,7 @@ export function AccountDetail({ s, onRotate, onRevoke, detRef }: { s: ServiceAcc
           <h3>
             {s.id}
             {s.st === 'off' ? (
-              <Tag tone="warn">Quiet 41 days</Tag>
+              <Tag tone="warn">Quiet {quietDays(s)} days</Tag>
             ) : s.left <= 14 ? (
               <Tag tone="warn">Ends in {s.left} days</Tag>
             ) : (
@@ -162,13 +179,13 @@ export function AccountDetail({ s, onRotate, onRevoke, detRef }: { s: ServiceAcc
               </>
             ) : (
               <>
-                <b>Silent since Nov 14</b>
+                <b>Silent since {s.silent ?? 'Nov 14'}</b>
                 <span>Last from {s.from}</span>
               </>
             )}
           </div>
           <div className="hlab">
-            {CHART_DAYS.map((d) => (
+            {days.map((d) => (
               <span key={d}>{d}</span>
             ))}
           </div>

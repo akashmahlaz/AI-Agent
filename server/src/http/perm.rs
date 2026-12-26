@@ -268,6 +268,9 @@ pub struct Authed {
 /// Checks the request's sign-in. Every endpoint starts here.
 pub async fn authed(state: &AppState, headers: &HeaderMap) -> AppResult<Authed> {
     let token = super::token_from_request(headers).ok_or(AppError::Unauthorized)?;
+    if super::tokens::is_api_token(token) {
+        return super::tokens::authed(state, token).await;
+    }
     super::session::check(state, token).await
 }
 
@@ -323,15 +326,36 @@ macro_rules! member_columns {
     };
 }
 
-/// The person's active place in a workspace, or 403.
+/// The person's active place in a workspace, or 403. A service account
+/// (not a member) gets the role it was made with.
 pub async fn member<'e, E: PgExecutor<'e>>(db: E, workspace_id: Uuid, user_id: Uuid) -> AppResult<Member> {
-    let row = sqlx::query(concat!("select ", member_columns!(), " where m.workspace_id = $1 and m.user_id = $2"))
-        .bind(workspace_id)
-        .bind(user_id)
-        .fetch_optional(db)
-        .await?
-        .ok_or_else(|| AppError::Forbidden("you're not in this workspace".into()))?;
-    member_from(&row, workspace_id, user_id)
+    let row = sqlx::query(concat!(
+        "select ",
+        member_columns!(),
+        " where m.workspace_id = $1 and m.user_id = $2
+         union all
+         select 'team', sa.role, case when sa.revoked_at is null and sa.expires_at > now() then 'active' else 'removed' end,
+                r.id, r.name, r.permissions
+           from service_accounts sa left join roles r on r.id = sa.role_id
+          where sa.workspace_id = $1 and sa.user_id = $2
+         limit 1"
+    ))
+    .bind(workspace_id)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(|| AppError::Forbidden("you're not in this workspace".into()))?;
+    let m = member_from(&row, workspace_id, user_id)?;
+    // The Owner is the break-glass account: a wrong list never locks the workspace out for good.
+    if m.kind == Kind::Team && m.role != BaseRole::Owner {
+        super::security::ip_gate_pool(workspace_id, user_id).await?;
+    }
+    Ok(m)
+}
+
+tokio::task_local! {
+    /// The workspace an API token belongs to, for the request it made.
+    pub static PINNED: Uuid;
 }
 
 fn member_from(row: &sqlx::postgres::PgRow, workspace_id: Uuid, user_id: Uuid) -> AppResult<Member> {
@@ -388,13 +412,22 @@ pub fn changed() {
 
 /// The signed-in person in their current workspace (one query, cached).
 pub async fn current(state: &AppState, auth: &Authed) -> AppResult<Member> {
-    if let Some(hit) = CURRENT.get(&auth.user_id) {
-        if hit.1.elapsed() < CURRENT_FRESH {
-            return Ok(hit.0.clone());
-        }
+    // An API token works in its own workspace only.
+    if let Ok(ws) = PINNED.try_with(|w| *w) {
+        return member(&state.db, ws, auth.user_id).await;
     }
-    let m = current_uncached(state, auth).await?;
-    CURRENT.insert(auth.user_id, (m.clone(), std::time::Instant::now()));
+    let hit = CURRENT.get(&auth.user_id).filter(|h| h.1.elapsed() < CURRENT_FRESH).map(|h| h.0.clone());
+    let m = match hit {
+        Some(m) => m,
+        None => {
+            let m = current_uncached(state, auth).await?;
+            CURRENT.insert(auth.user_id, (m.clone(), std::time::Instant::now()));
+            m
+        }
+    };
+    if m.kind == Kind::Team && m.role != BaseRole::Owner {
+        super::security::ip_gate(&state.db, m.workspace_id, m.user_id).await?;
+    }
     Ok(m)
 }
 
@@ -428,7 +461,10 @@ pub async fn group_repos<'e, E: PgExecutor<'e>>(db: E, workspace_id: Uuid, user_
            from group_members gm
            join groups g on g.id = gm.group_id
            join group_repos gr on gr.group_id = gm.group_id
-          where g.workspace_id = $1 and gm.user_id = $2",
+          where g.workspace_id = $1 and gm.user_id = $2
+         union
+         select lower(r) from service_accounts sa, unnest(sa.repos) r
+          where sa.workspace_id = $1 and sa.user_id = $2 and sa.revoked_at is null",
     )
     .bind(workspace_id)
     .bind(user_id)

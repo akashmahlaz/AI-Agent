@@ -2,6 +2,8 @@
 // that asks 8 resolvers around the world for it (the design's special moment).
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { cx } from '@/app/ui-kit/cx'
+import { errText } from '@/app/org/api'
+import { ssoApi, useLiveSso } from './sso.api'
 import { CHALLENGE, OLD_TOKEN, RESOLVERS, tokenFor, type Domain } from './sso.data'
 import { CopyField, useTimers } from './parts'
 import { Clock, Ok, Plus } from './icons'
@@ -25,6 +27,7 @@ export function Domains({
   const [hint, setHint] = useState<{ err: boolean; text: string }>({ err: false, text: HINT })
   const [justAdded, setJustAdded] = useState<string | null>(null)
   const inRef = useRef<HTMLInputElement>(null)
+  const live = useLiveSso()
 
   const update = (n: string, patch: Partial<Domain>) => setDoms((ds) => ds.map((d) => (d.n === n ? { ...d, ...patch } : d)))
 
@@ -48,16 +51,32 @@ export function Domains({
     if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v)) return bad('That doesn\u2019t look like a domain. Try something like kirana.example.')
     if (doms.some((d) => d.n === v)) return bad(v + ' is already on the list.')
     if (/^(gmail|outlook|yahoo|hotmail|icloud)\./.test(v)) return bad('Personal email domains can\u2019t be verified. Use your company\u2019s domain.')
-    setDoms((ds) => [...ds, { n: v, ok: false, when: 'just now' }])
-    setJustAdded(v)
-    cancel()
-    toast('Add the TXT record at your DNS host, then press Check now')
+    const done = (extra?: Partial<Domain>) => {
+      setDoms((ds) => [...ds, { n: v, ok: false, when: 'just now', ...extra }])
+      setJustAdded(v)
+      cancel()
+      toast('Add the TXT record at your DNS host, then press Check now')
+    }
+    if (!live) return done()
+    ssoApi.addDomain(live.ws, v).then(
+      (r) => done({ id: r.id, token: r.token }),
+      (err) => bad(errText(err)),
+    )
   }
   const remove = (i: number) => {
     const d = doms[i]!
     if (d.ok && d.people) return toast(d.people + ' people sign in with ' + d.n + '. Move them to another domain first.')
     setDoms((ds) => ds.filter((x) => x.n !== d.n))
-    toast('Removed ' + d.n, () => setDoms((ds) => [...ds.slice(0, i), d, ...ds.slice(i)]))
+    // Live: the removal is sent once its Undo has gone, so Undo keeps the same record.
+    let t: ReturnType<typeof setTimeout> | undefined
+    if (live && d.id) {
+      const id = d.id
+      t = setTimeout(() => ssoApi.removeDomain(live.ws, id).catch((e) => toast(errText(e))), 5000)
+    }
+    toast('Removed ' + d.n, () => {
+      clearTimeout(t)
+      setDoms((ds) => [...ds.slice(0, i), d, ...ds.slice(i)])
+    })
   }
 
   return (
@@ -160,6 +179,7 @@ function Pending({ d, scroll, onRemove, onTry, onVerified }: { d: Domain; scroll
   const [rv, setRv] = useState<Rv[]>(() => RESOLVERS.map(() => ''))
   const [pr, setPr] = useState<{ red?: boolean; node: ReactNode }>({ node: 'Not checked yet. Add the record at your DNS host, then check.' })
   const [checking, setChecking] = useState(false)
+  const live = useLiveSso()
   const [tried, setTried] = useState(false)
   const { wait } = useTimers()
   const box = useRef<HTMLDivElement>(null)
@@ -176,19 +196,59 @@ function Pending({ d, scroll, onRemove, onTry, onVerified }: { d: Domain; scroll
     setPr({ node: `Asking each resolver for ${CHALLENGE}.${d.n}\u2026` })
     const tries = (d.tries ?? 0) + 1
     onTry(tries)
-    const seen = tries === 1 ? [0, 1, 4] : [0, 1, 2, 3, 4, 5, 6, 7]
+    // Live: the server asks the eight resolvers; the row then reveals each answer.
+    let answers: Rv[] | null = null
+    let verified = false
+    if (live && d.id) {
+      try {
+        const r = await ssoApi.check(live.ws, d.id)
+        answers = RESOLVERS.map((_, k) => r.resolvers[k]?.state ?? 'miss')
+        verified = r.verified
+      } catch (e) {
+        setChecking(false)
+        setPr({ red: true, node: errText(e) })
+        return
+      }
+    }
+    const sample = tries === 1 ? [0, 1, 4] : [0, 1, 2, 3, 4, 5, 6, 7]
+    const result: Rv[] = answers ?? RESOLVERS.map((_, k) => (sample.includes(k) ? 'ok' : 'miss'))
+    const seen = result.map((x, k) => (x === 'ok' ? k : -1)).filter((k) => k >= 0)
     let cur: Rv[] = RESOLVERS.map(() => '')
     setRv(cur)
     for (let k = 0; k < cur.length; k++) {
       cur = cur.map((c, j) => (j === k ? 'ask' : c))
       setRv(cur)
       await wait(240)
-      cur = cur.map((c, j) => (j === k ? (seen.includes(k) ? 'ok' : 'miss') : c))
+      cur = cur.map((c, j) => (j === k ? result[k]! : c))
       setRv(cur)
     }
     setChecking(false)
     setTried(true)
-    if (seen.length < 8) {
+    if (answers && answers.includes('bad') && !verified) {
+      setPr({
+        red: true,
+        node: (
+          <>
+            <b>An old value is there.</b> Replace it with the value above; there should be only one record with this name.
+          </>
+        ),
+      })
+      return
+    }
+    if (answers && !verified) {
+      setPr({
+        node: (
+          <>
+            <b>
+              Seen in {seen.length} of {RESOLVERS.length} places.
+            </b>{' '}
+            Your record is on its way; most DNS hosts finish within the hour. We keep checking every 5 minutes and email you when it{'\u2019'}s done.
+          </>
+        ),
+      })
+      return
+    }
+    if (!answers && seen.length < 8) {
       setPr({
         node: (
           <>
@@ -201,7 +261,7 @@ function Pending({ d, scroll, onRemove, onTry, onVerified }: { d: Domain; scroll
     setPr({
       node: (
         <>
-          <b>Seen everywhere.</b> {d.n} is yours.
+          {seen.length < RESOLVERS.length ? <b>Seen in {seen.length} of {RESOLVERS.length} places, enough to be sure.</b> : <b>Seen everywhere.</b>} {d.n} is yours.
         </>
       ),
     })
@@ -249,7 +309,7 @@ function Pending({ d, scroll, onRemove, onTry, onVerified }: { d: Domain; scroll
           <span>Name</span>
           <CopyField value={`${CHALLENGE}.${d.n}`} />
           <span>Value</span>
-          <CopyField value={tokenFor(d.n)} />
+          <CopyField value={d.token ?? tokenFor(d.n)} />
         </div>
         <div className="probe">
           <div className="ph">

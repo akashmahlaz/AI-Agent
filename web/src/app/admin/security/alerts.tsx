@@ -3,6 +3,8 @@ import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { cx } from '@/app/ui-kit/cx'
 import { route } from '@/app/org/routes'
+import { errText } from '@/app/org/api'
+import { channelsOf, secApi, toAlerts, useLive } from './security.api'
 import { CHANNELS, seedAlerts, type Alert, type FeedItem, type FeedKind } from './security.data'
 
 const FEED_ICON: Record<FeedKind, React.JSX.Element> = {
@@ -25,17 +27,26 @@ const FEED_ICON: Record<FeedKind, React.JSX.Element> = {
 }
 
 export function Alerts({ loading, fresh, feed, toast }: { loading: boolean; fresh: boolean; feed: FeedItem[]; toast: (msg: string) => void }) {
-  const [alerts, setAlerts] = useState<Alert[]>(() => seedAlerts(fresh))
+  const live = useLive()
+  const [alerts, setAlerts] = useState<Alert[]>(() => (live ? toAlerts(live.data) : seedAlerts(fresh)))
+  // Live: the channel chips name the real number of admins; Slack and PagerDuty are saved for when they're connected.
+  const channels = live ? [`Email ${live.data.alerts.admins} admins`, CHANNELS[1]!, CHANNELS[2]!] : CHANNELS
+  const save = (i: number, body: { enabled?: boolean; channels?: string[] }, done: () => void) => {
+    if (!live) return done()
+    secApi.setAlert(live.ws, live.data.alerts.rules[i]!.rule, body).then(done, (e) => toast(errText(e)))
+  }
 
   const flip = (i: number, j: number) => {
     const a = alerts[i]!
     const ch = a[2].map((c, k) => (k === j ? (c ? 0 : 1) : c)) as Alert[2]
     if (!ch.some(Boolean)) return toast('Keep at least one place, or turn the alert off')
-    setAlerts((l) => l.map((x, k) => (k === i ? [x[0], x[1], ch, x[3]] : x)))
+    save(i, { channels: channelsOf(ch) }, () => setAlerts((l) => l.map((x, k) => (k === i ? [x[0], x[1], ch, x[3]] : x))))
   }
   const turn = (i: number, on: boolean) => {
-    setAlerts((l) => l.map((x, k) => (k === i ? [x[0], x[1], x[2], on ? 1 : 0] : x)))
-    toast((on ? 'Alert on: ' : 'Alert off: ') + alerts[i]![0])
+    save(i, { enabled: on }, () => {
+      setAlerts((l) => l.map((x, k) => (k === i ? [x[0], x[1], x[2], on ? 1 : 0] : x)))
+      toast((on ? 'Alert on: ' : 'Alert off: ') + alerts[i]![0])
+    })
   }
 
   return (
@@ -69,7 +80,7 @@ export function Alerts({ loading, fresh, feed, toast }: { loading: boolean; fres
                     {s && <small>{s}</small>}
                   </span>
                   <span className="ch">
-                    {CHANNELS.map((c, j) => (
+                    {channels.map((c, j) => (
                       <button key={c} type="button" className="chp" aria-pressed={!!ch[j]} disabled={!on} style={on ? undefined : { opacity: 0.45 }} onClick={() => flip(i, j)}>
                         {c}
                       </button>

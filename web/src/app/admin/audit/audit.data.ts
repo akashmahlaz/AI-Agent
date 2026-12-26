@@ -1,8 +1,8 @@
 // Sample audit events for Kirana Labs (design: audit.html): a week of
 // sign-ins, invites, role and policy changes, tasks, pull requests and keys,
 // generated from a fixed seed so every visit shows the same log, plus the
-// events the admin overview quotes in the same words. Nothing here comes
-// from the server yet: when it does, `seedLog()` becomes a query.
+// events the admin overview quotes in the same words. The live workspace's
+// events come from the server (audit.api.ts); these stay for the previews.
 import { GROUPS, MEMBERS, type GroupId, type Member } from '@/app/org/data'
 
 // ---------- event types (the legend is also the filter) ----------
@@ -30,9 +30,25 @@ export const GNAME = Object.fromEntries(GROUPS.map((g) => [g.id, g.n])) as Recor
 export const H = 3600e3
 export const MIN = 60e3
 /** "Now" in the sample: Dec 25, 10:40 in India. */
-export const NOW0 = Date.UTC(2026, 11, 25, 5, 10)
+export const SAMPLE_NOW = Date.UTC(2026, 11, 25, 5, 10)
 /** Start of the timeline: Dec 19, 00:00 in India. */
-export const START = Date.UTC(2026, 11, 18, 18, 30)
+const SAMPLE_START = Date.UTC(2026, 11, 18, 18, 30)
+// The clock the page draws with: the sample's, or the real one for the
+// live workspace (setClock). Every module reads these live bindings.
+export let NOW0 = SAMPLE_NOW
+export let START = SAMPLE_START
+/** Real time: the timeline's seven days end with today (midnight in India). */
+export function setClock(now: number | null) {
+  if (now === null) {
+    NOW0 = SAMPLE_NOW
+    START = SAMPLE_START
+    return
+  }
+  const IST = 5.5 * 3600e3
+  const day = Math.floor((now + IST) / (24 * 3600e3))
+  NOW0 = now
+  START = (day - 6) * 24 * 3600e3 - IST
+}
 export const HOURS = 7 * 24
 
 // ---------- sentences: text with bold and code parts ----------
@@ -56,7 +72,7 @@ export const plain = (ss: Seg[]) => ss.map(segText).join('')
 
 // ---------- actors ----------
 export type Actor =
-  | { kind: 'person'; n: string; e: string; role: string; groups: GroupId[] }
+  | { kind: 'person'; n: string; e: string; role: string; groups: (GroupId | string)[] }
   | { kind: 'agent'; n: string; cls: string; l: string }
   | { kind: 'sys'; n: string; tag: string; sub: string }
 
@@ -96,7 +112,10 @@ export function person(n: string): Actor {
   const m = M[n]
   return { kind: 'person', n, e: m ? m.e : n, role: m ? m.role : '', groups: m ? m.groups : [] }
 }
-export const groupsOfName = (n: string) => M[n]?.groups ?? []
+/** The live workspace's people and their group ids, by name. */
+let LIVE_GROUPS: Map<string, string[]> | null = null
+export const setLiveGroups = (m: Map<string, string[]> | null) => void (LIVE_GROUPS = m)
+export const groupsOfName = (n: string): string[] => (LIVE_GROUPS ? (LIVE_GROUPS.get(n) ?? []) : (M[n]?.groups ?? []))
 const SYS = {
   scim: { kind: 'sys', n: 'Okta', tag: 'SCIM', sub: 'Provisioning through SCIM' },
   sso: { kind: 'sys', n: 'Okta', tag: 'SSO', sub: 'Single sign-on' },

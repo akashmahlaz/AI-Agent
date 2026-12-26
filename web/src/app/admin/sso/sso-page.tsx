@@ -1,14 +1,20 @@
 // /admin/sso: who can get into the workspace, and how. Four steps on one
 // page: verify the domain, connect the identity provider, let it provision
-// people with SCIM, then enforce it. Sample data; nothing is sent anywhere.
+// people with SCIM, then enforce it. "Set up" shows the live workspace's
+// domains and OpenID Connect setup from the server (SAML, SCIM and
+// enforcement aren't built and keep the design's sample); the other
+// states keep the sample.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useWorkspaceId } from '@/app/org/workspace'
+import { LiveSso, ssoQuery, toDomain, type Live } from './sso.api'
 import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { cx } from '@/app/ui-kit/cx'
 import { AdminTop } from '../shell'
 import './sso.css'
-import { PROV, dayAfter, domainsFor, type Domain, type Proto } from './sso.data'
+import { PROV, PROV_IDS, dayAfter, domainsFor, type Domain, type ProvId, type Proto } from './sso.data'
 import { Domains } from './domains'
 import { Connect, type Conn } from './connect'
 import { Scim } from './scim'
@@ -43,10 +49,54 @@ export function SsoPage() {
   /** Bumped by each state, so every section starts over. */
   const [resetN, setResetN] = useState(0)
   const [ready, setReady] = useState<Ready>('filled')
+  const qc = useQueryClient()
+  const wsId = useWorkspaceId()
+  const isLive = state === 'filled' && !!wsId
+  const ws = wsId ?? ''
+  const q = useQuery({ ...ssoQuery(ws), enabled: isLive })
+  const live = useMemo<Live | null>(
+    () => (isLive && q.data ? { ws, data: q.data, refresh: () => void qc.invalidateQueries({ queryKey: ['workspace', ws, 'sso'] }) } : null),
+    [isLive, ws, q.data, qc],
+  )
+  // Live: the steps start from the server's state once it's loaded.
+  const liveOnce = useRef(false)
+  useEffect(() => {
+    if (!isLive) return
+    if (!live) return setView('loading')
+    if (liveOnce.current) {
+      setDoms(live.data.domains.map(toDomain))
+      return
+    }
+    liveOnce.current = true
+    const c = live.data.connection
+    const prov: ProvId = PROV_IDS.includes(c?.provider as ProvId) ? (c!.provider as ProvId) : 'other'
+    setView('filled')
+    // After the state effect below has drawn Filled.
+    setTimeout(() => {
+      setDoms(live.data.domains.map(toDomain))
+      setConn(c && c.enabled ? { prov, meta: 'OpenID Connect · ' + c.issuer } : null)
+      setProto('oidc')
+      setFailNext(false)
+      setScim(false)
+      setGrace(0)
+      setResetN((n) => n + 1)
+      // Back from a test sign-in at the provider.
+      const t = new URLSearchParams(location.search).get('test')
+      if (t) {
+        const email = c?.testClaims?.[c.mapping?.email ?? 'email']
+        toast(t === 'ok' && !c?.testError ? `Test sign-in worked: ${String(email ?? 'the claims')} came back.` : `Test sign-in failed: ${c?.testError ?? 'the provider refused it'}`)
+        history.replaceState(null, '', location.pathname + location.hash)
+      }
+    }, 0)
+  }, [isLive, live, toast])
 
   // The first time "Set up" opens, the design shows the skeleton for a moment,
   // then scrolls to the section in the address (#scim…).
   useEffect(() => {
+    if (isLive) {
+      loaded.current = true
+      return
+    }
     if (state === 'filled' && !loaded.current) {
       setView('loading')
       const t = setTimeout(() => {
@@ -59,7 +109,7 @@ export function SsoPage() {
     }
     loaded.current = true
     setView(state)
-  }, [state])
+  }, [state, isLive])
 
   useEffect(() => {
     if (view === 'loading') return
@@ -142,6 +192,7 @@ export function SsoPage() {
         ))}
       </nav>
 
+      <LiveSso.Provider value={live}>
       <Domains key={'d' + resetN} doms={doms} setDoms={setDoms} loading={loading} toast={toast} />
       <Connect
         key={'c' + resetN}
@@ -168,6 +219,7 @@ export function SsoPage() {
         toast={toast}
       />
 
+      </LiveSso.Provider>
       <PreviewBar states={STATES} value={state} onChange={setState} />
       {toastNode}
     </div>
