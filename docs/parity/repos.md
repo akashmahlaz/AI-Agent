@@ -4,16 +4,16 @@ The list of every repository the agents can work in (from the GitHub organizatio
 
 | ID | Area | Item | What the design does | Today | Needs |
 |---|---|---|---|---|---|
-| repos-001 | Chrome | Workspace switcher button | Mark, "Kirana Labs", "Team" | sample | `GET /workspaces` (new workspaces, workspace_members) |
+| repos-001 | Chrome | Workspace switcher button | Mark, "Kirana Labs", "Team" | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
 | repos-002 | Chrome | Workspace menu keyboard | Opens with focus on first item; ArrowUp/ArrowDown cycle; Escape closes and returns focus | real (client only) | nothing |
-| repos-003 | Chrome | Switch to Personal | Marks Personal, renames button "Personal · Pro", toast "Switching to your personal workspace", goes to the main window after 0.9s | sample | `PUT /me/workspace` |
+| repos-003 | Chrome | Switch to Personal | Marks Personal, renames button "Personal · Pro", toast "Switching to your personal workspace", goes to the main window after 0.9s | real | nothing (shared sidebar: POST /workspaces/{id}/switch, then the page reads the new workspace) |
 | repos-004 | Chrome | Menu items | Create a workspace, Admin console (Owners and admins), Your settings | real | hide admin by role |
 | repos-005 | Chrome | New task ⌘K, Search tasks | Link; palette | real | nothing |
-| repos-006 | Chrome | Inbox badge "3" | Unread count | sample | `GET /inbox/count` |
+| repos-006 | Chrome | Inbox badge "3" | Unread count | real | nothing (shared sidebar: unread count from GET /inbox/count, kept current by the live channel) |
 | repos-007 | Chrome | Board, Automations, Analytics links | Navigate | real | nothing |
 | repos-008 | Chrome | Task list groups | Running / Ready for review / Earlier | real | nothing |
-| repos-009 | Chrome | "· 4 agents" and "merged" state | Agent count; merged label | missing | multi-agent runs; PR merge state |
-| repos-010 | Chrome | User row role line | "Owner · Kirana Labs" | sample | workspace_members.role |
+| repos-009 | Chrome | "· 4 agents" and "merged" state | Agent count; merged label | real | nothing (sidebar: how many agents worked a running task, from its team state; merged from the GitHub webhook and poll) |
+| repos-010 | Chrome | User row role line | "Owner · Kirana Labs" | real | nothing (shared sidebar: name from /auth/me; role and workspace from GET /workspaces) |
 | repos-011 | Chrome | Theme toggle, Settings, phone drawer, Escape | As in the main window | real (client only) | nothing |
 | repos-012 | Top bar | Title and subtitle | "Repositories" · "Kirana Labs · from the GitHub organization kirana-labs"; on a home "Kirana Labs · <repo>" | real | nothing (subtitle names the workspace; the GitHub account comes from `GET /repos` github.account) |
 | repos-013 | Top bar | Connect a repository button | Opens the connect dialog; hidden for members and on a repo home | real | nothing (`GET /repos` canConnect) |
@@ -103,4 +103,4 @@ The list of every repository the agents can work in (from the GitHub organizatio
 - workspaces / members / groups; `GET /inbox/count`; audit_logs entries
 
 ## Counts
-real: 57 · real (client only): 17 · sample: 8 · simulated: 0 · missing: 2 · differs: 2 · total: 86
+real: 62 · real (client only): 17 · sample: 4 · simulated: 0 · missing: 1 · differs: 2 · total: 86

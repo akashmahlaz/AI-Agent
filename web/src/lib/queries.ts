@@ -19,6 +19,8 @@ export interface Conversation {
   removed?: number | null
   prNumber?: number | null
   prState?: string | null
+  /** How many of the team's agents have worked on it. */
+  agents?: number
 }
 
 export interface MessagePart {

@@ -4,18 +4,18 @@ The admin page that answers "who did what, and when" for everything in the works
 
 | ID | Area | Item | What the design does | Today | Needs |
 |---|---|---|---|---|---|
-| audit-001 | Shell | Workspace switcher button | Shows workspace mark, name "Kirana Labs" and plan "Team"; opens the workspace menu | sample | GET /workspaces (the signed-in person's workspaces with plan and member count); `workspaces` + `workspace_members` tables |
-| audit-002 | Shell | Workspace menu | Kirana Labs (Team · 48 members, checked) and Personal (Pro · just you); arrow keys move, Esc closes and refocuses the button, outside click closes | sample | GET /workspaces |
-| audit-003 | Shell | Switch to Personal | Ticks Personal, renames the button, toasts "Switching to your personal workspace", opens the app after 0.9 s | simulated | POST /workspaces/{id}/switch (active workspace on the session) |
+| audit-001 | Shell | Workspace switcher button | Shows workspace mark, name "Kirana Labs" and plan "Team"; opens the workspace menu | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
+| audit-002 | Shell | Workspace menu | Kirana Labs (Team · 48 members, checked) and Personal (Pro · just you); arrow keys move, Esc closes and refocuses the button, outside click closes | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
+| audit-003 | Shell | Switch to Personal | Ticks Personal, renames the button, toasts "Switching to your personal workspace", opens the app after 0.9 s | real | nothing (shared sidebar: POST /workspaces/{id}/switch, then the page reads the new workspace) |
 | audit-004 | Shell | Create a workspace / Admin console / Your settings | Menu links to onboarding, the admin overview and settings | real (client only) | nothing |
 | audit-005 | Shell | New task (⌘K) and Search tasks | Opens a new task; opens the command palette | real (client only) | nothing |
-| audit-006 | Shell | Team nav | Inbox (badge 3), Board, Automations, Analytics | sample | Unread count: GET /inbox/count |
+| audit-006 | Shell | Team nav | Inbox (badge 3), Board, Automations, Analytics | real | nothing (shared sidebar: unread count from GET /inbox/count, kept current by the live channel) |
 | audit-007 | Shell | Sidebar task list | Running / Ready for review / Earlier with repo, agents, +/− lines, merged icon, age | real | nothing (uses /agent/conversations and runs) |
-| audit-008 | Shell | User row | "Akashdeep · Owner · Kirana Labs" | sample | Name from /auth/me; role from workspace_members |
+| audit-008 | Shell | User row | "Akashdeep · Owner · Kirana Labs" | real | nothing (shared sidebar: name from /auth/me; role and workspace from GET /workspaces) |
 | audit-009 | Shell | Theme switch | Light/dark, remembered in localStorage `lc-theme` | real (client only) | nothing |
 | audit-010 | Shell | Phone drawer | Menu button opens the sidebar; close button and Esc close it | real (client only) | nothing |
-| audit-011 | Shell | Top bar title | "Admin console" with shield and breadcrumb "Kirana Labs · Audit log" | sample | Workspace name from GET /workspaces/current |
-| audit-012 | Shell | Admin tabs | 14 tabs with this one current and Members showing 48; on phones the bar scrolls to the current tab | sample | Member count from GET /admin/members |
+| audit-011 | Shell | Top bar title | "Admin console" with shield and breadcrumb "Kirana Labs · Audit log" | real | nothing (admin shell: the workspace name from GET /workspaces) |
+| audit-012 | Shell | Admin tabs | 14 tabs with this one current and Members showing 48; on phones the bar scrolls to the current tab | real | nothing (admin shell: member count from the workspace) |
 | audit-013 | Shell | Owners and admins only | The console is for owners and admins | real | nothing (every audit endpoint needs Read the audit log; the console sends non-admins to their tasks) |
 | audit-014 | Top bar | Live / Paused | Toggle button with a live dot; Paused stops new events arriving | real | nothing |
 | audit-015 | Top bar | Export | Opens the export dialog with current counts | real (client only) | nothing |
@@ -97,4 +97,4 @@ The admin page that answers "who did what, and when" for everything in the works
 - Done Dec 26 (w3): filtered paged reads with a cursor, one event with its task, histogram, actors, live stream (Postgres LISTEN/NOTIFY), server-built CSV, append-only trigger, yearly retention job, streaming to HTTPS (signed), Datadog (logs intake) and S3 (assumed role, hourly files) with a 30 s delivery worker. Left: GeoIP city, emailing older exports, audit writes from features that don't exist yet.
 
 ## Counts
-real: 44 · real (client only): 25 · sample: 6 · simulated: 1 · missing: 2 · differs: 0 · total: 78
+real: 51 · real (client only): 25 · sample: 0 · simulated: 0 · missing: 2 · differs: 0 · total: 78

@@ -4,19 +4,19 @@ The company billing page for a Team workspace: the next invoice, seats, the pool
 
 | ID | Area | Item | What the design does | Today | Needs |
 |---|---|---|---|---|---|
-| org-billing-001 | Shell | Workspace switcher button | Shows workspace mark, name "Kirana Labs" and plan "Team"; opens the workspace menu | sample | GET /workspaces (the signed-in person's workspaces with plan and member count); `workspaces` + `workspace_members` tables |
-| org-billing-002 | Shell | Workspace menu | Kirana Labs (Team · 48 members, checked) and Personal (Pro · just you); arrow keys move, Esc closes and refocuses the button, outside click closes | sample | GET /workspaces |
-| org-billing-003 | Shell | Switch to Personal | Ticks Personal, renames the button, toasts "Switching to your personal workspace", opens the app after 0.9 s | simulated | POST /workspaces/{id}/switch (active workspace on the session) |
+| org-billing-001 | Shell | Workspace switcher button | Shows workspace mark, name "Kirana Labs" and plan "Team"; opens the workspace menu | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
+| org-billing-002 | Shell | Workspace menu | Kirana Labs (Team · 48 members, checked) and Personal (Pro · just you); arrow keys move, Esc closes and refocuses the button, outside click closes | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
+| org-billing-003 | Shell | Switch to Personal | Ticks Personal, renames the button, toasts "Switching to your personal workspace", opens the app after 0.9 s | real | nothing (shared sidebar: POST /workspaces/{id}/switch, then the page reads the new workspace) |
 | org-billing-004 | Shell | Create a workspace / Admin console / Your settings | Menu links to onboarding, the admin overview and settings | real (client only) | nothing |
 | org-billing-005 | Shell | New task (⌘K) and Search tasks | Opens a new task; opens the command palette | real (client only) | nothing |
-| org-billing-006 | Shell | Team nav | Inbox (badge 3), Board, Automations, Analytics | sample | Unread count: GET /inbox/count |
+| org-billing-006 | Shell | Team nav | Inbox (badge 3), Board, Automations, Analytics | real | nothing (shared sidebar: unread count from GET /inbox/count, kept current by the live channel) |
 | org-billing-007 | Shell | Sidebar task list | Running / Ready for review / Earlier with repo, agents, +/− lines, merged icon, age | real | nothing (uses /agent/conversations and runs) |
-| org-billing-008 | Shell | User row | "Akashdeep · Owner · Kirana Labs" | sample | Name from /auth/me; role from workspace_members |
+| org-billing-008 | Shell | User row | "Akashdeep · Owner · Kirana Labs" | real | nothing (shared sidebar: name from /auth/me; role and workspace from GET /workspaces) |
 | org-billing-009 | Shell | Theme switch | Light/dark, remembered in localStorage `lc-theme` | real (client only) | nothing |
 | org-billing-010 | Shell | Phone drawer | Menu button opens the sidebar; close button and Esc close it | real (client only) | nothing |
-| org-billing-011 | Shell | Top bar title | "Admin console" with shield and breadcrumb "Kirana Labs · Billing" | sample | Workspace name from GET /workspaces/current |
-| org-billing-012 | Shell | Admin tabs | 14 tabs with this one current and Members showing 48; on phones the bar scrolls to the current tab | sample | Member count from GET /admin/members |
-| org-billing-013 | Shell | Owners and admins only | The console is for owners and admins | missing | Role guard on every /admin/* endpoint and on the route |
+| org-billing-011 | Shell | Top bar title | "Admin console" with shield and breadcrumb "Kirana Labs · Billing" | real | nothing (admin shell: the workspace name from GET /workspaces) |
+| org-billing-012 | Shell | Admin tabs | 14 tabs with this one current and Members showing 48; on phones the bar scrolls to the current tab | real | nothing (admin shell: member count from the workspace) |
+| org-billing-013 | Shell | Owners and admins only | The console is for owners and admins | real | nothing (the admin shell sends anyone else to /chat; the admin endpoints answer 403) |
 | org-billing-014 | Top bar | How pricing works | Button linking to the pricing page | real (client only) | nothing |
 | org-billing-015 | Header | Plan line | "Team plan · 48 seats at $40 a member each month · renews January 1. Each seat brings 250 workspace hours…"; new workspace "Team plan · 1 seat at $40 a month…" | real | nothing (seats, price and renewal date from GET /workspaces/{id}/billing) |
 | org-billing-016 | Alert | Payment failed | "The Visa ending in 4242 was declined for the December 1 invoice ($1,993). We'll try again on December 27. Tasks keep running until January 3." | simulated | BLOCKED: needs a payment provider account (e.g. Stripe Billing) the user hasn't chosen; then invoice.payment_failed webhook → billing status + grace period |
@@ -99,4 +99,4 @@ The company billing page for a Team workspace: the next invoice, seats, the pool
 - Shared: workspace model, seats and invites count, role guard, groups
 
 ## Counts
-real: 38 · real (client only): 25 · sample: 7 · simulated: 10 · missing: 2 · differs: 0 · total: 82
+real: 46 · real (client only): 25 · sample: 1 · simulated: 9 · missing: 1 · differs: 0 · total: 82

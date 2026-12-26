@@ -4,19 +4,19 @@ The admin console page where owners and admins decide what agents may do, who ma
 
 | ID | Area | Item | What the design does | Today | Needs |
 |---|---|---|---|---|---|
-| policies-001 | Shell | Workspace switcher button | Shows workspace mark, name "Kirana Labs" and plan "Team"; opens the workspace menu | sample | GET /workspaces (the signed-in person's workspaces with plan and member count); `workspaces` + `workspace_members` tables |
-| policies-002 | Shell | Workspace menu | Lists Kirana Labs (Team · 48 members, checked) and Personal (Pro · just you); arrow keys move, Esc closes and refocuses the button, outside click closes | sample | GET /workspaces |
-| policies-003 | Shell | Switch to Personal | Ticks Personal, renames the button, toasts "Switching to your personal workspace", goes to the app after 0.9 s | simulated | POST /workspaces/{id}/switch (sets the active workspace on the session) |
+| policies-001 | Shell | Workspace switcher button | Shows workspace mark, name "Kirana Labs" and plan "Team"; opens the workspace menu | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
+| policies-002 | Shell | Workspace menu | Lists Kirana Labs (Team · 48 members, checked) and Personal (Pro · just you); arrow keys move, Esc closes and refocuses the button, outside click closes | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
+| policies-003 | Shell | Switch to Personal | Ticks Personal, renames the button, toasts "Switching to your personal workspace", goes to the app after 0.9 s | real | nothing (shared sidebar: POST /workspaces/{id}/switch, then the page reads the new workspace) |
 | policies-004 | Shell | Create a workspace / Admin console / Your settings links | Menu links to onboarding, admin overview, settings | real (client only) | nothing |
 | policies-005 | Shell | New task (⌘K) and Search tasks | Opens a new task; opens the command palette | real (client only) | nothing |
-| policies-006 | Shell | Team nav with Inbox badge | Inbox (badge 3), Board, Automations, Analytics | sample | Inbox unread count: GET /inbox/count |
+| policies-006 | Shell | Team nav with Inbox badge | Inbox (badge 3), Board, Automations, Analytics | real | nothing (shared sidebar: unread count from GET /inbox/count, kept current by the live channel) |
 | policies-007 | Shell | Task list in the sidebar | Running / Ready for review / Earlier groups with repo, agent count, +/− lines, merged icon, age | real | nothing (uses /agent/conversations and runs) |
-| policies-008 | Shell | User row | "Akashdeep · Owner · Kirana Labs" | sample | Name from /auth/me; role from workspace_members |
+| policies-008 | Shell | User row | "Akashdeep · Owner · Kirana Labs" | real | nothing (shared sidebar: name from /auth/me; role and workspace from GET /workspaces) |
 | policies-009 | Shell | Theme switch | Toggles light/dark, remembered in localStorage `lc-theme` | real (client only) | nothing |
 | policies-010 | Shell | Phone drawer | Menu button opens the sidebar, close button and Esc close it | real (client only) | nothing |
-| policies-011 | Shell | Top bar title | "Admin console" with shield, breadcrumb "Kirana Labs · Policies" | sample | Workspace name from GET /workspaces/current |
-| policies-012 | Shell | Admin tabs | 14 tabs, Policies marked current, Members shows count 48; on phones the bar scrolls to the active tab | sample | Member count from GET /admin/members (count) |
-| policies-013 | Shell | Owner/admin only | The whole console is for owners and admins | missing | Role check on every /admin/* endpoint and route guard in the app (403 → "Ask an owner") |
+| policies-011 | Shell | Top bar title | "Admin console" with shield, breadcrumb "Kirana Labs · Policies" | real | nothing (admin shell: the workspace name from GET /workspaces) |
+| policies-012 | Shell | Admin tabs | 14 tabs, Policies marked current, Members shows count 48; on phones the bar scrolls to the active tab | real | nothing (admin shell: member count from the workspace) |
+| policies-013 | Shell | Owner/admin only | The whole console is for owners and admins | real | nothing (the admin shell sends anyone else to /chat; the admin endpoints answer 403) |
 | policies-014 | Top bar | Policy history | Button linking to the audit log filtered to policy events (?type=policy) | real (client only) | nothing (audit page needs its own data) |
 | policies-015 | Header | Title and intro copy | "Policies" and the sentence about clicking highlighted words | real | nothing |
 | policies-016 | Load error | Policy service unreachable banner | "We couldn't reach the policy service. You're seeing the copy saved 4 minutes ago. Agents keep following the saved rules." | real | nothing (shown on a real fetch error of GET /workspaces/{id}/policies) |
@@ -118,4 +118,4 @@ The admin console page where owners and admins decide what agents may do, who ma
 - GET /inbox/count for the sidebar badge
 
 ## Counts
-real: 57 · real (client only): 34 · sample: 6 · simulated: 2 · missing: 1 · differs: 0 · total: 100
+real: 65 · real (client only): 34 · sample: 0 · simulated: 1 · missing: 0 · differs: 0 · total: 100

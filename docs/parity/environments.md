@@ -4,20 +4,20 @@ The setup page for each repository's sandbox: the recipe (setup commands, servic
 
 | ID | Area | Item | What the design does | Today | Needs |
 |---|---|---|---|---|---|
-| environments-001 | Chrome | Workspace switcher button | Shows workspace mark, "Kirana Labs", plan tag "Team"; opens the workspace menu (aria-expanded) | sample | `GET /workspaces` (new tables workspaces, workspace_members; plan from billing) |
-| environments-002 | Chrome | Workspace menu list | "Your workspaces": Kirana Labs (Team · 48 members, checked) and Personal (Pro · just you); picking one switches | sample | Today note: switch is client only. `GET /workspaces` with member counts and plan; `PUT /me/workspace` to remember the current one |
+| environments-001 | Chrome | Workspace switcher button | Shows workspace mark, "Kirana Labs", plan tag "Team"; opens the workspace menu (aria-expanded) | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
+| environments-002 | Chrome | Workspace menu list | "Your workspaces": Kirana Labs (Team · 48 members, checked) and Personal (Pro · just you); picking one switches | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
 | environments-003 | Chrome | Create a workspace | Menu item links to workspace creation | real | nothing |
 | environments-004 | Chrome | Admin console menu item | Link with "Owners and admins" note | real (client only) | hide for non-admins from workspace_members.role |
 | environments-005 | Chrome | Menu dismiss | Closes on outside click and Escape | real (client only) | nothing |
 | environments-006 | Chrome | New task button with ⌘K hint | Goes to a new task | real | nothing |
 | environments-007 | Chrome | Search tasks | Opens the ⌘K palette | real (client only) | nothing |
-| environments-008 | Chrome | Team nav: Inbox with "3 waiting" badge | Link plus unread badge | sample | Today note: badge count. `GET /inbox/count` (inbox items table) |
+| environments-008 | Chrome | Team nav: Inbox with "3 waiting" badge | Link plus unread badge | real | nothing (shared sidebar: unread count from GET /inbox/count, kept current by the live channel) |
 | environments-009 | Chrome | Team nav: Board, Automations, Analytics links | Navigate | real | nothing |
 | environments-010 | Chrome | Task list: Running group | Count, spinner, title, repo, elapsed minutes | real | nothing (`/agent/conversations` + runs) |
-| environments-011 | Chrome | Task list: "· 4 agents" on a running task | Shows how many agents work the task | missing | real separate agents per run (runs.agent_count or run_agents table) |
+| environments-011 | Chrome | Task list: "· 4 agents" on a running task | Shows how many agents work the task | real | nothing (sidebar: how many agents worked a running task, from its team state; merged from the GitHub webhook and poll) |
 | environments-012 | Chrome | Task list: Ready for review group | Green dot, title, repo, +added −removed | real | nothing (`/agent/conversations/{id}/changes`) |
-| environments-013 | Chrome | Task list: Earlier group with merged icon and age | Merged icon and "merged" label | differs (icon shows when a PR is known; merge state not checked) | PR merge state from GitHub (`GET /repos/{o}/{r}/pulls/{n}`) stored on conversations |
-| environments-014 | Chrome | User row | Avatar, name, "Owner · Kirana Labs" | differs (name real; role line sample) | role from workspace_members |
+| environments-013 | Chrome | Task list: Earlier group with merged icon and age | Merged icon and "merged" label | real | nothing (merged from the pull request state the GitHub webhook and poll keep on the task) |
+| environments-014 | Chrome | User row | Avatar, name, "Owner · Kirana Labs" | real | nothing (shared sidebar: name from /auth/me; role and workspace from GET /workspaces) |
 | environments-015 | Chrome | Theme toggle | Toggles dark class and saves lc-theme in localStorage | real (client only) | nothing |
 | environments-016 | Chrome | Settings link | Goes to settings | real | nothing |
 | environments-017 | Chrome | Phone sidebar drawer | Menu button opens, X and Escape close | real (client only) | nothing |
@@ -134,4 +134,4 @@ The setup page for each repository's sandbox: the recipe (setup commands, servic
 - audit_logs entries for recipe, host, cache and secret changes
 
 ## Counts
-real: 62 · real (client only): 41 · sample: 4 · simulated: 0 · missing: 1 · differs: 7 · total: 115
+real: 68 · real (client only): 41 · sample: 1 · simulated: 0 · missing: 0 · differs: 5 · total: 115

@@ -68,6 +68,9 @@ pub struct ConversationSummary {
     pub pr_number: Option<i32>,
     #[serde(rename = "prState", skip_serializing_if = "Option::is_none")]
     pub pr_state: Option<String>,
+    /// How many of the team's agents have worked on it (the sidebar's "· 4 agents").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -156,7 +159,8 @@ pub async fn list_conversations(
         .map(str::trim)
         .filter(|v| !v.is_empty());
     let rows = sqlx::query(
-        "select id, title, channel, repo, branch, work_branch, created_at, updated_at, task_state, diff_added, diff_removed, pr_number, pr_state
+        "select id, title, channel, repo, branch, work_branch, created_at, updated_at, task_state, diff_added, diff_removed, pr_number, pr_state,
+                (select count(*) from jsonb_each(team_state) t where t.value <> '\"off\"'::jsonb) as agents
              from conversations
              where workspace_id = $1 and user_id = $2 and ($3::text is null or channel = $3)
                and ($4::text is null or title ilike $4 or repo ilike $4)
@@ -186,6 +190,7 @@ pub async fn list_conversations(
                 removed: row.try_get("diff_removed")?,
                 pr_number: row.try_get("pr_number")?,
                 pr_state: row.try_get("pr_state")?,
+                agents: row.try_get::<i64, _>("agents").ok().filter(|n| *n > 0),
             })
         })
         .collect::<AppResult<Vec<_>>>()?;
@@ -241,6 +246,7 @@ pub async fn create_conversation(
         removed: None,
         pr_number: None,
         pr_state: None,
+        agents: None,
     }))
 }
 

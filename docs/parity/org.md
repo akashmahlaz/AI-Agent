@@ -17,12 +17,12 @@ The admin's front page for one team workspace (Kirana Labs): four tiles (seats, 
 | org-011 | Sidebar · phone | Close sidebar (X) | On ≤820 px the sidebar is a drawer; the X in the brand row closes it | real (client only) | nothing |
 | org-012 | Sidebar | "New task" button with ⌘K hint | Opens a new task; shows a ⌘K key hint inside the button | differs (built shows no ⌘K on New task; the hint sits on Search) | nothing (decide which control owns ⌘K) |
 | org-013 | Sidebar | "Search tasks" | Opens the command palette to search tasks | differs (built label is "Search", opens the ⌘K palette) | nothing |
-| org-014 | Sidebar · team nav | Inbox with unread badge "3" | Link to Inbox with a count of unread items | sample (INBOX_UNREAD constant) | GET /inbox/unread-count (or inbox list) per workspace member; `inbox_items` table |
+| org-014 | Sidebar · team nav | Inbox with unread badge "3" | Link to Inbox with a count of unread items | real | nothing (shared sidebar: unread count from GET /inbox/count, kept current by the live channel) |
 | org-015 | Sidebar · team nav | Board, Automations, Analytics | Links to the team pages | real (links; pages are sample) | nothing here (each page has its own parity file) |
 | org-016 | Sidebar · team nav | Team nav only in a team workspace | Personal workspace has no team nav | real | nothing |
 | org-017 | Sidebar · tasks | Running group with count "3" | Spinner, title, "repo · 4 agents", elapsed time | real (conversations + runs) except the "· 4 agents" part, which is missing | agents per task from the run (team members Planner/Coder/Tester/Reviewer) — needs real multi-agent runs: `run_agents` or agent field on run_events |
 | org-018 | Sidebar · tasks | Ready for review group | Green dot, title, repo, +added −removed | real (from /agent/conversations/{id}/changes) | nothing |
-| org-019 | Sidebar · tasks | Earlier group with merged icon | Purple merge icon, "repo · merged", age | differs (built shows Earlier items; merged state only known if a PR link was seen in messages, no merged check) | PR state from GitHub (GET /integrations/github/pulls/{n} or webhook) stored on the conversation |
+| org-019 | Sidebar · tasks | Earlier group with merged icon | Purple merge icon, "repo · merged", age | real | nothing (merged from the pull request state the GitHub webhook and poll keep on the task) |
 | org-020 | Sidebar · tasks | Team tasks vs mine | In a team workspace the list is the user's tasks in that workspace | real | nothing |
 | org-021 | Sidebar · me row | Avatar, name, "Owner · Kirana Labs" | Shows the person, their role and the workspace | real | nothing |
 | org-022 | Sidebar · me row | Theme switch | Toggles dark mode and stores lc-theme in localStorage; read before paint | real (client only) | nothing (optionally sync to user_settings) |
@@ -114,4 +114,4 @@ The admin's front page for one team workspace (Kirana Labs): four tiles (seats, 
 - Done Dec 26: workspaces, members, groups, GET /workspaces, GET /workspaces/{id}, /me, POST …/switch, conversations/runs.workspace_id (backfilled), owner/admin guard on admin data, GET /workspaces/{id}/overview and /audit, the one audit writer. Left: live board, hours pool, needs list beyond invites, spend (BLOCKED).
 
 ## Counts
-real: 64 · real (client only): 19 · sample: 5 · simulated: 0 · missing: 0 · differs: 5 · total: 93
+real: 66 · real (client only): 19 · sample: 4 · simulated: 0 · missing: 0 · differs: 4 · total: 93

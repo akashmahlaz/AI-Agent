@@ -209,7 +209,9 @@ function TaskLine({ it }: { it: Item }) {
   const repo = it.c.repo?.split('/')[1]
   const pr =
     it.c.taskState === 'merged' ? 'merged' : it.pr ? (it.pr.number !== undefined ? `pull request #${it.pr.number}` : 'pull request') : null
-  const line = [repo, pr].filter(Boolean).join(' · ')
+  // A running task says how many agents are on it, as the design does.
+  const agents = it.kind === 'running' && it.c.agents ? `${it.c.agents} ${it.c.agents === 1 ? 'agent' : 'agents'}` : null
+  const line = [repo, agents, pr].filter(Boolean).join(' · ')
   return line ? <small>{line}</small> : null
 }
 

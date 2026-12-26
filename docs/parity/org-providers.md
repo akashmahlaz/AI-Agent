@@ -4,19 +4,19 @@ The admin page for the company's own model-provider keys. Keys are pasted once, 
 
 | ID | Area | Item | What the design does | Today | Needs |
 |---|---|---|---|---|---|
-| org-providers-001 | Shell | Workspace switcher button | Shows workspace mark, name "Kirana Labs" and plan "Team"; opens the workspace menu | sample | GET /workspaces (the signed-in person's workspaces with plan and member count); `workspaces` + `workspace_members` tables |
-| org-providers-002 | Shell | Workspace menu | Kirana Labs (Team · 48 members, checked) and Personal (Pro · just you); arrow keys move, Esc closes and refocuses the button, outside click closes | sample | GET /workspaces |
-| org-providers-003 | Shell | Switch to Personal | Ticks Personal, renames the button, toasts "Switching to your personal workspace", opens the app after 0.9 s | simulated | POST /workspaces/{id}/switch (active workspace on the session) |
+| org-providers-001 | Shell | Workspace switcher button | Shows workspace mark, name "Kirana Labs" and plan "Team"; opens the workspace menu | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
+| org-providers-002 | Shell | Workspace menu | Kirana Labs (Team · 48 members, checked) and Personal (Pro · just you); arrow keys move, Esc closes and refocuses the button, outside click closes | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
+| org-providers-003 | Shell | Switch to Personal | Ticks Personal, renames the button, toasts "Switching to your personal workspace", opens the app after 0.9 s | real | nothing (shared sidebar: POST /workspaces/{id}/switch, then the page reads the new workspace) |
 | org-providers-004 | Shell | Create a workspace / Admin console / Your settings | Menu links to onboarding, the admin overview and settings | real (client only) | nothing |
 | org-providers-005 | Shell | New task (⌘K) and Search tasks | Opens a new task; opens the command palette | real (client only) | nothing |
-| org-providers-006 | Shell | Team nav | Inbox (badge 3), Board, Automations, Analytics | sample | Unread count: GET /inbox/count |
+| org-providers-006 | Shell | Team nav | Inbox (badge 3), Board, Automations, Analytics | real | nothing (shared sidebar: unread count from GET /inbox/count, kept current by the live channel) |
 | org-providers-007 | Shell | Sidebar task list | Running / Ready for review / Earlier with repo, agents, +/− lines, merged icon, age | real | nothing (uses /agent/conversations and runs) |
-| org-providers-008 | Shell | User row | "Akashdeep · Owner · Kirana Labs" | sample | Name from /auth/me; role from workspace_members |
+| org-providers-008 | Shell | User row | "Akashdeep · Owner · Kirana Labs" | real | nothing (shared sidebar: name from /auth/me; role and workspace from GET /workspaces) |
 | org-providers-009 | Shell | Theme switch | Light/dark, remembered in localStorage `lc-theme` | real (client only) | nothing |
 | org-providers-010 | Shell | Phone drawer | Menu button opens the sidebar; close button and Esc close it | real (client only) | nothing |
-| org-providers-011 | Shell | Top bar title | "Admin console" with shield and breadcrumb "Kirana Labs · Model providers" | sample | Workspace name from GET /workspaces/current |
-| org-providers-012 | Shell | Admin tabs | 14 tabs with this one current and Members showing 48; on phones the bar scrolls to the current tab | sample | Member count from GET /admin/members |
-| org-providers-013 | Shell | Owners and admins only | The console is for owners and admins | missing | Role guard on every /admin/* endpoint and on the route |
+| org-providers-011 | Shell | Top bar title | "Admin console" with shield and breadcrumb "Kirana Labs · Model providers" | real | nothing (admin shell: the workspace name from GET /workspaces) |
+| org-providers-012 | Shell | Admin tabs | 14 tabs with this one current and Members showing 48; on phones the bar scrolls to the current tab | real | nothing (admin shell: member count from the workspace) |
+| org-providers-013 | Shell | Owners and admins only | The console is for owners and admins | real | nothing (the admin shell sends anyone else to /chat; the admin endpoints answer 403) |
 | org-providers-014 | Top bar | Key history | Button linking to the audit log | real (client only) | nothing (audit page should open filtered to type=keys) |
 | org-providers-015 | Header | Title and intro | "Model providers" and the line about keys added once, budgets and fallback | real | nothing |
 | org-providers-016 | Header | Add a key | Opens the add-a-key dialog | real (client only) | nothing |
@@ -99,4 +99,4 @@ The admin page for the company's own model-provider keys. Keys are pasted once, 
 - Shared: workspace model, role guard, GET /admin/groups, /admin/members
 
 ## Counts
-real: 48 · real (client only): 22 · sample: 7 · simulated: 2 · missing: 1 · differs: 0 · total: 80
+real: 56 · real (client only): 22 · sample: 1 · simulated: 1 · missing: 0 · differs: 0 · total: 80
