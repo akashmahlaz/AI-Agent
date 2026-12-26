@@ -822,6 +822,24 @@ async fn share_row(state: &AppState, sid: &str) -> AppResult<sqlx::postgres::PgR
     .ok_or_else(|| AppError::NotFound("no such link".into()))
 }
 
+/// A link that no longer opens. A member may still learn whose link it was
+/// and what it showed, so they can ask for a new one.
+async fn gone(state: &AppState, sid: &str, task: Uuid, ws_name: &str, code: &'static str, msg: &str) -> AppResult<AppError> {
+    let r = sqlx::query(
+        "select c.title, coalesce(nullif(u.display_name, ''), u.email) as by from conversations c
+           join users u on u.id = coalesce((select created_by from shares where id = $2), c.user_id) where c.id = $1",
+    )
+    .bind(task)
+    .bind(sid)
+    .fetch_optional(&state.db)
+    .await?;
+    let (title, by) = match r {
+        Some(r) => (r.try_get::<String, _>("title")?, r.try_get::<String, _>("by")?),
+        None => (String::new(), String::new()),
+    };
+    Ok(AppError::Detail(StatusCode::GONE, code, msg.into(), json!({ "workspace": ws_name, "title": title, "by": by })))
+}
+
 /// GET /shares/{id} — the task's story, for people in its workspace.
 pub async fn show_share(State(state): State<AppState>, headers: HeaderMap, Path(sid): Path<String>) -> AppResult<Json<Value>> {
     let auth = perm::authed(&state, &headers).await?;
@@ -831,13 +849,13 @@ pub async fn show_share(State(state): State<AppState>, headers: HeaderMap, Path(
     if perm::member(&state.db, ws, auth.user_id).await.is_err() {
         return Err(AppError::Detail(StatusCode::FORBIDDEN, "not_a_member", format!("This link is for people in {ws_name}."), json!({ "workspace": ws_name, "sso": false })));
     }
+    let task: Uuid = s.try_get("conversation_id")?;
     if s.try_get::<Option<DateTime<Utc>>, _>("revoked_at")?.is_some() {
-        return Err(AppError::Detail(StatusCode::GONE, "revoked", "This link was turned off.".into(), json!({ "workspace": ws_name })));
+        return Err(gone(&state, &sid, task, &ws_name, "revoked", "This link was turned off.").await?);
     }
     if s.try_get::<Option<DateTime<Utc>>, _>("expires_at")?.is_some_and(|e| e <= Utc::now()) {
-        return Err(AppError::Detail(StatusCode::GONE, "expired", "This link has expired.".into(), json!({ "workspace": ws_name })));
+        return Err(gone(&state, &sid, task, &ws_name, "expired", "This link has expired.").await?);
     }
-    let task: Uuid = s.try_get("conversation_id")?;
     let c = sqlx::query(
         "select c.title, c.repo, c.branch, c.work_branch, c.created_at, c.updated_at, c.user_id, coalesce(nullif(u.display_name, ''), u.email) as owner
            from conversations c join users u on u.id = c.user_id where c.id = $1",
