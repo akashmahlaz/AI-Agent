@@ -13,10 +13,10 @@ Explains how one task travels from a sentence to a reviewed pull request. The sp
 | product-007 | Page head | Six-step ribbon | You ask → Planner splits → Coders write → Tester breaks → Reviewer reads → You open the PR | real | nothing |
 | product-008 | Journey | Section heading | "Follow a real task through the team" | real | nothing |
 | product-009 | Journey | Chapter 01 copy | "Write one sentence", 3 bullets incl. "Choose Auto, Fast or Deep" | differs | The app has reasoning effort (none/auto/low/medium/high in RunRequest) but no Auto/Fast/Deep choice by that name. Needs the composer to offer Auto/Fast/Deep mapped to reasoning_effort, and screenshot/log attach (POST /uploads exists) |
-| product-010 | Journey | Chapter 02 copy | Planner reads first; "you see the plan before code is written, and you can change it" | differs | No plan step today. Needs a planner run that posts an editable plan and waits for approval (new plan message type + POST /agent/conversations/{id}/plan to edit/approve) |
-| product-011 | Journey | Chapter 03 copy | Two or more Coders in parallel in the same workspace | differs | One agent per run today. Needs parallel coder child runs sharing a workspace |
-| product-012 | Journey | Chapter 04 copy | Tester runs the suite, writes edge cases, sends failures back with the case | differs | Needs a tester role run and a hand-back event to the coder |
-| product-013 | Journey | Chapter 05 copy | Reviewer reads every line, line comments, asks for fixes before you see it | differs | Needs a reviewer role run that stores line comments per file |
+| product-010 | Journey | Chapter 02 copy | Planner reads first; "you see the plan before code is written, and you can change it" | real | nothing (the Planner's update_plan shows live; PUT …/plan edits it, POST …/plan/approve approves it, and a plan over the workspace's line limit waits for that approval) |
+| product-011 | Journey | Chapter 03 copy | Two or more Coders in parallel in the same workspace | real | nothing (several hand_offs in one step run at the same time on the task's workspace) |
+| product-012 | Journey | Chapter 04 copy | Tester runs the suite, writes edge cases, sends failures back with the case | real | nothing (the Tester runs checks with report_checks, hands failures back with hand_back, and records break attempts) |
+| product-013 | Journey | Chapter 05 copy | Reviewer reads every line, line comments, asks for fixes before you see it | real | nothing (the Reviewer's add_review_note line notes per file and submit_review verdict) |
 | product-014 | Journey | Chapter 06 copy | "Nothing touches your repository until you press the button" | differs | Partly true: the pull request opens only from the review page (POST /agent/conversations/{id}/pull-request), but the agent's publish_changes can still push the task's own branch before you press (never the default branch, the starting branch or a branch that was on GitHub before the task) |
 | product-015 | Journey | Active chapter | The chapter in the middle 10% of the screen gets "on" (others dimmed) | real (client only) | nothing |
 | product-016 | Journey window | Title bar | "Add UPI payments at checkout", "kirana-app · lc/upi-checkout" | real | nothing (illustration) |
@@ -58,7 +58,7 @@ Explains how one task travels from a sentence to a reviewed pull request. The sp
 | product-052 | Review | Diff card with reviewer note | Lines 40–45 with add/del colours and an inline reviewer note | real | nothing (illustration) |
 | product-053 | Review | Gate line | "Still in the workspace. Your repository is unchanged." | differs | Same as product-014 |
 | product-054 | Review | Open in the app button | To the app | real | nothing |
-| product-055 | Review | Three promises | Ask for changes in words; comment on a line; you hold the merge | differs | Line comments on a diff don't exist (review page is sample). Needs POST /agent/conversations/{id}/comments {file,line,body} fed to the next run; merge rule see product-034 |
+| product-055 | Review | Three promises | Ask for changes in words; comment on a line; you hold the merge | real | nothing for asking in words and line comments (…/review-comments, fed to the next run); the merge stays on GitHub, see product-034 |
 | product-056 | Review | Responsive | Side panel stacks above under 1060px | real (client only) | nothing |
 | product-057 | Setup | Heading | "Five minutes to your first task" | real | nothing |
 | product-058 | Setup | Step 1 Install the GitHub App | Chips GitHub / Only select repositories / 3 selected | real | nothing (GitHub App install exists: /integrations/github/connect) |
@@ -83,4 +83,4 @@ Explains how one task travels from a sentence to a reviewed pull request. The sp
 - GET /status/summary for the footer.
 
 ## Counts
-real: 33 · real (client only): 17 · sample: 0 · simulated: 0 · missing: 2 · differs: 14 · total: 66
+real: 38 · real (client only): 17 · sample: 0 · simulated: 0 · missing: 2 · differs: 9 · total: 66
