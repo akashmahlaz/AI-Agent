@@ -822,7 +822,7 @@ fn rule_for(action: &str, after: &Option<Value>) -> Option<&'static str> {
         "security.ip_blocked" => "ip_blocked",
         "auth.two_step_disabled" => "two_step_off",
         "member.role_changed" if after.as_ref().and_then(|a| a["role"].as_str()).is_some_and(|r| matches!(r, "owner" | "admin" | "Owner" | "Admin")) => "admin_made",
-        "provider.connected" | "provider.removed" => "provider_key",
+        "provider.connected" | "provider.removed" | "provider.key_added" | "provider.key_rotated" | "provider.key_removed" => "provider_key",
         "security.signed_out_everyone" => "revoke_all",
         "audit.exported" => "audit_export",
         _ => return None,
@@ -838,7 +838,7 @@ pub async fn scan(state: &AppState, since: DateTime<Utc>) -> AppResult<DateTime<
           where a.created_at > $1 and a.action = any($2) order by a.created_at limit 500",
     )
     .bind(since)
-    .bind(&["auth.sign_in_failed", "security.ip_blocked", "auth.two_step_disabled", "member.role_changed", "provider.connected", "provider.removed", "security.signed_out_everyone", "audit.exported"][..])
+    .bind(&["auth.sign_in_failed", "security.ip_blocked", "auth.two_step_disabled", "member.role_changed", "provider.connected", "provider.removed", "provider.key_added", "provider.key_rotated", "provider.key_removed", "security.signed_out_everyone", "audit.exported"][..])
     .fetch_all(&state.db)
     .await?;
     let mut until = since;
@@ -873,7 +873,7 @@ pub async fn scan(state: &AppState, since: DateTime<Utc>) -> AppResult<DateTime<
                 }
                 "two_step_off" => (format!("{who} turned off two-step sign-in"), String::new(), user.map(|u| u.to_string()), "1 minute"),
                 "admin_made" => (format!("{} made {}", r.try_get::<Option<String>, _>("target_label")?.unwrap_or_default(), after.as_ref().and_then(|a| a["role"].as_str()).unwrap_or("Admin")), format!("By {who}."), None, "1 minute"),
-                "provider_key" => (format!("A company provider key was {}", if action.ends_with("removed") { "removed" } else { "added" }), format!("By {who}."), None, "1 minute"),
+                "provider_key" => (format!("A company provider key was {}", if action.ends_with("removed") { "removed" } else if action.ends_with("rotated") { "rotated" } else { "added" }), format!("By {who}."), None, "1 minute"),
                 "revoke_all" => ("Sign out everywhere".to_owned(), format!("Used by {who}. {} sessions ended.", after.as_ref().map(|a| a["sessions"].to_string()).unwrap_or_default()), None, "1 minute"),
                 _ => ("Audit log exported".to_owned(), format!("By {who}."), None, "1 minute"),
             };

@@ -139,6 +139,19 @@ pub async fn open_pull_request(
         .ok_or_else(|| AppError::BadRequest("This task has no repository, so there is nothing to open a pull request on.".into()))?;
     let (title, asked_base, comments) = check_body(&body, &task.work).map_err(AppError::BadRequest)?;
 
+    // The workspace's policy: who opens pull requests, and the sign-off a
+    // person gives first (the request waits in the reviewers' inbox).
+    if let Some(repo) = &access.repo {
+        if let Some(approval) = super::policy::may_open_pr(&state, &access.member, id, repo, &title).await? {
+            return Err(AppError::Detail(
+                axum::http::StatusCode::CONFLICT,
+                "needs_review",
+                "This pull request needs a person's sign-off first. The request is in the reviewers' inbox; you can open it once they approve.".into(),
+                serde_json::json!({ "approval": approval }),
+            ));
+        }
+    }
+
     // The agent may still be changing files; wait until it's done.
     let live = sqlx::query_scalar::<_, Uuid>(
         "select id from runs where conversation_id = $1 and status in ('queued', 'running')",
