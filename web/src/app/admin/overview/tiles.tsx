@@ -16,12 +16,25 @@ export interface TileCounts {
  * `empty` is a brand-new workspace (just the owner); `sk` shows the loading
  * skeleton over the numbers, as the design does (its units stay visible).
  */
-export function Tiles({ empty, sk, counts, seats }: { empty: boolean; sk: boolean; counts: TileCounts; seats?: { members: number; invites: number } }) {
+/** The live workspace's pooled hours this month, from the billing summary. */
+export interface TileHours {
+  used: number
+  pool: number
+  pace: number
+  extraHours: number
+  month: string
+  /** Short month and last day, for "by Dec 31". */
+  end: string
+}
+
+export function Tiles({ empty, sk, counts, seats, hours }: { empty: boolean; sk: boolean; counts: TileCounts; seats?: { members: number; invites: number }; hours?: TileHours }) {
   const n = seats ? seats.members : empty ? 1 : MEMBERS.length
   const inv = seats ? seats.invites : empty ? 0 : 3
-  const used = empty ? 6 : HOURS_USED
-  const pool = n * POOL
-  const pace = Math.round((used / 25) * 31)
+  const used = hours ? Math.round(hours.used) : empty ? 6 : HOURS_USED
+  const pool = hours ? hours.pool : n * POOL
+  const pace = hours ? hours.pace : Math.round((used / 25) * 31)
+  const end = hours ? hours.end : 'Dec 31'
+  const extraNote = hours && hours.extraHours > 0 ? `${fmt(hours.extraHours)} extra hours so far.` : 'No extra hours.'
   const spend = n * PRICE
   // The bars grow in from zero a moment after the page opens.
   const [grown, setGrown] = useState(false)
@@ -49,15 +62,15 @@ export function Tiles({ empty, sk, counts, seats }: { empty: boolean; sk: boolea
         <span className={k()}>{n === 1 && !inv ? `Just you · ${money(PRICE)} a month` : `+${inv} invited · ${money(n * PRICE)} a month`}</span>
       </Link>
       <Link className="tile" to={route('/admin/billing')}>
-        <small>Workspace hours · December</small>
+        <small>Workspace hours · {hours ? hours.month : 'December'}</small>
         <b className={k()}>
           {fmt(used)} <em>of {fmt(pool)}</em>
         </b>
-        <div className="meter" role="img" aria-label="69 percent of pooled hours used, on pace for 10,310 by December 31">
-          <i style={{ width: pct((used / pool) * 100) }} />
-          <i className="proj" style={{ left: pct((used / pool) * 100), width: pct(Math.max(0, ((pace - used) / pool) * 100)) }} />
+        <div className="meter" role="img" aria-label={`${Math.round((used / Math.max(1, pool)) * 100)} percent of pooled hours used, on pace for ${fmt(pace)} by ${end}`}>
+          <i style={{ width: pct(Math.min(100, (used / Math.max(1, pool)) * 100)) }} />
+          <i className="proj" style={{ left: pct(Math.min(100, (used / Math.max(1, pool)) * 100)), width: pct(Math.max(0, Math.min(100, (pace / Math.max(1, pool)) * 100) - Math.min(100, (used / Math.max(1, pool)) * 100))) }} />
         </div>
-        <span className={k()}>{empty ? '250 hours a month come with each member.' : `On pace for ${fmt(pace)} by Dec 31. No extra hours.`}</span>
+        <span className={k()}>{empty && !hours ? '250 hours a month come with each member.' : `On pace for ${fmt(pace)} by ${end}. ${extraNote}`}</span>
       </Link>
       <Link className="tile" to={route('/board')}>
         <small>Active tasks</small>

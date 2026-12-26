@@ -41,9 +41,9 @@ The admin's front page for one team workspace (Kirana Labs): four tiles (seats, 
 | org-035 | Tiles | Seats tile: seat dots | One filled dot per member and one hollow dot per pending invite | real | nothing |
 | org-036 | Tiles | Seats tile: note | "+3 invited · $1,920 a month" ($40 × members); empty: "Just you · $40 a month" | real | seat price from the plan (BLOCKED: payment provider) |
 | org-037 | Tiles | Seats tile link | Opens Members | real | nothing |
-| org-038 | Tiles | Hours tile: used of pool | "8,254 of 12,000" (250 h per member pooled); empty "6 of 250" | sample | agent hours used this month per workspace: sum of run durations (runs.started_at/completed_at) by workspace; pool = members × plan hours |
-| org-039 | Tiles | Hours tile: meter with projection | Bar grows in to used share; dashed projection to the month-end pace (used/25×31); aria-label states percent and pace | sample (the aria-label text is fixed, not computed) | same as org-038 + compute the pace from the day of month; aria-label from real numbers |
-| org-040 | Tiles | Hours tile: note | "On pace for 10,310 by Dec 31. No extra hours."; empty "250 hours a month come with each member." | sample | same as org-038; "extra hours" from billing overage |
+| org-038 | Tiles | Hours tile: used of pool | "8,254 of 12,000" (250 h per member pooled); empty "6 of 250" | real | nothing (GET /workspaces/{id}/billing: run time this month against seats × 250 h) |
+| org-039 | Tiles | Hours tile: meter with projection | Bar grows in to used share; dashed projection to the month-end pace (used/25×31); aria-label states percent and pace | real | nothing (pace from the day of month; label from real numbers) |
+| org-040 | Tiles | Hours tile: note | "On pace for 10,310 by Dec 31. No extra hours."; empty "250 hours a month come with each member." | real | nothing (extra hours from the billing summary) |
 | org-041 | Tiles | Hours tile link | Opens Billing | real | nothing |
 | org-042 | Tiles | Active tasks tile: running count | Running count, kept in step with the live board as it changes | sample (follows the simulated board) | GET /workspaces/{id}/runs/summary (running, ready) + live updates (SSE/WebSocket) |
 | org-043 | Tiles | Active tasks tile: running/ready bar | Bar width = running ÷ (running + ready), gradient fill | sample | same as org-042 |
@@ -114,4 +114,4 @@ The admin's front page for one team workspace (Kirana Labs): four tiles (seats, 
 - Done Dec 26: workspaces, members, groups, GET /workspaces, GET /workspaces/{id}, /me, POST …/switch, conversations/runs.workspace_id (backfilled), owner/admin guard on admin data, GET /workspaces/{id}/overview and /audit, the one audit writer. Left: live board, hours pool, needs list beyond invites, spend (BLOCKED).
 
 ## Counts
-real: 40 · real (client only): 17 · sample: 22 · simulated: 8 · missing: 0 · differs: 6 · total: 93
+real: 42 · real (client only): 18 · sample: 19 · simulated: 8 · missing: 0 · differs: 6 · total: 93
