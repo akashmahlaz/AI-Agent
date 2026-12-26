@@ -59,6 +59,27 @@ export const ssoApi = {
   enable: (ws: string, enabled: boolean) => post<{ enabled: boolean }>(`/workspaces/${ws}/sso/enable`, { enabled }),
 }
 
+/** The rollout and everyone it touches (GET /workspaces/{id}/sso/enforcement). */
+export interface ApiEnforcement {
+  graceDays: number
+  savedAt: string | null
+  enforceAt: string | null
+  enforcedAt: string | null
+  allowExternal: boolean
+  remindedAt: string | null
+  domain: string | null
+  people: { id: string; n: string; e: string; method: string; seen: string | null; outside: boolean; suspended: boolean; owner: boolean }[]
+}
+export const enforcementQuery = (ws: string) => ({
+  queryKey: ['workspace', ws, 'sso-enforcement'] as const,
+  queryFn: () => api<ApiEnforcement>(`/workspaces/${ws}/sso/enforcement`),
+})
+export const enforceApi = {
+  save: (ws: string, graceDays: number, allowExternal: boolean) => send<ApiEnforcement>('PUT', `/workspaces/${ws}/sso/enforcement`, { graceDays, allowExternal }),
+  enforce: (ws: string, confirm: string) => post<{ enforced: boolean; signedOut: number }>(`/workspaces/${ws}/sso/enforce`, { confirm }),
+  remind: (ws: string, uid: string) => post<{ sent: boolean }>(`/workspaces/${ws}/members/${uid}/sso-reminder`, {}),
+}
+
 export interface Live {
   ws: string
   data: ApiSso

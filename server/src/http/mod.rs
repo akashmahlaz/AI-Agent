@@ -15,6 +15,7 @@ mod enterprise;
 pub(crate) mod maintenance;
 mod v1;
 mod overview;
+mod sso_enforce;
 mod environments;
 mod error;
 pub(crate) mod repos;
@@ -108,6 +109,7 @@ pub fn spawn_jobs(state: &AppState) {
     workspace_danger::spawn_jobs(state.db.clone());
     enterprise::spawn_jobs(state.clone());
     maintenance::spawn_jobs(state.clone());
+    sso_enforce::spawn_jobs(state.clone());
 }
 
 /// Starts a run again for each task a restart cut off, as the person who
@@ -311,6 +313,7 @@ pub fn router(state: AppState) -> Router {
         .merge(enterprise::routes())
         .merge(maintenance::routes())
         .merge(v1::routes())
+        .merge(sso_enforce::routes())
         // API tokens: scope, workspace and call counting on every route.
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), tokens::guard))
         // The caller's address, for workspaces that list where people may sign in from.
