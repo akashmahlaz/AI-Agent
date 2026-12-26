@@ -1038,7 +1038,9 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
                      where gm.user_id = coalesce(c.assignee_id, c.user_id) and g.workspace_id = $1 order by g.name limit 1) as grp,
                    (select coalesce(sum(extract(epoch from (r.completed_at - r.started_at))), 0)::float8 from runs r
                      where r.conversation_id = c.id and r.parent_run_id is null and r.started_at is not null and r.completed_at is not null) as secs,
-                   (select count(*) from run_checks k where k.conversation_id = c.id and k.status = 'failed') as fails
+                   (select count(*) from run_checks k where k.conversation_id = c.id and k.status = 'failed') as fails,
+                   (select count(*) from messages mm where mm.conversation_id = c.id and mm.role = 'user') as asks,
+                   c.pr_size
               from conversations c
              where c.workspace_id = $1 and (c.created_at > now() - make_interval(days => $2 * 2) or c.merged_at > now() - make_interval(days => $2 * 2))
         )
@@ -1064,7 +1066,34 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
         /// merged (waiting for a person), one per merged task (for medians).
         to_merge: Vec<f64>,
         wait: Vec<f64>,
+        /// Estimated hand-made hours saved by the merged ones.
+        saved: f64,
     }
+    // How long people here took by hand, by change size: the middle value of
+    // the last year of their merged pull requests (and of all of them, for a
+    // size with no history yet).
+    let hist = sqlx::query("select size, hours from pr_history where workspace_id = $1 and merged_at > now() - interval '365 days'")
+        .bind(ws)
+        .fetch_all(&state.db)
+        .await?;
+    let mut by_size: [Vec<f64>; 4] = Default::default();
+    let mut all_hist = Vec::with_capacity(hist.len());
+    for h in &hist {
+        let hours: f64 = h.try_get("hours")?;
+        by_size[size_bucket(h.try_get("size")?)].push(hours);
+        all_hist.push(hours);
+    }
+    let mid = |xs: &mut Vec<f64>| -> Option<f64> {
+        if xs.is_empty() {
+            return None;
+        }
+        xs.sort_by(|a, b| a.total_cmp(b));
+        let n = xs.len();
+        Some(if n % 2 == 1 { xs[n / 2] } else { (xs[n / 2 - 1] + xs[n / 2]) / 2.0 })
+    };
+    let overall = mid(&mut all_hist);
+    let by_size: Vec<Option<f64>> = by_size.iter_mut().map(|v| mid(v).or(overall)).collect();
+    let has_history = overall.is_some();
     let (mut cur, mut prev) = (Tot::default(), Tot::default());
     let mut flow = [0i64; 4];
     let mut by_group: HashMap<String, Tot> = HashMap::new();
@@ -1086,6 +1115,13 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
         let owner: Uuid = r.try_get("owner")?;
         let last_run: Option<DateTime<Utc>> = r.try_get("last_run")?;
         let to_merge = merged.map(|d| (d - created).num_seconds().max(0) as f64 / 60.0).unwrap_or(0.0);
+        // Hand-made hours this change would have taken, minus people's time
+        // steering the agents (each message after the first) and reviewing it.
+        let asks: i64 = r.try_get("asks")?;
+        let size: Option<i32> = r.try_get("pr_size")?;
+        let saved = by_size[size_bucket(size.unwrap_or(0))]
+            .map(|h| (h - ((asks - 1).max(0) as f64 * STEER_MIN + REVIEW_MIN) / 60.0).max(0.0))
+            .unwrap_or(0.0);
         let wait = match (merged, last_run) {
             (Some(d), Some(l)) => (d - l).num_seconds().max(0) as f64 / 60.0,
             _ => 0.0,
@@ -1106,6 +1142,7 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
             }
             if was_merged {
                 t.m += 1;
+                t.saved += saved;
                 t.to_merge.push(to_merge);
                 t.wait.push(wait);
             }
@@ -1167,7 +1204,9 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
     };
     let tot = |t: &Tot| {
         json!({ "o": t.o, "m": t.m, "h": (t.h * 10.0).round() / 10.0, "pass": [t.first, t.fixed, t.failed],
-                "toMerge": median(&t.to_merge), "wait": median(&t.wait) })
+                "toMerge": median(&t.to_merge), "wait": median(&t.wait),
+                // An estimate, so in whole tens (whole hours under 10); none without history.
+                "saved": if has_history { json!(if t.saved >= 10.0 { (t.saved / 10.0).round() * 10.0 } else { t.saved.round() }) } else { Value::Null } })
     };
     let people_names = people(&state, ws).await?;
     let mut people: Vec<Value> = if m.is_admin() || m.can(Perm::BillingUsage) {
@@ -1175,7 +1214,7 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
             .iter()
             .map(|(id, (g, t, shipped))| {
                 json!({ "id": id, "who": people_names.get(&id.to_string()).and_then(|p| p.get("name")).cloned().unwrap_or(json!("")), "group": g,
-                        "merged": t.m, "hours": (t.h * 10.0).round() / 10.0, "reviews": 0, "shipped": shipped })
+                        "merged": t.m, "hours": (t.h * 10.0).round() / 10.0, "saved": if has_history { json!(t.saved.round()) } else { Value::Null }, "reviews": 0, "shipped": shipped })
             })
             .collect()
     } else {
@@ -1311,6 +1350,10 @@ async fn poll_one(state: &AppState, task: Uuid, owner: Uuid, repo: &str, number:
         "open"
     };
     let merged_at = pr.get("merged_at").and_then(Value::as_str).and_then(|s| s.parse::<DateTime<Utc>>().ok());
+    // The change's size, for the hours-saved estimate.
+    if let (Some(a), Some(d)) = (pr.get("additions").and_then(Value::as_i64), pr.get("deletions").and_then(Value::as_i64)) {
+        let _ = sqlx::query("update conversations set pr_size = $2 where id = $1").bind(task).bind((a + d).min(i32::MAX as i64) as i32).execute(&state.db).await;
+    }
     let checks = match pr.pointer("/head/sha").and_then(Value::as_str) {
         Some(sha) => get(format!("https://api.github.com/repos/{repo}/commits/{sha}/check-runs")).await.ok().map(|v| summarise_checks(&v)),
         None => None,
@@ -1352,6 +1395,11 @@ pub(crate) async fn jobs_once(state: &AppState) -> anyhow::Result<()> {
     )
     .fetch_all(&state.db)
     .await?;
+    // Once a day per workspace: its people's merged pull requests, for the
+    // hours-saved estimate.
+    if let Err(e) = learn_history(state).await {
+        tracing::debug!(error = %e, "reading pull request history failed");
+    }
     for r in open {
         let id: Uuid = r.try_get("id")?;
         if let Err(e) = poll_one(state, id, r.try_get("user_id")?, &r.try_get::<String, _>("repo")?, r.try_get("pr_number")?).await {
@@ -1361,6 +1409,111 @@ pub(crate) async fn jobs_once(state: &AppState) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Reads the latest merged pull requests people made by hand in one
+/// workspace's repositories (one workspace a run, each once a day) into
+/// `pr_history`: size and hours from opened to merged. Pull requests the
+/// agents opened, and bots', are left out.
+async fn learn_history(state: &AppState) -> anyhow::Result<()> {
+    let Some(w) = sqlx::query(
+        "update workspaces set pr_history_at = now()
+          where id = (select w.id from workspaces w
+                       where (w.pr_history_at is null or w.pr_history_at < now() - interval '1 day')
+                         and exists (select 1 from conversations c where c.workspace_id = w.id and c.repo is not null)
+                       order by w.pr_history_at nulls first limit 1 for update skip locked)
+          returning id, created_by",
+    )
+    .fetch_optional(&state.db)
+    .await?
+    else {
+        return Ok(());
+    };
+    let ws: Uuid = w.try_get("id")?;
+    let owner: Option<Uuid> = w.try_get("created_by")?;
+    let Some(owner) = owner else { return Ok(()) };
+    let Some(token) = super::github_app::token_for_user(state, owner).await.map_err(|e| anyhow::anyhow!("{e}"))? else {
+        return Ok(());
+    };
+    let repos: Vec<String> = sqlx::query_scalar("select distinct repo from conversations where workspace_id = $1 and repo is not null limit 20")
+        .bind(ws)
+        .fetch_all(&state.db)
+        .await?;
+    let http = crate::agent::net_guard::client();
+    let get = |url: String| {
+        let token = token.clone();
+        let http = http.clone();
+        async move {
+            let r = http
+                .get(url)
+                .bearer_auth(token)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("User-Agent", "operon-agent")
+                .send()
+                .await?
+                .error_for_status()?;
+            anyhow::Ok(r.json::<Value>().await?)
+        }
+    };
+    for repo in repos {
+        let Ok(list) = get(format!("https://api.github.com/repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=50")).await else {
+            continue;
+        };
+        let agents: Vec<i32> = sqlx::query_scalar("select pr_number from conversations where workspace_id = $1 and repo = $2 and pr_number is not null")
+            .bind(ws)
+            .bind(&repo)
+            .fetch_all(&state.db)
+            .await?;
+        let known: Vec<i32> = sqlx::query_scalar("select number from pr_history where workspace_id = $1 and repo = $2").bind(ws).bind(&repo).fetch_all(&state.db).await?;
+        let mut read = 0;
+        for p in list.as_array().into_iter().flatten() {
+            let (Some(n), Some(merged), Some(opened)) = (
+                p.get("number").and_then(Value::as_i64).map(|n| n as i32),
+                p.get("merged_at").and_then(Value::as_str).and_then(|s| s.parse::<DateTime<Utc>>().ok()),
+                p.get("created_at").and_then(Value::as_str).and_then(|s| s.parse::<DateTime<Utc>>().ok()),
+            ) else {
+                continue;
+            };
+            // Only people's own pull requests teach how long work takes by hand.
+            if agents.contains(&n) || known.contains(&n) || p.pointer("/user/type").and_then(Value::as_str) != Some("User") {
+                continue;
+            }
+            if read >= 20 {
+                break;
+            }
+            read += 1;
+            let Ok(full) = get(format!("https://api.github.com/repos/{repo}/pulls/{n}")).await else { continue };
+            let size = full.get("additions").and_then(Value::as_i64).unwrap_or(0) + full.get("deletions").and_then(Value::as_i64).unwrap_or(0);
+            let hours = ((merged - opened).num_seconds().max(0) as f64 / 3600.0).min(40.0);
+            sqlx::query("insert into pr_history (workspace_id, repo, number, size, hours, merged_at) values ($1, $2, $3, $4, $5, $6) on conflict do nothing")
+                .bind(ws)
+                .bind(&repo)
+                .bind(n)
+                .bind(size.min(i32::MAX as i64) as i32)
+                .bind(hours)
+                .bind(merged)
+                .execute(&state.db)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+/// The size bucket a change falls in: under 50 lines, 200, 800, or more.
+pub(crate) fn size_bucket(lines: i32) -> usize {
+    match lines {
+        i32::MIN..50 => 0,
+        50..200 => 1,
+        200..800 => 2,
+        _ => 3,
+    }
+}
+
+/// Minutes of a person's time each message to the agents is counted as, and
+/// each review: what "time spent steering and reviewing" means in the
+/// hours-saved estimate.
+pub(crate) const STEER_MIN: f64 = 5.0;
+pub(crate) const REVIEW_MIN: f64 = 15.0;
 
 /// Checks `X-Hub-Signature-256` (`sha256=` + hex HMAC-SHA256 of the body)
 /// in constant time.

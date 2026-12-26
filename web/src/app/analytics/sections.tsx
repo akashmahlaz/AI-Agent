@@ -113,6 +113,10 @@ export function Head({ t, view, anim }: { t: Totals; view: View; anim: number })
         <p className={'howtxt' + (how ? '' : ' hidden')}>
           For each merged pull request we estimate how long a change of that size and kind took your team by hand, from your own history, then subtract the time people spent reviewing and steering
           it. It’s an estimate, so it’s shown in whole tens.
+          {t.live &&
+            (t.est
+              ? ' Each message someone sends the agents counts as 5 minutes of their time, and each review as 15.'
+              : ' Your team hasn’t merged pull requests by hand in these repositories yet, so for now this shows the agents’ own working hours.')}
         </p>
       </div>
       <div className="tiles">
