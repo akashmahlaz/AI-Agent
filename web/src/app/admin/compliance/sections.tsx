@@ -8,7 +8,7 @@ import { Snow } from './icons'
 
 const ul = { textDecoration: 'underline' } as const
 
-export function Strip({ reqs, holds }: { reqs: DeletionRequest[]; holds: Hold[] }) {
+export function Strip({ reqs, holds, live }: { reqs: DeletionRequest[]; holds: Hold[]; /** The live workspace's retention and audit count. */ live?: { days: number; groups: string; events: number } }) {
   const open = reqs.filter((r) => r.st !== 'done')
   const next = open
     .filter((r) => r.st !== 'held')
@@ -29,10 +29,10 @@ export function Strip({ reqs, holds }: { reqs: DeletionRequest[]; holds: Hold[] 
       <div className="st">
         <small>Transcripts kept</small>
         <b>
-          90 <em>days</em>
+          {live ? live.days : 90} <em>days</em>
         </b>
         <span>
-          30 for Security ·{' '}
+          {live ? (live.groups ? live.groups + ' · ' : '') : '30 for Security · '}
           <Link to={route('/admin/policies')} style={ul}>
             change
           </Link>
@@ -43,7 +43,7 @@ export function Strip({ reqs, holds }: { reqs: DeletionRequest[]; holds: Hold[] 
         <b>
           1 <em>year</em>
         </b>
-        <span>18,730 events so far</span>
+        <span>{live ? live.events.toLocaleString('en-US') : '18,730'} events so far</span>
       </div>
     </div>
   )

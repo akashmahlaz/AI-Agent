@@ -13,6 +13,7 @@ export function RotateDialog({
   running,
   onClose,
   onRotated,
+  rotate,
 }: {
   /** The key being rotated; null when closed. */
   target: CompanyKey | null
@@ -20,7 +21,10 @@ export function RotateDialog({
   running: number
   onClose: () => void
   onRotated: (id: string, tail: string) => void
+  /** The live workspace: the new key is checked and takes new work on the server first. */
+  rotate?: (id: string, key: string) => Promise<void>
 }) {
+  const [err, setErr] = useState('')
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
   const open = target != null
@@ -32,6 +36,7 @@ export function RotateDialog({
   const [nt, setNt] = useState('')
   const [drain, setDrain] = useState({ total: 3, n: 3, m: 0 })
   const input = useRef<HTMLInputElement>(null)
+  const rotating = useRef(false)
   const timer = useRef<ReturnType<typeof setInterval>>(undefined)
 
   useEffect(() => {
@@ -57,6 +62,19 @@ export function RotateDialog({
     if (step === 2) return
     const v = val.trim()
     if (v.length < 20) return setBad(true)
+    if (rotate && !rotating.current) {
+      rotating.current = true
+      setErr('')
+      rotate(k.id, v).then(
+        () => submit(e),
+        (x: unknown) => {
+          rotating.current = false
+          setErr(x instanceof Error ? x.message : 'The new key could not be checked.')
+        },
+      )
+      return
+    }
+    rotating.current = false
     const total = Math.max(running, 3)
     const tail = v.slice(-4)
     setNt(tail)
@@ -116,6 +134,7 @@ export function RotateDialog({
                     <span className="lock">{LOCK}write-only</span>
                   </div>
                   {bad && <span className="err">That doesn't look like a full key.</span>}
+                  {err && <span className="err">{err}</span>}
                 </div>
                 <div className="kv" style={{ fontSize: 13, color: 'var(--soft)' }}>
                   Replaces <SealedValue tail={k.tail} />, added by {k.by} on {k.on}. Budget, groups and place in the relay stay the same.

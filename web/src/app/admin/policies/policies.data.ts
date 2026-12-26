@@ -131,11 +131,14 @@ export const pid = (n: string) => PEOPLE.find((p) => p.name === n)!.id
 export const AKASH = pid('Akashdeep')
 export const MEERA = pid('Meera Iyer')
 
+/** Who "you" are and how many people the workspace has: the sample's, or the live workspace's. */
+export const ME = { id: AKASH, first: 'Akashdeep', name: 'Akashdeep', role: 'Owner', members: 48 }
+
 /** "Today" in the sample (exceptions run from here, for at most 90 days). */
 export const TODAY = new Date('2026-12-25T00:00:00')
 
 export interface Exception {
-  id: number
+  id: number | string
   person: string
   rule: 'personTasks' | 'taskTime'
   value: number

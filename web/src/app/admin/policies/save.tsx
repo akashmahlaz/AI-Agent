@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { cx } from '@/app/ui-kit/cx'
 import { reducedMotion } from '@/app/ui-kit/cx'
-import { GSIZE, R, REPOS, type Policy, type Rich, type RuleId, type Val } from './policies.data'
+import { GSIZE, ME, R, REPOS, type Policy, type Rich, type RuleId, type Val } from './policies.data'
 import { cappedBy, valLabel } from './policies.logic'
 import { RichText } from './bits'
 
@@ -76,7 +76,7 @@ export function diffs(saved: Policy, pol: Policy, dirty: string[]): Diff[] {
       const gone = (a as string[]).filter((x) => !(b as string[]).includes(x))
       if (gone.length && (b as string[]).length) impact = [`Tasks that were using ${gone.join(', ')} switch to ${(b as string[])[0]} on their next step.`]
     }
-    if (!impact) impact = [`Affects ${wsS ? 'all 48 members' : GSIZE[sc] + ' members of ' + sc} from their next task.`]
+    if (!impact) impact = [`Affects ${wsS ? `all ${ME.members} members` : GSIZE[sc] + ' members of ' + sc} from their next task.`]
     return [{ key: k, sc: `${wsS ? 'Whole workspace' : sc} · ${r.name}`, a: valLabel(r, a), b: valLabel(r, b), impact }]
   })
 }
@@ -88,9 +88,12 @@ interface DialogProps {
   conflict: boolean
   onClose: () => void
   onSaved: () => void
+  /** The live workspace: saves for real; a clash rejects with the server's words. */
+  save?: (reason: string) => Promise<void>
 }
 
-export function SaveDialog({ open, items, conflict, onClose, onSaved }: DialogProps) {
+export function SaveDialog({ open, items, conflict, onClose, onSaved, save }: DialogProps) {
+  const [errText, setErrText] = useState('Wei Chen saved a change to Platform a moment ago. Nothing of yours was lost. Save again to apply both.')
   const [why, setWhy] = useState('')
   const [bad, setBad] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -114,6 +117,14 @@ export function SaveDialog({ open, items, conflict, onClose, onSaved }: DialogPr
       return false
     }
     setSaving(true)
+    if (save) {
+      save(why.trim()).then(onSaved, (e: unknown) => {
+        setErrText(e instanceof Error ? e.message : 'Something went wrong. Save again.')
+        setErr(true)
+        setSaving(false)
+      })
+      return false
+    }
     setTimeout(
       () => {
         if (conflict && tries === 0) {
@@ -136,7 +147,7 @@ export function SaveDialog({ open, items, conflict, onClose, onSaved }: DialogPr
       noValidate
       title="Review policy changes"
       sub="They apply to new tasks as soon as you save. Running tasks finish under the old rules."
-      left="Saved as Akashdeep · Owner"
+      left={`Saved as ${ME.name} · ${ME.role}`}
       actions={
         <>
           <button className="btn" value="cancel" formNoValidate>
@@ -202,7 +213,7 @@ export function SaveDialog({ open, items, conflict, onClose, onSaved }: DialogPr
             <path d="M8 2l6.5 11.5h-13z" />
             <path d="M8 6.5v3M8 11.6v.1" />
           </svg>
-          <span className="sp">Wei Chen saved a change to Platform a moment ago. Nothing of yours was lost. Save again to apply both.</span>
+          <span className="sp">{errText}</span>
         </div>
       )}
     </Dialog>

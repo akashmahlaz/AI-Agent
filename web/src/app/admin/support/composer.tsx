@@ -1,7 +1,7 @@
 // Open a ticket: how bad it is (and who will reply by when), what's
 // affected, and the case file that assembles itself from the task you pick
-// (the special moment: its lines arrive one by one, secrets sealed). The
-// ticket is drawn in the page; nothing is sent anywhere.
+// (the special moment: its lines arrive one by one, secrets sealed). On the
+// live workspace the case file comes from the server and the ticket is sent.
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
 import { AFFECTED, CASES, PROMISES, repoCase, SEVS, SUPPORT_REPOS, TUNDE_BG, type Affected, type CaseFile, type ItemIcon, type Sev } from './support.data'
@@ -157,12 +157,21 @@ export interface Sent {
   repo: string
   /** How many case file lines went with it (0 for none). */
   items: number
+  /** The task it's about (live), and the case file lines kept. */
+  task?: string | null
+  keep?: string[]
+}
+
+/** The live workspace: case files from the server, and who gets copies. */
+export interface LiveComposer {
+  load: (aff: string, repo: string) => Promise<CaseFile | null>
+  copies: string
 }
 
 /** `sev` lives in the page: the side column lights its reply target. */
-export function Composer({ sev, onSev, onSend }: { sev: Sev; onSev: (s: Sev) => void; onSend: (s: Sent) => void }) {
-  const [aff, setAff] = useState<Affected>('gst')
-  const [repo, setRepo] = useState(SUPPORT_REPOS[0]!)
+export function Composer({ sev, onSev, onSend, live }: { sev: Sev; onSev: (s: Sev) => void; onSend: (s: Sent) => void | Promise<void>; live?: LiveComposer }) {
+  const [aff, setAff] = useState<Affected>(live ? (AFFECTED[0]![0]) : 'gst')
+  const [repo, setRepo] = useState(SUPPORT_REPOS[0] ?? '')
   const [off, setOff] = useState<number[]>([])
   const [subj, setSubj] = useState('')
   const [body, setBody] = useState('')
@@ -177,10 +186,25 @@ export function Composer({ sev, onSev, onSend }: { sev: Sev; onSev: (s: Sev) => 
   const [placeholder, setPlaceholder] = useState('The Coder agent has been installing for 18 minutes')
   useEffect(() => {
     setOff([])
-    const next = aff === 'repo' ? repoCase(repo) : aff === 'none' ? null : CASES[aff]
+    if (live) {
+      let on = true
+      setC(null)
+      live.load(aff, repo).then(
+        (next) => {
+          if (!on) return
+          setC(next)
+          if (next) setPlaceholder(aff === 'repo' ? 'Something is off in ' + next.t : 'What went wrong with “' + next.t + '”')
+        },
+        () => on && setC(null),
+      )
+      return () => {
+        on = false
+      }
+    }
+    const next = aff === 'repo' ? repoCase(repo) : aff === 'none' ? null : CASES[aff as keyof typeof CASES]
     setC(next)
     if (next) setPlaceholder(aff === 'gst' ? 'The Coder agent has been installing for 18 minutes' : aff === 'repo' ? 'Something is off in ' + next.t : 'What went wrong with “' + next.t + '”')
-  }, [aff, repo])
+  }, [aff, repo, live])
 
   const p = PROMISES[sev]
 
@@ -193,6 +217,18 @@ export function Composer({ sev, onSev, onSend }: { sev: Sev; onSev: (s: Sev) => 
       return
     }
     setBusy(true)
+    if (live) {
+      const keep = c ? c.items.filter((_, n) => !off.includes(n)).map((it) => it.k ?? it.b) : []
+      Promise.resolve(onSend({ sev, subject: s, body: body.trim(), repo: aff === 'repo' ? repo : '', items: keep.length, task: aff === 'repo' || aff === 'none' ? null : aff, keep })).then(
+        () => {
+          setBusy(false)
+          setSubj('')
+          setBody('')
+        },
+        () => setBusy(false),
+      )
+      return
+    }
     timer.current = setTimeout(() => {
       const items = c ? c.items.length - off.length : 0
       onSend({ sev, subject: s, body: body.trim(), repo: aff === 'repo' ? repo : c ? c.items[1]!.b : '', items })
@@ -224,7 +260,7 @@ export function Composer({ sev, onSev, onSend }: { sev: Sev; onSev: (s: Sev) => 
           </div>
           <div className="promise" aria-live="polite">
             <span className="face">
-              <span className="av sup" style={p.who === 'TA' ? { background: TUNDE_BG } : undefined}>
+              <span className="av sup" style={p.who === 'TA' || (live && sev <= '2') ? { background: TUNDE_BG } : undefined}>
                 {p.who}
               </span>
               <i />
@@ -298,7 +334,7 @@ export function Composer({ sev, onSev, onSend }: { sev: Sev; onSev: (s: Sev) => 
               )}
             </button>
             <small className="muted" style={{ fontSize: 12.5 }}>
-              Copies go to you and the Payments lead, Meera Iyer.
+              {live ? live.copies : 'Copies go to you and the Payments lead, Meera Iyer.'}
             </small>
           </div>
         </form>

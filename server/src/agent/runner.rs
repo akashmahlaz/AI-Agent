@@ -246,6 +246,8 @@ impl RunHandle {
     pub async fn emit(&self, frame: &Value) -> Result<()> {
         let sequence = self.sequence.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let mut frame = frame.clone();
+        // Secrets never reach a browser or the database.
+        super::redact::value(Some(self.run_id), &mut frame);
         // An event forwarded from another agent keeps that agent's tag.
         if let (Some(tag), Some(obj)) = (&self.agent, frame.as_object_mut()) {
             if !obj.contains_key("agent") {
@@ -439,6 +441,8 @@ pub struct RunnerSpec {
     pub brief: Option<String>,
     /// The run that handed this one its work.
     pub parent_run_id: Option<Uuid>,
+    /// Policy limits and the company key relay (team workspaces).
+    pub gov: Option<Arc<super::relay::RunGov>>,
 }
 
 impl RunnerSpec {
@@ -473,6 +477,7 @@ fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver<AgentEvent
     // buffer) and a late SSE client replays it from Postgres instead.
     let registry = spec.agents.clone();
     registry.insert(handle.clone());
+    super::redact::register(spec.run_id, [spec.openai_api_key.clone()].into_iter().chain(spec.github_token.clone()));
     tokio::spawn(async move {
         let cancel = task_handle.cancel.clone();
         let result = tokio::select! {
@@ -495,6 +500,9 @@ fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver<AgentEvent
         // client that connects later replays the whole run.
         task_handle.flush().await;
         registry.remove(&task_handle.run_id);
+        super::redact::forget(task_handle.run_id);
+        // A slot is free: a run waiting in line may start.
+        crate::http::run_gate::slot_freed();
         if let Some((conversation, root, has_repo)) = finish {
             if let Err(err) = team::finish(&db, conversation, &root, has_repo, ok).await {
                 tracing::warn!(run_id = %task_handle.run_id, error = %err, "storing the task's state failed");
@@ -621,6 +629,8 @@ fn llm_client(custom_endpoint: bool) -> &'static Client {
 }
 
 async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
+    // The relay can move the run to another provider key between steps.
+    let mut spec = spec;
     set_status(&spec.db, spec.run_id, RunStatus::Running, None).await?;
     if spec.is_lead() {
         if let Some(team) = spec.team.as_deref() {
@@ -710,9 +720,15 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         messages.extend(prior);
     }
 
+    let mut relay_moves = 0u32;
     for _step in 0..spec.max_steps {
         if handle.cancel.is_cancelled() {
             anyhow::bail!("run cancelled");
+        }
+        // Policy and relay checks at the step boundary: the task's length,
+        // and whether its provider key is still one it may use.
+        if let Some(gov) = spec.gov.clone() {
+            governed_step(&mut spec, &handle, &gov).await?;
         }
 
         // Per-step retry counter for transparent connection-reset recovery.
@@ -751,6 +767,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         #[allow(unused_assignments)]
         let mut stream_interrupted_retriable = false;
 
+        #[allow(unused_assignments)]
+        let mut request_started = std::time::Instant::now();
         'retry_step: loop {
         // ---- inner retry loop starts here ----
         // Reset per-attempt state (keep retry counter)
@@ -808,7 +826,10 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             "llm_request_start"
         );
 
-        let stream = if spec.provider == "anthropic" {
+        request_started = std::time::Instant::now();
+        let client = llm_client(spec.custom_endpoint).clone();
+        let stream = match (async {
+        Ok::<_, anyhow::Error>(if spec.provider == "anthropic" {
             let s = anthropic::stream_chat(
                 &client,
                 &spec.openai_api_key,
@@ -843,6 +864,32 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             )
             .await?;
             futures::future::Either::Right(s)
+        })
+        })
+        .await
+        {
+            Ok(s) => s,
+            Err(err) => {
+                let msg = format!("{err:#}");
+                let status = super::relay::status_of(&msg);
+                super::relay::record(&spec.db, spec.gov.as_deref(), spec.workspace_id, spec.run_id, &spec.provider, status, request_started.elapsed(), None).await;
+                // The key failed before anything streamed: the next key in
+                // the relay picks the step up.
+                if let Some(gov) = spec.gov.clone() {
+                    if super::relay::worth_moving(status) && gov.current_key().is_some() && relay_moves < 3 {
+                        let next = match super::relay::after_failure(&spec.db, &gov, &spec.provider, &spec.model, status, &msg).await {
+                            Ok(Some(sw)) => Some(sw),
+                            _ => super::relay::all_failed(&spec.db, &gov).await,
+                        };
+                        if let Some(sw) = next {
+                            relay_moves += 1;
+                            switch_key(&mut spec, &handle, &gov, sw, super::relay::describe(status), request_started.elapsed()).await?;
+                            continue 'retry_step;
+                        }
+                    }
+                }
+                return Err(err);
+            }
         };
         tokio::pin!(stream);
 
@@ -1020,6 +1067,17 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         }
         break 'retry_step; // success or non-retriable error — exit retry loop
         } // end 'retry_step loop
+        super::relay::record(
+            &spec.db,
+            spec.gov.as_deref(),
+            spec.workspace_id,
+            spec.run_id,
+            &spec.provider,
+            if stream_failed.is_some() { stream_failed.as_deref().map(super::relay::status_of).filter(|s| *s != 0).unwrap_or(500) } else { 200 },
+            request_started.elapsed(),
+            usage.map(|(p, c, _)| (p, c)),
+        )
+        .await;
 
         // If the underlying provider stream errored mid-flight, persist the
         // partial assistant turn (so the user sees their inline error card on
@@ -1593,8 +1651,12 @@ async fn save(spec: &RunnerSpec, content: &str, parts: &[Value]) -> Result<Uuid>
     .bind(id)
     .bind(spec.conversation_id)
     .bind(spec.user_id)
-    .bind(content)
-    .bind(Value::Array(parts.to_vec()))
+    .bind(super::redact::text(Some(spec.run_id), content).as_ref())
+    .bind({
+        let mut v = Value::Array(parts.to_vec());
+        super::redact::value(Some(spec.run_id), &mut v);
+        v
+    })
     .bind(&spec.model)
     .bind(spec.agent_key())
     .bind(spec.run_id)
@@ -1607,10 +1669,12 @@ async fn save(spec: &RunnerSpec, content: &str, parts: &[Value]) -> Result<Uuid>
 
 /// Replaces a saved step once its tools have finished.
 async fn resave(db: &Pool<Postgres>, id: Uuid, content: &str, parts: &[Value]) -> Result<()> {
+    let mut parts = Value::Array(parts.to_vec());
+    super::redact::value(None, &mut parts);
     sqlx::query("update messages set content = $2, parts = $3 where id = $1")
         .bind(id)
-        .bind(content)
-        .bind(Value::Array(parts.to_vec()))
+        .bind(super::redact::text(None, content).as_ref())
+        .bind(parts)
         .execute(db)
         .await
         .context("updating message")?;
@@ -1679,6 +1743,72 @@ async fn set_status(
     .execute(db)
     .await
     .context("updating run status")?;
+    Ok(())
+}
+
+/// Moves the run to another provider key from its next request on.
+async fn switch_key(spec: &mut RunnerSpec, handle: &RunHandle, gov: &super::relay::RunGov, sw: super::relay::Switch, why: &str, pause: std::time::Duration) -> Result<()> {
+    let text = format!("{why} on this provider. Handed over to {} at this step. Nothing restarted.", if sw.label.is_empty() { sw.provider.as_str() } else { sw.label.as_str() });
+    super::redact::register(spec.run_id, [sw.secret.clone()]);
+    super::relay::handed_over(&spec.db, gov, spec.run_id, &sw, why, pause).await;
+    spec.provider = sw.provider;
+    spec.model = sw.model;
+    spec.openai_api_key = sw.secret;
+    spec.base_url = sw.base_url;
+    spec.custom_endpoint = sw.custom_endpoint;
+    handle.emit(&events::warning(&text)).await?;
+    Ok(())
+}
+
+/// The checks at each step of a governed run: past its length, the lead
+/// run asks its starter whether to keep going; a key that failed, ran out
+/// of budget or was removed hands the run to the next one; with none left,
+/// the workspace's rule decides (the included hours, or wait for a key).
+async fn governed_step(spec: &mut RunnerSpec, handle: &RunHandle, gov: &Arc<super::relay::RunGov>) -> Result<()> {
+    if spec.is_lead() && gov.over_time() {
+        let mins = gov.task_minutes.unwrap_or(0);
+        let q = json!({
+            "question": format!("This task has worked for {mins} minutes, the most the workspace allows before a person checks in. Keep going for another {mins} minutes?"),
+            "options": ["Keep going", "Stop here"],
+        });
+        let answer = ask_person(spec, handle, &q).await?;
+        if answer["answer"].as_str().unwrap_or("").to_ascii_lowercase().starts_with("stop") {
+            anyhow::bail!("stopped at the workspace's task length");
+        }
+        gov.keep_going();
+    }
+    let started = std::time::Instant::now();
+    match super::relay::before_step(&spec.db, gov, &spec.provider, &spec.model).await {
+        Ok(Some(Ok(sw))) => switch_key(spec, handle, gov, sw, "This key can't take more work", started.elapsed()).await?,
+        Ok(Some(Err(why))) => {
+            if let Some(sw) = super::relay::all_failed(&spec.db, gov).await {
+                return switch_key(spec, handle, gov, sw, why, started.elapsed()).await;
+            }
+            // Wait for a key the group may use, up to two hours.
+            let title: String = sqlx::query_scalar("select title from conversations where id = $1").bind(spec.conversation_id).fetch_one(&spec.db).await.unwrap_or_default();
+            super::relay::tell_waiting(&spec.db, gov, &title).await;
+            set_status(&spec.db, spec.run_id, RunStatus::Paused, None).await?;
+            team::set_state(&spec.db, spec.conversation_id, "needs_you", Some("Waiting for a provider to answer")).await?;
+            handle.emit(&events::warning("No provider this task may use is answering. It waits here and picks up where it stopped.")).await?;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(7200);
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
+                    _ = handle.cancel.cancelled() => anyhow::bail!("run cancelled"),
+                }
+                if let Ok(Some(sw)) = super::relay::pick(&spec.db, gov, Some(&spec.provider), &spec.model, None).await {
+                    set_status(&spec.db, spec.run_id, RunStatus::Running, None).await?;
+                    team::set_state(&spec.db, spec.conversation_id, "running", Some("A provider is answering again")).await?;
+                    return switch_key(spec, handle, gov, sw, why, started.elapsed()).await;
+                }
+                if std::time::Instant::now() > deadline {
+                    anyhow::bail!("no provider answered for two hours");
+                }
+            }
+        }
+        Ok(None) => {}
+        Err(err) => tracing::warn!(run_id = %spec.run_id, "relay check failed: {err:#}"),
+    }
     Ok(())
 }
 
@@ -1781,6 +1911,7 @@ async fn execute_subagent(
         "parentRunId": parent_spec.run_id.to_string(),
         "parentToolCallId": parent_tool_call_id,
     });
+    let uses_parent_key = route.is_none();
     let (provider, model, key, base_url, custom_endpoint, reasoning) = match route {
         Some(r) => (r.provider, r.model, r.api_key, r.base_url, r.custom_endpoint, r.reasoning.or(reasoning)),
         None => (
@@ -1840,6 +1971,7 @@ async fn execute_subagent(
         team: parent_spec.team.clone(),
         brief: Some(prompt.to_string()),
         parent_run_id: Some(parent_spec.run_id),
+        gov: if uses_parent_key { parent_spec.gov.as_ref().map(|g| Arc::new(g.fork())) } else { None },
     };
 
     if let Some(s) = &slot {

@@ -6,32 +6,50 @@ import { route } from '@/app/org/routes'
 import { cx } from '@/app/ui-kit/cx'
 import { TARGETS, TUNDE_BG, type Sev } from './support.data'
 
-export function Aside({ sev }: { sev: Sev }) {
+/** The live workspace: who answers, the hours and the on-time record. */
+export interface LiveAside {
+  engineer: string | null
+  oncall: string | null
+  hours: string
+  record: string
+}
+const ini = (n: string) =>
+  n
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? '')
+    .join('')
+
+export function Aside({ sev, live }: { sev: Sev; live?: LiveAside }) {
   return (
     <div className="aside">
       <div className="contact">
         <small>Your support engineer</small>
         <div className="top2" style={{ marginTop: 8 }}>
-          <span className="av sup">LH</span>
+          <span className="av sup">{live ? ini(live.engineer ?? 'Support') : 'LH'}</span>
           <div>
-            <b>Lena Hoffmann</b>
-            <small>Knows Kirana Labs since September</small>
+            <b>{live ? (live.engineer ?? 'Our support team') : 'Lena Hoffmann'}</b>
+            <small>{live ? (live.engineer ? 'Answers your Sev 3 and 4 tickets' : 'No engineer assigned yet') : 'Knows Kirana Labs since September'}</small>
           </div>
         </div>
         <div className="kv">
           <span>Hours</span>
-          <span>Mon to Fri, 09:00 to 18:00 IST</span>
-          <span>Today</span>
-          <span>Off for the holiday, back Monday</span>
-          <span>Local time</span>
-          <span>06:10 in Berlin</span>
+          <span>{live ? live.hours : 'Mon to Fri, 09:00 to 18:00 IST'}</span>
+          {!live && (
+            <>
+              <span>Today</span>
+              <span>Off for the holiday, back Monday</span>
+              <span>Local time</span>
+              <span>06:10 in Berlin</span>
+            </>
+          )}
         </div>
         <div className="oncall">
           <span className="av sup" style={{ background: TUNDE_BG }}>
-            TA
+            {live ? ini(live.oncall ?? 'On call') : 'TA'}
           </span>
           <span>
-            <b style={{ fontSize: 12.5 }}>Tunde Adeyemi is on call</b>
+            <b style={{ fontSize: 12.5 }}>{live ? `${live.oncall ?? 'Our on-call engineer'} is on call` : 'Tunde Adeyemi is on call'}</b>
             <span className="muted">Sev 1 and 2, around the clock</span>
           </span>
           <span className="live" title="On call now" />
@@ -54,7 +72,7 @@ export function Aside({ sev }: { sev: Sev }) {
           ))}
         </div>
         <div className="cfoot">
-          <small>Targets, not promises. Your last 90 days: 11 of 12 first replies on time.</small>
+          <small>Targets, not promises. {live ? live.record : 'Your last 90 days: 11 of 12 first replies on time.'}</small>
         </div>
       </div>
       <div className="lnks" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
