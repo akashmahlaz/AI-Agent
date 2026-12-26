@@ -129,6 +129,9 @@ pub async fn update_provider(
             .as_ref()
             .ok_or_else(|| AppError::BadRequest("provider is not connected".into()))?
             .try_get::<Option<String>, _>("api_key_ciphertext")?
+            .filter(|k| !k.is_empty())
+            .map(|k| open_key(&k))
+            .transpose()?
             .ok_or_else(|| AppError::BadRequest("provider has no saved key".into()))?
     };
     // A new key comes with the endpoint the dialog shows (empty means the
@@ -162,7 +165,7 @@ pub async fn update_provider(
     .bind(Uuid::now_v7())
     .bind(user_id)
     .bind(&provider)
-    .bind(Some(api_key))
+    .bind(Some(seal_key(&api_key)?))
     .bind(&models_json)
     .bind(&default_model)
     .bind(&base_url)
@@ -189,6 +192,55 @@ pub async fn update_provider(
             "updatedAt": updated_at
         }
     })))
+}
+
+/// Encrypts a provider key for `provider_profiles.api_key_ciphertext`.
+fn seal_key(plain: &str) -> AppResult<String> {
+    crate::tools::encrypt_token(plain).map_err(|_| AppError::Internal("could not encrypt the key".into()))
+}
+
+/// The plain provider key from what `provider_profiles.api_key_ciphertext`
+/// holds: encrypted, or plain from before keys were encrypted. The error
+/// never carries the value.
+pub(crate) fn open_key(stored: &str) -> AppResult<String> {
+    crate::tools::decrypt_token(stored).map_err(|_| {
+        AppError::ServiceUnavailable("the saved provider key can't be read on this server; connect the provider again".into())
+    })
+}
+
+/// Encrypts provider keys saved in plain text before keys were encrypted.
+/// Runs at startup; a row already encrypted is left alone, so each key is
+/// encrypted once. The update only lands if the row still holds the value
+/// that was read, so a key saved meanwhile is never overwritten.
+pub async fn encrypt_plain_provider_keys(db: &sqlx::PgPool) -> anyhow::Result<(u64, u64)> {
+    let rows = sqlx::query(
+        "select id, api_key_ciphertext from provider_profiles
+             where api_key_ciphertext is not null and api_key_ciphertext <> ''",
+    )
+    .fetch_all(db)
+    .await?;
+    let (mut sealed, mut unreadable) = (0u64, 0u64);
+    for row in rows {
+        let id: Uuid = row.try_get("id")?;
+        let stored: String = row.try_get("api_key_ciphertext")?;
+        if crate::tools::crypto::looks_encrypted(&stored) {
+            if !crate::tools::crypto::is_encrypted(&stored) {
+                unreadable += 1;
+            }
+            continue;
+        }
+        let value = crate::tools::encrypt_token(&stored)?;
+        let done = sqlx::query(
+            "update provider_profiles set api_key_ciphertext = $1 where id = $2 and api_key_ciphertext = $3",
+        )
+        .bind(&value)
+        .bind(id)
+        .bind(&stored)
+        .execute(db)
+        .await?;
+        sealed += done.rows_affected();
+    }
+    Ok((sealed, unreadable))
 }
 
 pub async fn delete_provider_profile(
@@ -238,8 +290,10 @@ async fn fetch_models(provider: &str, api_key: &str, base_url: Option<&str>) -> 
             Vec::new()
         }
         "google" if base_url.is_none() => {
+            // The key rides in the address, so errors drop the address
+            // before they are shown or logged.
             let url = format!("https://generativelanguage.googleapis.com/v1beta/models?key={api_key}");
-            let value: serde_json::Value = client.get(url).send().await.map_err(|err| AppError::ServiceUnavailable(format!("model fetch: {err}")))?.error_for_status().map_err(|err| AppError::ServiceUnavailable(format!("model fetch: {err}")))?.json().await.map_err(|err| AppError::ServiceUnavailable(format!("model parse: {err}")))?;
+            let value: serde_json::Value = client.get(url).send().await.map_err(|err| AppError::ServiceUnavailable(format!("model fetch: {}", err.without_url())))?.error_for_status().map_err(|err| AppError::ServiceUnavailable(format!("model fetch: {}", err.without_url())))?.json().await.map_err(|err| AppError::ServiceUnavailable(format!("model parse: {}", err.without_url())))?;
             value.get("models").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|m| m.get("name").and_then(|v| v.as_str()).map(|name| name.trim_start_matches("models/").to_owned())).collect()
         }
         "anthropic" if base_url.is_none() => {

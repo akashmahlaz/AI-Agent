@@ -4,7 +4,6 @@ import { Link } from '@tanstack/react-router'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { NAME } from '@/lib/brand'
 import { Branch, Check, Copy, Down, GitHub, PullIc, Warn } from './icons'
-import { findPullUrl } from './model'
 import { sample } from './review.data'
 import s from './review.module.css'
 import type { Reviewer, ReviewModel } from './source'
@@ -23,18 +22,37 @@ export interface Opened {
   notes: string
 }
 
-/** What the page tells the agent when you open the pull request on a real task. */
+/** A note on a line of the diff, posted with the pull request. */
+export interface PrComment {
+  path: string
+  line: number
+  side: 'LEFT' | 'RIGHT'
+  body: string
+}
+
+/** What the page sends when you open the pull request on a real task. */
 export interface PrRequest {
   base: string
   title: string
-  description: string
+  body: string
   draft: boolean
   reviewers: string[]
-  comments: string[]
-  keepAgents: boolean
+  comments: PrComment[]
 }
 
-type Phase = { kind: 'idle' } | { kind: 'opening' } | { kind: 'sent'; text: string } | { kind: 'nolink'; text: string } | { kind: 'error'; text: string }
+/** What the server says once the pull request is open on GitHub. */
+export interface PrOpened {
+  number: number
+  url: string
+  base: string
+  draft: boolean
+  /** The reviewers GitHub accepted. */
+  reviewers: string[]
+  comments_posted: number
+  warnings: string[]
+}
+
+type Phase = { kind: 'idle' } | { kind: 'opening' } | { kind: 'error'; text: string }
 
 export function PullRequest({
   model,
@@ -56,8 +74,8 @@ export function PullRequest({
   toast: (t: string) => void
   /** Bumped by the top bar's button to focus the title. */
   focusTitle: number
-  /** Real task: asks the agent to open it, resolving with its reply. */
-  send?: (req: PrRequest, onText: (t: string) => void) => Promise<string>
+  /** Real task: opens it on GitHub through the server. */
+  send?: (req: PrRequest) => Promise<PrOpened>
 }) {
   const [title, setTitle] = useState(model.title)
   const [desc, setDesc] = useState(model.description)
@@ -115,43 +133,49 @@ export function PullRequest({
       return
     }
     const revs = reviewers.filter((r) => r.on).map((r) => r.login)
-    const finish = (number: number, url: string) =>
-      setOpened({
-        number,
-        url,
-        base,
-        draft,
-        reviewers: revs,
-        notes: postNotes ? `${st.counts.open + st.counts.mine} review comment${st.counts.open + st.counts.mine === 1 ? '' : 's'} posted` : 'Notes kept in this task',
-      })
+    const notesText = (n: number) => (postNotes ? `${n} review comment${n === 1 ? '' : 's'} posted` : 'Notes kept in this task')
     setPhase({ kind: 'opening' })
     if (!send) {
       await new Promise((r) => setTimeout(r, reducedMotion() ? 0 : 1500))
-      if (alive.current) finish(sample.prNumber, `https://github.com/${model.repo}/pull/${sample.prNumber}`)
+      if (alive.current)
+        setOpened({
+          number: sample.prNumber,
+          url: `https://github.com/${model.repo}/pull/${sample.prNumber}`,
+          base,
+          draft,
+          reviewers: revs,
+          notes: notesText(st.counts.open + st.counts.mine),
+        })
       return
     }
-    const comments = postNotes
-      ? mine.map((n) => {
+    const comments: PrComment[] = postNotes
+      ? mine.flatMap((n) => {
           const where = st.files.flatMap((f) => f.hunks.flatMap((h) => h.lines.map((l) => ({ f, l })))).find((x) => x.l.id === n.lineId)
-          return `${where?.f.path ?? 'file'}${where ? ` line ${where.l.n ?? where.l.o}` : ''}: ${n.msgs[0]?.text ?? ''}`
+          const body = n.msgs[0]?.text ?? ''
+          if (!where || !body.trim()) return []
+          const removed = where.l.t === '-'
+          const line = removed ? where.l.o : (where.l.n ?? where.l.o)
+          return line ? [{ path: where.f.path, line, side: removed ? ('LEFT' as const) : ('RIGHT' as const), body }] : []
         })
       : []
     try {
-      setPhase({ kind: 'sent', text: 'Request sent. The agent is opening the pull request in this task.' })
-      const reply = await send({ base, title: title.trim(), description: desc, draft, reviewers: revs, comments, keepAgents }, (text) => {
-        const pr = findPullUrl(text)
-        if (pr && alive.current) finish(pr.number, pr.url)
-      })
+      const pr = await send({ base, title: title.trim(), body: desc, draft, reviewers: revs, comments })
       if (!alive.current) return
-      const pr = findPullUrl(reply)
-      if (pr) finish(pr.number, pr.url)
-      else setPhase({ kind: 'nolink', text: 'The agent replied without a pull request link. Read its answer in the task.' })
+      setOpened({
+        number: pr.number,
+        url: pr.url,
+        base: pr.base,
+        draft: pr.draft,
+        reviewers: pr.reviewers,
+        notes: notesText(pr.comments_posted),
+      })
+      for (const w of pr.warnings) toast(w)
     } catch (err) {
-      if (alive.current) setPhase({ kind: 'error', text: err instanceof Error ? err.message : 'Could not reach the agent.' })
+      if (alive.current) setPhase({ kind: 'error', text: err instanceof Error ? err.message : 'Could not open the pull request.' })
     }
   }
 
-  const busy = phase.kind === 'opening' || phase.kind === 'sent'
+  const busy = phase.kind === 'opening'
   const copy = () => {
     const u = opened?.url ?? ''
     ;(navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(
@@ -333,23 +357,11 @@ export function PullRequest({
               )}
               <span>·</span>
               <span>{notesLine}</span>
-              {(phase.kind === 'sent' || phase.kind === 'nolink' || phase.kind === 'error') && (
-                <span style={{ color: phase.kind === 'error' ? 'var(--del)' : undefined }}>
-                  {phase.text}
-                  {phase.kind === 'nolink' && (
-                    <>
-                      {' '}
-                      <Link to="/chat/$id" params={{ id: model.id }} style={{ textDecoration: 'underline' }}>
-                        Open the task
-                      </Link>
-                    </>
-                  )}
-                </span>
-              )}
+              {phase.kind === 'error' && <span style={{ color: 'var(--del)' }}>{phase.text}</span>}
             </span>
             <button className={s['open-btn']} type="submit" form="prform" disabled={busy}>
               {busy ? <span className={s.spin} /> : <PullIc s={15} />}
-              <span>{phase.kind === 'opening' ? (send ? 'Sending to the agent…' : 'Opening on GitHub…') : phase.kind === 'sent' ? 'Waiting for the agent…' : 'Open pull request'}</span>
+              <span>{phase.kind === 'opening' ? 'Opening on GitHub…' : 'Open pull request'}</span>
             </button>
           </div>
           <Done model={model} opened={opened} doneRef={doneRef} onCopy={copy} />

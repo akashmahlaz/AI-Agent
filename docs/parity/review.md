@@ -2,7 +2,7 @@
 
 The hand-off page between the agents and a pull request. It tells the story of the task (what each agent did, what the Tester tried to break, the two things the Reviewer wants you to look at), shows every check as a mosaic of test squares, lays out every changed line with notes pinned to lines, and ends with a pull request form the agents already filled in. The special moment: on the Reviewer's note about the UPI ID pattern you press "Ask the Coder to fix this", the line disappears, retypes itself in front of you, the Tester adds a test that flashes into the test file and a new pink square into the mosaic, the count goes 212 → 213, the Reviewer resolves the note, and the summary says "Fixed ✓". After "Open pull request" a branch graph draws itself and lands on "#248".
 
-**Two builds today.** `/review/sample` plays the design's sample exactly, client only. `/review/$id` for a real task builds the page from the task's messages and its workspace diff; asks and "Open pull request" become prompts into the task's conversation (POST /agent/runs) and the page waits for the agent's reply. "Today" below is for the real `/review/$id`; the sample is noted where it matters.
+**Two builds today.** `/review/sample` plays the design's sample exactly, client only. `/review/$id` for a real task builds the page from the task's messages and its workspace diff; asks become prompts into the task's conversation (POST /agent/runs) and the page waits for the agent's reply; "Open pull request" calls POST /agent/conversations/{id}/pull-request, which pushes the task's branch and opens the pull request through the GitHub App with no agent in between. "Today" below is for the real `/review/$id`; the sample is noted where it matters.
 
 **About the team.** The design credits each step to a separate Planner, Coder, Tester and Reviewer, with their own times, their own notes on lines, a Tester who "tried six ways to break it" and a Reviewer who "read every line". On a real task the relay shows "You" and one "Agent" entry per reply; there are no Reviewer or Tester notes, no break attempts and no "Worth your attention" list, because one agent runs and nothing produces them.
 
@@ -77,17 +77,17 @@ The hand-off page between the agents and a pull request. It tells the story of t
 | review-067 | PR form | Write / Preview tabs | Preview renders headings, lists, inline code; "Nothing to preview yet." | real (client only) | nothing |
 | review-068 | PR form | Description required | "Add a short description so reviewers know what changed." | real (client only) | nothing |
 | review-069 | PR form | Ask for review on GitHub | Toggle chips of people with avatars (meera-iyer on) | differs | Real task starts empty with a "Add a GitHub username" box. Needs suggested reviewers: GET /integrations/github/collaborators?repo= (repo collaborators / CODEOWNERS / recent reviewers) |
-| review-070 | PR form | Open as a draft | Checkbox; success says "Draft pull request #248" and "· draft" | differs | Sent as words in the prompt; `publish_changes` has no draft flag, so it depends on the agent. Needs POST /agent/conversations/{id}/pull-request {base,title,body,draft,reviewers,comments} that opens it directly through the GitHub App |
-| review-071 | PR form | Post notes as review comments | Checkbox; success says "2 review comments posted" or "Notes kept in this task" | differs | Sent as text in the prompt. Needs the same endpoint to post review comments via GitHub's pull review API with path/line |
-| review-072 | PR form | Keep the agents on this PR | Checkbox (on) | missing | Sent as a sentence in the prompt; nothing watches the PR. Needs GitHub webhooks (check_suite/check_run failed, pull_request_review changes_requested, review comments) that start a run in this task and push to the same branch |
+| review-070 | PR form | Open as a draft | Checkbox; success says "Draft pull request #248" and "· draft" | real | nothing (draft goes to POST /agent/conversations/{id}/pull-request) |
+| review-071 | PR form | Post notes as review comments | Checkbox; success says "2 review comments posted" or "Notes kept in this task" | real | nothing (your comments go to GitHub as one comment-only review with path, line and side; the success line counts what GitHub accepted). Reviewer/Tester notes still need review_comments (review-048) |
+| review-072 | PR form | Keep the agents on this PR | Checkbox (on) | missing | Nothing watches the PR (the page no longer sends it to the agent either). Needs GitHub webhooks (check_suite/check_run failed, pull_request_review changes_requested, review comments) that start a run in this task and push to the same branch |
 | review-073 | PR form | Footer summary | "+412 −88 · 212 tests passed · 2 open notes · 1 comment to post" | real | Tests part hidden on a real task (review-019) |
-| review-074 | PR form | Open pull request button | Validates, then spinner "Opening on GitHub…" | differs | Real task: "Sending to the agent…" → "Waiting for the agent…" while a run opens it; the PR link is read from the reply. Needs the direct endpoint (review-070) |
-| review-075 | PR form | Base used | PR opens into the chosen base | differs | publish_changes has no base field; the agent may ignore the chosen base. Needs base on the direct endpoint |
-| review-076 | PR form | No PR link | (app adds) "The agent replied without a pull request link… Open the task" | real | Goes away with the direct endpoint |
+| review-074 | PR form | Open pull request button | Validates, then spinner "Opening on GitHub…" | real | nothing ("Opening on GitHub…" while the server pushes the task branch and opens the PR) |
+| review-075 | PR form | Base used | PR opens into the chosen base | real | nothing (base sent to the endpoint; refused if it is the task branch itself) |
+| review-076 | PR form | No PR link | (app adds) "The agent replied without a pull request link… Open the task" | real | nothing (gone: the endpoint returns the PR number and link; failures show as the red error, review-077) |
 | review-077 | PR form | Error | (app adds) red text from the run error | real | nothing |
 | review-078 | PR form | No repository | (app adds) "This task has no repository…" | real | nothing |
 | review-079 | Success | Branch graph | main line, branch curve drawn with a gradient, four commit dots pop in one by one, merge ring, "#248", base label | real (client only) | nothing (animation); commit dots are decorative (4 always). Optional: one dot per real commit |
-| review-080 | Success | Heading | "Pull request #248 is open" / "Draft pull request #248 is open" | real | PR number from the reply link |
+| review-080 | Success | Heading | "Pull request #248 is open" / "Draft pull request #248 is open" | real | PR number from the endpoint's answer |
 | review-081 | Success | Team stays on it text | "If a check fails on GitHub or a reviewer asks for changes there, the agents pick it up…" | differs | Promise not kept today (review-072) |
 | review-082 | Success | Meta | "akash/kirana-app · lc/upi-checkout → main · draft" | real | nothing |
 | review-083 | Success | Back to the task / Copy link | Link back; copy PR URL with toast "Link copied" (falls back to showing the URL) | real | nothing |
@@ -106,10 +106,10 @@ The hand-off page between the agents and a pull request. It tells the story of t
 | review-096 | Loading | Loading / error | (app adds) "Loading the changes…" and the conversation error | real | nothing |
 | review-097 | Sample | /review/sample | The whole design story, simulated, nothing sent | simulated | Keep as a demo; it is not a real task |
 | review-098 | Sample data | Sample diff and story | Nine-file UPI diff, notes, suites, reviewers | sample | Design content; real tasks use their own data |
-| review-099 | Safety | Nothing reached GitHub until you press | Sub line: "Until you press the button, nothing has reached akash/kirana-app." | differs | Not guaranteed: the agent can call publish_changes during the task (to any branch, main included). Needs publish_changes limited to the work branch and PR opening only from this page |
+| review-099 | Safety | Nothing reached GitHub until you press | Sub line: "Until you press the button, nothing has reached akash/kirana-app." | differs | Partly true: the pull request opens only from the review page (POST /agent/conversations/{id}/pull-request), but the agent's publish_changes can still push the task's own branch before you press (never the default branch, the starting branch or a branch that was on GitHub before the task). Fully true needs publish_changes to stop pushing |
 
 ## Server work this page needs
-- Direct pull request endpoint: POST /agent/conversations/{id}/pull-request {base, title, body, draft, reviewers[], comments[]} that commits, pushes the work branch and opens the PR through the GitHub App (no LLM in between); GET of the same returns PR number, URL, state, requested reviewers, CI checks
+- Done Dec 26: POST /agent/conversations/{id}/pull-request {base, title, body, draft, reviewers[], comments[]} pushes the task branch and opens the PR through the GitHub App. Still needed: GET of the same for PR state, requested reviewers and CI checks
 - Mergeability check against a chosen base: GET /agent/conversations/{id}/mergeable?base= (ahead/behind, conflicting files)
 - Rebase run with progress events (agent rebases, resolves, re-runs checks)
 - review_comments table + GET/POST/PATCH /agent/conversations/{id}/review-comments (path, side, line, author user/agent, body, state open/resolved/fixed/pending); posted to GitHub as a pull request review on open
@@ -122,7 +122,7 @@ The hand-off page between the agents and a pull request. It tells the story of t
 - GitHub webhooks (check_run/check_suite, pull_request, pull_request_review) so "Keep the agents on this pull request" starts a run in the task and pushes the fix
 - Suggested reviewers: GET /integrations/github/collaborators?repo=
 - Saved review state: viewed files per user
-- Limit publish_changes to the task's work branch; open PRs only from this page
+- Done Dec 26: publish_changes pushes only the task's own branch and never opens a PR; PRs open only from this page
 
 ## Counts
 real: 27 · real (client only): 39 · sample: 1 · simulated: 4 · missing: 8 · differs: 20 · total: 99

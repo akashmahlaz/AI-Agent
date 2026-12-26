@@ -28,6 +28,12 @@ async fn main() -> Result<()> {
         db::migrate(&pool).await?;
         tracing::info!("database migrations applied");
     }
+    // Provider keys saved before encryption at rest are encrypted now.
+    match http::settings::encrypt_plain_provider_keys(&pool).await {
+        Ok((0, 0)) => {}
+        Ok((sealed, unreadable)) => tracing::info!(sealed, unreadable, "encrypted stored provider keys"),
+        Err(err) => tracing::error!("could not encrypt stored provider keys: {err:#}"),
+    }
     // Close runs a previous process left unfinished, before anyone can
     // open them and wait on a stream that will never end.
     match agent::recovery::recover_interrupted_runs(&pool).await {

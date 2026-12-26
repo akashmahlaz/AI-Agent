@@ -15,12 +15,18 @@ const GITHUB_NOTES: Record<string, string> = {
   error: "GitHub sign-in didn't finish. Please try again.",
 }
 
+const GOOGLE_NOTES: Record<string, string> = {
+  exists: 'That email already has an account here. Log in with your password instead.',
+  unverified: "Google hasn't verified that email address yet. Verify it with Google, or log in with your password.",
+  error: "Google sign-in didn't finish. Please try again.",
+}
+
 interface Errors {
   email?: ReactNode
   pw?: ReactNode
 }
 
-export function LoginPage({ next, github }: { next?: string; github?: string }) {
+export function LoginPage({ next, github, google }: { next?: string; github?: string; google?: string }) {
   const navigate = useNavigate()
   const methods = useAuthMethods()
   const social = !!methods && (methods.github || methods.google)
@@ -34,7 +40,7 @@ export function LoginPage({ next, github }: { next?: string; github?: string }) 
   const pwRef = useRef<HTMLInputElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
-  const note = github ? GITHUB_NOTES[github] : undefined
+  const note = (github ? GITHUB_NOTES[github] : undefined) ?? (google ? GOOGLE_NOTES[google] : undefined)
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()

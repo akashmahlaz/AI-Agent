@@ -20,7 +20,7 @@ The agreement between users and the company. It is a reading page: a sticky numb
 | terms-014 | Contents (phone) | Collapsible contents | ≤980 px side list hidden; an "On this page" details box with +/− opens the list, and closes when a section is picked | real (client only) | nothing |
 | terms-015 | Body | In short box | Gradient box summarising the document in a few bullets | real | nothing |
 | terms-016 | Body | Section headings | Number, title and a "#" anchor link on each section (aria-label "Link to …") | real (client only) | nothing |
-| terms-017 | Body | In short: repository promise | "Nothing reaches your repository until you open the pull request, and what you merge is your decision." | differs (true for merging; but the agent's publish_changes opens the PR itself today) | New POST /agent/conversations/{id}/pull-request (person-triggered); publish_changes only pushes the task branch |
+| terms-017 | Body | In short: repository promise | "Nothing reaches your repository until you open the pull request, and what you merge is your decision." | differs | Partly true: the pull request opens only from the review page (POST /agent/conversations/{id}/pull-request), but the agent's publish_changes can still push the task's own branch before you press (never the default branch, the starting branch or a branch that was on GitHub before the task) |
 | terms-018 | Body | In short: renewal and cancel | "Paid plans renew until you cancel. You can cancel at any time, effective at the end of the billing period." | missing (no paid plans, no billing) | See terms-045 |
 | terms-019 | Body | Section 01 About these terms | Agreement parties, organizations, order forms take precedence, included documents | real | nothing (text); its promises are the lines below |
 | terms-020 | Body | Section 02 Your account | Accurate info, keep sign-in secure, age 16+, responsibility for org members and agents | real | nothing (text); its promises are the lines below |
@@ -44,7 +44,7 @@ The agreement between users and the company. It is a reading page: a sticky numb
 | terms-038 | Body | Section 20 Contact | Reach us through the contact page; a person replies | real | nothing (text); its promises are the lines below |
 | terms-039 | Promise | Organization admins manage members, repos, keys, settings (02) | Org admins and members exist | missing (single-user accounts; org admin pages show sample data) | Organizations, memberships and roles tables + endpoints (shared with org.html, members.html, roles.html) |
 | terms-040 | Promise | Private isolated cloud workspace per task (03, 12) | Per-task cloud workspace | differs (per-task folder + bubblewrap sandbox on one shared server) | Per-task microVM runner (security-031) |
-| terms-041 | Promise | "You choose whether to open a pull request" (03, 05) | The person opens the PR | differs (agent opens it through publish_changes) | POST /agent/conversations/{id}/pull-request; restrict publish_changes |
+| terms-041 | Promise | "You choose whether to open a pull request" (03, 05) | The person opens the PR | real | nothing (the person opens the PR from the review page) |
 | terms-042 | Promise | Licence ends when content is deleted, as the Privacy Policy describes (04) | Deletion actually removes content | differs (chat delete removes the chat; task folders and logs stay) | Workspace cleanup on delete; log purge; DELETE /account |
 | terms-043 | Promise | Remove a key any time, stopping all further use (06) | Delete key in Settings | real (DELETE /providers/{provider}/profiles/{id}) | nothing |
 | terms-044 | Promise | Change repository access or uninstall on GitHub (07) | Link to GitHub app settings | real (status returns manageUrl) | nothing |
@@ -65,7 +65,7 @@ The agreement between users and the company. It is a reading page: a sticky numb
 | terms-059 | Meta | Title | "Terms of Service · lovecode" | real | nothing |
 
 ## Server work this page needs
-- POST /agent/conversations/{id}/pull-request (person-triggered PR); restrict publish_changes
+- Done Dec 26: POST /agent/conversations/{id}/pull-request (person-triggered PR); publish_changes restricted to the task branch
 - Per-task microVM runner (security-031)
 - Workspace cleanup on delete; log purge; DELETE /account + purge; GET /account/export
 - Organizations, memberships, roles

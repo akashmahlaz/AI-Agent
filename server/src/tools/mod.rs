@@ -10,7 +10,7 @@
 pub mod crypto;
 
 // Re-export so other modules can use it
-pub use crypto::decrypt_token;
+pub use crypto::{decrypt_token, encrypt_token};
 
 /// Build a tool definition for the LLM function-calling interface.
 #[macro_export]

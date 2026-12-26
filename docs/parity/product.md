@@ -17,7 +17,7 @@ Explains how one task travels from a sentence to a reviewed pull request. The sp
 | product-011 | Journey | Chapter 03 copy | Two or more Coders in parallel in the same workspace | differs | One agent per run today. Needs parallel coder child runs sharing a workspace |
 | product-012 | Journey | Chapter 04 copy | Tester runs the suite, writes edge cases, sends failures back with the case | differs | Needs a tester role run and a hand-back event to the coder |
 | product-013 | Journey | Chapter 05 copy | Reviewer reads every line, line comments, asks for fixes before you see it | differs | Needs a reviewer role run that stores line comments per file |
-| product-014 | Journey | Chapter 06 copy | "Nothing touches your repository until you press the button" | differs | Today the agent itself calls publish_changes and pushes a branch + opens a PR with no button press, and the branch may be any name including main. Needs a user-pressed "Open pull request" action (new POST /agent/conversations/{id}/pull-request) and the agent tool limited to the workspace |
+| product-014 | Journey | Chapter 06 copy | "Nothing touches your repository until you press the button" | differs | Partly true: the pull request opens only from the review page (POST /agent/conversations/{id}/pull-request), but the agent's publish_changes can still push the task's own branch before you press (never the default branch, the starting branch or a branch that was on GitHub before the task) |
 | product-015 | Journey | Active chapter | The chapter in the middle 10% of the screen gets "on" (others dimmed) | real (client only) | nothing |
 | product-016 | Journey window | Title bar | "Add UPI payments at checkout", "kirana-app · lc/upi-checkout" | real | nothing (illustration) |
 | product-017 | Journey window | Clock | Shows 0:00, 0:41, 6:12, 9:30, 12:05, 13:52 per chapter; spinner hides on the last | real (client only) | nothing |
@@ -37,7 +37,7 @@ Explains how one task travels from a sentence to a reviewed pull request. The sp
 | product-031 | Team | Roster tabs | 4 tabs Planner / Coder / Tester / Reviewer with one-line jobs; click selects | real (client only) | nothing |
 | product-032 | Team | Arrow-key tabs | Arrow keys move focus and selection around the roster, wrapping; roving tabindex | real (client only) | nothing |
 | product-033 | Team | Profile panel | Big avatar, name, job, Does / Never list, a quote "in the task thread"; background paint changes per agent; fades in | real (client only) | nothing |
-| product-034 | Team | Promises in "Never" lines | Coder never merges or pushes to the default branch; Tester never skips tests; Reviewer never approves unread | differs | publish_changes can push to any branch incl. the default one. Needs a server rule refusing the default branch and merges |
+| product-034 | Team | Promises in "Never" lines | Coder never merges or pushes to the default branch; Tester never skips tests; Reviewer never approves unread | differs (the default branch is refused for every push and there is no merge tool; "Tester never skips tests" and "Reviewer never approves unread" have no enforcement) | Enforcement for the Tester and Reviewer promises |
 | product-035 | Team | Responsive | Roster 2 columns under 900px, 1 under 680px | real (client only) | nothing |
 | product-036 | Workspace | Section heading | "Every task gets its own sealed room" | real | nothing |
 | product-037 | Workspace | Sandbox box | "Workspace · Add UPI payments", branch / tools / tests (212 tests) | real | nothing (illustration) |

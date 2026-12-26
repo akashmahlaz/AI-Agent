@@ -11,7 +11,8 @@ mod health;
 mod integrations;
 mod logs;
 mod meta;
-mod settings;
+mod pull_request;
+pub(crate) mod settings;
 mod uploads;
 
 use axum::{
@@ -57,6 +58,7 @@ pub fn router(state: AppState) -> Router {
         .route("/agent/conversations/{id}/files", get(files::list_files))
         .route("/agent/conversations/{id}/files/content", get(files::read_file).put(files::save_file))
         .route("/agent/conversations/{id}/changes", get(files::changes))
+        .route("/agent/conversations/{id}/pull-request", post(pull_request::open_pull_request))
         .route("/agent-skills", get(agent_skills::list_agent_skills))
         .route("/meta/status", get(meta::status))
         .route("/meta/connect", post(meta::connect))
@@ -69,7 +71,6 @@ pub fn router(state: AppState) -> Router {
         .route("/integrations/github/repos", get(integrations::github_repos))
         .route("/integrations/github/branches", get(integrations::github_branches))
         .route("/integrations/github/connect", get(github_app::connect_url))
-        .route("/integrations/github/token", post(integrations::github_connect_token))
         .route("/integrations/github/disconnect", post(integrations::github_disconnect))
         .route("/integrations/whatsapp/onboarding", get(integrations::whatsapp_onboarding))
         .route("/integrations/whatsapp", post(integrations::whatsapp_action))

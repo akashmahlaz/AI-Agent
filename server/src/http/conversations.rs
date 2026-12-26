@@ -708,6 +708,7 @@ async fn resolve_summarisation_provider(
         key_row
             .and_then(|r| r.try_get::<Option<String>, _>("api_key_ciphertext").ok().flatten())
             .filter(|k| !k.is_empty())
+            .and_then(|k| super::settings::open_key(&k).ok())
             .or_else(|| state.config.openai_api_key.clone())
     };
 
@@ -729,6 +730,7 @@ async fn resolve_summarisation_provider(
         key_row
             .and_then(|r| r.try_get::<Option<String>, _>("api_key_ciphertext").ok().flatten())
             .filter(|k| !k.is_empty())
+            .and_then(|k| super::settings::open_key(&k).ok())
     };
 
     if let Some(key) = groq_key {
