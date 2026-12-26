@@ -35,7 +35,13 @@ export function Needs({
   onDismiss,
   invites = NEED_INVITES,
   onResend,
+  live,
+  onSnooze,
 }: {
+  /** Live: what the server found for each item. */
+  live?: { net?: { repo: string; host: string }; rev?: { repos: string[] }; sso?: { count: number; provider: string | null } }
+  /** Live: snoozes an item for every admin, for a week. */
+  onSnooze?: (id: NeedId) => Promise<void>
   items: NeedId[]
   count: string
   sk: boolean
@@ -53,6 +59,19 @@ export function Needs({
     setGone((g) => [...g, id])
     timers.current.push(setTimeout(() => onDismiss(id, msg), 300))
   }
+  const snooze = (id: NeedId) => {
+    if (!onSnooze) return dismiss(id, 'Snoozed for a week. It stays in the policies page.')
+    onSnooze(id).then(
+      () => dismiss(id, 'Snoozed for a week. It stays in the policies page.'),
+      () => onDismiss(id, 'Couldn\u2019t snooze it. Try again.'),
+    )
+  }
+  const codes = (l: string[]) => l.map((r, i) => (
+    <span key={r}>
+      {i ? (i === l.length - 1 ? ' and ' : ', ') : ''}
+      <span className="mono">{r}</span>
+    </span>
+  ))
   const cls = (id: NeedId) => cx('need', gone.includes(id) && 'gone')
   return (
     <div className="blk">
@@ -131,15 +150,15 @@ export function Needs({
             </span>
             <div>
               <b>
-                data-pipelines can reach <span className="mono">*.amazonaws.com</span>
+                {live?.net?.repo ?? 'data-pipelines'} can reach <span className="mono">{live?.net?.host ?? '*.amazonaws.com'}</span>
               </b>
-              <p>A wildcard lets agents call every AWS endpoint during setup. Narrow it to the two buckets the pipelines read.</p>
+              <p>{live?.net ? 'A wildcard lets agents call every host under it during setup. Narrow it to the ones the setup needs.' : 'A wildcard lets agents call every AWS endpoint during setup. Narrow it to the two buckets the pipelines read.'}</p>
             </div>
             <div className="acts">
               <Link className="btn sm" to={route('/environments')}>
                 Narrow it
               </Link>
-              <button type="button" className="btn sm ghost" onClick={() => dismiss('net', 'Snoozed for a week. It stays in the policies page.')}>
+              <button type="button" className="btn sm ghost" onClick={() => snooze('net')}>
                 Snooze
               </button>
             </div>
@@ -151,17 +170,16 @@ export function Needs({
               <Warn />
             </span>
             <div>
-              <b>2 repositories skip the human approval step</b>
+              <b>{live?.rev ? `${live.rev.repos.length} ${live.rev.repos.length === 1 ? 'repository skips' : 'repositories skip'} the human approval step` : '2 repositories skip the human approval step'}</b>
               <p>
-                <span className="mono">design-system</span> and <span className="mono">data-pipelines</span> let anyone open a pull request without
-                a second person signing off.
+                {codes(live?.rev?.repos ?? ['design-system', 'data-pipelines'])} let anyone open a pull request without a second person signing off.
               </p>
             </div>
             <div className="acts">
               <Link className="btn sm" to={route('/admin/policies')}>
                 Review policy
               </Link>
-              <button type="button" className="btn sm ghost" onClick={() => dismiss('rev', 'Snoozed for a week. It stays in the policies page.')}>
+              <button type="button" className="btn sm ghost" onClick={() => snooze('rev')}>
                 Snooze
               </button>
             </div>
@@ -173,8 +191,8 @@ export function Needs({
               <LockIc />
             </span>
             <div>
-              <b>4 members still sign in with GitHub only</b>
-              <p>Okta sign-in is required from January 6. They get a reminder email today.</p>
+              <b>{live?.sso ? `${live.sso.count} ${live.sso.count === 1 ? 'member still signs' : 'members still sign'} in around single sign-on` : '4 members still sign in with GitHub only'}</b>
+              <p>{live?.sso ? 'Their last sign-in used a password, Google or GitHub. Ask them to sign in through your identity provider.' : 'Okta sign-in is required from January 6. They get a reminder email today.'}</p>
             </div>
             <div className="acts">
               <Link className="btn sm" to={route('/admin/sso')} hash="enforce">

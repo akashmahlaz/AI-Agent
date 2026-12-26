@@ -4,13 +4,12 @@ import { Link } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { KitLayer } from '@/app/ui-kit/layer'
 import { cx } from '@/app/ui-kit/cx'
-import { fmt, G, GROUPS, groupHours } from '@/app/org/data'
+import { fmt, GROUPS, groupHours } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import type { LiveTask, Tick, useLiveBoard } from './use-live-board'
 import type { View } from './overview-page'
 
 const HOURS = Object.fromEntries(GROUPS.map((g) => [g.id, groupHours(g.id)]))
-const MAX_H = Math.max(...Object.values(HOURS))
 
 const Lock = ({ s = 11, w = 1.8 }: { s?: number; w?: number }) => (
   <svg className="lk" width={s} height={s} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={w} aria-hidden>
@@ -32,7 +31,19 @@ function TickText({ msg }: { msg: Tick }) {
 
 type Board = ReturnType<typeof useLiveBoard>
 
-export function LiveBoard({ view, board, run, onRetry }: { view: View; board: Board; run: number; onRetry: () => void }) {
+/** A lane's group: name, colour and run hours this month. */
+export interface LaneGroup {
+  id: string
+  n: string
+  c: string
+  hours: number
+}
+
+const SAMPLE_LANES: LaneGroup[] = GROUPS.map((g) => ({ id: g.id, n: g.n, c: g.c, hours: HOURS[g.id]! }))
+
+export function LiveBoard({ view, board, run, onRetry, groups }: { view: View; board: Board; run: number; onRetry: () => void; /** Live: the workspace's groups. */ groups?: LaneGroup[] }) {
+  const laneList = groups ?? SAMPLE_LANES
+  const maxH = Math.max(1, ...laneList.map((g) => g.hours))
   const [tip, setTip] = useState<{ k: LiveTask; rect: DOMRect } | null>(null)
   const [tipOn, setTipOn] = useState(false)
   const byId = new Map(board.tasks.map((k) => [k.id, k]))
@@ -101,7 +112,7 @@ export function LiveBoard({ view, board, run, onRetry }: { view: View; board: Bo
             </div>
           )}
           {view === 'error' && <FeedError onRetry={onRetry} />}
-          {view === 'filled' && GROUPS.map((g) => <Lane key={g.id} g={g.id} ids={board.lanes[g.id]} byId={byId} />)}
+          {view === 'filled' && laneList.filter((g) => !groups || g.id !== 'none' || board.lanes[g.id]?.length).map((g) => <Lane key={g.id} group={g} max={maxH} ids={board.lanes[g.id] ?? []} byId={byId} />)}
         </div>
         <div className="ticker">
           <span className="pz">
@@ -116,7 +127,7 @@ export function LiveBoard({ view, board, run, onRetry }: { view: View; board: Bo
           </button>
         </div>
       </div>
-      <SandboxTip tip={tip} on={tipOn && view === 'filled'} />
+      <SandboxTip tip={tip} on={tipOn && view === 'filled'} groups={laneList} />
     </div>
   )
 }
@@ -149,12 +160,11 @@ function FeedError({ onRetry }: { onRetry: () => void }) {
   )
 }
 
-function Lane({ g, ids, byId }: { g: LiveTask['g']; ids: number[]; byId: Map<number, LiveTask> }) {
-  const group = G[g]
+function Lane({ group, max, ids, byId }: { group: LaneGroup; max: number; ids: number[]; byId: Map<number, LiveTask> }) {
   const ks = ids.map((id) => byId.get(id)).filter((k): k is LiveTask => !!k)
   const r = ks.filter((k) => k.st === 'run').length
   const d = ks.filter((k) => k.st === 'ready').length
-  const h = HOURS[g]!
+  const h = group.hours
   return (
     <div className="lane">
       <div className="gn">
@@ -176,7 +186,7 @@ function Lane({ g, ids, byId }: { g: LiveTask['g']; ids: number[]; byId: Map<num
           <b>{fmt(h)} h</b> this month
         </span>
         <span className="bar">
-          <i style={{ width: (h / MAX_H) * 100 + '%', background: group.c }} />
+          <i style={{ width: (h / max) * 100 + '%', background: group.c }} />
         </span>
       </div>
     </div>
@@ -189,7 +199,7 @@ function Box({ k }: { k: LiveTask }) {
   return (
     <Link
       className={cx('box', ready && 'ready', k.phase)}
-      {...(ready ? { to: '/review/$id' as const, params: { id: 'sample' } } : { to: '/chat' as const })}
+      {...(ready ? { to: '/review/$id' as const, params: { id: k.uid ?? 'sample' } } : k.uid ? { to: '/chat/$id' as const, params: { id: k.uid } } : { to: '/chat' as const })}
       data-id={k.id}
       aria-label={`${k.t}, ${k.r}, ${ready ? 'ready for review' : 'running'}, started by ${k.by}`}
     >
@@ -213,7 +223,7 @@ function Box({ k }: { k: LiveTask }) {
 }
 
 /** The card that follows the pointer over a sandbox. Fixed to the window, so it lives in the body layer. */
-function SandboxTip({ tip, on }: { tip: { k: LiveTask; rect: DOMRect } | null; on: boolean }) {
+function SandboxTip({ tip, on, groups }: { tip: { k: LiveTask; rect: DOMRect } | null; on: boolean; groups: LaneGroup[] }) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ left: 0, top: 0 })
   useLayoutEffect(() => {
@@ -241,7 +251,7 @@ function SandboxTip({ tip, on }: { tip: { k: LiveTask; rect: DOMRect } | null; o
               <span>Started by</span>
               <span>{k.by}</span>
               <span>Group</span>
-              <span>{G[k.g].n}</span>
+              <span>{groups.find((g) => g.id === k.g)?.n ?? 'No group'}</span>
               <span>Agents</span>
               <span>Planner, Coder, Tester, Reviewer</span>
             </div>

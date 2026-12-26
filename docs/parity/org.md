@@ -45,50 +45,50 @@ The admin's front page for one team workspace (Kirana Labs): four tiles (seats, 
 | org-039 | Tiles | Hours tile: meter with projection | Bar grows in to used share; dashed projection to the month-end pace (used/25×31); aria-label states percent and pace | real | nothing (pace from the day of month; label from real numbers) |
 | org-040 | Tiles | Hours tile: note | "On pace for 10,310 by Dec 31. No extra hours."; empty "250 hours a month come with each member." | real | nothing (extra hours from the billing summary) |
 | org-041 | Tiles | Hours tile link | Opens Billing | real | nothing |
-| org-042 | Tiles | Active tasks tile: running count | Running count, kept in step with the live board as it changes | sample (follows the simulated board) | GET /workspaces/{id}/runs/summary (running, ready) + live updates (SSE/WebSocket) |
-| org-043 | Tiles | Active tasks tile: running/ready bar | Bar width = running ÷ (running + ready), gradient fill | sample | same as org-042 |
-| org-044 | Tiles | Active tasks tile: note | "9 ready for review · 142 merged this month" | sample (142 fixed) | ready count + merged PRs this month (PR state from GitHub) |
+| org-042 | Tiles | Active tasks tile: running count | Running count, kept in step with the live board as it changes | real | nothing (GET /workspaces/{id}/overview board: tasks working and ready, read again on every task event of the workspace's live channel) |
+| org-043 | Tiles | Active tasks tile: running/ready bar | Bar width = running ÷ (running + ready), gradient fill | real | nothing (same data as org-042) |
+| org-044 | Tiles | Active tasks tile: note | "9 ready for review · 142 merged this month" | real | nothing (ready count from the board, merged this month from conversations.merged_at) |
 | org-045 | Tiles | Active tasks tile link | Opens Board | real | nothing |
 | org-046 | Tiles | Spend tile | "$1,920"; meter against a $3,000 budget with a cap mark; note "64% of the $3,000 budget · invoice Jan 1"; empty "No budget set yet" | sample | billing: current period spend, workspace budget (`budgets` table), next invoice date — BLOCKED: real money needs the payment provider the user hasn't chosen yet |
 | org-047 | Tiles | Spend tile link | Opens Billing | real | nothing |
 | org-048 | Tiles | Bars grow in on open | Meters animate from 0 a moment after load | real (client only) | nothing |
-| org-049 | Live board | Heading counts | "17 tasks running in 17 private sandboxes" with a spinner; both numbers follow the board | sample | live running count per workspace (org-042) |
+| org-049 | Live board | Heading counts | "17 tasks running in 17 private sandboxes" with a spinner; both numbers follow the board | real | nothing (the board's running count) |
 | org-050 | Live board | Explainer and legend | "Each task gets its own sealed sandbox with no network…"; legend Working / Ready for review / No network (legend hidden on phones) | real (content) | sandboxes must really have no network — server's net_guard/sandbox already exist; confirm per-task sandbox isolation |
-| org-051 | Live board | One lane per group | Colour dot, group name, "N running · M ready" | sample | `groups` table (workspace_id, name, colour) + group of each task (task started by a member → their group, or task.group_id) |
-| org-052 | Live board | Lane hours bar | "1,234 h this month" and a bar scaled to the busiest group | sample | hours per group: run durations of tasks by group members (split across a member's groups) |
-| org-053 | Live board | Task box | Title, "repo · first name", lock icon, four agent dots (two pulse) | sample | GET /workspaces/{id}/runs?status=active (task title, repo, starter, group, which agents are busy) |
-| org-054 | Live board | Agent dots pulse | Two of the four agent colours (Planner/Coder/Tester/Reviewer) blink to show which agents are working | simulated | per-agent status in the run event stream (needs real separate agents) |
-| org-055 | Live board | Ready box | Shrinks to a green tick square and links to the review page | sample (links to /review/sample) | link to /review/{conversation id}; ready = run finished with changes and no PR |
-| org-056 | Live board | Running box link | Opens the task in the main window | differs (built links to /chat, not to the task) | link to /chat/{id} once boxes are real tasks |
-| org-057 | Live board | Box hover card | Title, "Working · N min" or "Ready for review", repository, started by, group, agents list, "Sealed sandbox · no network · wiped after the PR"; placed under or above the box within the window | sample | same data as org-053 + run start time |
+| org-051 | Live board | One lane per group | Colour dot, group name, "N running · M ready" | real | nothing (the workspace's groups; a task's group is its own or its starter's first; a No group lane when needed) |
+| org-052 | Live board | Lane hours bar | "1,234 h this month" and a bar scaled to the busiest group | real | nothing (run hours this month per group) |
+| org-053 | Live board | Task box | Title, "repo · first name", lock icon, four agent dots (two pulse) | real | nothing (title, repository, starter, group and busy agents from the overview's board) |
+| org-054 | Live board | Agent dots pulse | Two of the four agent colours (Planner/Coder/Tester/Reviewer) blink to show which agents are working | real | nothing (the dots follow the agents the team state marks running) |
+| org-055 | Live board | Ready box | Shrinks to a green tick square and links to the review page | real | nothing (links to /review/{task id}; ready = ready for review with no pull request) |
+| org-056 | Live board | Running box link | Opens the task in the main window | real | nothing (links to /chat/{task id}) |
+| org-057 | Live board | Box hover card | Title, "Working · N min" or "Ready for review", repository, started by, group, agents list, "Sealed sandbox · no network · wiped after the PR"; placed under or above the box within the window | real | nothing (the board's data and minutes running) |
 | org-058 | Live board | Box accessible name | "title, repo, running/ready for review, started by name" | real (client only) | nothing |
-| org-059 | Live board · story | Beat 1: a task becomes ready | A running box turns into a tick and moves to the end of its lane; ticker: "X is ready for review. The Reviewer agent signed off; it waits for Name." | simulated | push events from the server when a run finishes (SSE GET /workspaces/{id}/events or WebSocket) |
-| org-060 | Live board · story | Beat 2: a PR is opened and the sandbox wiped | A ready box slides out and is removed; ticker: "Name opened pull request #N in repo. The sandbox for X is wiped." | simulated | event when a PR is opened (publish_changes / GitHub webhook) + sandbox teardown event |
-| org-061 | Live board · story | Beat 3: a new task starts | A new box eases in before the lane's first ready box; ticker: "Name started X. A fresh sandbox spun up for it with no network." | simulated | event when any workspace member starts a run |
-| org-062 | Live board · story | Pace | One beat every 3.2 s (6 s with reduced motion); skipped while the tab is hidden | simulated | real events arrive as they happen; keep pausing while hidden |
-| org-063 | Live board | Live ticker | "Live" dot and an animated line (aria-live polite); starts "Watching every sandbox in Kirana Labs." | simulated | same event stream as org-059–061 |
+| org-059 | Live board · story | Beat 1: a task becomes ready | A running box turns into a tick and moves to the end of its lane; ticker: "X is ready for review. The Reviewer agent signed off; it waits for Name." | real | nothing (task.updated with ready_for_review from the live channel) |
+| org-060 | Live board · story | Beat 2: a PR is opened and the sandbox wiped | A ready box slides out and is removed; ticker: "Name opened pull request #N in repo. The sandbox for X is wiped." | real | nothing (task.updated with pr_open from the live channel; the box leaves when the board is read again) |
+| org-061 | Live board · story | Beat 3: a new task starts | A new box eases in before the lane's first ready box; ticker: "Name started X. A fresh sandbox spun up for it with no network." | real | nothing (task events for a task not on the board yet) |
+| org-062 | Live board · story | Pace | One beat every 3.2 s (6 s with reduced motion); skipped while the tab is hidden | real | nothing (real events arrive as they happen; Pause holds the ticker and the board) |
+| org-063 | Live board | Live ticker | "Live" dot and an animated line (aria-live polite); starts "Watching every sandbox in Kirana Labs." | real | nothing (the live channel's task events) |
 | org-064 | Live board | Pause / Resume | Stops and restarts the story; button text and aria-pressed follow | real (client only) | with real events: buffer or drop while paused |
 | org-065 | Live board · empty | No tasks yet | Three dashed ghost boxes, "No tasks running yet", explainer, "Invite your team" (→ Members invite) and "Start a task" (→ main window); ticker "Nothing running yet."; counts 0 | real (client only) | shown when the real running list is empty |
-| org-066 | Live board · error | Feed unreachable | Red box "We couldn't reach the live task feed. Tasks keep running; this view is just out of date." and "Try again" (spinner "Connecting", reloads after 0.9 s); ticker "Last updated 2 minutes ago." | simulated | real fetch/stream error handling; "last updated" from the last received event time |
-| org-067 | Needs you | Count beside heading | "4", falls as items are cleared, empty when none | sample | GET /workspaces/{id}/needs (computed list of admin to-dos) |
+| org-066 | Live board · error | Feed unreachable | Red box "We couldn't reach the live task feed. Tasks keep running; this view is just out of date." and "Try again" (spinner "Connecting", reloads after 0.9 s); ticker "Last updated 2 minutes ago." | real | nothing (a dropped live channel shows the feed error with the time it was last current; Try again reads the board again) |
+| org-067 | Needs you | Count beside heading | "4", falls as items are cleared, empty when none | real | nothing (only the items the server found and nobody snoozed) |
 | org-068 | Needs you | Invites waiting | "3 invites waiting for an answer · Seats bill only once someone accepts." with each pending email, group and age; "Expires tomorrow" warning tag | real | nothing |
 | org-069 | Needs you | "Resend all" | Button shows a spinner "Sending", then the item fades out and a toast "Sent 3 invites again. Each link is good for 7 more days." | real | nothing (email goes through the log-only backend until a provider is chosen) |
 | org-070 | Needs you | Invites "Open" | Opens Members at the invites section | real | nothing |
-| org-071 | Needs you | Wide network allowlist warning | "data-pipelines can reach *.amazonaws.com" with advice | sample | scan of environment network allowlists for wildcards (environments table with allowlist) |
+| org-071 | Needs you | Wide network allowlist warning | "data-pipelines can reach *.amazonaws.com" with advice | real | nothing (environment network hosts that start with a wildcard) |
 | org-072 | Needs you | "Narrow it" | Opens Environments | real (link) | nothing here |
-| org-073 | Needs you | Repos without human approval | "2 repositories skip the human approval step" naming design-system and data-pipelines | sample | policies table per repo (require_human_approval) and a check over it |
+| org-073 | Needs you | Repos without human approval | "2 repositories skip the human approval step" naming design-system and data-pipelines | real | nothing (repositories whose review is 'none' in the workspace's policies) |
 | org-074 | Needs you | "Review policy" | Opens Policies | real (link) | nothing |
-| org-075 | Needs you | Snooze | Item fades out, toast "Snoozed for a week. It stays in the policies page." | simulated (comes back on reload) | POST /workspaces/{id}/needs/{key}/snooze (snoozed_until per admin or per workspace) |
-| org-076 | Needs you | GitHub-only sign-ins | "4 members still sign in with GitHub only · Okta sign-in is required from January 6. They get a reminder email today." | sample | members' sign-in method (oauth_accounts / SSO identities) + SSO enforcement date (sso settings) + reminder email job |
+| org-075 | Needs you | Snooze | Item fades out, toast "Snoozed for a week. It stays in the policies page." | real | nothing (POST /workspaces/{id}/needs/{key}/snooze: a week, for every admin; audit) |
+| org-076 | Needs you | GitHub-only sign-ins | "4 members still sign in with GitHub only · Okta sign-in is required from January 6. They get a reminder email today." | sample | members whose last sign-in went around single sign-on while it's on; still needs an enforcement date and reminder emails (sso enforcement) |
 | org-077 | Needs you | "See who" | Opens SSO at the enforce section | real (link) | nothing |
 | org-078 | Needs you | All clear | When nothing is left: green ring, "Nothing needs you right now" and explainer | real (client only) | shown when GET …/needs is empty |
 | org-079 | Recent activity | Six latest events | Avatar or system badge (SCIM/SSO shown as "Okta"), actor, action with bold names and code repos, category, age | real | nothing (GET /workspaces/{id}/overview gives the latest six; every change writes audit_logs) |
 | org-080 | Recent activity | "Open audit log" | Opens the audit log | real (link) | nothing |
 | org-081 | Recent activity · empty | One event | New workspace shows "Akashdeep created the workspace Kirana Labs · Workspace · now" | real | nothing |
 | org-082 | Manage | Members card | "People, groups, roles and invites." status "48 people · 6 groups" | real | nothing |
-| org-083 | Manage | Single sign-on card | "Domain, Okta, SCIM and enforcement." status "Okta · SCIM synced 4m ago" | sample | SSO connection + SCIM last sync time |
-| org-084 | Manage | Policies card | "What agents may touch, per repository." status "14 rules · 2 warnings" with an orange dot | sample | policy rule count + warning count |
-| org-085 | Manage | Audit log card | "Every action, by people and agents." status "1,284 events · kept 1 year" | sample | audit event count + retention setting |
+| org-083 | Manage | Single sign-on card | "Domain, Okta, SCIM and enforcement." status "Okta · SCIM synced 4m ago" | sample | provider and whether single sign-on is on; no SCIM yet, so no last sync time |
+| org-084 | Manage | Policies card | "What agents may touch, per repository." status "14 rules · 2 warnings" with an orange dot | real | nothing (rules the workspace and groups set, review rules, and how many items need an admin) |
+| org-085 | Manage | Audit log card | "Every action, by people and agents." status "1,284 events · kept 1 year" | real | nothing (events in the last year; kept a year) |
 | org-086 | Manage | Billing card | "Seats, team budgets and invoices." status "$1,920 due Jan 1" | sample | next invoice amount/date — BLOCKED: payment provider not chosen |
 | org-087 | Manage | Card hover | Card lifts and the arrow slides | real (client only) | nothing |
 | org-088 | States | Preview bar | Filled / Loading / New workspace / Error, kept in ?state= | real (client only) | remove or hide in production once data is real |
@@ -114,4 +114,4 @@ The admin's front page for one team workspace (Kirana Labs): four tiles (seats, 
 - Done Dec 26: workspaces, members, groups, GET /workspaces, GET /workspaces/{id}, /me, POST …/switch, conversations/runs.workspace_id (backfilled), owner/admin guard on admin data, GET /workspaces/{id}/overview and /audit, the one audit writer. Left: live board, hours pool, needs list beyond invites, spend (BLOCKED).
 
 ## Counts
-real: 42 · real (client only): 18 · sample: 19 · simulated: 8 · missing: 0 · differs: 6 · total: 93
+real: 64 · real (client only): 19 · sample: 5 · simulated: 0 · missing: 0 · differs: 5 · total: 93

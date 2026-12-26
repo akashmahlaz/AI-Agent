@@ -14,6 +14,7 @@ mod conversations;
 mod enterprise;
 pub(crate) mod maintenance;
 mod v1;
+mod overview;
 mod environments;
 mod error;
 pub(crate) mod repos;
@@ -171,6 +172,7 @@ pub fn router(state: AppState) -> Router {
         .route("/workspaces/{id}/switch", post(workspaces::switch))
         .route("/workspaces/{id}/open", post(workspaces::open))
         .route("/workspaces/{id}/overview", get(workspaces::overview))
+        .route("/workspaces/{id}/needs/{key}/snooze", post(overview::snooze))
         .route("/workspaces/{id}/audit", get(workspaces::audit_recent))
         .route("/workspaces/{id}/members", get(workspaces::members))
         .route("/workspaces/{id}/members.csv", get(workspaces::members_csv))

@@ -8,6 +8,8 @@ import { route } from '@/app/org/routes'
 export interface TileCounts {
   run: number
   ready: number
+  /** Live: pull requests merged this month. */
+  merged?: number
   /** Width of the running share bar, in percent. */
   bar: number
 }
@@ -81,7 +83,7 @@ export function Tiles({ empty, sk, counts, seats, hours }: { empty: boolean; sk:
           <i style={{ width: counts.bar + '%', background: 'linear-gradient(90deg,#ff8a5c,#7a8cff)' }} />
         </div>
         <span className={k()}>
-          <span className={k()}>{counts.ready}</span> ready for review · 142 merged this month
+          <span className={k()}>{counts.ready}</span> ready for review · {counts.merged ?? 142} merged this month
         </span>
       </Link>
       <Link className="tile" to={route('/admin/billing')}>

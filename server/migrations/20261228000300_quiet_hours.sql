@@ -18,3 +18,12 @@ create table if not exists trusted_devices (
   primary key (user_id, device)
 );
 alter table auth_sessions add column if not exists trusted boolean not null default false;
+
+-- An admin overview item snoozed for the workspace's admins (org.html).
+create table if not exists overview_snoozes (
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  key text not null,
+  until timestamptz not null,
+  snoozed_by uuid references users(id) on delete set null,
+  primary key (workspace_id, key)
+);
