@@ -7,21 +7,26 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import * as Ic from '@/components/icons'
 import { NAME } from '@/lib/brand'
 import { useToast } from '@/app/ui-kit/toast'
-import { INBOX_UNREAD, MEMBERS, PERSONAL, WORKSPACE } from './data'
+import { INBOX_UNREAD } from './data'
+import type { Ws } from './api'
 import { route } from './routes'
-import type { WorkspaceId } from './workspace'
+import { planLabel } from './workspace'
 
 const svg = (w: number, s = 15) => ({ width: s, height: s, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: w, 'aria-hidden': true })
 
 /** The workspace name button, its menu, and the close button for the phone drawer. */
 export function WorkspaceSwitcher({
   ws,
+  list,
   onSwitch,
   onClose,
   initial,
 }: {
-  ws: WorkspaceId
-  onSwitch: (ws: WorkspaceId) => void
+  /** The current workspace (undefined while the first list loads). */
+  ws: Ws | undefined
+  /** Every workspace the person is in, from the server. */
+  list: Ws[]
+  onSwitch: (id: string) => Promise<void>
   onClose: () => void
   /** The signed-in person's initial, for the Personal workspace. */
   initial: string
@@ -60,8 +65,24 @@ export function WorkspaceSwitcher({
       btn.current?.focus()
     }
   }
-  const team = ws === WORKSPACE.id
+  const team = ws?.kind === 'team'
   const close = () => setOpen(false)
+  const teams = list.filter((w) => w.kind === 'team')
+  const personal = list.find((w) => w.kind === 'personal')
+  // Owners and admins only, as the menu says.
+  const admin = ws?.role === 'owner' || ws?.role === 'admin'
+  const choose = (w: Ws) => {
+    close()
+    if (w.id === ws?.id) return
+    toast(w.kind === 'personal' ? 'Switching to your personal workspace' : `Switching to ${w.name}`)
+    onSwitch(w.id).then(
+      () => {
+        clearTimeout(timer.current)
+        timer.current = setTimeout(() => void navigate({ to: '/chat' }), 900)
+      },
+      () => toast('Couldn\u2019t switch workspaces. Try again.'),
+    )
+  }
   return (
     <div className="brand ws" ref={ref}>
       <button
@@ -74,8 +95,8 @@ export function WorkspaceSwitcher({
         onClick={() => setOpen((o) => !o)}
       >
         <span className="mark" />
-        <span className="wsn">{team ? WORKSPACE.name : PERSONAL.name}</span>
-        <span className="wst">{team ? WORKSPACE.plan : PERSONAL.plan}</span>
+        <span className="wsn">{ws?.name ?? 'Personal'}</span>
+        <span className="wst">{ws ? planLabel(ws.plan) : ''}</span>
         <svg className="chev" {...svg(1.6, 14)}>
           <path d="M5 6.5L8 3.5l3 3M5 9.5l3 3 3-3" />
         </svg>
@@ -86,48 +107,28 @@ export function WorkspaceSwitcher({
       {open && (
         <div className="wsmenu" id="wsMenu" role="menu" aria-label="Workspaces" ref={menu} onKeyDown={onMenuKey}>
           <div className="lab">Workspaces</div>
-          <button
-            type="button"
-            className="opt"
-            role="menuitemradio"
-            aria-checked={team}
-            onClick={() => {
-              onSwitch(WORKSPACE.id)
-              close()
-            }}
-          >
-            <span className="wsav k">{WORKSPACE.name[0]}</span>
-            <span className="ol">
-              {WORKSPACE.name}
-              <small>
-                {WORKSPACE.plan} · {MEMBERS.length} members
-              </small>
-            </span>
-            {team && <Check />}
-          </button>
-          <button
-            type="button"
-            className="opt"
-            role="menuitemradio"
-            aria-checked={!team}
-            onClick={() => {
-              close()
-              if (!team) return
-              onSwitch(PERSONAL.id)
-              toast('Switching to your personal workspace')
-              clearTimeout(timer.current)
-              timer.current = setTimeout(() => void navigate({ to: '/chat' }), 900)
-            }}
-          >
-            <span className="wsav p">{initial}</span>
-            <span className="ol">
-              {PERSONAL.name}
-              <small>
-                {PERSONAL.plan} · {PERSONAL.note}
-              </small>
-            </span>
-            {!team && <Check />}
-          </button>
+          {teams.map((w) => (
+            <button key={w.id} type="button" className="opt" role="menuitemradio" aria-checked={w.id === ws?.id} onClick={() => choose(w)}>
+              <span className="wsav k">{w.name[0]}</span>
+              <span className="ol">
+                {w.name}
+                <small>
+                  {planLabel(w.plan)} · {w.members} {w.members === 1 ? 'member' : 'members'}
+                </small>
+              </span>
+              {w.id === ws?.id && <Check />}
+            </button>
+          ))}
+          {personal && (
+            <button type="button" className="opt" role="menuitemradio" aria-checked={!team} onClick={() => choose(personal)}>
+              <span className="wsav p">{initial}</span>
+              <span className="ol">
+                {personal.name}
+                <small>{planLabel(personal.plan)} · just you</small>
+              </span>
+              {!team && <Check />}
+            </button>
+          )}
           <hr />
           <Link className="opt" role="menuitem" to={route('/workspace/new')} onClick={close}>
             <svg className="ic" {...svg(1.6)}>
@@ -135,15 +136,17 @@ export function WorkspaceSwitcher({
             </svg>
             Create a workspace
           </Link>
-          <Link className="opt" role="menuitem" to={route('/admin')} onClick={close}>
-            <svg className="ic" {...svg(1.5)}>
-              <path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z" />
-              <path d="M5.8 8l1.6 1.6 3-3.2" />
-            </svg>
-            <span className="ol">
-              Admin console<small>Owners and admins</small>
-            </span>
-          </Link>
+          {admin && (
+            <Link className="opt" role="menuitem" to={route('/admin')} onClick={close}>
+              <svg className="ic" {...svg(1.5)}>
+                <path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z" />
+                <path d="M5.8 8l1.6 1.6 3-3.2" />
+              </svg>
+              <span className="ol">
+                Admin console<small>Owners and admins</small>
+              </span>
+            </Link>
+          )}
           <Link className="opt" role="menuitem" to="/settings" onClick={close}>
             <svg className="ic" {...svg(1.5)}>
               <circle cx="8" cy="8" r="2.2" />

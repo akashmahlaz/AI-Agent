@@ -6,10 +6,14 @@ import './workspaces.css'
 // policies every workspace inherits, moving people and repositories with a
 // preview of what changes, and one combined bill. Its own tab bar under the
 // admin tabs follows the scroll. Four preview states: Filled, Loading, One
-// workspace and Error. Sample data until the server has enterprise accounts.
-import { Link } from '@tanstack/react-router'
+// workspace and Error. Filled lists the live company account's workspaces;
+// the rest is the design's sample until policies, moves and billing exist.
+import { useQuery } from '@tanstack/react-query'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { route } from '@/app/org/routes'
+import { enterpriseQuery, type EntWs } from '@/app/org/api'
+import { planLabel, useWorkspace, useWorkspaceId } from '@/app/org/workspace'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
 import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
@@ -21,7 +25,7 @@ import { DriftLoading, DriftMap } from './drift'
 import { ListLoading, ListOne, WorkspaceList } from './list'
 import { Moves, type MoveRequest } from './moves'
 import { Tiles, TilesLoading, TilesOne } from './tiles'
-import { freshWorld, MODES, RULES, type Mode, type RuleKey, type World, type WsId } from './workspaces.data'
+import { freshWorld, MODES, RULES, type Mode, type RuleKey, type World, type Workspace, type WsId } from './workspaces.data'
 
 const STATES = [
   ['filled', 'Filled'],
@@ -33,8 +37,39 @@ type State = (typeof STATES)[number][0]
 
 type Sec = 'top' | 'drift' | 'policies' | 'moves' | 'bill'
 
+/** A workspace of the live enterprise account, in the list's shape. */
+function toWs(w: EntWs, i: number): Workspace {
+  const q = (i % 4) + 1
+  return {
+    id: w.id as Workspace['id'],
+    ab: w.name[0] ?? '?',
+    n: w.name,
+    sub: w.location ?? planLabel(w.plan),
+    q: 'q' + q,
+    c: 'wc' + q,
+    owner: w.ownerName ?? '',
+    members: w.members,
+    hours: w.hours,
+    cc: '',
+    you: w.current,
+    groups: Array.from({ length: w.groups }, () => ''),
+    repos: Array.from({ length: w.repos }, () => ''),
+    eff: { parallel: 6, time: 120, review: 'one teammate' },
+    d: {},
+  }
+}
+
 export function WorkspacesPage() {
   const [state, setState] = usePreview(STATES)
+  // Live (Filled): the company account's workspaces from the server. The
+  // drift map, company rules, moves and bill are still the design's sample.
+  const wsId = useWorkspaceId()
+  const navigate = useNavigate()
+  const [, switchWs] = useWorkspace()
+  const live = state === 'filled' && !!wsId
+  const eQ = useQuery({ ...enterpriseQuery, enabled: live })
+  const liveWss = live && eQ.data ? eQ.data.workspaces.map(toWs) : null
+  const entName = live && eQ.data ? (eQ.data.enterprise?.name ?? eQ.data.workspaces.find((w) => w.current)?.name ?? '') : null
   const [toastNode, toast] = useToast()
   const scroller = useAdminScroller()
   const root = useRef<HTMLDivElement>(null)
@@ -77,7 +112,10 @@ export function WorkspacesPage() {
     timers.current = []
     apply(freshWorld())
     setRetrying(false)
-    if (state === 'filled' && !loaded.current) {
+    if (state === 'filled' && live) {
+      loaded.current = true
+      setPhase('loading')
+    } else if (state === 'filled' && !loaded.current) {
       loaded.current = true
       setPhase('loading')
       timers.current.push(
@@ -90,7 +128,17 @@ export function WorkspacesPage() {
       setPhase(state)
       setRise((r) => (state === 'filled' ? r + 1 : 0))
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, apply])
+
+  // Live: one workspace is the design's "one workspace" state.
+  useEffect(() => {
+    if (!live) return
+    if (eQ.isError) return setPhase('error')
+    if (!eQ.data) return
+    setPhase(eQ.data.workspaces.length < 2 ? 'empty' : 'filled')
+    setRise((r) => r + 1)
+  }, [live, eQ.data, eQ.isError])
 
   const one = phase === 'empty'
   const loading = phase === 'loading'
@@ -219,7 +267,7 @@ export function WorkspacesPage() {
             <path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z" />
             <path d="M5.8 8l1.6 1.6 3-3.2" />
           </Svg>
-          Kirana Labs admin
+          {liveWss?.find((w) => w.you)?.n ?? 'Kirana Labs'} admin
         </Link>
       </nav>
 
@@ -234,7 +282,7 @@ export function WorkspacesPage() {
                 <i />
               </span>
               <div>
-                <h1>Kirana Group</h1>
+                <h1>{entName ?? 'Kirana Group'}</h1>
               </div>
             </div>
             <p>
@@ -254,24 +302,41 @@ export function WorkspacesPage() {
 
         <div className="blk mt">
           <h2>
-            Workspaces <small>{one ? '1 workspace · 48 people' : '4 workspaces · 101 people'}</small>
+            Workspaces{' '}
+            <small>
+              {liveWss
+                ? `${liveWss.length} ${liveWss.length === 1 ? 'workspace' : 'workspaces'} · ${liveWss.reduce((a, w) => a + w.members, 0)} people`
+                : one
+                  ? '1 workspace · 48 people'
+                  : '4 workspaces · 101 people'}
+            </small>
             <span className="sp" />
           </h2>
           {loading ? (
             <ListLoading />
           ) : one ? (
-            <ListOne />
+            <ListOne name={liveWss?.[0]?.n} ent={entName ?? undefined} />
           ) : (
             <WorkspaceList
-              wss={lag.wss}
+              wss={liveWss ?? lag.wss}
               share={lag.share}
               error={phase === 'error'}
               retrying={retrying}
               onRetry={() => {
                 setRetrying(true)
+                if (live) return void eQ.refetch().finally(() => setRetrying(false))
                 timers.current.push(setTimeout(() => setState('filled'), 900))
               }}
-              onOpen={(w) => toast('Opening the ' + w.n + ' admin console')}
+              onOpen={(w) => {
+                toast('Opening the ' + w.n + ' admin console')
+                const target = live ? eQ.data?.workspaces.find((x) => x.id === w.id) : undefined
+                if (!target) return
+                if (!target.canOpen) return toast(`You're not an admin in ${w.n}`)
+                switchWs(target.id).then(
+                  () => void navigate({ to: route('/admin') }),
+                  () => toast('Couldn\u2019t open it. Try again.'),
+                )
+              }}
             />
           )}
         </div>

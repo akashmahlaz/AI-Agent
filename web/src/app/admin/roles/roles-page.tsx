@@ -1,7 +1,9 @@
 // /admin/roles: the role strip, the role builder (permissions, limits, the
 // plain-words sentence and its reach), who gets the role and what each of
-// them gains or loses, and the side-by-side comparison. Sample data; saving
-// only changes this page.
+// them gains or loses, and the side-by-side comparison. Filled is the live
+// workspace: roles and people come from the server and saving saves there.
+// The other preview states show the design's sample.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Avatar } from '@/app/ui-kit/avatar'
@@ -11,9 +13,11 @@ import { useToast } from '@/app/ui-kit/toast'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { getUser } from '@/lib/api'
 import { route } from '@/app/org/routes'
+import { ORG_ROLE, errText, membersQuery, rolesQuery, wsApi, type ApiRole } from '@/app/org/api'
+import { useWorkspaceId } from '@/app/org/workspace'
 import { AdminTop, useAdminScroller } from '../shell'
 import './roles.css'
-import { BUILT_IN, CONTRACTOR, DRAFT0, DRAFT_COLOR, DRAFT_NOCUSTOM, SIGN_DEFAULT, cloneDraft, type Draft, type Role } from './roles.data'
+import { BUILT_IN, CONTRACTOR, DRAFT0, DRAFT_COLOR, DRAFT_NOCUSTOM, MEMBERS_SAMPLE, SIGN_DEFAULT, cloneDraft, setPeople, type Draft, type Role } from './roles.data'
 import { RoleStrip } from './strip'
 import { Builder } from './builder'
 import { SentenceCard, SentenceText } from './sentence'
@@ -71,6 +75,41 @@ export function RolesPage() {
   const nameRef = useRef<HTMLInputElement>(null)
   const headRef = useRef<HTMLHeadingElement>(null)
 
+  // The live workspace (Filled): its roles and people.
+  const qc = useQueryClient()
+  const wsId = useWorkspaceId()
+  const live = state === 'filled' && !!wsId
+  const ws = wsId ?? ''
+  const rQ = useQuery({ ...rolesQuery(ws), enabled: live })
+  const mQ = useQuery({ ...membersQuery(ws), enabled: live })
+  const liveReady = live && !!rQ.data && !!mQ.data
+  /** After a live save, the next data refresh redraws the roles but keeps the builder on the saved role. */
+  const keepEditor = useRef(false)
+  /** The server's id of each live role, by name. */
+  const roleIds = useRef(new Map<string, string>())
+  const uidOf = (n: string) => mQ.data?.find((m) => m.name === n)?.id
+  const liveRoles = useCallback(
+    (rs: ApiRole[], nameOf: (id: string) => string): Role[] =>
+      rs.map((r) => {
+        if (r.builtIn) {
+          const b = BUILT_IN.find((x) => x.n === r.name)!
+          return { ...b, p: [...r.permissions] }
+        }
+        roleIds.current.set(r.name, r.id)
+        return {
+          n: r.name,
+          c: r.colour ?? DRAFT_COLOR,
+          d: r.description || 'Custom role.',
+          custom: true,
+          p: [...r.permissions],
+          ends: r.accessEndsDays ?? 0,
+          sign: r.signIn === 'sso_or_github' ? 'Okta or GitHub' : SIGN_DEFAULT,
+          people: r.people.map(nameOf),
+        }
+      }),
+    [],
+  )
+
   const editRole = roles.find((r) => r.n === editing) ?? null
   const locked = !!editRole?.fixed
   const draftName = d.n.trim() || 'Untitled role'
@@ -109,31 +148,46 @@ export function RolesPage() {
 
   // The first time Filled opens, the design shows the skeleton for a moment.
   useEffect(() => {
-    if (state === 'filled' && !loaded.current) {
-      setView('loading')
-      const t = setTimeout(() => {
-        loaded.current = true
-        setView('filled')
-      }, 600)
-      return () => clearTimeout(t)
+    if (state === 'filled') {
+      if (live && (rQ.isError || mQ.isError)) return setView('error')
+      if (!liveReady) return setView('loading')
+      loaded.current = true
+      // No custom roles yet: the design's "built-in only" state, live.
+      setView(rQ.data!.roles.some((r) => !r.builtIn) ? 'filled' : 'nocustom')
+      return
     }
+    setPeople(MEMBERS_SAMPLE)
     setView(state)
-  }, [state])
+  }, [state, live, liveReady, rQ.isError, mQ.isError, rQ.data])
 
   // Each state starts from the sample data, as the design's setState does.
   useEffect(() => {
     if (view !== 'filled' && view !== 'nocustom') return
     const base = BUILT_IN.map(roleCopy)
-    setRoles(view === 'filled' ? [...base, roleCopy(CONTRACTOR)] : base)
+    if (live && rQ.data && mQ.data) {
+      const byId = new Map(mQ.data.map((m) => [m.id, m.name]))
+      setPeople(mQ.data.map((m) => ({ n: m.name, role: m.customRole?.name ?? ORG_ROLE[m.role], status: m.status })))
+      setRoles(liveRoles(rQ.data.roles, (id) => byId.get(id) ?? ''))
+      if (keepEditor.current) {
+        keepEditor.current = false
+        setLoadKey((k) => k + 1)
+        return
+      }
+    } else setRoles(view === 'filled' ? [...base, roleCopy(CONTRACTOR)] : base)
     setSaved(false)
     stash.current = null
     setSel('draft')
     setCmp(view === 'filled' ? ['Member', 'draft', 'Admin'] : ['Viewer', 'Member', 'Admin'])
     setSaveNote('Nothing changes until you save')
     setOnlyDiff(false)
-    load(null, cloneDraft(view === 'filled' ? DRAFT0 : DRAFT_NOCUSTOM))
-    if (view === 'nocustom') setSubNote('Kirana Labs uses only the built-in roles so far. Start from Member and adjust.')
-  }, [view, load])
+    const draft = cloneDraft(view === 'filled' ? DRAFT0 : DRAFT_NOCUSTOM)
+    // Live, the draft keeps only people who are in the workspace.
+    if (live) draft.people = draft.people.filter((n) => mQ.data?.some((m) => m.name === n))
+    load(null, draft)
+    if (view === 'nocustom') setSubNote(`${live ? 'This workspace' : 'Kirana Labs'} uses only the built-in roles so far. Start from Member and adjust.`)
+    // Reloads only when the view changes or new data arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, load, rQ.data, mQ.data])
 
   const narrow = () => (scroller?.clientWidth ?? innerWidth) < 1000
   const smooth = (): ScrollBehavior => (reducedMotion() ? 'auto' : 'smooth')
@@ -224,6 +278,41 @@ export function RolesPage() {
   }
   const saveGo = () => {
     setSaving(true)
+    if (live) {
+      const nm = d.n.trim()
+      const people = d.people.map(uidOf).filter((x): x is string => !!x)
+      const body = {
+        name: nm,
+        permissions: d.p,
+        accessEndsDays: d.ends,
+        signIn: d.sign === SIGN_DEFAULT ? 'sso' : 'sso_or_github',
+        people,
+        ...(editRole ? {} : { colour: DRAFT_COLOR, description: d.ends ? `Custom role. Access ends after ${d.ends} days.` : `Custom role made today by ${getUser()?.name || 'you'}.` }),
+      }
+      const id = editRole ? roleIds.current.get(editRole.n) : undefined
+      const call = id ? wsApi.updateRole(ws, id, body) : wsApi.createRole(ws, body)
+      call.then(
+        async () => {
+          keepEditor.current = true
+          if (!editRole) setCmp((c) => c.map((x) => (x === 'draft' ? nm : x)))
+          await qc.invalidateQueries({ queryKey: ['workspace', ws] })
+          setSaving(false)
+          setDialog(false)
+          if (!editRole) setSaved(true)
+          setSel(nm)
+          setEditing(nm)
+          stash.current = null
+          setSaveNote('Saved just now')
+          toast(`${nm} saved${people.length ? ' and given to ' + people.length + ' people' : ''}.`)
+        },
+        (e: unknown) => {
+          setSaving(false)
+          setDialog(false)
+          toast(errText(e))
+        },
+      )
+      return
+    }
     later(() => {
       setSaving(false)
       setDialog(false)
@@ -264,6 +353,10 @@ export function RolesPage() {
 
   const retry = () => {
     setRetrying(true)
+    if (state === 'filled') {
+      void Promise.all([rQ.refetch(), mQ.refetch()]).finally(() => setRetrying(false))
+      return
+    }
     later(() => {
       setRetrying(false)
       setState('filled')

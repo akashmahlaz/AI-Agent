@@ -19,6 +19,10 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use uuid::Uuid;
 
+use super::{
+    audit::{self, Audit},
+    perm::TaskAccess,
+};
 use crate::{
     http::error::{AppError, AppResult},
     state::AppState,
@@ -85,10 +89,6 @@ pub struct ConversationDetail {
     pub files: Vec<ConversationFile>,
 }
 
-fn require_user(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
-    let token = super::token_from_request(headers).ok_or(AppError::Unauthorized)?;
-    super::decode_claims_public(state, token)
-}
 
 #[derive(Deserialize, Default)]
 pub struct ListQuery {
@@ -125,36 +125,27 @@ pub async fn list_conversations(
     Query(query): Query<ListQuery>,
     headers: HeaderMap,
 ) -> AppResult<Json<Vec<ConversationSummary>>> {
-    let user_id = require_user(&state, &headers)?;
+    let auth = super::perm::authed(&state, &headers).await?;
+    // The person's own tasks in their current workspace (the sidebar).
+    let member = super::perm::current(&state, &auth).await?;
+    member.require(super::perm::Perm::TaskRead)?;
     let channel = query
         .channel
         .as_deref()
         .map(str::trim)
         .filter(|v| !v.is_empty());
-    let rows = if let Some(channel) = channel {
-        sqlx::query(
-            "select id, title, channel, repo, branch, work_branch, created_at, updated_at
-                 from conversations
-                 where user_id = $1 and channel = $2
-                 order by updated_at desc
-                 limit 200",
-        )
-        .bind(user_id)
-        .bind(channel)
-        .fetch_all(&state.db)
-        .await?
-    } else {
-        sqlx::query(
-            "select id, title, channel, repo, branch, work_branch, created_at, updated_at
-                 from conversations
-                 where user_id = $1
-                 order by updated_at desc
-                 limit 200",
-        )
-        .bind(user_id)
-        .fetch_all(&state.db)
-        .await?
-    };
+    let rows = sqlx::query(
+        "select id, title, channel, repo, branch, work_branch, created_at, updated_at
+             from conversations
+             where workspace_id = $1 and user_id = $2 and ($3::text is null or channel = $3)
+             order by updated_at desc
+             limit 200",
+    )
+    .bind(member.workspace_id)
+    .bind(auth.user_id)
+    .bind(channel)
+    .fetch_all(&state.db)
+    .await?;
     let out = rows
         .into_iter()
         .map(|row| {
@@ -178,7 +169,10 @@ pub async fn create_conversation(
     headers: HeaderMap,
     Json(payload): Json<CreateConversationRequest>,
 ) -> AppResult<Json<ConversationSummary>> {
-    let user_id = require_user(&state, &headers)?;
+    let auth = super::perm::authed(&state, &headers).await?;
+    let member = super::perm::current(&state, &auth).await?;
+    member.require(super::perm::Perm::TaskStart)?;
+    let user_id = auth.user_id;
     let id = Uuid::now_v7();
     let title = payload
         .title
@@ -193,16 +187,18 @@ pub async fn create_conversation(
         .filter(|v| !v.is_empty())
         .unwrap_or("web");
     let row = sqlx::query(
-        "insert into conversations (id, user_id, title, channel)
-             values ($1, $2, $3, $4)
+        "insert into conversations (id, user_id, title, channel, workspace_id)
+             values ($1, $2, $3, $4, $5)
              returning id, title, channel, repo, branch, work_branch, created_at, updated_at",
     )
     .bind(id)
     .bind(user_id)
     .bind(title)
     .bind(channel)
+    .bind(member.workspace_id)
     .fetch_one(&state.db)
     .await?;
+    audit::write(&state.db, Audit::person(user_id, "task.created").workspace(member.workspace_id).target("task", id, Some(title)).req(&headers)).await?;
     Ok(Json(ConversationSummary {
         id: row.try_get("id")?,
         title: row.try_get("title")?,
@@ -220,7 +216,8 @@ pub async fn get_conversation(
     Path(id): Path<Uuid>,
     headers: HeaderMap,
 ) -> AppResult<Json<ConversationDetail>> {
-    let user_id = require_user(&state, &headers)?;
+    let auth = super::perm::authed(&state, &headers).await?;
+    super::perm::task(&state, &auth, id, TaskAccess::Read).await?;
     let conv = sqlx::query(
         "select id, user_id, title, channel, repo, branch, work_branch, created_at, updated_at
              from conversations where id = $1",
@@ -228,11 +225,7 @@ pub async fn get_conversation(
     .bind(id)
     .fetch_optional(&state.db)
     .await?
-    .ok_or(AppError::BadRequest("unknown conversation".into()))?;
-    let owner: Uuid = conv.try_get("user_id")?;
-    if owner != user_id {
-        return Err(AppError::Unauthorized);
-    }
+    .ok_or(AppError::NotFound("no such task".into()))?;
 
     // Load files for this conversation
     let file_rows = sqlx::query(
@@ -298,23 +291,20 @@ pub async fn update_conversation(
     headers: HeaderMap,
     Json(payload): Json<UpdateConversationRequest>,
 ) -> AppResult<Json<Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let auth = super::perm::authed(&state, &headers).await?;
+    let task = super::perm::task(&state, &auth, id, TaskAccess::Write).await?;
     let title = payload.title.trim();
     if title.is_empty() {
         return Err(AppError::BadRequest("title required".into()));
     }
-    let result = sqlx::query(
-        "update conversations set title = $3, updated_at = now()
-             where id = $1 and user_id = $2",
-    )
-    .bind(id)
-    .bind(user_id)
-    .bind(title.chars().take(80).collect::<String>())
-    .execute(&state.db)
-    .await?;
-    if result.rows_affected() == 0 {
-        return Err(AppError::BadRequest("unknown conversation".into()));
-    }
+    let title: String = title.chars().take(80).collect();
+    let before: Option<String> = sqlx::query_scalar("select title from conversations where id = $1").bind(id).fetch_optional(&state.db).await?;
+    sqlx::query("update conversations set title = $2, updated_at = now() where id = $1")
+        .bind(id)
+        .bind(&title)
+        .execute(&state.db)
+        .await?;
+    audit::write(&state.db, Audit::person(auth.user_id, "task.renamed").workspace(task.workspace_id).target("task", id, Some(&title)).before(json!({ "title": before })).after(json!({ "title": title })).req(&headers)).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -323,15 +313,13 @@ pub async fn delete_conversation(
     Path(id): Path<Uuid>,
     headers: HeaderMap,
 ) -> AppResult<Json<Value>> {
-    let user_id = require_user(&state, &headers)?;
-    let result = sqlx::query("delete from conversations where id = $1 and user_id = $2")
+    let auth = super::perm::authed(&state, &headers).await?;
+    let task = super::perm::task(&state, &auth, id, TaskAccess::Write).await?;
+    let title: Option<String> = sqlx::query_scalar("delete from conversations where id = $1 returning title")
         .bind(id)
-        .bind(user_id)
-        .execute(&state.db)
+        .fetch_optional(&state.db)
         .await?;
-    if result.rows_affected() == 0 {
-        return Err(AppError::BadRequest("unknown conversation".into()));
-    }
+    audit::write(&state.db, Audit::person(auth.user_id, "task.deleted").workspace(task.workspace_id).target("task", id, title.as_deref()).req(&headers)).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -341,16 +329,9 @@ pub async fn append_message(
     headers: HeaderMap,
     Json(payload): Json<AppendMessageRequest>,
 ) -> AppResult<Json<Value>> {
-    let user_id = require_user(&state, &headers)?;
-    let owner = sqlx::query("select user_id from conversations where id = $1")
-        .bind(id)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or(AppError::BadRequest("unknown conversation".into()))?;
-    let owner_id: Uuid = owner.try_get("user_id")?;
-    if owner_id != user_id {
-        return Err(AppError::Unauthorized);
-    }
+    let auth = super::perm::authed(&state, &headers).await?;
+    let task = super::perm::task(&state, &auth, id, TaskAccess::Write).await?;
+    let user_id = auth.user_id;
 
     let role = payload.role.trim();
     if !matches!(role, "system" | "user" | "assistant" | "tool") {
@@ -375,6 +356,7 @@ pub async fn append_message(
         .bind(id)
         .execute(&state.db)
         .await?;
+    audit::write(&state.db, Audit::person(user_id, "task.message_added").workspace(task.workspace_id).target("task", id, None).after(json!({ "role": role })).req(&headers)).await?;
 
     Ok(Json(json!({ "ok": true })))
 }
@@ -406,17 +388,9 @@ pub async fn compact_conversation(
     Query(query): Query<CompactQuery>,
     headers: HeaderMap,
 ) -> AppResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    let user_id = require_user(&state, &headers)?;
-
-    let owner = sqlx::query("select user_id from conversations where id = $1")
-        .bind(id)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or(AppError::BadRequest("unknown conversation".into()))?;
-    let owner_id: Uuid = owner.try_get("user_id")?;
-    if owner_id != user_id {
-        return Err(AppError::Unauthorized);
-    }
+    let auth = super::perm::authed(&state, &headers).await?;
+    let task = super::perm::task(&state, &auth, id, TaskAccess::Write).await?;
+    let user_id = auth.user_id;
     // Rewriting history under a live run would leave its context and the
     // saved chat out of step.
     let busy: bool = sqlx::query_scalar(
@@ -429,6 +403,7 @@ pub async fn compact_conversation(
         return Err(AppError::Conflict("wait for the current run to finish before compacting".into()));
     }
 
+    audit::write(&state.db, Audit::person(user_id, "task.compacted").workspace(task.workspace_id).target("task", id, None).after(json!({ "mode": query.mode })).req(&headers)).await?;
     let (tx, rx) = mpsc::channel::<Value>(64);
     tokio::spawn(run_compaction(state.clone(), id, user_id, query.mode, tx));
 
@@ -892,17 +867,9 @@ pub async fn confirm_action(
     headers: HeaderMap,
     Json(payload): Json<ConfirmRequest>,
 ) -> AppResult<Json<Value>> {
-    let user_id = require_user(&state, &headers)?;
-
-    let owner = sqlx::query("select user_id from conversations where id = $1")
-        .bind(id)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or(AppError::BadRequest("unknown conversation".into()))?;
-    let owner_id: Uuid = owner.try_get("user_id")?;
-    if owner_id != user_id {
-        return Err(AppError::Unauthorized);
-    }
+    let auth = super::perm::authed(&state, &headers).await?;
+    let task = super::perm::task(&state, &auth, id, TaskAccess::Write).await?;
+    let user_id = auth.user_id;
 
     let content = format!(
         "Confirmation `{}`: user chose `{}`.",
@@ -928,6 +895,7 @@ pub async fn confirm_action(
         .bind(id)
         .execute(&state.db)
         .await?;
+    audit::write(&state.db, Audit::person(user_id, "task.confirmed").workspace(task.workspace_id).target("task", id, None).after(json!({ "confirmation": payload.confirmation_id, "choice": payload.choice })).req(&headers)).await?;
 
     Ok(Json(json!({ "ok": true })))
 }

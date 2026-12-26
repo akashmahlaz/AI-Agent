@@ -15,7 +15,6 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::Row;
 use uuid::Uuid;
 
 use crate::{
@@ -125,17 +124,14 @@ pub async fn open_pull_request(
     headers: HeaderMap,
     Json(body): Json<PullRequestBody>,
 ) -> AppResult<Json<Value>> {
-    let token = super::token_from_request(&headers).ok_or(AppError::Unauthorized)?;
-    let user_id = super::decode_claims_public(&state, token)?;
+    let auth = super::perm::authed(&state, &headers).await?;
+    let user_id = auth.user_id;
 
-    // Only the conversation's owner, and only a task on a repository.
-    let owner = sqlx::query("select user_id from conversations where id = $1")
-        .bind(id)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::BadRequest("unknown conversation".into()))?;
-    if owner.try_get::<Uuid, _>("user_id")? != user_id {
-        return Err(AppError::Unauthorized);
+    // Only the task's starter, when their role may open pull requests, and
+    // only on a repository their groups can still open.
+    let access = super::perm::task(&state, &auth, id, super::perm::TaskAccess::OpenPr).await?;
+    if let Some(repo) = &access.repo {
+        super::perm::repo_allowed(&state, &access.member, repo).await?;
     }
     let task = publish::load(&state.db, id, user_id)
         .await
@@ -265,6 +261,15 @@ pub async fn open_pull_request(
         .bind(id)
         .execute(&state.db)
         .await?;
+    super::audit::write_logged(
+        &state.db,
+        super::audit::Audit::person(user_id, if updated_existing { "pr.updated" } else { "pr.opened" })
+            .workspace(access.workspace_id)
+            .target("task", id, access.repo.as_deref())
+            .after(json!({ "number": number, "url": url, "base": opened_base, "branch": pushed.branch, "draft": draft }))
+            .req(&headers),
+    )
+    .await;
 
     Ok(Json(json!({
         "number": number,

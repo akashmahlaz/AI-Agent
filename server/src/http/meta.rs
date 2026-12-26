@@ -15,9 +15,8 @@ use crate::{
 
 const GRAPH_API: &str = "https://graph.facebook.com/v21.0";
 
-fn require_user(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
-    let token = super::token_from_request(headers).ok_or(AppError::Unauthorized)?;
-    super::decode_claims_public(state, token)
+async fn require_user(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
+    Ok(super::perm::authed(state, headers).await?.user_id)
 }
 
 async fn meta_fetch(client: &reqwest::Client, token: &str, path: &str) -> AppResult<Value> {
@@ -81,7 +80,7 @@ pub async fn connect(
     headers: HeaderMap,
     Json(payload): Json<ConnectRequest>,
 ) -> AppResult<Json<Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let user_id = require_user(&state, &headers).await?;
     let token = payload.token.trim();
     if token.is_empty() {
         return Err(AppError::BadRequest("token is required".into()));
@@ -113,6 +112,7 @@ pub async fn connect(
     .bind(json!({ "metaUser": me }))
     .execute(&state.db)
     .await?;
+    super::audit::write(&state.db, super::audit::Audit::person(user_id, "integration.meta_connected").target_named("integration", "meta").req(&headers)).await?;
 
     Ok(Json(json!({ "ok": true, "user": me })))
 }
@@ -121,7 +121,7 @@ pub async fn status(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<Json<Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let user_id = require_user(&state, &headers).await?;
     let Some(token) = resolve_meta_token(&state, user_id).await? else {
         return Ok(Json(json!({ "connected": false })));
     };
@@ -163,7 +163,7 @@ pub async fn campaigns(
     headers: HeaderMap,
     Query(query): Query<CampaignsQuery>,
 ) -> AppResult<Json<Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let user_id = require_user(&state, &headers).await?;
     let token = resolve_meta_token(&state, user_id)
         .await?
         .ok_or_else(|| AppError::Unauthorized)?;
@@ -189,7 +189,7 @@ pub async fn insights(
     headers: HeaderMap,
     Query(query): Query<InsightsQuery>,
 ) -> AppResult<Json<Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let user_id = require_user(&state, &headers).await?;
     let token = resolve_meta_token(&state, user_id)
         .await?
         .ok_or_else(|| AppError::Unauthorized)?;
@@ -214,7 +214,7 @@ pub async fn campaign_action(
     headers: HeaderMap,
     Json(payload): Json<CampaignActionRequest>,
 ) -> AppResult<Json<Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let user_id = require_user(&state, &headers).await?;
     let token = resolve_meta_token(&state, user_id)
         .await?
         .ok_or_else(|| AppError::Unauthorized)?;
@@ -237,5 +237,6 @@ pub async fn campaign_action(
         return Err(AppError::ServiceUnavailable(format!("Meta campaign action {http_status}: {body}")));
     }
     tracing::info!(user_id = %user_id, campaign_id = %payload.campaign_id, action = %payload.action, "meta_campaign_action_done");
+    super::audit::write(&state.db, super::audit::Audit::person(user_id, "integration.meta_campaign_changed").target_named("campaign", &payload.campaign_id).after(json!({ "action": payload.action })).req(&headers)).await?;
     Ok(Json(json!({ "ok": true })))
 }
