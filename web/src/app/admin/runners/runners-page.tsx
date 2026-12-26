@@ -6,7 +6,7 @@ import './runners.css'
 // and what stays inside. Four preview states: Filled, Loading, No runners
 // yet and Runner offline. Sample data for now; nothing is sent anywhere.
 import { Link } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { Dialog } from '@/app/ui-kit/dialog'
@@ -14,6 +14,8 @@ import { reducedMotion } from '@/app/ui-kit/cx'
 import { WORKSPACE, type Repo } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import { NAME } from '@/lib/brand'
+import { useWorkspaceId } from '@/app/org/workspace'
+import { POOL_ID, applyLive, applySample, runnersApi, useLiveRunners } from './runners.api'
 import { AdminTop, useAdminScroller } from '../shell'
 import { ConnectDialog, type Connected } from './connect-dialog'
 import { PlacementList } from './placement'
@@ -53,10 +55,36 @@ export function RunnersPage() {
   const loaded = useRef(false)
   const pingT = useRef<ReturnType<typeof setTimeout>>(undefined)
   const focusPool = useRef<string | null>(null)
+  const wsId = useWorkspaceId()
+  const isLive = state === 'filled' && !!wsId
+  const q = useLiveRunners(wsId, isLive)
+  const live = isLive ? q.data : undefined
+  const fail = useCallback((e: unknown) => toast(e instanceof Error ? e.message : 'That didn’t save. Try again.'), [toast])
+  const [offline, setOffline] = useState<{ name: string; queued: number; wait: string } | null>(null)
+
+  // The live workspace's pools fill the page; they refresh every heartbeat or so.
+  useEffect(() => {
+    if (!isLive) return
+    if (q.isError) return setMode('error')
+    if (!live) return setMode('loading')
+    const d = applyLive(live)
+    setPools(d.pools)
+    setPlace(d.place)
+    setNames(d.names)
+    setRegion(d.region)
+    setOffline(d.offline ? { name: d.offline.name, queued: live.queued, wait: live.oldestWait ? Math.max(1, Math.round((Date.now() - new Date(live.oldestWait).getTime()) / 6e4)) + ' minutes' : '' } : null)
+    setMode(d.offline ? 'error' : d.pools.length ? 'filled' : 'empty')
+  }, [isLive, live, q.isError])
 
   // Draw a state, as the design's setState does. The first Filled view
   // shows the loading skeleton for a moment, as the design does.
   useEffect(() => {
+    if (isLive) {
+      setWallKey((k) => k + 1)
+      return
+    }
+    applySample()
+    setOffline(null)
     const draw = (m: Mode) => {
       clearTimeout(pingT.current)
       setMode(m)
@@ -73,7 +101,7 @@ export function RunnersPage() {
     }
     loaded.current = true
     draw(state)
-  }, [state])
+  }, [state, isLive])
   useEffect(() => () => clearTimeout(pingT.current), [])
 
   // After connecting a pool, bring its card into view.
@@ -88,6 +116,12 @@ export function RunnersPage() {
   const reg = regionOf(region)
 
   const connected = (c: Connected) => {
+    if (live) {
+      void q.refetch()
+      focusPool.current = c.name
+      setOpen((o) => new Set(o).add(c.name))
+      return toast(c.existing ? `New runners will join ${c.name}` : `${c.name} is connected. Pick which repositories run there.`)
+    }
     if (c.existing) return toast(`New runners will join ${c.name}`)
     setPools((ps) =>
       ps.some((p) => p.id === c.name)
@@ -107,6 +141,14 @@ export function RunnersPage() {
   }
 
   const ping = () => {
+    if (live && wsId && offline) {
+      runnersApi.ping(wsId, offline.name).then(async () => {
+        const d = await q.refetch()
+        const still = d.data?.pools.find((x) => x.name === offline.name)
+        toast(still && still.health !== 'silent' ? `${offline.name} is reporting again. The queue is clearing.` : `${offline.name} still isn’t reporting. Its tasks keep waiting.`)
+      }, fail)
+      return
+    }
     pingT.current = setTimeout(
       () => {
         setMode('filled')
@@ -119,12 +161,23 @@ export function RunnersPage() {
 
   const drain = (p: Pool) => {
     if (!p.draining) return setAsk({ p, a: 'drain' })
+    if (live && wsId)
+      return void runnersApi.resume(wsId, p.id).then(() => {
+        setPools((ps) => ps.map((x) => (x.id === p.id ? { ...x, draining: false } : x)))
+        toast(p.id + ' takes new tasks again')
+      }, fail)
     setPools((ps) => ps.map((x) => (x.id === p.id ? { ...x, draining: false } : x)))
     toast(p.id + ' takes new tasks again')
   }
 
   const pick = (repo: Repo, v: Placement) => {
+    const before = place[repo]
     setPlace((pl) => ({ ...pl, [repo]: v }))
+    if (live && wsId)
+      runnersApi.place(wsId, repo, v).catch((e: unknown) => {
+        setPlace((pl) => ({ ...pl, [repo]: before }))
+        fail(e)
+      })
     toast(
       {
         only: `${repo} now runs only on company runners. If they’re busy, its tasks wait.`,
@@ -159,7 +212,22 @@ export function RunnersPage() {
           </button>
         </div>
       </div>
-      {mode === 'error' && (
+      {mode === 'error' && live && offline && (
+        <div className="errbox" style={{ marginBottom: 18, alignItems: 'flex-start' }}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" style={{ marginTop: 2 }} aria-hidden>
+            <path d="M8 2l6.5 11.5h-13z" />
+            <path d="M8 6.5v3M8 11.6v.1" />
+          </svg>
+          <span className="sp">
+            <b style={{ fontWeight: 500 }}>{offline.name} stopped reporting.</b>
+            <br />
+            <span style={{ color: 'var(--ink)', opacity: 0.8 }}>
+              {offline.queued ? `${offline.queued} task${offline.queued > 1 ? 's' : ''} for company-only repositories ${offline.queued > 1 ? 'are' : 'is'} waiting in the queue${offline.wait ? `, the oldest for ${offline.wait}` : ''}. ` : ''}Nothing has run anywhere else.
+            </span>
+          </span>
+        </div>
+      )}
+      {mode === 'error' && !live && (
         <div className="errbox" style={{ marginBottom: 18, alignItems: 'flex-start' }}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" style={{ marginTop: 2 }} aria-hidden>
             <path d="M8 2l6.5 11.5h-13z" />
@@ -193,6 +261,7 @@ export function RunnersPage() {
         moving={moving}
         toast={toast}
         onMove={(r) => {
+          if (live) return toast(`Moving your data to another region isn’t offered yet. It stays in ${live.region.name}.`)
           setMoving(r)
           toast('Move started. We’ll email the 5 admins when it’s done.')
         }}
@@ -225,11 +294,38 @@ export function RunnersPage() {
         names={names}
         onNames={(on) => {
           setNames(on)
+          if (live && wsId)
+            runnersApi.names(wsId, on).catch((e: unknown) => {
+              setNames(!on)
+              fail(e)
+            })
           toast(on ? 'File paths now show in the app. Contents never leave the runner.' : 'File names stay on your runners')
         }}
       />
 
-      <ConnectDialog request={conn} taken={pools.map((x) => x.id)} onConnected={connected} toast={toast} />
+      <ConnectDialog
+        request={conn}
+        taken={pools.map((x) => x.id)}
+        onConnected={connected}
+        toast={toast}
+        live={
+          live && wsId
+            ? {
+                create: async (name, cloud, region) => {
+                  const r = await runnersApi.create(wsId, { name, cloud, region })
+                  POOL_ID[name] = r.id
+                  void q.refetch()
+                  return r.token
+                },
+                token: async (pool) => (await runnersApi.token(wsId, pool)).token,
+                checkedIn: async (pool) => {
+                  const d = await q.refetch()
+                  return !!d.data?.pools.find((x) => x.name === pool && x.runners.length)
+                },
+              }
+            : undefined
+        }
+      />
       <Dialog
         open={ask !== null}
         onClose={() => setAsk(null)}
@@ -256,8 +352,20 @@ export function RunnersPage() {
           if (v !== 'ok' || !ask) return
           const { p: pool, a } = ask
           if (a === 'drain') {
-            setPools((ps) => ps.map((x) => (x.id === pool.id ? { ...x, draining: true } : x)))
-            toast(`${pool.id} is draining. ${pool.run} tasks left to finish.`)
+            const go = () => {
+              setPools((ps) => ps.map((x) => (x.id === pool.id ? { ...x, draining: true } : x)))
+              toast(`${pool.id} is draining. ${pool.run} tasks left to finish.`)
+            }
+            if (live && wsId) return void runnersApi.drain(wsId, pool.id).then(go, fail)
+            go()
+            return
+          }
+          if (live && wsId) {
+            const sid = POOL_ID[pool.id]!
+            runnersApi.remove(wsId, pool.id).then(() => {
+              setPools((ps) => ps.filter((x) => x.id !== pool.id))
+              toast('Removed ' + pool.id, () => void runnersApi.restore(wsId, sid).then(() => q.refetch(), fail))
+            }, fail)
             return
           }
           const i = pools.findIndex((x) => x.id === pool.id)
