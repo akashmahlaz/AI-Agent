@@ -43,7 +43,6 @@ async fn main() -> Result<()> {
         Err(err) => tracing::error!("could not close unfinished runs: {err:#}"),
     }
 
-    http::spawn_jobs(pool.clone());
     let agents = AgentRegistry::new();
     let state = AppState {
         codex: CodexBridge::new(config.codex_command.clone()),
@@ -53,6 +52,7 @@ async fn main() -> Result<()> {
         mailer: email::Mailer::default(),
     };
 
+    http::spawn_jobs(&state);
     // Probe for the sandbox now, so the log says at startup whether agents
     // can run shell commands.
     agent::sandbox::available();
