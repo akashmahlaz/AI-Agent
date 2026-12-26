@@ -34,6 +34,51 @@ export const DAYS: Record<string, Day> = {
   },
 }
 export const PEOPLE = Object.keys(DAYS)
+
+/** What an action was, in a few words, for a block's hover title. */
+const WHAT: [RegExp, string][] = [
+  [/^(task|run)\./, 'Works on tasks'],
+  [/^pr\./, 'Works on pull requests'],
+  [/review/, 'Reviews'],
+  [/^(member|group|role|invite)\./, 'Manages people'],
+  [/^(policy|sso|security|token)/, 'Changes settings'],
+]
+const PHONE = /iphone|android|mobile|phone|ipad/i
+
+/**
+ * A real person's day from their actions: times in the viewer's own zone,
+ * runs of activity with less than 20 minutes between them become one block,
+ * the quiet stretches between blocks become the gaps.
+ */
+export function dayFrom(acts: { at: string; action: string; device: string | null }[]): Day & { weekday: string } {
+  const pts = acts
+    .map((a) => {
+      const d = new Date(a.at)
+      return { h: d.getHours() + d.getMinutes() / 60, a: a.action, ph: PHONE.test(a.device ?? ''), d }
+    })
+    .filter((p) => p.h >= H0 && p.h <= H1)
+  const blocks: Act[] = []
+  for (const p of pts) {
+    const last = blocks[blocks.length - 1]
+    const what = WHAT.find(([re]) => re.test(p.a))?.[1] ?? 'Works in the app'
+    if (last && p.h - last[1] < 1 / 3 && !!last[3] === p.ph) last[1] = Math.max(last[1], p.h + 0.05)
+    else blocks.push(p.ph ? [p.h, p.h + 0.08, what, 1] : [p.h, p.h + 0.08, what])
+  }
+  const gaps: Gap[] = []
+  for (let i = 1; i < blocks.length; i++) {
+    const a = blocks[i - 1]![1]
+    const b = blocks[i]![0]
+    if (b - a >= 0.5) gaps.push([a, b, 'Away'])
+  }
+  const first = pts[0]
+  const end = pts[pts.length - 1]
+  const weekday = (end ?? first)?.d.toLocaleDateString('en-US', { weekday: 'long' }) ?? 'day'
+  const phone = blocks.some((b) => b[3])
+  const note = blocks.length
+    ? `Active from ${hm(blocks[0]![0])} to ${hm(blocks[blocks.length - 1]![1])} in ${blocks.length} ${blocks.length === 1 ? 'stretch' : 'stretches'}${phone ? ', some of it on the phone app' : ''}.`
+    : 'No activity between 8 am and 10 pm on their last working day.'
+  return { role: '', note, acts: blocks, gaps, weekday }
+}
 export const LENGTHS: [number, string][] = [[8, '8 hours'], [12, '12 hours'], [24, '1 day'], [168, '7 days']]
 export const IDLES: [number, string][] = [[0.25, '15 min'], [0.5, '30 min'], [1, '1 hour'], [4, '4 hours']]
 
@@ -51,8 +96,9 @@ export const dur = (h: number) => (h < 1 ? Math.round(h * 60) + ' minutes' : h =
 
 export type AskKind = 'first' | 'idle' | 'len'
 /** When the person is asked to sign in, and when they are signed out, under these rules. */
-export function simulate(who: string, len: number, idle: number) {
-  const A = DAYS[who]!.acts
+export function simulate(who: string, len: number, idle: number, day?: Day) {
+  const A = (day ?? DAYS[who]!).acts
+  if (!A.length) return { asks: [] as [number, AskKind][], outs: [] as [number, number][] }
   const asks: [number, AskKind][] = []
   const outs: [number, number][] = []
   let start = A[0]![0]

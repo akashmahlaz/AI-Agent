@@ -1,6 +1,7 @@
 // "Where people may sign in from": the address allowlist. It refuses any
 // change that would lock you out (your own address must stay allowed), and
 // shakes the row that would have done it.
+import { DESIGN_TOOLS } from '@/app/ui-kit/preview'
 import { Link } from '@tanstack/react-router'
 import { useRef, useState, type FormEvent } from 'react'
 import { Switch } from '@/app/ui-kit/controls'
@@ -16,7 +17,7 @@ export function Allowlist({ loading, fresh, toast }: { loading: boolean; fresh: 
   const MYIP = live ? (al?.yourIp ?? 'an address we can’t see') : SAMPLE_IP
   // Live ranges keep their server ids by range.
   const ids = useRef(new Map((al?.ranges ?? []).map((r) => [r.cidr, r.id])))
-  const [ips, setIps] = useState<IpRange[]>(() => (al ? al.ranges.map(toRange) : fresh ? [] : seedIps()))
+  const [ips, setIps] = useState<IpRange[]>(() => (al ? al.ranges.map(toRange) : fresh || !DESIGN_TOOLS ? [] : seedIps()))
   const [on, setOn] = useState(al ? al.enabled : !fresh)
   const [bad, setBad] = useState(false)
   const addr = useRef<HTMLInputElement>(null)
@@ -117,7 +118,7 @@ export function Allowlist({ loading, fresh, toast }: { loading: boolean; fresh: 
         <div className="tx">
           <h2 id="hAllow">Where people may sign in from</h2>
           <p>
-            Only addresses on this list can sign in to {live?.data.workspace ?? 'Kirana Labs'}. The break-glass owner account on{' '}
+            Only addresses on this list can sign in to {live?.data.workspace ?? (DESIGN_TOOLS ? 'Kirana Labs' : 'the workspace')}. The break-glass owner account on{' '}
             <Link to={route('/admin/sso')} style={{ textDecoration: 'underline', textUnderlineOffset: 3 }}>
               Single sign-on
             </Link>{' '}

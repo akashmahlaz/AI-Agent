@@ -1,6 +1,7 @@
 // "Signed-in sessions and devices": who is signed in where, sign out one
 // session (with Undo) or everyone at once (typed confirmation, rows going
 // out one by one), and the device rules.
+import { DESIGN_TOOLS } from '@/app/ui-kit/preview'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Avatar } from '@/app/ui-kit/avatar'
 import { Dialog } from '@/app/ui-kit/dialog'
@@ -53,7 +54,7 @@ export function Sessions({
   onSignedOutAll: (n?: number) => void
 }) {
   const live = useLive()
-  const SESSIONS = live ? live.sessions.map((s, i) => toSession(s, i, live.me)) : SAMPLE
+  const SESSIONS = live ? live.sessions.map((s, i) => toSession(s, i, live.me)) : DESIGN_TOOLS ? SAMPLE : []
   const dev = live?.data.devices
   const people = new Set(SESSIONS.map((s) => s.n)).size
   const devices = new Set(SESSIONS.map((s) => s.n + s.d)).size

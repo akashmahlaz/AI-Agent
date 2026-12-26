@@ -52,6 +52,7 @@ pub fn routes() -> Router<AppState> {
         .route("/workspaces/{id}/security/two-step", put(set_two_step))
         .route("/workspaces/{id}/security/two-step/remind", post(remind))
         .route("/workspaces/{id}/security/alerts/{rule}", patch(set_alert))
+        .route("/workspaces/{id}/security/days", get(days))
         .route("/workspaces/{id}/sessions", get(sessions))
         .route("/workspaces/{id}/sessions/revoke-all", post(revoke_all))
         .route("/workspaces/{id}/sessions/{sid}", delete(revoke_one))
@@ -225,6 +226,65 @@ async fn changer(state: &AppState, headers: &HeaderMap, ws: Uuid) -> AppResult<(
         return Err(AppError::BadRequest("Security settings belong to team workspaces.".into()));
     }
     Ok((auth, m))
+}
+
+/// GET /workspaces/{id}/security/days: "A day under these rules" from real
+/// activity. The three people most active in the last two weeks, each with
+/// every action they took in the 24 hours up to their latest one (time,
+/// what, the device). The page lays them out on its strip in the viewer's
+/// own time zone.
+pub async fn days(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>) -> AppResult<Json<Value>> {
+    admin(&state, &headers, ws).await?;
+    let people = sqlx::query(
+        "select a.user_id, count(*) as n, max(a.created_at) as last,
+                coalesce(u.display_name, u.email) as name, m.role,
+                (select string_agg(g.name, ', ' order by g.name) from group_members gm join groups g on g.id = gm.group_id
+                  where gm.user_id = a.user_id and g.workspace_id = $1) as groups
+           from audit_logs a
+           join workspace_members m on m.workspace_id = a.workspace_id and m.user_id = a.user_id and m.status = 'active'
+           join users u on u.id = a.user_id
+          where a.workspace_id = $1 and a.actor_kind = 'person' and a.created_at > now() - interval '14 days'
+          group by a.user_id, u.display_name, u.email, m.role
+          order by n desc
+          limit 3",
+    )
+    .bind(ws)
+    .fetch_all(&state.db)
+    .await?;
+    let mut out = Vec::with_capacity(people.len());
+    for p in &people {
+        let uid: Uuid = p.try_get("user_id")?;
+        let last: DateTime<Utc> = p.try_get("last")?;
+        let acts = sqlx::query(
+            "select created_at, action, device from audit_logs
+              where workspace_id = $1 and user_id = $2 and created_at > $3 - interval '24 hours' and created_at <= $3
+              order by created_at
+              limit 400",
+        )
+        .bind(ws)
+        .bind(uid)
+        .bind(last)
+        .fetch_all(&state.db)
+        .await?;
+        let acts = acts
+            .iter()
+            .map(|r| {
+                Ok(json!({
+                    "at": r.try_get::<DateTime<Utc>, _>("created_at")?,
+                    "action": r.try_get::<String, _>("action")?,
+                    "device": r.try_get::<Option<String>, _>("device")?,
+                }))
+            })
+            .collect::<AppResult<Vec<_>>>()?;
+        out.push(json!({
+            "id": uid,
+            "name": p.try_get::<String, _>("name")?,
+            "role": p.try_get::<String, _>("role")?,
+            "groups": p.try_get::<Option<String>, _>("groups")?,
+            "acts": acts,
+        }));
+    }
+    Ok(Json(json!({ "people": out })))
 }
 
 /// GET /workspaces/{id}/security: everything the page shows.
