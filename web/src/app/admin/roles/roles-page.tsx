@@ -8,16 +8,18 @@ import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Avatar } from '@/app/ui-kit/avatar'
 import { Dialog } from '@/app/ui-kit/dialog'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { getUser } from '@/lib/api'
 import { route } from '@/app/org/routes'
 import { ORG_ROLE, errText, membersQuery, rolesQuery, wsApi, type ApiRole } from '@/app/org/api'
-import { useWorkspaceId } from '@/app/org/workspace'
+import { useWorkspaceId, useWorkspaces } from '@/app/org/workspace'
+import { ssoQuery } from '../sso/sso.api'
+import { PROV, type ProvId } from '../sso/sso.data'
 import { AdminTop, useAdminScroller } from '../shell'
 import './roles.css'
-import { BUILT_IN, CONTRACTOR, DRAFT0, DRAFT_COLOR, DRAFT_NOCUSTOM, MEMBERS_SAMPLE, SIGN_DEFAULT, cloneDraft, setPeople, type Draft, type Role } from './roles.data'
+import { BUILT_IN, CONTRACTOR, DRAFT0, DRAFT_COLOR, DRAFT_NOCUSTOM, MEMBERS_SAMPLE, SIGN_DEFAULT, cloneDraft, setLabels, setPeople, type Draft, type Role } from './roles.data'
 import { RoleStrip } from './strip'
 import { Builder } from './builder'
 import { SentenceCard, SentenceText } from './sentence'
@@ -82,6 +84,13 @@ export function RolesPage() {
   const ws = wsId ?? ''
   const rQ = useQuery({ ...rolesQuery(ws), enabled: live })
   const mQ = useQuery({ ...membersQuery(ws), enabled: live })
+  // The builder words its options with the workspace's name and company sign-in.
+  const wsName = useWorkspaces().current?.name ?? ''
+  const sQ = useQuery({ ...ssoQuery(ws), enabled: live, retry: false })
+  const conn = sQ.data?.connection
+  const idp = conn?.enabled ? (PROV[conn.provider as ProvId]?.n ?? conn.provider) : null
+  if (live || !DESIGN_TOOLS) setLabels({ ws: wsName, idp })
+  else setLabels(null)
   const liveReady = live && !!rQ.data && !!mQ.data
   /** After a live save, the next data refresh redraws the roles but keeps the builder on the saved role. */
   const keepEditor = useRef(false)
@@ -156,7 +165,7 @@ export function RolesPage() {
       setView(rQ.data!.roles.some((r) => !r.builtIn) ? 'filled' : 'nocustom')
       return
     }
-    setPeople(MEMBERS_SAMPLE)
+    if (DESIGN_TOOLS) setPeople(MEMBERS_SAMPLE)
     setView(state)
   }, [state, live, liveReady, rQ.isError, mQ.isError, rQ.data])
 
@@ -180,7 +189,8 @@ export function RolesPage() {
     setCmp(view === 'filled' ? ['Member', 'draft', 'Admin'] : ['Viewer', 'Member', 'Admin'])
     setSaveNote('Nothing changes until you save')
     setOnlyDiff(false)
-    const draft = cloneDraft(view === 'filled' ? DRAFT0 : DRAFT_NOCUSTOM)
+    // Live, a new role starts blank from Member; the sample's half-made draft is the design's.
+    const draft = cloneDraft(view === 'filled' && !live ? DRAFT0 : DRAFT_NOCUSTOM)
     // Live, the draft keeps only people who are in the workspace.
     if (live) draft.people = draft.people.filter((n) => mQ.data?.some((m) => m.name === n))
     load(null, draft)
@@ -259,7 +269,7 @@ export function RolesPage() {
       return
     }
     const old = cloneDraft(d)
-    load(null, cloneDraft(DRAFT0))
+    load(null, cloneDraft(live ? DRAFT_NOCUSTOM : DRAFT0))
     toast('Draft reset.', () => load(null, old))
   }
   const trySave = () => {

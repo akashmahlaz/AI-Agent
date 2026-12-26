@@ -6,7 +6,7 @@ import { Link } from '@tanstack/react-router'
 import { Switch } from '@/app/ui-kit/controls'
 import { cx } from '@/app/ui-kit/cx'
 import { route } from '@/app/org/routes'
-import { AREAS, ENDS_OPTIONS, SIGN_OPTIONS, type Draft } from './roles.data'
+import { AREAS, ENDS_OPTIONS, SIGN_OPTIONS, liveLabel, type Draft } from './roles.data'
 import { AreaIcon, Lock } from './icons'
 
 export function Builder({
@@ -107,7 +107,7 @@ export function Builder({
           <select className="sel" id="rEnds" value={String(d.ends || 0)} onChange={(e) => onEnds(+e.target.value)}>
             {ENDS_OPTIONS.map(([v, l]) => (
               <option key={v} value={v}>
-                {l}
+                {liveLabel(l)}
               </option>
             ))}
           </select>
@@ -117,7 +117,9 @@ export function Builder({
           <label htmlFor="rSign">Must sign in with</label>
           <select className="sel" id="rSign" value={d.sign} onChange={(e) => onSign(e.target.value)}>
             {SIGN_OPTIONS.map((o) => (
-              <option key={o}>{o}</option>
+              <option key={o} value={o}>
+                {liveLabel(o)}
+              </option>
             ))}
           </select>
           <span className="hint">

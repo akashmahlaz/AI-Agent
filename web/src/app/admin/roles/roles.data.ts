@@ -12,7 +12,7 @@ export interface RPerson {
   status: string
 }
 export const MEMBERS_SAMPLE: RPerson[] = MEMBERS
-let PEOPLE: RPerson[] = MEMBERS
+let PEOPLE: RPerson[] = import.meta.env.DEV ? MEMBERS : []
 /** The people the page works with: the sample's, or the live workspace's. */
 export const people = () => PEOPLE
 export const setPeople = (list: RPerson[]) => {
@@ -90,6 +90,14 @@ export const ALLK = Object.keys(PERM)
 
 export const SIGN_DEFAULT = 'Okta, like everyone else'
 export const SIGN_OPTIONS = [SIGN_DEFAULT, 'Okta or GitHub'] as const
+
+/** The live workspace's name and company sign-in, for the builder's wording. */
+let LABELS: { ws: string; idp: string } | null = null
+export const setLabels = (l: { ws: string; idp: string | null } | null) => {
+  LABELS = l ? { ws: l.ws, idp: l.idp ?? 'Single sign-on' } : null
+}
+/** A sign-in option or an access-ends label as the live workspace words it. */
+export const liveLabel = (l: string) => (LABELS ? l.replace(/Okta/g, LABELS.idp).replace('Kirana Labs', LABELS.ws || 'the workspace') : l)
 export const ENDS_OPTIONS: [number, string][] = [
   [0, 'Never, while they\'re in Kirana Labs'],
   [30, '30 days after it\'s given'],
