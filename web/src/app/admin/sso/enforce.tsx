@@ -1,8 +1,10 @@
 // Step 4: enforce company sign-in. Who would be signed out (one square per
 // person), the rollout with its warning period and timeline, enforcing now,
 // and the break-glass account.
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { MEMBERS, ago } from '@/app/org/data'
+import { enforceApi, enforcementQuery, useLiveSso, type ApiEnforcement } from './sso.api'
 import { Avatar } from '@/app/ui-kit/avatar'
 import { Seg, Switch } from '@/app/ui-kit/controls'
 import { Dialog } from '@/app/ui-kit/dialog'
@@ -12,7 +14,12 @@ import { useTimers } from './parts'
 import { Padlock, Warn } from './icons'
 
 /** People who still sign in with GitHub only (suspended people don't count). */
-const GH = MEMBERS.filter((m) => m.signin === 'github' && m.status !== 'suspended')
+const SAMPLE_GH = MEMBERS.filter((m) => m.signin === 'github' && m.status !== 'suspended')
+
+/** A day some days after `from`, as the rollout says it ("January 6"). */
+const daysFrom = (from: Date, days: number) => new Date(from.getTime() + days * 86_400_000).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
+const METHOD: Record<string, string> = { github: 'GitHub', google: 'Google', password: 'A password', none: 'Not signed in yet' }
+const minutesAgo = (at: string | null) => (at ? Math.max(0, Math.round((Date.now() - Date.parse(at)) / 60000)) : 0)
 
 export function Enforce({
   grace,
@@ -43,19 +50,55 @@ export function Enforce({
   const [bgTesting, setBgTesting] = useState(false)
   const { later } = useTimers()
   const typeRef = useRef<HTMLInputElement>(null)
+  // Live: the workspace's rollout and everyone it touches.
+  const liveSso = useLiveSso()
+  const qc = useQueryClient()
+  const eQ = useQuery({ ...enforcementQuery(liveSso?.ws ?? ''), enabled: !!liveSso })
+  const en: ApiEnforcement | undefined = liveSso ? eQ.data : undefined
+  const synced = useRef(false)
+  useEffect(() => {
+    if (!en || synced.current) return
+    synced.current = true
+    setGrace(en.graceDays)
+    setEnforced(!!en.enforcedAt)
+    setExt(en.allowExternal)
+  }, [en, setGrace, setEnforced])
+  const domain = en?.domain ?? 'kirana.example'
+  const from = en?.savedAt && en.graceDays === grace ? new Date(en.savedAt) : new Date()
+  const after = (d: number) => (en ? daysFrom(from, d) : dayAfter(d))
+  // Who would be signed out: not on single sign-on, not suspended, not the owner (the way in if it's down).
+  const affected = en ? en.people.filter((p) => p.method !== 'oidc' && !p.suspended && !p.owner && (!p.outside || !ext)) : []
+  const GH = en ? affected.map((p) => ({ n: p.n, last: minutesAgo(p.seen), id: p.id, how: METHOD[p.method] ?? 'Another sign-in' })) : SAMPLE_GH.map((m) => ({ n: m.n, last: m.last, id: '', how: 'GitHub' }))
 
-  const end = dayAfter(grace)
+  const end = after(grace)
   const left = GH.filter((m) => !fixed.has(m.n))
-  const squares = [
-    ...MEMBERS.map((m) => [m.n, m.status === 'suspended' ? 'sus' : m.signin === 'github' ? (fixed.has(m.n) ? 'fixd' : 'gh') : ''] as const),
-    [OUTSIDER.e, 'ext'] as const,
-  ]
+  const squares = en
+    ? en.people.map((p) => [p.e, p.suspended ? 'sus' : p.method === 'oidc' || p.owner ? '' : p.outside && ext ? 'ext' : 'gh'] as const)
+    : [
+        ...MEMBERS.map((m) => [m.n, m.status === 'suspended' ? 'sus' : m.signin === 'github' ? (fixed.has(m.n) ? 'fixd' : 'gh') : ''] as const),
+        [OUTSIDER.e, 'ext'] as const,
+      ]
 
-  const remind = (n: string) => {
+  const remind = (n: string, id: string) => {
     setSent((s) => new Set(s).add(n))
+    if (liveSso && id) {
+      enforceApi.remind(liveSso.ws, id).then(
+        () => toast('Sent ' + n.split(' ')[0] + ' a link to sign in with single sign-on'),
+        (e: unknown) => {
+          setSent((s) => {
+            const x = new Set(s)
+            x.delete(n)
+            return x
+          })
+          toast(e instanceof Error ? e.message : 'Couldn\u2019t send it. Try again.')
+        },
+      )
+      return
+    }
     toast('Sent ' + n.split(' ')[0] + ' a link to connect Okta')
     later(() => setFixed((f) => new Set(f).add(n)), 1800)
   }
+  const refresh = () => liveSso && void qc.invalidateQueries({ queryKey: ['workspace', liveSso.ws, 'sso-enforcement'] })
   const openEnforce = () => {
     setTyped('')
     setTypeErr(false)
@@ -141,7 +184,7 @@ export function Enforce({
                       <Avatar name={m.n} size="sm" />
                       <span className="lgrow">
                         {m.n}
-                        <small>{done ? 'Signed in with Okta just now' : 'GitHub only · last active ' + ago(m.last).toLowerCase()}</small>
+                        <small>{done ? 'Signed in with Okta just now' : `${m.how} only · last active ` + ago(m.last).toLowerCase()}</small>
                       </span>
                       {done ? (
                         <span className="tag ok">
@@ -149,14 +192,14 @@ export function Enforce({
                           Ready
                         </span>
                       ) : (
-                        <button type="button" className="btn sm" disabled={sent.has(m.n)} onClick={() => remind(m.n)}>
+                        <button type="button" className="btn sm" disabled={sent.has(m.n)} onClick={() => remind(m.n, m.id)}>
                           {sent.has(m.n) ? 'Sent' : 'Remind'}
                         </button>
                       )}
                     </div>
                   )
                 })}
-                {!ext && (
+                {!ext && !en && (
                   <div className="lr">
                     <Avatar name={OUTSIDER.n} size="sm" />
                     <span className="lgrow">
@@ -176,11 +219,11 @@ export function Enforce({
             <span className="lb">Warning period</span>
             <Seg options={GRACE} value={String(loading ? 12 : grace)} onChange={(g) => setGrace(+g)} />
           </div>
-          <div className="tl">{!loading && <Timeline grace={grace} />}</div>
+          <div className="tl">{!loading && <Timeline grace={grace} people={GH.length} after={after} sent={en?.remindedAt ? daysFrom(new Date(en.remindedAt), 0) : en ? null : 'December 23'} domain={domain} />}</div>
           <div className="row" style={{ padding: 0, gap: 14, marginBottom: 12 }}>
             <div className="rl">
               <b>Outside collaborators keep GitHub</b>
-              <small>dev.patel@contractor.example and other non-kirana.example addresses.</small>
+              <small>{en ? `Addresses outside ${domain}.` : 'dev.patel@contractor.example and other non-kirana.example addresses.'}</small>
             </div>
             <Switch checked={ext} onChange={setExt} label="Outside collaborators keep GitHub sign-in" />
           </div>
@@ -189,7 +232,17 @@ export function Enforce({
               type="button"
               className="btn pri"
               disabled={enforced}
-              onClick={() => toast(grace ? `Saved. Okta becomes required on ${end}; reminders go out automatically.` : 'Saved. Use Enforce now when you\u2019re ready.')}
+              onClick={() => {
+                const msg = grace ? `Saved. Okta becomes required on ${end}; reminders go out automatically.` : 'Saved. Use Enforce now when you\u2019re ready.'
+                if (!liveSso) return toast(msg)
+                enforceApi.save(liveSso.ws, grace, ext).then(
+                  (r) => {
+                    qc.setQueryData(['workspace', liveSso.ws, 'sso-enforcement'], r)
+                    toast(msg)
+                  },
+                  (e: unknown) => toast(e instanceof Error ? e.message : 'Couldn\u2019t save it. Try again.'),
+                )
+              }}
             >
               Save rollout
             </button>
@@ -232,16 +285,26 @@ export function Enforce({
         onClose={() => setDialog(false)}
         onSubmit={(v) => {
           if (v !== 'ok') return
-          if (typed.trim().toLowerCase() !== 'kirana.example') {
+          if (typed.trim().toLowerCase() !== domain.toLowerCase()) {
             setTypeErr(true)
             typeRef.current?.focus()
             return false
           }
           setEnforced(true)
-          toast('Okta is now the only way into Kirana Labs. The break-glass account still works.')
+          if (!liveSso) return void toast('Okta is now the only way into Kirana Labs. The break-glass account still works.')
+          enforceApi.enforce(liveSso.ws, typed.trim()).then(
+            (r) => {
+              toast(`Single sign-on is now the only way in. ${r.signedOut ? `${r.signedOut} ${r.signedOut === 1 ? 'session was' : 'sessions were'} signed out. ` : ''}The owner's sign-in still works.`)
+              refresh()
+            },
+            (e: unknown) => {
+              setEnforced(false)
+              toast(e instanceof Error ? e.message : 'Couldn\u2019t enforce it. Try again.')
+            },
+          )
         }}
         title="Enforce Okta sign-in now?"
-        sub="Everyone with a kirana.example address must sign in through Okta from this moment."
+        sub={`Everyone with a ${domain} address must sign in through Okta from this moment.`}
         left="Running tasks keep going."
         actions={
           <>
@@ -268,7 +331,7 @@ export function Enforce({
         </div>
         <div className="fld">
           <label htmlFor="enfType">
-            Type <b className="mono">kirana.example</b> to confirm
+            Type <b className="mono">{domain}</b> to confirm
           </label>
           <input
             ref={typeRef}
@@ -285,7 +348,7 @@ export function Enforce({
   )
 }
 
-function Timeline({ grace }: { grace: number }) {
+function Timeline({ grace, people, after, sent, domain }: { grace: number; people: number; after: (d: number) => string; sent: string | null; domain: string }) {
   if (grace === 0)
     return (
       <div className="now">
@@ -296,8 +359,8 @@ function Timeline({ grace }: { grace: number }) {
   return (
     <>
       <div className="past">
-        <b>December 23</b>
-        <small>Heads-up email sent to the {GH.length} people still on GitHub.</small>
+        <b>{sent ?? 'When you save'}</b>
+        <small>Heads-up email {sent ? 'sent' : 'goes'} to the {people} people still on GitHub.</small>
       </div>
       <div className="now">
         <b>Today</b>
@@ -305,13 +368,13 @@ function Timeline({ grace }: { grace: number }) {
       </div>
       {grace > 5 && (
         <div>
-          <b>{dayAfter(grace - 4)}</b>
+          <b>{after(grace - 4)}</b>
           <small>Second reminder to anyone not ready.</small>
         </div>
       )}
       <div className="end">
-        <b>{dayAfter(grace)}</b>
-        <small>Okta becomes the only way in for kirana.example.</small>
+        <b>{after(grace)}</b>
+        <small>Okta becomes the only way in for {domain}.</small>
       </div>
     </>
   )

@@ -162,7 +162,7 @@ export function SsoPage() {
           'enforce',
           'Enforce',
           enforced ? 'done' : sso && grace ? 'sched' : '',
-          enforced ? 'Okta only' : sso ? (grace ? 'Scheduled for ' + dayAfter(grace) : 'Not scheduled') : 'Needs sign-in first',
+          enforced ? 'Okta only' : sso ? (grace ? 'Scheduled for ' + (live ? new Date(Date.now() + grace * 86_400_000).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : dayAfter(grace)) : 'Not scheduled') : 'Needs sign-in first',
         ],
       ]
 

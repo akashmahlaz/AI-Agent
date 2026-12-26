@@ -427,6 +427,8 @@ pub async fn current(state: &AppState, auth: &Authed) -> AppResult<Member> {
     };
     if m.kind == Kind::Team && m.role != BaseRole::Owner {
         super::security::ip_gate(&state.db, m.workspace_id, m.user_id).await?;
+        // Enforced single sign-on: other sign-ins don't get in.
+        super::sso_enforce::gate(state, &m, auth).await?;
     }
     Ok(m)
 }
