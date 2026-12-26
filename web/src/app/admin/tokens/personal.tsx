@@ -64,7 +64,7 @@ export function PersonalTokens({
                           <Avatar name={p.n} />
                           <div>
                             {p.n}
-                            <small>{m ? m.e : ''}</small>
+                            <small>{p.email ?? (m ? m.e : '')}</small>
                           </div>
                         </div>
                       </td>

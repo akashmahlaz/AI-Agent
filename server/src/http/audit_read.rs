@@ -309,6 +309,13 @@ pub fn describe(action: &str, target: Option<&str>, before: &Option<Value>, afte
         "audit.destination_added" => format!("started streaming the audit log to {t}"),
         "audit.destination_changed" => format!("changed the audit stream to {t}"),
         "audit.destination_stopped" => format!("stopped streaming the audit log to {t}"),
+        "api.refused" => format!("was refused: {}", s(after, "why").unwrap_or_else(|| "it isn't allowed to do that".into())),
+        "service_account.created" => format!("made the service account {t}"),
+        "service_account.rotated" => format!("rotated the token for {t}"),
+        "service_account.revoked" => format!("revoked the service account {t}"),
+        "token.created" => format!("made the API token {}", q(t)),
+        "token.revoked" => format!("revoked the API token {}", q(t)),
+        "token.revoked_unused" => format!("revoked the unused API token {}", q(t)),
         _ => {
             let (area, verb) = action.split_once('.').unwrap_or(("", action));
             let verb = verb.replace('_', " ");

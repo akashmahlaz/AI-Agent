@@ -1,8 +1,8 @@
 // The API tokens page's sample content (design: tokens.html): the five
 // service accounts with their tokens, where each is used and what it did
-// lately, and the personal API tokens people made. Sample data until the
-// server has service accounts; replace these exports with queries of the
-// same shape.
+// lately, and the personal API tokens people made. The live workspace's
+// come from the server in these shapes (tokens.api.ts); the other preview
+// states keep this sample.
 import type { GroupId } from '@/app/org/data'
 
 export type Scope = 'start' | 'read' | 'comment' | 'prstatus' | 'usage' | 'audit'
@@ -42,11 +42,17 @@ export interface Token {
 export type AccountState = '' | 'warn' | 'idle' | 'off'
 
 export interface ServiceAccount {
+  /** Its name, which the page uses to tell accounts apart. */
   id: string
+  /** The server's id (live data only). */
+  sid?: string
   /** Two letters on its badge. */
   ab: string
   desc: string
-  g: GroupId
+  /** The owning group: a sample GroupId, or the server's group id with its name and colour. */
+  g: GroupId | (string & {})
+  gn?: string
+  gc?: string
   owner: string
   created: string
   role: string
@@ -62,6 +68,9 @@ export interface ServiceAccount {
   /** Calls a day for the last 14 days, today last. */
   spark: number[]
   st: AccountState
+  /** Days since its last call, and that day (live data; the sample says 41 days, Nov 14). */
+  quiet?: number
+  silent?: string
   tokens: Token[]
   uses: Use[]
   /** [time, what it did, from] */
@@ -144,6 +153,9 @@ export const freshAccounts = (): ServiceAccount[] => structuredClone(ACCOUNTS)
 export interface PersonalToken {
   /** Position in the original list, for undo. */
   i: number
+  /** The server's id and the person's email (live data only). */
+  id?: string
+  email?: string
   /** The person. */
   n: string
   /** The token's name. */

@@ -3,13 +3,14 @@
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { route } from '@/app/org/routes'
-import { STALE_ID, type ServiceAccount } from './tokens.data'
+import type { ServiceAccount } from './tokens.data'
 
 const ul = { textDecoration: 'underline', textUnderlineOffset: 3 } as const
 
-export function Strip({ accounts }: { accounts: ServiceAccount[] }) {
+export function Strip({ accounts, quietPersonal }: { accounts: ServiceAccount[]; quietPersonal: number }) {
   const toks = accounts.reduce((a, s) => a + s.tokens.length, 0)
-  const soon = accounts.filter((s) => s.left <= 14).length
+  const ending = accounts.filter((s) => s.left <= 14).sort((a, b) => a.left - b.left)
+  const soon = ending.length
   const stale = accounts.filter((s) => s.st === 'off').length
   return (
     <div className="strip">
@@ -26,20 +27,20 @@ export function Strip({ accounts }: { accounts: ServiceAccount[] }) {
       <div className={'st' + (soon ? ' warn' : '')}>
         <small>Ending in 14 days</small>
         <b>{soon}</b>
-        <span>{soon ? 'storybook-sync on Jan 3' : 'Nothing ends soon'}</span>
+        <span>{soon ? `${ending[0]!.id} on ${ending[0]!.ends.replace(/, \d{4}$/, '')}` : 'Nothing ends soon'}</span>
       </div>
-      <div className={'st' + (stale ? ' warn' : '')}>
+      <div className={'st' + (stale || quietPersonal ? ' warn' : '')}>
         <small>Quiet for 30+ days</small>
         <b>
-          {stale} <em>+ 3 personal</em>
+          {stale} <em>+ {quietPersonal} personal</em>
         </b>
-        <span>{stale ? 'Worth a look' : 'All in use'}</span>
+        <span>{stale || quietPersonal ? 'Worth a look' : 'All in use'}</span>
       </div>
     </div>
   )
 }
 
-export function StaleBanner({ onLook, onRevoke }: { onLook: () => void; onRevoke: () => void }) {
+export function StaleBanner({ account, onLook, onRevoke }: { account: ServiceAccount; onLook: () => void; onRevoke: () => void }) {
   return (
     <div className="banner mt">
       <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
@@ -47,9 +48,11 @@ export function StaleBanner({ onLook, onRevoke }: { onLook: () => void; onRevoke
         <path d="M8 4.8V8l2 1.4" />
       </svg>
       <div className="tx">
-        <b>{STALE_ID} hasn't been used in 41 days</b>
+        <b>
+          {account.id} hasn't been used in {account.quiet ?? 41} days
+        </b>
         <small>
-          A key nobody uses is a key nobody would notice leaking. It can still start tasks in <code className="repo">dukaan-web</code>.
+          A key nobody uses is a key nobody would notice leaking. It can still {account.scopes.includes('start') ? 'start tasks' : 'read tasks'} in <code className="repo">{account.repos[0]}</code>.
         </small>
       </div>
       <button type="button" className="btn sm" onClick={onLook}>
@@ -135,7 +138,7 @@ export function Loading() {
   )
 }
 
-export function Empty({ onNew }: { onNew: () => void }) {
+export function Empty({ onNew, ws = 'Kirana Labs' }: { onNew: () => void; ws?: string }) {
   return (
     <div>
       <div className="zero">
@@ -147,7 +150,7 @@ export function Empty({ onNew }: { onNew: () => void }) {
           <path d="M43 38v-2a3 3 0 016 0v2" stroke="var(--soft)" strokeWidth="1.4" />
         </svg>
         <b>No keys that aren't people, yet</b>
-        <p>Right now every task in Kirana Labs is started by a person. When your CI or a script needs to start tasks, give it its own account here instead of someone's personal token, so it never leaves with them.</p>
+        <p>Right now every task in {ws} is started by a person. When your CI or a script needs to start tasks, give it its own account here instead of someone's personal token, so it never leaves with them.</p>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center', marginTop: 6 }}>
           <button type="button" className="btn pri" onClick={onNew}>
             Create the first service account

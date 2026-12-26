@@ -18,6 +18,7 @@ mod meta;
 mod pull_request;
 mod perm;
 mod session;
+mod tokens;
 pub(crate) mod settings;
 mod uploads;
 pub(crate) mod workspaces;
@@ -40,11 +41,13 @@ use tower_http::set_header::SetResponseHeader;
 use crate::state::AppState;
 
 pub use auth::token_from_request;
+pub use tokens::is_service_user;
 
 /// Background jobs the admin pages rely on (audit retention and delivery).
-pub fn spawn_jobs(db: sqlx::PgPool) {
-    audit_read::spawn_jobs(db.clone());
-    audit_dest::spawn_worker(db);
+pub fn spawn_jobs(state: &AppState) {
+    audit_read::spawn_jobs(state.db.clone());
+    audit_dest::spawn_worker(state.db.clone());
+    tokens::spawn_jobs(state.clone());
 }
 
 pub fn router(state: AppState) -> Router {
@@ -154,6 +157,9 @@ pub fn router(state: AppState) -> Router {
         .route("/workspace-files", get(settings::workspace_files).post(settings::save_workspace_file))
         .merge(audit_read::routes())
         .merge(audit_dest::routes())
+        .merge(tokens::routes())
+        // API tokens: scope, workspace and call counting on every route.
+        .route_layer(axum::middleware::from_fn_with_state(state.clone(), tokens::guard))
         // Compress API JSON (conversations with tool output can be large).
         // The default predicate skips SSE, so streamed tokens flush at once.
         .route_layer(CompressionLayer::new())

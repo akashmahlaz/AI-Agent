@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-use super::{audit_dest, audit_read, auth, error::AppError, invites, perm, workspaces};
+use super::{audit_dest, audit_read, auth, error::AppError, invites, perm, tokens, workspaces};
 use crate::{agent::AgentRegistry, codex::CodexBridge, config::Config, email::Mailer, state::AppState};
 
 async fn state() -> Option<AppState> {
@@ -315,4 +315,167 @@ async fn events_stream_live_and_to_a_signed_https_endpoint() {
     audit_dest::deliver_all(&st.db).await.unwrap();
     let err: Option<String> = sqlx::query_scalar("select last_error from audit_destinations where id = $1").bind(d2["id"].as_str().unwrap().parse::<Uuid>().unwrap()).fetch_one(&st.db).await.unwrap();
     assert!(err.unwrap().starts_with("403"));
+}
+
+/// The real router on a local port, for calls that go through middleware.
+async fn serve(st: &AppState) -> String {
+    let app = super::router(st.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app.into_make_service()).await.unwrap() });
+    format!("http://{addr}")
+}
+
+async fn call(base: &str, method: &str, path: &str, token: &str, body: Option<Value>) -> (u16, Value) {
+    let c = reqwest::Client::new();
+    let mut r = c.request(method.parse().unwrap(), format!("{base}{path}")).bearer_auth(token).header("user-agent", "curl/8.5.0");
+    if let Some(b) = body {
+        r = r.json(&b);
+    }
+    let res = r.send().await.unwrap();
+    let code = res.status().as_u16();
+    (code, res.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn service_accounts_work_within_their_scopes_rotate_and_revoke() {
+    let st = st!();
+    let (ws, group, owner, admin, member) = crew(&st).await;
+    let base = serve(&st).await;
+
+    // Only roles that manage tokens see them.
+    let e = tokens::list_accounts(State(st.clone()), h(&member.token), Path(ws)).await.unwrap_err();
+    assert_eq!(status(&e), StatusCode::FORBIDDEN);
+    // Checks the dialog makes, on the server too.
+    let bad = tokens::create_account(State(st.clone()), h(&admin.token), Path(ws), body(json!({ "name": "ci-bot", "groupId": group, "role": "member", "repos": ["dukaan-web"], "scopes": ["start"], "expiresInDays": 90 }))).await.unwrap_err();
+    assert_eq!(status(&bad), StatusCode::BAD_REQUEST);
+    let never = tokens::create_account(State(st.clone()), h(&admin.token), Path(ws), body(json!({ "name": "ci-bot", "groupId": group, "role": "member", "repos": ["billing-api"], "scopes": ["start"], "expiresInDays": 9999 }))).await.unwrap_err();
+    assert_eq!(status(&never), StatusCode::BAD_REQUEST);
+
+    let Json(made) = tokens::create_account(
+        State(st.clone()),
+        h(&admin.token),
+        Path(ws),
+        body(json!({ "name": "ci-bot", "description": "Nightly fixes", "groupId": group, "role": "member", "repos": ["billing-api"], "scopes": ["start", "read"], "expiresInDays": 90 })),
+    )
+    .await
+    .unwrap();
+    let token = made["token"].as_str().unwrap().to_owned();
+    let sid: Uuid = made["account"]["id"].as_str().unwrap().parse().unwrap();
+    assert!(token.starts_with("lcsa_"));
+    assert_eq!(made["fingerprint"].as_str().unwrap().split(':').count(), 16);
+    assert_eq!(made["account"]["repos"], json!(["kirana-labs/billing-api"]));
+    // Same name again: refused.
+    let dup = tokens::create_account(State(st.clone()), h(&admin.token), Path(ws), body(json!({ "name": "ci-bot", "groupId": group, "role": "viewer", "repos": ["billing-api"], "scopes": ["read"], "expiresInDays": 30 }))).await.unwrap_err();
+    assert_eq!(status(&dup), StatusCode::CONFLICT);
+    // Only the hash is kept.
+    let stored: i64 = sqlx::query_scalar("select count(*) from api_tokens where hash = $1 or name = $1").bind(&token).fetch_one(&st.db).await.unwrap();
+    assert_eq!(stored, 0);
+
+    // It may start and read tasks...
+    let (c, list) = call(&base, "GET", "/agent/conversations", &token, None).await;
+    assert_eq!(c, 200, "{list}");
+    let (c, task) = call(&base, "POST", "/agent/conversations", &token, Some(json!({ "title": "Retry the failed GST migration" }))).await;
+    assert_eq!(c, 200, "{task}");
+    // ...but not anything else, never a pull request, and only here.
+    let (c, _) = call(&base, "GET", &format!("/workspaces/{ws}/members"), &token, None).await;
+    assert_eq!(c, 403);
+    let tid = task["_id"].as_str().unwrap();
+    let (c, why) = call(&base, "POST", &format!("/agent/conversations/{tid}/pull-request"), &token, Some(json!({}))).await;
+    assert_eq!(c, 403);
+    assert!(why["message"].as_str().unwrap().contains("pull request"));
+    let (c, _) = call(&base, "GET", "/admin/usage", &token, None).await;
+    assert_eq!(c, 403);
+    // Its repositories are its own list.
+    let sa_user: Uuid = sqlx::query_scalar("select user_id from service_accounts where id = $1").bind(sid).fetch_one(&st.db).await.unwrap();
+    assert_eq!(perm::group_repos(&st.db, ws, sa_user).await.unwrap(), vec!["kirana-labs/billing-api".to_owned()]);
+    // It isn't a member: the people list doesn't show it.
+    let Json(people) = workspaces::members(State(st.clone()), h(&owner.token), Path(ws), Query(serde_json::from_value(json!({})).unwrap())).await.unwrap();
+    assert!(!people.to_string().contains("ci-bot"));
+
+    // Calls are counted, by where they came from; what it did is in the log as itself.
+    tokens::flush_calls(&st.db).await.unwrap();
+    let Json(l) = tokens::list_accounts(State(st.clone()), h(&admin.token), Path(ws)).await.unwrap();
+    let a = &l["accounts"][0];
+    assert_eq!(a["calls"][13], 2);
+    assert_eq!(a["uses"][0]["source"], "curl");
+    assert!(a["lastUsedAt"].is_string());
+    let kinds: Vec<String> = sqlx::query_scalar("select actor_kind from audit_logs where user_id = $1 order by created_at").bind(sa_user).fetch_all(&st.db).await.unwrap();
+    assert!(kinds.len() >= 3 && kinds.iter().all(|k| k == "service_account"), "{kinds:?}");
+    assert!(a["recent"].as_array().unwrap().iter().any(|r| r["failed"] == true));
+
+    // Rotation with an overlap: both work, then only the new one after Stop now.
+    let Json(r1) = tokens::rotate(State(st.clone()), h(&admin.token), Path((ws, sid)), body(json!({ "overlapHours": 24 }))).await.unwrap();
+    let second = r1["token"].as_str().unwrap().to_owned();
+    assert!(r1["oldStopsAt"].is_string());
+    assert_eq!(call(&base, "GET", "/agent/conversations", &token, None).await.0, 200);
+    assert_eq!(call(&base, "GET", "/agent/conversations", &second, None).await.0, 200);
+    let Json(r2) = tokens::rotate(State(st.clone()), h(&admin.token), Path((ws, sid)), body(json!({ "overlapHours": 0 }))).await.unwrap();
+    let third = r2["token"].as_str().unwrap().to_owned();
+    assert_eq!(call(&base, "GET", "/agent/conversations", &token, None).await.0, 401);
+    assert_eq!(call(&base, "GET", "/agent/conversations", &second, None).await.0, 401);
+    assert_eq!(call(&base, "GET", "/agent/conversations", &third, None).await.0, 200);
+
+    // A refusal from further in (its role can't read the log) is logged too.
+    let Json(aud) = tokens::create_account(
+        State(st.clone()),
+        h(&admin.token),
+        Path(ws),
+        body(json!({ "name": "log-reader", "groupId": group, "role": "member", "repos": ["billing-api"], "scopes": ["audit"], "expiresInDays": 30 })),
+    )
+    .await
+    .unwrap();
+    let at = aud["token"].as_str().unwrap();
+    let (c, _) = call(&base, "GET", &format!("/workspaces/{ws}/audit/events"), at, None).await;
+    assert_eq!(c, 403);
+    let why: Option<String> = sqlx::query_scalar("select after->>'path' from audit_logs where action = 'api.refused' and workspace_id = $1 order by created_at desc limit 1").bind(ws).fetch_one(&st.db).await.unwrap();
+    assert_eq!(why.as_deref(), Some(format!("/workspaces/{ws}/audit/events").as_str()));
+
+    // Revoke needs its name typed; then every token stops at once.
+    assert!(tokens::revoke_account(State(st.clone()), h(&admin.token), Path((ws, sid)), Some(body(json!({ "confirm": "ci" })))).await.is_err());
+    tokens::revoke_account(State(st.clone()), h(&admin.token), Path((ws, sid)), Some(body(json!({ "confirm": "ci-bot" })))).await.unwrap();
+    assert_eq!(call(&base, "GET", "/agent/conversations", &third, None).await.0, 401);
+    assert_eq!(audit_count(&st, Some(ws), "service_account.revoked").await, 1);
+}
+
+#[tokio::test]
+async fn personal_tokens_act_as_their_person_and_stop_with_them() {
+    let st = st!();
+    let (ws, _group, owner, admin, member) = crew(&st).await;
+    let base = serve(&st).await;
+    let Json(t) = tokens::create_mine(State(st.clone()), h(&member.token), body(json!({ "workspaceId": ws, "name": "local scripts", "scopes": ["read"], "expiresInDays": 90 }))).await.unwrap();
+    let token = t["token"].as_str().unwrap().to_owned();
+    assert!(token.starts_with("lcp_"));
+    // A member can't hand a token more than their role allows.
+    let e = tokens::create_mine(State(st.clone()), h(&member.token), body(json!({ "workspaceId": ws, "name": "x", "scopes": ["audit"], "expiresInDays": 30 }))).await.unwrap_err();
+    assert_eq!(status(&e), StatusCode::FORBIDDEN);
+    assert_eq!(call(&base, "GET", "/agent/conversations", &token, None).await.0, 200);
+    // Read only: it can't start a task.
+    assert_eq!(call(&base, "POST", "/agent/conversations", &token, Some(json!({ "title": "x" }))).await.0, 403);
+    // A token can't make tokens.
+    assert_eq!(call(&base, "POST", "/me/tokens", &token, Some(json!({ "workspaceId": ws, "name": "y", "scopes": ["read"], "expiresInDays": 30 }))).await.0, 403);
+
+    // Admins see every person's tokens.
+    let Json(l) = tokens::list_personal(State(st.clone()), h(&admin.token), Path(ws)).await.unwrap();
+    assert_eq!(l["tokens"][0]["user"]["id"], json!(member.id));
+    assert_eq!(l["tokens"][0]["state"], "live");
+
+    // Suspending the person stops it.
+    workspaces::suspend(State(st.clone()), h(&owner.token), Path(ws), body(json!({ "ids": [member.id] }))).await.unwrap();
+    tokens::forget();
+    assert_eq!(call(&base, "GET", "/agent/conversations", &token, None).await.0, 401);
+    let Json(l) = tokens::list_personal(State(st.clone()), h(&admin.token), Path(ws)).await.unwrap();
+    assert_eq!(l["tokens"][0]["state"], "stopped");
+    workspaces::restore(State(st.clone()), h(&owner.token), Path(ws), body(json!({ "ids": [member.id] }))).await.unwrap();
+
+    // Revoke unused: only the ones quiet for 30 days; owners get an email.
+    let Json(old) = tokens::create_mine(State(st.clone()), h(&member.token), body(json!({ "workspaceId": ws, "name": "old laptop", "scopes": ["read"], "expiresInDays": 365 }))).await.unwrap();
+    sqlx::query("update api_tokens set created_at = now() - interval '40 days' where id = $1").bind(old["id"].as_str().unwrap().parse::<Uuid>().unwrap()).execute(&st.db).await.unwrap();
+    let Json(r) = tokens::revoke_unused(State(st.clone()), h(&admin.token), Path(ws)).await.unwrap();
+    assert_eq!(r["revoked"], 1);
+    let mails: i64 = sqlx::query_scalar("select count(*) from sent_emails where to_address = lower($1) and kind = 'token_revoked'").bind(&member.email).fetch_one(&st.db).await.unwrap();
+    assert_eq!(mails, 1);
+    let tid: Uuid = t["id"].as_str().unwrap().parse().unwrap();
+    tokens::revoke_personal(State(st.clone()), h(&admin.token), Path((ws, tid))).await.unwrap();
+    assert_eq!(call(&base, "GET", "/agent/conversations", &token, None).await.0, 401);
 }

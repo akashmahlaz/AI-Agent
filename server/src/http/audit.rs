@@ -16,7 +16,6 @@ pub enum Actor {
     Agent,
     System,
     /// A service account's API token.
-    #[allow(dead_code)]
     ServiceAccount,
 }
 
@@ -135,6 +134,7 @@ impl Audit {
         self
     }
 
+    #[allow(dead_code)]
     pub fn repo(mut self, repo: Option<&str>) -> Self {
         self.repo = repo.filter(|r| !r.is_empty()).map(str::to_owned);
         self
@@ -145,11 +145,13 @@ impl Audit {
         self
     }
 
+    #[allow(dead_code)]
     pub fn reason(mut self, why: Option<&str>) -> Self {
         self.reason = why.map(str::trim).filter(|r| !r.is_empty()).map(|r| r.chars().take(500).collect());
         self
     }
 
+    #[allow(dead_code)]
     pub fn thread(mut self, id: Uuid) -> Self {
         self.thread_id = Some(id);
         self
@@ -179,7 +181,9 @@ async fn write_row<'e, E: PgExecutor<'e>>(db: E, a: Audit) -> AppResult<()> {
         "insert into audit_logs (id, user_id, action, subject_type, subject_id, metadata, workspace_id, actor_kind,
                                  actor_label, target_label, before, after, ip_address, device, request_id,
                                  repo, outcome, reason, thread_id)
-         select $1, $2, $3, $4, $5, '{}'::jsonb, $6, $7, $8, $9, $10, $11, $12::inet, $13, $14,
+         select $1, $2, $3, $4, $5, '{}'::jsonb, $6,
+                -- A service account acts through its own user row.
+                case when $7 = 'person' and exists (select 1 from users su where su.id = $2 and su.is_service) then 'service_account' else $7 end, $8, $9, $10, $11, $12::inet, $13, $14,
                 coalesce($15, (select nullif(c.repo, '') from conversations c where c.id = t.thread)), $16, $17, t.thread
            -- An event about a task belongs to that task's thread and repository.
            from (select coalesce($18, case when $4 = 'task' then $5 end) as thread) t",
