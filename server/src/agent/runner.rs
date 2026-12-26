@@ -851,10 +851,14 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
 
         request_started = std::time::Instant::now();
         let client = llm_client(spec.custom_endpoint).clone();
+        // A custom provider says which API it speaks and where its key goes.
+        let (anthropic_style, auth_header) = custom_style(&spec).await;
         let stream = match (async {
-        Ok::<_, anyhow::Error>(if spec.provider == "anthropic" {
-            let s = anthropic::stream_chat(
+        Ok::<_, anyhow::Error>(if spec.provider == "anthropic" || anthropic_style {
+            let s = anthropic::stream_chat_at(
                 &client,
+                anthropic_style.then_some(spec.base_url.as_str()),
+                auth_header.as_deref(),
                 &spec.openai_api_key,
                 &spec.model,
                 &windowed_messages,
@@ -876,9 +880,10 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             .await?;
             futures::future::Either::Left(futures::future::Either::Right(s))
         } else {
-            let s = openai::stream_chat(
+            let s = openai::stream_chat_with(
                 &client,
                 &spec.openai_api_key,
+                auth_header.as_deref(),
                 &spec.base_url,
                 &spec.model,
                 &messages,
@@ -1781,6 +1786,18 @@ async fn switch_key(spec: &mut RunnerSpec, handle: &RunHandle, gov: &super::rela
     spec.custom_endpoint = sw.custom_endpoint;
     handle.emit(&events::warning(&text)).await?;
     Ok(())
+}
+
+/// A custom provider's API style (true: Anthropic-compatible messages) and
+/// the header its key goes in, from the person's saved profile.
+async fn custom_style(spec: &RunnerSpec) -> (bool, Option<String>) {
+    if !spec.provider.starts_with("custom-") {
+        return (false, None);
+    }
+    match sqlx::query("select api_style, auth_header from provider_profiles where user_id = $1 and provider = $2").bind(spec.user_id).bind(&spec.provider).fetch_optional(&spec.db).await {
+        Ok(Some(r)) => (r.try_get::<String, _>("api_style").map(|s| s == "anthropic").unwrap_or(false), r.try_get("auth_header").ok().flatten()),
+        _ => (false, None),
+    }
 }
 
 /// Planned maintenance on the agents: the run pauses at this step and picks

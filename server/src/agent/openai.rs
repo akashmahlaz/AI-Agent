@@ -226,6 +226,22 @@ pub async fn stream_chat(
     tools: &[Value],
     reasoning_level: Option<&str>,
 ) -> Result<impl Stream<Item = Result<OpenAiEvent>> + use<>> {
+    stream_chat_with(client, api_key, None, base_url, model, messages, tools, reasoning_level).await
+}
+
+/// The same, with the key in a header of the endpoint's choosing (a custom
+/// provider's "Auth header"); None or Authorization sends a Bearer token.
+#[allow(clippy::too_many_arguments)]
+pub async fn stream_chat_with(
+    client: &Client,
+    api_key: &str,
+    auth_header: Option<&str>,
+    base_url: &str,
+    model: &str,
+    messages: &[ChatMessage],
+    tools: &[Value],
+    reasoning_level: Option<&str>,
+) -> Result<impl Stream<Item = Result<OpenAiEvent>> + use<>> {
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
 
     tracing::debug!(model = %model, base_url = %base_url, "openai_stream_start");
@@ -252,7 +268,7 @@ pub async fn stream_chat(
     }
 
     let (response, retries) =
-        send_openai_stream_request(client, api_key, &url, &body, "openai").await?;
+        send_openai_stream_request(client, api_key, auth_header, &url, &body, "openai").await?;
 
     let request_id = extract_request_id(response.headers());
     let byte_stream = response.bytes_stream();
@@ -311,7 +327,7 @@ pub async fn stream_responses(
     }
 
     let (response, retries) =
-        send_openai_stream_request(client, api_key, &url, &body, "openai responses").await?;
+        send_openai_stream_request(client, api_key, None, &url, &body, "openai responses").await?;
 
     let request_id = extract_request_id(response.headers());
     let byte_stream = response.bytes_stream();
@@ -342,9 +358,18 @@ fn extract_request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
         .map(|s| s.to_string())
 }
 
+/// The key on a request: a Bearer token, or the raw key in another header.
+pub fn with_key(req: reqwest::RequestBuilder, api_key: &str, auth_header: Option<&str>) -> reqwest::RequestBuilder {
+    match auth_header.map(str::trim).filter(|h| !h.is_empty() && !h.eq_ignore_ascii_case("authorization")) {
+        Some(h) => req.header(h, api_key),
+        None => req.bearer_auth(api_key),
+    }
+}
+
 async fn send_openai_stream_request(
     client: &Client,
     api_key: &str,
+    auth_header: Option<&str>,
     url: &str,
     body: &Value,
     label: &str,
@@ -353,9 +378,7 @@ async fn send_openai_stream_request(
     let mut retries = Vec::new();
 
     for attempt in 1..=MAX_ATTEMPTS {
-        let response = client
-            .post(url)
-            .bearer_auth(api_key)
+        let response = with_key(client.post(url), api_key, auth_header)
             .header("content-type", "application/json")
             .json(body)
             .send()
