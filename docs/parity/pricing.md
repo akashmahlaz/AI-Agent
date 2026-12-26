@@ -63,7 +63,7 @@ Shows the four plans and makes the price feel fair: "pay for the team, not the t
 | pricing-057 | Footer | "Screen map" link | screens.html | missing | Design index only; decide whether it ships |
 | pricing-058 | Footer | "All systems working" | Fixed text | real | nothing (GET /status/summary (cached in memory, refreshed by the 30 s checker); the pill asks only once the footer is near the screen) |
 | pricing-059 | Data | Prices themselves | $0 / $24 or $20 / $40 or $32 per member / Custom; extra $0.30 and $0.25 | sample | Sample prices (memory: Pro $24, Team $40/member). When billing exists, read from GET /billing/plans so the page and checkout never disagree |
-| pricing-060 | Data | Workspace hours used | Implied by every plan limit and the estimator | missing | New usage_meter table (org/user, run_id, started_at, stopped_at, seconds) written by the runner; GET /billing/usage |
+| pricing-060 | Data | Workspace hours used | Implied by every plan limit and the estimator | real | nothing (workspace hours are the runs' time, counted by GET /me/usage and GET /workspaces/{id}/billing) |
 
 ## Server work this page needs
 - Plans and limits: plans table (price monthly/yearly, parallel, hours, history days, agents), GET /billing/plans.
@@ -76,4 +76,4 @@ Shows the four plans and makes the price feel fair: "pay for the team, not the t
 - GET /status/summary for the footer.
 
 ## Counts
-real: 19 · real (client only): 24 · sample: 1 · simulated: 0 · missing: 8 · differs: 8 · total: 60
+real: 20 · real (client only): 24 · sample: 1 · simulated: 0 · missing: 7 · differs: 8 · total: 60
