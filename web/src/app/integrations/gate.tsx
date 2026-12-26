@@ -11,14 +11,28 @@ import { CHECK, CROSS13, Gl } from './glyphs'
 // back, and the gate's log fills in below. Slowed down so you can follow it.
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, reducedMotion() ? 0 : ms))
-const byId = (id: string) => INT.find((x) => x.id === id)!
+const byId = (id: string) => INT.find((x) => x.id === id)
 
-export function Gate() {
+/** A request as the gate plays it. */
+export type GateReq = (typeof REQ)[number]
+
+/**
+ * `script` and `seed`: the workspace's own requests (newest first) and log,
+ * once the server has some; the design's script plays until then.
+ */
+export function Gate({ script, seed }: { script?: GateReq[]; seed?: LogLine[] } = {}) {
   const [playing, setPlaying] = useState(() => !reducedMotion())
+  const scriptRef = useRef<GateReq[]>(script?.length ? script : REQ)
+  useEffect(() => {
+    if (script?.length) scriptRef.current = script
+  }, [script])
   const [pill, setPill] = useState<{ who: string; txt: string; no: boolean }>({ who: '', txt: '', no: false })
   const [verdict, setVerdict] = useState<{ v: '' | 'ok' | 'no'; text: string }>({ v: '', text: GATE_IDLE })
   const [hit, setHit] = useState<string | null>(null)
-  const [log, setLog] = useState<LogLine[]>(SEED_LOG)
+  const [log, setLog] = useState<LogLine[]>(seed?.length ? seed : SEED_LOG)
+  useEffect(() => {
+    if (seed?.length) setLog(seed.slice(0, 4))
+  }, [seed])
   const playRef = useRef(playing)
   const resume = useRef<(() => void) | null>(null)
   const stage = useRef<HTMLDivElement>(null)
@@ -56,10 +70,11 @@ export function Gate() {
       while (alive) {
         await hold()
         if (!alive) return
-        const q = REQ[gi++ % REQ.length]!
+        const S = scriptRef.current
+        const q = S[gi++ % S.length]!
         const p = pillRef.current
         if (!p || !sbx.current || !gate.current) return
-        setPill({ who: `${AGN[q.a]} → ${byId(q.to).n}`, txt: q.txt, no: false })
+        setPill({ who: `${AGN[q.a] ?? q.a} → ${byId(q.to)?.n ?? q.to}`, txt: q.txt, no: false })
         p.style.transition = 'none'
         place(pos(sbx.current, true), true)
         void p.offsetWidth
@@ -161,7 +176,7 @@ export function Gate() {
         <div className="track" />
         <div className="tools2">
           {GATE_TOOLS.map((id) => {
-            const x = byId(id)
+            const x = byId(id)!
             return (
               <div
                 key={id}

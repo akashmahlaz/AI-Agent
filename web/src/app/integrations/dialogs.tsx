@@ -48,7 +48,10 @@ export function ConnectDialog({
   onFailed,
   onChoose,
   onToast,
+  doConnect,
 }: {
+  /** The real connect: a webhook made and tested, or the tool's OAuth page. Throws why it failed. */
+  doConnect?: (x: Integration, hook?: { url: string; events: string[] }) => Promise<{ status?: number } | void>
   x: Integration | null
   /** The first Teams connect needs an admin's approval. */
   failFirst: boolean
@@ -83,13 +86,40 @@ export function ConnectDialog({
       setUrlErr(err)
       if (err) return
       setPhase({ k: 'wait', t: 'Sending a test event', p: `To ${v}` })
-      await wait(1300)
+      let code = 200
+      if (doConnect) {
+        try {
+          const r = await doConnect(x, { url: v, events: WEBHOOK_EVENTS.filter((_, i) => events[i]).map((e) => e[0]) })
+          code = r?.status ?? 0
+        } catch (e) {
+          if (my !== live.current) return
+          setPhase({ k: 'form' })
+          setUrlErr(e instanceof Error ? e.message : 'Couldn’t save the webhook')
+          return
+        }
+      } else await wait(1300)
       if (my !== live.current) return
       onConnected(x, v)
-      setPhase({ k: 'done', t: 'Webhook is on', p: 'The test event came back with 200 OK. Your endpoint will get the events you chose.' })
+      setPhase({
+        k: 'done',
+        t: 'Webhook is on',
+        p: code >= 200 && code < 300
+          ? `The test event came back with ${code} OK. Your endpoint will get the events you chose.`
+          : `The test event didn't arrive${code ? ` (${code})` : ''}. Events are retried for 24 hours, so fix the endpoint and they'll follow.`,
+      })
       return
     }
     setPhase({ k: 'wait', t: `Waiting for ${x.n}`, p: 'Finish in the window that opened. We’ll pick it up from there.' })
+    if (doConnect && !x.fail) {
+      try {
+        await doConnect(x)
+      } catch (e) {
+        if (my !== live.current) return
+        setPhase({ k: 'form' })
+        onToast(e instanceof Error ? e.message : `Couldn’t start connecting ${x.n}`)
+      }
+      return
+    }
     await wait(1600)
     if (my !== live.current) return
     if (x.fail && failFirst) {
@@ -333,7 +363,7 @@ export function DisconnectDialog({ x, onClose, onGo }: { x: Integration | null; 
   )
 }
 
-export function RequestDialog({ open, name, onClose }: { open: boolean; name: string; onClose: () => void }) {
+export function RequestDialog({ open, name, onClose, onSend }: { open: boolean; name: string; onClose: () => void; onSend?: (tool: string, what: string) => Promise<unknown> }) {
   const [tool, setTool] = useState('')
   const [why, setWhy] = useState('')
   const [errs, setErrs] = useState({ tool: false, why: false })
@@ -367,7 +397,10 @@ export function RequestDialog({ open, name, onClose }: { open: boolean; name: st
         const n = tool.trim()
         const w = why.trim()
         setErrs({ tool: !n, why: !w })
-        if (n && w) setSent(n)
+        if (n && w) {
+          if (onSend) void onSend(n, w).then(() => setSent(n), () => setErrs({ tool: false, why: true }))
+          else setSent(n)
+        }
         return false
       }}
       actions={
