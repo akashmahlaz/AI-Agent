@@ -146,7 +146,7 @@ pub fn bind(f: &Filters, now: DateTime<Utc>) -> AppResult<Bound> {
     })
 }
 
-fn cursor_of(at: DateTime<Utc>, id: Uuid) -> String {
+pub(crate) fn cursor_of(at: DateTime<Utc>, id: Uuid) -> String {
     format!("{}_{}", at.timestamp_micros(), id.simple())
 }
 
@@ -417,6 +417,11 @@ pub async fn events(State(state): State<AppState>, headers: HeaderMap, Path(ws):
 /// the same task, start to finish.
 pub async fn event(State(state): State<AppState>, headers: HeaderMap, Path((ws, eid)): Path<(Uuid, Uuid)>) -> AppResult<Json<Value>> {
     reader(&state, &headers, ws).await?;
+    Ok(Json(one(&state.db, ws, eid).await?))
+}
+
+/// One event of a workspace and its task's other events.
+pub async fn one(db: &PgPool, ws: Uuid, eid: Uuid) -> AppResult<Value> {
     // An event is in the workspace's log for a year at most.
     let b = Bound { from: Utc::now() - chrono::Duration::days(366), to: Utc::now() + chrono::Duration::minutes(1), ..Default::default() };
     let sql = format!(
@@ -429,7 +434,7 @@ pub async fn event(State(state): State<AppState>, headers: HeaderMap, Path((ws, 
         .bind(b.from)
         .bind(b.to)
         .bind(eid)
-        .fetch_optional(&state.db)
+        .fetch_optional(db)
         .await?
         .ok_or_else(|| AppError::NotFound("no such event in this workspace".into()))?;
     let e = event_json(&row)?;
@@ -437,12 +442,12 @@ pub async fn event(State(state): State<AppState>, headers: HeaderMap, Path((ws, 
         None => vec![],
         Some(t) => {
             let tb = Bound { thread: Some(t), ..b };
-            let mut rows = query(&state.db, ws, &tb, 200).await?;
+            let mut rows = query(db, ws, &tb, 200).await?;
             rows.reverse();
             rows.iter().map(event_json).collect::<AppResult<Vec<_>>>()?
         }
     };
-    Ok(Json(json!({ "event": e, "thread": thread })))
+    Ok(json!({ "event": e, "thread": thread }))
 }
 
 /// GET /workspaces/{id}/audit/histogram: events per hour per type in the

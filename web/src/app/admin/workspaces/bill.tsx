@@ -7,7 +7,7 @@ import { Switch } from '@/app/ui-kit/controls'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { cx } from '@/app/ui-kit/cx'
 import { Square } from './bits'
-import { PO, poolOf, spendOf, totals, type Workspace, type WsId } from './workspaces.data'
+import { MONTH, NEXT_BILL, PO, poolOf, spendOf, totals, type Workspace, type WsId } from './workspaces.data'
 
 type Toast = (text: string, undo?: () => void) => void
 
@@ -18,7 +18,16 @@ export function CombinedBill({
   onShare,
   onCostCenter,
   toast,
+  po: poProp,
+  onPo,
+  billedTo,
+  rates,
 }: {
+  /** Live: the saved purchase order, who the bill goes to and the plan's rates. */
+  po?: string
+  onPo?: (po: string) => Promise<unknown>
+  billedTo?: { name: string; email: string | null }
+  rates?: { seat: number; extra: number }
   wss: Workspace[]
   share: boolean
   loading?: boolean
@@ -27,14 +36,14 @@ export function CombinedBill({
   toast: Toast
 }) {
   const T = totals(wss, share)
-  const [po, setPo] = useState(PO)
+  const [po, setPo] = useState(poProp ?? PO)
   const [poOpen, setPoOpen] = useState(false)
   const [poIn, setPoIn] = useState('')
   const [poBad, setPoBad] = useState(false)
   return (
     <div className="blk mt" id="bill">
       <h2>
-        One combined bill <small>December, so far</small>
+        One combined bill <small>{MONTH}, so far</small>
         <span className="sp" />
         <button className="btn sm" type="button" onClick={() => toast('Downloading invoice KG-2026-12 (PDF)')}>
           Download last invoice
@@ -44,7 +53,7 @@ export function CombinedBill({
         <div className="billtop">
           <div className="big">
             {loading ? '$4,135' : money(T.total)}
-            <small>{loading ? 'Invoice KG-2027-01 on January 1' : `Invoice KG-2027-01 on January 1 · ${T.people} seats`}</small>
+            <small>{loading ? `Invoice KG-2027-01 on ${NEXT_BILL}` : `Invoice KG-2027-01 on ${NEXT_BILL} · ${T.people} seats`}</small>
           </div>
           <div className="stack10">
             <div className="split" aria-hidden>
@@ -167,7 +176,7 @@ export function CombinedBill({
         <div className="billmeta">
           <div>
             <small>Billed to</small>
-            <b>Kirana Group · finance@kirana.example</b>
+            <b>{billedTo ? [billedTo.name, billedTo.email].filter(Boolean).join(' · ') : 'Kirana Group · finance@kirana.example'}</b>
           </div>
           <div>
             <small>Purchase order</small>
@@ -189,7 +198,7 @@ export function CombinedBill({
           </div>
           <div>
             <small>Rates</small>
-            <b>$40 a seat a month · $0.25 an extra hour</b>
+            <b>{rates ? `${money(rates.seat)} a seat a month · $${rates.extra.toFixed(2)} an extra hour` : '$40 a seat a month · $0.25 an extra hour'}</b>
           </div>
         </div>
       </div>
@@ -197,7 +206,7 @@ export function CombinedBill({
         open={poOpen}
         onClose={() => setPoOpen(false)}
         title="Purchase order number"
-        sub="Printed on every invoice from January 1."
+        sub={`Printed on every invoice from ${NEXT_BILL}.`}
         actions={
           <>
             <button className="btn" type="submit" value="cancel" formNoValidate>
@@ -215,8 +224,16 @@ export function CombinedBill({
             setPoBad(true)
             return false
           }
+          const was = po
           setPo(val)
-          toast('Purchase order saved for the next invoice')
+          if (!onPo) return void toast('Purchase order saved for the next invoice')
+          onPo(val).then(
+            () => toast('Purchase order saved for the next invoice'),
+            () => {
+              setPo(was)
+              toast('Couldn\u2019t save the purchase order. Try again.')
+            },
+          )
         }}
       >
         <div className="fld">

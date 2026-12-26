@@ -111,7 +111,7 @@ fn slug_problem(slug: &str) -> Option<&'static str> {
     None
 }
 
-fn valid_email(e: &str) -> bool {
+pub(crate) fn valid_email(e: &str) -> bool {
     let e = e.trim();
     let Some((local, domain)) = e.split_once('@') else { return false };
     !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') && !e.contains(char::is_whitespace) && e.len() <= 254
@@ -1643,6 +1643,12 @@ pub async fn enterprise(State(state): State<AppState>, headers: HeaderMap) -> Ap
         Some(r) => (Some(r.try_get::<Uuid, _>("id")?), Some(r.try_get::<String, _>("name")?)),
         None => (None, None),
     };
+    // A company account is for its own admins; one workspace alone is for its admins.
+    if let Some(id) = eid {
+        if !super::enterprise::is_admin(&state.db, id, auth.user_id).await? {
+            return Err(AppError::Forbidden("Only the company account's admins can open it.".into()));
+        }
+    }
     let rows = sqlx::query(
         "select w.id, w.name, w.slug, w.location, w.plan,
                 (select count(*) from workspace_members x where x.workspace_id = w.id and x.status <> 'removed') as members,
@@ -1711,6 +1717,7 @@ pub async fn create_enterprise(State(state): State<AppState>, headers: HeaderMap
     let id = Uuid::now_v7();
     sqlx::query("insert into enterprises (id, name, created_by) values ($1, $2, $3)").bind(id).bind(name).bind(auth.user_id).execute(&mut *tx).await?;
     sqlx::query("update workspaces set enterprise_id = $2 where id = $1").bind(m.workspace_id).bind(id).execute(&mut *tx).await?;
+    sqlx::query("insert into enterprise_admins (enterprise_id, user_id, added_by) values ($1, $2, $2)").bind(id).bind(auth.user_id).execute(&mut *tx).await?;
     audit::write(&mut *tx, Audit::person(auth.user_id, "enterprise.created").workspace(m.workspace_id).target("enterprise", id, Some(name)).req(&headers)).await?;
     tx.commit().await?;
     Ok(Json(json!({ "id": id, "name": name })))
