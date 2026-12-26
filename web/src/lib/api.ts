@@ -24,7 +24,14 @@ export interface AuthResponse {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+    /** The server's short error code ("expired", "wrong_account"). */
+    public code?: string,
+    /** Extra fields the server sent with the error. */
+    public detail?: Record<string, unknown>,
+  ) {
     super(message)
   }
 }
@@ -84,13 +91,17 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) {
     const text = await res.text().catch(() => '')
     let message = text
+    let code: string | undefined
+    let detail: Record<string, unknown> | undefined
     try {
-      const body = JSON.parse(text) as { error?: string; message?: string }
+      const body = JSON.parse(text) as { error?: string; message?: string; detail?: Record<string, unknown> }
       message = body.message ?? body.error ?? text
+      code = body.error
+      detail = body.detail
     } catch {
       /* plain-text error */
     }
-    throw new ApiError(res.status, message || res.statusText)
+    throw new ApiError(res.status, message || res.statusText, code, detail)
   }
   return (await res.json()) as T
 }

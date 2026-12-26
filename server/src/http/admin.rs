@@ -8,7 +8,7 @@ use serde_json::json;
 use sqlx::Row;
 
 use crate::{
-    http::error::{AppError, AppResult},
+    http::error::AppResult,
     state::AppState,
 };
 
@@ -18,7 +18,8 @@ pub struct AgentUpdate {
     enabled: Option<bool>,
 }
 
-pub async fn usage_summary() -> AppResult<Json<serde_json::Value>> {
+pub async fn usage_summary(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<serde_json::Value>> {
+    super::perm::authed(&state, &headers).await?;
     Ok(Json(json!({
         "summary": {
             "totalRequests": 0,
@@ -42,8 +43,7 @@ pub async fn logs(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let token = super::token_from_request(&headers).ok_or(AppError::Unauthorized)?;
-    let user_id = super::decode_claims_public(&state, token)?;
+    let user_id = super::perm::authed(&state, &headers).await?.user_id;
 
     let rows = sqlx::query(
         "select id, conversation_id, status, model, provider_request_id, last_error, \
@@ -87,7 +87,8 @@ pub async fn logs(
     Ok(Json(json!({ "logs": logs })))
 }
 
-pub async fn agents() -> AppResult<Json<serde_json::Value>> {
+pub async fn agents(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<serde_json::Value>> {
+    super::perm::authed(&state, &headers).await?;
     Ok(Json(json!({
         "agents": [{
             "id": "operon-rust-agent",
@@ -99,10 +100,12 @@ pub async fn agents() -> AppResult<Json<serde_json::Value>> {
     })))
 }
 
-pub async fn update_agent(Path(_id): Path<String>, Json(payload): Json<AgentUpdate>) -> AppResult<Json<serde_json::Value>> {
+pub async fn update_agent(State(state): State<AppState>, headers: HeaderMap, Path(_id): Path<String>, Json(payload): Json<AgentUpdate>) -> AppResult<Json<serde_json::Value>> {
+    super::perm::authed(&state, &headers).await?;
     Ok(Json(json!({ "ok": true, "enabled": payload.enabled.unwrap_or(true) })))
 }
 
-pub async fn delete_agent(Path(_id): Path<String>) -> AppResult<Json<serde_json::Value>> {
+pub async fn delete_agent(State(state): State<AppState>, headers: HeaderMap, Path(_id): Path<String>) -> AppResult<Json<serde_json::Value>> {
+    super::perm::authed(&state, &headers).await?;
     Ok(Json(json!({ "ok": true })))
 }

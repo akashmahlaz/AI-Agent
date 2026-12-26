@@ -26,6 +26,7 @@ use serde_json::Value;
 use serde_json::json;
 use uuid::Uuid;
 
+use super::audit::{self, Audit};
 use crate::{
     agent::{
         runner::{self, RunnerSpec},
@@ -49,7 +50,8 @@ pub async fn create_run(
     headers: HeaderMap,
     Json(payload): Json<RunRequest>,
 ) -> AppResult<Json<CreateRunResponse>> {
-    let user_id = require_user(&state, &headers)?;
+    let auth = require_user(&state, &headers).await?;
+    let user_id = auth.user_id;
 
     let model_full = payload
         .model
@@ -145,22 +147,22 @@ pub async fn create_run(
         return Err(AppError::BadRequest("the task's branch must be a new branch, not the one it starts from".into()));
     }
 
+    // Who starts the run, in which workspace: the task's, or the current one.
+    let run_member: Option<super::perm::Member>;
     let (conversation_id, repo, branch, work_branch) = match payload.conversation_id {
         Some(id) => {
             // verify the user owns it, and update the title to the first prompt
             // if it still has the default "New Chat" title (front-end creates
             // the conversation document before sending the first message).
+            let task = super::perm::task(&state, &auth, id, super::perm::TaskAccess::Write).await?;
             let row = sqlx::query("select user_id, title, repo, branch, work_branch from conversations where id = $1")
                 .bind(id)
                 .fetch_optional(&state.db)
                 .await?;
+            run_member = Some(task.member);
             match row {
                 Some(r) => {
                     use sqlx::Row;
-                    let owner: Uuid = r.try_get("user_id")?;
-                    if owner != user_id {
-                        return Err(AppError::Unauthorized);
-                    }
                     let current_title: String = r.try_get("title")?;
                     if current_title == "New Chat" {
                         sqlx::query(
@@ -195,13 +197,20 @@ pub async fn create_run(
             }
         }
         None => {
+            let member = super::perm::current(&state, &auth).await?;
+            member.require(super::perm::Perm::TaskStart)?;
+            if let Some(r) = &new_repo {
+                super::perm::repo_allowed(&state, &member, r).await?;
+            }
+            let ws_id = member.workspace_id;
+            run_member = Some(member);
             let id = Uuid::now_v7();
             let work_branch = match (&new_repo, work_branch) {
                 (Some(_), None) => Some(crate::agent::publish::default_work_branch(&id)),
                 (_, w) => w,
             };
             sqlx::query(
-                "insert into conversations (id, user_id, title, channel, repo, branch, work_branch) values ($1, $2, $3, $4, $5, $6, $7)",
+                "insert into conversations (id, user_id, title, channel, repo, branch, work_branch, workspace_id) values ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
             .bind(id)
             .bind(user_id)
@@ -210,6 +219,7 @@ pub async fn create_run(
             .bind(new_repo.as_deref())
             .bind(new_repo.as_ref().and(branch.as_deref()))
             .bind(new_repo.as_ref().and(work_branch.as_deref()))
+            .bind(ws_id)
             .execute(&state.db)
             .await?;
             let (b, w) = if new_repo.is_some() { (branch, work_branch) } else { (None, None) };
@@ -217,10 +227,19 @@ pub async fn create_run(
         }
     };
 
+    let member = run_member.ok_or_else(|| AppError::Internal("run has no workspace".into()))?;
+    member.require(super::perm::Perm::TaskStart)?;
+    // The agent only opens repositories the starter's groups allow.
+    let allowed_repos = super::perm::allowed_repos(&state, &member).await?;
+    if let Some(r) = &repo {
+        if !super::perm::repo_in(&allowed_repos, r) {
+            return Err(AppError::Forbidden(format!("none of your groups can open {r}; an admin can add it to one")));
+        }
+    }
     let run_id = Uuid::now_v7();
     let run_metadata = build_run_metadata(&payload);
     sqlx::query(
-        "insert into runs (id, conversation_id, user_id, status, model, parent_run_id, parent_request_id, parent_tool_call_id, metadata) values ($1, $2, $3, 'queued', $4, $5, $6, $7, $8)",
+        "insert into runs (id, conversation_id, user_id, status, model, parent_run_id, parent_request_id, parent_tool_call_id, metadata, workspace_id) values ($1, $2, $3, 'queued', $4, $5, $6, $7, $8, $9)",
     )
     .bind(run_id)
     .bind(conversation_id)
@@ -230,8 +249,10 @@ pub async fn create_run(
     .bind(payload.parent_request_id.as_deref())
     .bind(payload.parent_tool_call_id.as_deref())
     .bind(run_metadata)
+    .bind(member.workspace_id)
     .execute(&state.db)
     .await?;
+    audit::write(&state.db, Audit::person(user_id, "run.started").workspace(member.workspace_id).target("task", conversation_id, repo.as_deref()).after(json!({ "run": run_id, "model": model_full })).req(&headers)).await?;
 
     // persist the initial user message
     sqlx::query(
@@ -292,6 +313,7 @@ pub async fn create_run(
         repo,
         branch,
         work_branch,
+        allowed_repos,
     });
 
     Ok(Json(CreateRunResponse {
@@ -349,22 +371,22 @@ pub async fn sse_run(
     Query(query): Query<SseQuery>,
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, Response> {
-    let user_id = match require_user_with_query(&state, &headers) {
-        Ok(id) => id,
+    let auth = match require_user(&state, &headers).await {
+        Ok(a) => a,
         Err(err) => return Err(err.into_response()),
     };
 
-    let owner_check = sqlx::query("select user_id, status from runs where id = $1")
+    let owner_check = sqlx::query("select conversation_id, status from runs where id = $1")
         .bind(run_id)
         .fetch_optional(&state.db)
         .await
         .map_err(|e| AppError::from(e).into_response())?;
 
-    let (owner, status): (Uuid, String) = match owner_check {
+    let (conversation, status): (Uuid, String) = match owner_check {
         Some(row) => {
             use sqlx::Row;
             (
-                row.try_get("user_id")
+                row.try_get("conversation_id")
                     .map_err(|e| AppError::from(e).into_response())?,
                 row.try_get("status")
                     .map_err(|e| AppError::from(e).into_response())?,
@@ -372,8 +394,9 @@ pub async fn sse_run(
         }
         None => return Err(AppError::BadRequest("unknown run".into()).into_response()),
     };
-    if owner != user_id {
-        return Err(AppError::Unauthorized.into_response());
+    // Anyone who may read the task may watch its run.
+    if let Err(err) = super::perm::task(&state, &auth, conversation, super::perm::TaskAccess::Read).await {
+        return Err(err.into_response());
     }
 
     let since = query.last_seq.unwrap_or(0);
@@ -437,18 +460,17 @@ pub async fn cancel_run(
     Path(run_id): Path<Uuid>,
     headers: HeaderMap,
 ) -> AppResult<Json<serde_json::Value>> {
-    let user_id = require_user(&state, &headers)?;
+    let auth = require_user(&state, &headers).await?;
 
-    let row = sqlx::query("select user_id from runs where id = $1")
+    let row = sqlx::query("select conversation_id from runs where id = $1")
         .bind(run_id)
         .fetch_optional(&state.db)
         .await?
-        .ok_or_else(|| AppError::BadRequest("unknown run".into()))?;
+        .ok_or_else(|| AppError::NotFound("no such run".into()))?;
     use sqlx::Row;
-    let owner: Uuid = row.try_get("user_id")?;
-    if owner != user_id {
-        return Err(AppError::Unauthorized);
-    }
+    let conversation: Uuid = row.try_get("conversation_id")?;
+    // Its starter, an admin, or someone who may stop tasks in their groups.
+    let task = super::perm::task(&state, &auth, conversation, super::perm::TaskAccess::Stop).await?;
 
     if let Some(handle) = state.agents.get(&run_id) {
         handle.cancel();
@@ -463,6 +485,7 @@ pub async fn cancel_run(
     .bind(Utc::now())
     .execute(&state.db)
     .await?;
+    audit::write(&state.db, Audit::person(auth.user_id, "run.cancelled").workspace(task.workspace_id).target("task", conversation, None).after(json!({ "run": run_id, "startedBy": task.owner_id })).req(&headers)).await?;
 
     Ok(Json(json!({ "ok": true })))
 }
@@ -535,7 +558,7 @@ fn build_run_metadata(payload: &RunRequest) -> Value {
 }
 
 /// `owner/name` as GitHub allows it: letters, digits, `-`, `_` and `.`.
-fn valid_repo(repo: &str) -> bool {
+pub(crate) fn valid_repo(repo: &str) -> bool {
     let mut parts = repo.split('/');
     let ok = |p: &str| {
         !p.is_empty()
@@ -584,14 +607,6 @@ pub(crate) fn workspace_path_for(
     Ok(user_root.join(conversation_id.to_string()))
 }
 
-fn require_user(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
-    require_user_with_query(state, headers)
-}
-
-fn require_user_with_query(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> AppResult<Uuid> {
-    let token = super::token_from_request(headers).ok_or(AppError::Unauthorized)?;
-    super::decode_claims_public(state, token)
+async fn require_user(state: &AppState, headers: &HeaderMap) -> AppResult<super::perm::Authed> {
+    super::perm::authed(state, headers).await
 }

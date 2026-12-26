@@ -2,6 +2,7 @@ mod agent;
 mod codex;
 mod config;
 mod db;
+mod email;
 mod http;
 mod state;
 mod tools;
@@ -48,6 +49,7 @@ async fn main() -> Result<()> {
         agents: agents.clone(),
         config: config.clone(),
         db: pool,
+        mailer: email::Mailer::default(),
     };
 
     // Probe for the sandbox now, so the log says at startup whether agents

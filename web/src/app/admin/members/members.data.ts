@@ -7,7 +7,7 @@ import { MEMBERS, type Group, type Invite, type Member, type OrgRole } from '@/a
 export type PGroup = Omit<Group, 'id'> & { id: string }
 /** A member as this page holds it (their groups may include a new group). */
 export type Person = Omit<Member, 'groups'> & { groups: string[] }
-export type PInvite = Omit<Invite, 'groups'> & { groups: string[] }
+export type PInvite = Omit<Invite, 'groups'> & { groups: string[]; /** The server's id, when live. */ id?: string }
 export type GroupMap = Record<string, PGroup>
 
 export const ROLES: OrgRole[] = ['Owner', 'Admin', 'Member', 'Viewer']

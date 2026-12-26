@@ -1,16 +1,21 @@
 // /invite/$token: accept an invitation to a team workspace. Who invited you,
 // to which group, and (on the right) exactly which repositories your agents
 // will reach. Join with company sign-in or GitHub; plus the sign-in failed,
-// expired and wrong-account cases. Sample data: nothing is sent anywhere.
-import { Link, useNavigate } from '@tanstack/react-router'
+// expired and wrong-account cases. Opened from an invite link it is live:
+// the server's invite, and joining accepts it for the signed-in address.
+// With ?state= it previews the design's sample.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { ApiError, api, apiFetch, clearSession, getUser, post } from '@/lib/api'
+import { short } from '@/app/org/api'
 import { NAME } from '@/lib/brand'
 import { route } from '@/app/org/routes'
 import { usePreview } from '@/app/ui-kit/preview'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { AuBar } from '../au-bar'
 import './invite.css'
-import { CREW_LIT, EXPIRED, INVITE, PERSONAL_EMAIL } from './invite.data'
+import { CREW_LIT, SAMPLE_VIEW, type InviteView } from './invite.data'
 import { AccessMap, type MapState } from './access-map'
 import { GitHubIcon, Info, Okta, Warn, Yes } from './icons'
 
@@ -24,20 +29,134 @@ const STATES = [
 type State = (typeof STATES)[number][0]
 type Via = 'okta' | 'github'
 
+interface ServerInvite {
+  email: string
+  role: string
+  sentAt: string
+  expiresAt: string
+  inviter: { name: string | null; role: string | null }
+  workspace: { id: string; name: string; plan: string; members: number }
+  groups: { name: string; colour: string; lead: string | null; repos: string[] }[]
+  repos: { repo: string; usable: boolean; groups: string[] }[]
+}
+
+const DATE = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric' })
+const SHORT = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
+const firstOf = (s: string) => s.split(/[ @.]/)[0] ?? s
+const cap = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s)
+
+/** The server's invite in the shape the screens draw. */
+function toView(i: ServerInvite): InviteView {
+  const days = Math.round((Date.now() - Date.parse(i.sentAt)) / 86_400_000)
+  const from = i.inviter.name ?? 'Someone'
+  const g = i.groups[0]
+  const group = i.groups.map((x) => x.name).join(' and ') || i.workspace.name
+  const me = getUser()
+  return {
+    invite: {
+      email: i.email,
+      first: cap(firstOf(me?.name || me?.display_name || i.email)),
+      from,
+      fromFirst: firstOf(from),
+      fromRole: i.inviter.role ?? 'Admin',
+      when: days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`,
+      role: cap(i.role),
+      group: { n: group, lead: g?.lead ?? from, c: g?.colour ?? '#ff8a5c' },
+      expires: DATE.format(new Date(i.expiresAt)),
+      workspace: i.workspace.name,
+      repos: [...new Set(i.groups.flatMap((x) => x.repos))].map(short),
+    },
+    expired: { email: i.email, from, fromRole: i.inviter.role ?? 'Admin', when: SHORT.format(new Date(i.sentAt)), ended: DATE.format(new Date(i.expiresAt)), workspace: i.workspace.name },
+    personalEmail: me?.email ?? '',
+    access: {
+      workspace: i.workspace.name,
+      tag: `${cap(i.workspace.plan)} · ${i.workspace.members} ${i.workspace.members === 1 ? 'member' : 'members'}`,
+      group,
+      repos: i.repos.map((r) => ({ n: short(r.repo), on: r.usable, d: r.usable ? r.repo : r.groups.join(' and ') || 'no group yet' })),
+    },
+  }
+}
+
+/** A link that finds no invite: nothing to name but the way forward. */
+const BROKEN: InviteView = {
+  ...SAMPLE_VIEW,
+  expired: { email: '', from: 'Your team', fromRole: 'An admin', when: '', ended: '', workspace: 'the workspace' },
+  personalEmail: '',
+}
+
 export function InvitePage() {
   const [state, setState] = usePreview(STATES)
+  const { token } = useParams({ strict: false }) as { token?: string }
+  // Opened from a link (no ?state): the real invite.
+  const live = (useSearch({ strict: false }) as Record<string, unknown>).state === undefined && !!token
+  const q = useQuery({
+    queryKey: ['invite', token],
+    queryFn: () => api<ServerInvite>(`/invites/${token}`),
+    enabled: live,
+    retry: false,
+  })
+  const qc = useQueryClient()
+  const [liveState, setLiveState] = useState<State | null>(null)
   /** Joined for real (not picked in the preview): the workspace opens by itself. */
   const [real, setReal] = useState(false)
   /** Bumped to start a screen over in the same state (Okta failing again). */
   const [rev, setRev] = useState(0)
+  const err = q.error instanceof ApiError ? q.error : null
+  const view: InviteView | null = !live
+    ? SAMPLE_VIEW
+    : q.data
+      ? toView(q.data)
+      : err?.detail?.email
+        ? toView(err.detail as unknown as ServerInvite)
+        : err
+          ? BROKEN
+          : null
+  const signedIn = getUser()
+  // What the link is: good, used up or ended, or for another address.
+  const derived: State | null = !live
+    ? null
+    : q.data
+      ? signedIn?.email && signedIn.email.toLowerCase() !== q.data.email.toLowerCase()
+        ? 'wrong'
+        : 'valid'
+      : err
+        ? 'expired'
+        : null
+  const shown = live ? (liveState ?? derived) : state
   const go = (k: State, isReal = false) => {
     setReal(isReal)
-    if (k === state) setRev((r) => r + 1)
+    if (k === shown) setRev((r) => r + 1)
+    else if (live) setLiveState(k)
     else setState(k)
   }
+  const ops: LiveOps | undefined = live && token
+    ? {
+        signedIn: !!signedIn,
+        accept: () =>
+          post<{ workspaceId: string }>(`/invites/${token}/accept`, {}).then((r) => {
+            // The joined workspace is now the current one: the sidebar and tasks follow.
+            void qc.invalidateQueries({ queryKey: ['workspaces'] })
+            void qc.invalidateQueries({ queryKey: ['conversations'] })
+            return r
+          }),
+        requestNew: () => post(`/invites/${token}/request-new`, {}),
+        signIn: () => `/login?next=${encodeURIComponent('/invite/' + token)}`,
+        signOut: async () => {
+          await apiFetch('/auth/logout', { method: 'POST' }).catch(() => {})
+          clearSession()
+        },
+        broken: err?.status === 404,
+      }
+    : undefined
   return (
     <div className="site au pg-invite">
-      <Screen key={`${state}-${rev}`} state={state} real={real} go={go} />
+      {shown && view ? (
+        <Screen key={`${shown}-${rev}`} state={shown} real={real} go={go} v={view} ops={ops} />
+      ) : (
+        <AuBar>
+          <span className="alt" />
+        </AuBar>
+      )}
       <div className="pv" role="group" aria-label="Preview a state of this page">
         <span>Preview</span>
         <div className="seg">
@@ -54,7 +173,22 @@ export function InvitePage() {
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, reducedMotion() ? 50 : ms))
 
-function Screen({ state, real, go }: { state: State; real: boolean; go: (k: State, real?: boolean) => void }) {
+/** What the live page does with the server. */
+interface LiveOps {
+  signedIn: boolean
+  accept: () => Promise<unknown>
+  requestNew: () => Promise<unknown>
+  /** Where to sign in and come back to this invite. */
+  signIn: () => string
+  signOut: () => Promise<void>
+  /** The link doesn't find an invite at all (revoked or mistyped). */
+  broken: boolean
+}
+
+function Screen({ state, real, go, v, ops }: { state: State; real: boolean; go: (k: State, real?: boolean) => void; v: InviteView; ops?: LiveOps }) {
+  const INVITE = v.invite
+  const EXPIRED = v.expired
+  const PERSONAL_EMAIL = v.personalEmail
   const navigate = useNavigate()
   const [opening, setOpening] = useState<Via | null>(null)
   const [map, setMap] = useState<MapState>(state === 'joined' ? 'in' : 'reach')
@@ -85,7 +219,19 @@ function Screen({ state, real, go }: { state: State; real: boolean; go: (k: Stat
 
   const join = async (via: Via) => {
     setOpening(via)
-    await wait(900)
+    if (ops) {
+      // Live: sign in first, then accept for the signed-in address.
+      if (!ops.signedIn) return void navigate({ to: ops.signIn() as never })
+      try {
+        await ops.accept()
+      } catch (e) {
+        if (!alive.current) return
+        if (e instanceof ApiError && e.code === 'wrong_account') return go('wrong')
+        if (e instanceof ApiError && e.status === 410) return go('expired')
+        setOpening(null)
+        return
+      }
+    } else await wait(900)
     if (!alive.current) return
     if (via === 'okta' && state === 'error') return go('error')
     setMap('joining')
@@ -100,10 +246,21 @@ function Screen({ state, real, go }: { state: State; real: boolean; go: (k: Stat
   }
   const askNew = () => {
     setRequest('sending')
+    if (ops) {
+      ops.requestNew().then(
+        () => alive.current && setRequest('sent'),
+        () => alive.current && setRequest('idle'),
+      )
+      return
+    }
     setTimeout(() => alive.current && setRequest('sent'), 900)
   }
   const switchAccount = () => {
     setSwitching(true)
+    if (ops) {
+      void ops.signOut().then(() => alive.current && (window.location.href = ops.signIn()))
+      return
+    }
     setTimeout(() => alive.current && go('valid'), 1000)
   }
 
@@ -118,18 +275,29 @@ function Screen({ state, real, go }: { state: State; real: boolean; go: (k: Stat
   const from = (
     <div className="from">
       <span className="av b" aria-hidden="true">
-        MI
+        {INVITE.from
+          .split(' ')
+          .map((w) => w[0])
+          .join('')
+          .slice(0, 2)
+          .toUpperCase()}
       </span>
       <span>
         <b>{INVITE.from} invited you</b>
         <small>
-          {INVITE.fromRole} at Kirana Labs · {INVITE.when}
+          {INVITE.fromRole} at {INVITE.workspace} · {INVITE.when}
         </small>
       </span>
     </div>
   )
   const lights: CSSProperties[] = CREW_LIT.slice(0, lit)
-  const accessArt = <AccessMap state={map} lit={lights} />
+  const accessArt = <AccessMap state={map} lit={lights} view={v.access} />
+  const repoLine = INVITE.repos.map((r, i) => (
+    <span key={r}>
+      {i > 0 && (i === INVITE.repos.length - 1 ? ' and ' : ', ')}
+      <b>{r}</b>
+    </span>
+  ))
 
   let top: ReactNode
   let left: ReactNode
@@ -145,10 +313,10 @@ function Screen({ state, real, go }: { state: State; real: boolean; go: (k: Stat
       <>
         {from}
         <h1 className="au-h" id="h">
-          Join Kirana Labs.
+          Join {INVITE.workspace}.
         </h1>
         <p className="au-sub">
-          {INVITE.fromFirst} added you to <b>Payments</b>. Your agents will work on <b>billing-api</b> and <b>kirana-app</b>, in private sandboxes, and you decide what ships.
+          {INVITE.fromFirst} added you to <b>{INVITE.group.n}</b>. Your agents will work on {repoLine}, in private sandboxes, and you decide what ships.
         </p>
         <div className="invd">
           <span>Email</span>
@@ -157,7 +325,7 @@ function Screen({ state, real, go }: { state: State; real: boolean; go: (k: Stat
           <span>{INVITE.role}</span>
           <span>Group</span>
           <span className="gt">
-            <i />
+            <i style={{ background: INVITE.group.c }} />
             {INVITE.group.n} · led by {INVITE.group.lead}
           </span>
           <span>Expires</span>
@@ -172,7 +340,7 @@ function Screen({ state, real, go }: { state: State; real: boolean; go: (k: Stat
           </p>
         </div>
         <p className="small">
-          By joining you agree to the <Link to="/terms">Terms</Link> and the <Link to="/privacy">Privacy Policy</Link>. Admins at Kirana Labs can see the tasks you run in their workspace.
+          By joining you agree to the <Link to="/terms">Terms</Link> and the <Link to="/privacy">Privacy Policy</Link>. Admins at {INVITE.workspace} can see the tasks you run in their workspace.
         </p>
       </>
     )
@@ -188,21 +356,29 @@ function Screen({ state, real, go }: { state: State; real: boolean; go: (k: Stat
           You{'\u2019'}re in, {INVITE.first}.
         </h1>
         <p className="au-sub">
-          Welcome to Kirana Labs. Payments has <b>4 tasks running</b> right now; {INVITE.fromFirst}
-          {'\u2019'}s note is waiting in your inbox.
+          {ops ? (
+            <>
+              Welcome to {INVITE.workspace}. Your agents are ready in <b>{INVITE.group.n}</b>.
+            </>
+          ) : (
+            <>
+              Welcome to Kirana Labs. Payments has <b>4 tasks running</b> right now; {INVITE.fromFirst}
+              {'\u2019'}s note is waiting in your inbox.
+            </>
+          )}
         </p>
         <div className="alert g">
           <Yes />
           <span>
-            <b>Joined Payments</b> · your seat is set up and your agents can open billing-api and kirana-app.
+            <b>Joined {INVITE.group.n}</b> · your seat is set up and your agents can open {INVITE.repos.join(' and ') || 'its repositories'}.
           </span>
         </div>
         <div className="oauth">
           <Link className="btn" to="/chat" ref={openRef}>
-            Open Kirana Labs
+            Open {INVITE.workspace}
           </Link>
           <Link className="btn ghost" to={route('/board')}>
-            See the Payments board
+            See the {INVITE.group.n} board
           </Link>
         </div>
         <p className="small">
@@ -268,11 +444,13 @@ function Screen({ state, real, go }: { state: State; real: boolean; go: (k: Stat
           </span>
           <span>
             <b>{EXPIRED.from} invited you</b>
-            <small>Owner of Kirana Labs · {EXPIRED.when}</small>
+            <small>
+              {EXPIRED.fromRole} of {EXPIRED.workspace} · {EXPIRED.when}
+            </small>
           </span>
         </div>
         <h1 className="au-h" id="h">
-          This invite has expired.
+          {ops?.broken ? 'This invite link doesn\u2019t work.' : 'This invite has expired.'}
         </h1>
         <p className="au-sub">
           Invites last seven days, so nobody can use an old link from a forwarded email. This one ended on <b>{EXPIRED.ended}</b>.
@@ -305,7 +483,7 @@ function Screen({ state, real, go }: { state: State; real: boolean; go: (k: Stat
           </p>
         </div>
         <p className="small">
-          Not from Kirana Labs? <Link to="/signup">Create your own workspace</Link>
+          Not from {EXPIRED.workspace}? <Link to="/signup">Create your own workspace</Link>
         </p>
       </>
     )
@@ -333,17 +511,17 @@ function Screen({ state, real, go }: { state: State; real: boolean; go: (k: Stat
                 Signing out
               </>
             ) : (
-              'Sign out and continue as neha.k@'
+              `Sign out and continue as ${INVITE.email.split('@')[0]}@`
             )}
           </button>
           <Link className="btn ghost" to="/chat">
             Keep using my personal account
           </Link>
         </div>
-        <p className="small">Need both? You can be in Kirana Labs and your personal workspace at once, and switch from the sidebar.</p>
+        <p className="small">Need both? You can be in {INVITE.workspace} and your personal workspace at once, and switch from the sidebar.</p>
       </>
     )
-    art = <WrongArt />
+    art = <WrongArt v={v} />
   }
 
   return (
@@ -387,7 +565,9 @@ function ExpiredArt() {
   )
 }
 
-function WrongArt() {
+function WrongArt({ v }: { v: InviteView }) {
+  const INVITE = v.invite
+  const PERSONAL_EMAIL = v.personalEmail
   return (
     <div className="accts">
       <div className="acct dim">
@@ -406,7 +586,9 @@ function WrongArt() {
           K
         </span>
         <span>
-          <b>Kirana Labs · Payments</b>
+          <b>
+            {INVITE.workspace} · {INVITE.group.n}
+          </b>
           <small>{INVITE.email}</small>
         </span>
         <span className="tag" style={{ background: '#e9f8ef', color: '#137a40' }}>
@@ -416,7 +598,7 @@ function WrongArt() {
       <div className="promise" style={{ marginTop: 10 }}>
         <div>
           <Yes />
-          Nothing from your personal workspace moves into Kirana Labs.
+          Nothing from your personal workspace moves into {INVITE.workspace}.
         </div>
         <div>
           <Yes />

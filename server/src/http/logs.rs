@@ -60,9 +60,8 @@ fn is_internal_request(state: &AppState, headers: &HeaderMap) -> bool {
         .is_some_and(|value| value == secret)
 }
 
-fn require_user(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
-    let token = super::token_from_request(headers).ok_or(AppError::Unauthorized)?;
-    super::decode_claims_public(state, token)
+async fn require_user(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
+    Ok(super::perm::authed(state, headers).await?.user_id)
 }
 
 fn validate_level(level: &str) -> AppResult<()> {
@@ -123,7 +122,7 @@ pub async fn list_logs(
     let authenticated_user = if is_internal {
         None
     } else {
-        Some(require_user(&state, &headers)?)
+        Some(require_user(&state, &headers).await?)
     };
     let limit = query.limit.clamp(1, 500);
     let requested_user = query.user_id.or(authenticated_user);

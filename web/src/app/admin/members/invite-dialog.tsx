@@ -2,7 +2,9 @@
 // and groups, and see what the seats will cost before anything is sent.
 import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import { Dialog } from '@/app/ui-kit/dialog'
-import { POOL, PRICE, WORKSPACE, money, type OrgRole } from '@/app/org/data'
+import { POOL, PRICE, money, type OrgRole } from '@/app/org/data'
+import { short } from '@/app/org/api'
+import { useMembersCtx } from './members-ctx'
 import { PRORATED, type PGroup, type PInvite, type Person } from './members.data'
 import { Arrow, Info, X } from './icons'
 
@@ -42,6 +44,7 @@ export function InviteDialog({
   onClose: () => void
   onSend: (r: InviteResult) => void
 }) {
+  const WORKSPACE = useMembersCtx()
   const domain = '@' + WORKSPACE.domain
   const [raw, setRaw] = useState<string[]>(() => add([], pre.join(' ')))
   const [text, setText] = useState('')
@@ -212,7 +215,7 @@ export function InviteDialog({
               {repos.map((r, i) => (
                 <span key={r}>
                   {i > 0 && ', '}
-                  <code>{r}</code>
+                  <code>{short(r)}</code>
                 </span>
               ))}
               .

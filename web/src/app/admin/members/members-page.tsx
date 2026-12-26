@@ -1,16 +1,21 @@
 // The admin console's Members page (design: members.html): the seat strip,
 // then four tabs (People, Groups, Pending invites, Roles), the member drawer,
 // bulk actions, and the invite dialog that shows what each seat will cost.
-// Four preview states: Filled, Loading, Just you and Error. Sample data until
-// the server has workspaces; nothing is sent anywhere.
+// Four preview states: Filled, Loading, Just you and Error. Filled is the
+// live workspace from the server (every change is saved there, with Undo
+// calling the server back); the other three show the design's sample.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearch } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { cx } from '@/app/ui-kit/cx'
 import './members.css'
-import { GROUPS, INVITES, MEMBERS, PRICE, WORKSPACE, money, type OrgRole } from '@/app/org/data'
-import { NAME } from '@/lib/brand'
+import { GROUPS, INVITES, MEMBERS, PRICE, money, type OrgRole } from '@/app/org/data'
+import { apiFetch } from '@/lib/api'
+import { ROLE_KEY, errText, groupsQuery, invitesQuery, membersQuery, toGroup, toInvite, toPerson, uuidOf, workspaceQuery, wsApi } from '@/app/org/api'
+import { planLabel, useWorkspaceId } from '@/app/org/workspace'
+import { MembersContext, SAMPLE_CTX, type MembersCtx } from './members-ctx'
 import { AdminTop } from '../shell'
 import { ROLES, ROLE_ORDER, STATUS_LABEL, aRole, first, groupNames, names, type PGroup, type PInvite, type Person, type StatusFilter } from './members.data'
 import { Download, Folder, Pause, Plus, Shield, Trash, Warn, X } from './icons'
@@ -67,6 +72,43 @@ export function MembersPage() {
   const [gone, setGone] = useState<number | null>(null)
   const [toastNode, toast] = useToast()
   const searchRef = useRef<HTMLInputElement>(null)
+
+  // The live workspace (Filled).
+  const qc = useQueryClient()
+  const wsId = useWorkspaceId()
+  const live = state === 'filled' && !!wsId
+  const ws = wsId ?? ''
+  const mQ = useQuery({ ...membersQuery(ws), enabled: live })
+  const gQ = useQuery({ ...groupsQuery(ws), enabled: live })
+  const iQ = useQuery({ ...invitesQuery(ws), enabled: live })
+  const wQ = useQuery({ ...workspaceQuery(ws), enabled: live })
+  const liveErr = live && (mQ.isError || gQ.isError || iQ.isError)
+  const liveReady = live && !!mQ.data && !!gQ.data && !!iQ.data
+  const ctx: MembersCtx = live
+    ? { ws, name: wQ.data?.name ?? '', domain: wQ.data?.emailDomain ?? '', plan: planLabel(wQ.data?.plan ?? ''), repos: gQ.data?.repos ?? [] }
+    : SAMPLE_CTX
+  const uu = (ids: number[]) => ids.map(uuidOf)
+  /** Reload everything this page shows from the server. */
+  const refresh = useCallback(() => {
+    void qc.invalidateQueries({ queryKey: ['workspace', ws] })
+    void qc.invalidateQueries({ queryKey: ['workspaces'] })
+  }, [qc, ws])
+  /** Saves a change on the server; a refusal puts the server's state back and says why. */
+  const save = useCallback(
+    <T,>(p: Promise<T>) =>
+      p.then(
+        (v) => {
+          refresh()
+          return v
+        },
+        (e: unknown) => {
+          refresh()
+          toast(errText(e))
+          throw e
+        },
+      ),
+    [refresh, toast],
+  )
   const timers = useRef<ReturnType<typeof setTimeout>[]>([])
   const later = useCallback((fn: () => void, ms: number) => void timers.current.push(setTimeout(fn, ms)), [])
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
@@ -83,28 +125,55 @@ export function MembersPage() {
   // moment, then opens the tab named in the address and the invite dialog
   // when ?invite is set (the overview's "Invite people" link).
   useEffect(() => {
-    if (state === 'filled' && !loaded.current) {
-      setView('loading')
-      const t = setTimeout(() => {
+    if (state === 'filled') {
+      if (liveErr) return setView('error')
+      if (!liveReady) return setView('loading')
+      // Just the owner and nobody invited: the design's "just you" state.
+      setView((mQ.data?.length ?? 0) <= 1 && (iQ.data?.length ?? 0) === 0 ? 'empty' : 'filled')
+      if (!loaded.current) {
         loaded.current = true
-        setView('filled')
         const { hash, search: s } = router.state.location
         if ((TABS as readonly string[]).includes(hash) && hash !== 'people') setTab(hash as Tab)
         if ((s as Record<string, unknown>).invite) setDialog({ k: 'invite', pre: [] })
-      }, 650)
-      return () => clearTimeout(t)
+      }
+      return
     }
     setView(state)
-  }, [state, router])
+  }, [state, liveErr, liveReady, router, mQ.data, iQ.data])
+
+  // The owner's click in the ownership email lands here with ?transfer=.
+  const transferToken = typeof search.transfer === 'string' ? search.transfer : null
+  useEffect(() => {
+    if (!transferToken) return
+    wsApi.confirmTransfer(transferToken).then(
+      (r) => {
+        refresh()
+        toast(`${r.ownerName} now owns the workspace. You stay on as an admin.`)
+      },
+      (e: unknown) => toast(errText(e)),
+    )
+    void router.navigate({ to: '.', search: {}, replace: true })
+  }, [transferToken, refresh, router, toast])
 
   // Each state starts over from the sample data, as the design's setState does.
   useEffect(() => {
     setDrawerId(null)
     setSelected(new Set())
     setBusy(null)
+    if (state === 'filled') return
     setMembers(view === 'empty' ? SNAP.slice(0, 1) : SNAP)
     setInvites(view === 'empty' ? [] : INV_SNAP.map((i) => ({ ...i })))
-  }, [view])
+    setGroups(GROUPS0)
+  }, [view, state])
+
+  // Live: the server's people, groups and invites, each time they load.
+  useEffect(() => {
+    if (!live || !mQ.data || !gQ.data || !iQ.data) return
+    const byId = new Map(mQ.data.map((m) => [m.id, m.name]))
+    setMembers(mQ.data.map(toPerson))
+    setGroups(gQ.data.groups.map((g) => toGroup(g, (u) => (u ? (byId.get(u) ?? '') : ''))))
+    setInvites(iQ.data.map(toInvite))
+  }, [live, mQ.data, gQ.data, iQ.data])
 
   // Close the filter menus on any click outside them.
   useEffect(() => {
@@ -200,14 +269,18 @@ export function MembersPage() {
           run: () => {
             patch(ids, (m) => ({ ...m, status: 'suspended' }))
             setSelected(new Set())
-            toast(`Suspended ${names(ms)}`, () => restore(ms))
+            if (live) save(wsApi.suspend(ws, uu(ids))).catch(() => {})
+            toast(`Suspended ${names(ms)}`, () => {
+              restore(ms)
+              if (live) save(wsApi.restore(ws, uu(ids))).catch(() => {})
+            })
           },
         },
       })
     setDialog({
       k: 'confirm',
       c: {
-        title: `Remove ${names(ms)} from ${WORKSPACE.name}?`,
+        title: `Remove ${names(ms)} from ${ctx.name}?`,
         text: `Their seats free up on the next invoice, saving ${money(ms.length * PRICE)} a month. Their tasks and pull requests stay with their groups.`,
         body:
           ms.length > 1 ? (
@@ -221,7 +294,11 @@ export function MembersPage() {
           const keep = members
           setMembers((cur) => cur.filter((m) => !ids.includes(m.id)))
           setSelected(new Set())
-          toast(`Removed ${names(ms)}`, () => setMembers(keep))
+          if (live) save(wsApi.remove(ws, uu(ids))).catch(() => {})
+          toast(`Removed ${names(ms)}`, () => {
+            setMembers(keep)
+            if (live) save(wsApi.restore(ws, uu(ids))).catch(() => {})
+          })
         },
       },
     })
@@ -231,13 +308,26 @@ export function MembersPage() {
     const ms = byId(ids)
     patch(ids, (m) => ({ ...m, role: to }))
     setSelected(new Set())
-    toast(ms.length === 1 ? first(ms[0]!) + ' is now ' + aRole(to) : ms.length + ' people are now ' + to.toLowerCase() + 's', () => restore(ms))
+    if (live) save(wsApi.setRoles(ws, uu(ids), ROLE_KEY[to])).catch(() => {})
+    toast(ms.length === 1 ? first(ms[0]!) + ' is now ' + aRole(to) : ms.length + ' people are now ' + to.toLowerCase() + 's', () => {
+      restore(ms)
+      // Each person goes back to the role they had.
+      if (live)
+        for (const r of new Set(ms.map((m) => m.role)))
+          save(wsApi.setRoles(ws, uu(ms.filter((m) => m.role === r).map((m) => m.id)), ROLE_KEY[r])).catch(() => {})
+    })
   }
   const addToGroup = (ids: number[], g: string) => {
     const ms = byId(ids)
     patch(ids, (m) => (m.groups.includes(g) ? m : { ...m, groups: [...m.groups, g] }))
     setSelected(new Set())
-    toast('Added ' + names(ms) + ' to ' + gm[g]!.n, () => restore(ms))
+    const added = live ? save(wsApi.addToGroup(ws, g, uu(ids))) : null
+    added?.catch(() => {})
+    toast('Added ' + names(ms) + ' to ' + gm[g]!.n, () => {
+      restore(ms)
+      // Undo takes out only the people this added.
+      added?.then((r) => r.added.length && save(wsApi.removeFromGroup(ws, g, r.added))).catch(() => {})
+    })
   }
 
   // drawer
@@ -251,9 +341,14 @@ export function MembersPage() {
     if (m.groups.includes(g)) {
       if (m.groups.length === 1) return toast('Everyone needs at least one group')
       patch([m.id], (x) => ({ ...x, groups: x.groups.filter((y) => y !== g) }))
-      toast(first(m) + ' left ' + gm[g]!.n, () => patch([m.id], (x) => ({ ...x, groups: [...x.groups, g] })))
+      if (live) save(wsApi.removeFromGroup(ws, g, [uuidOf(m.id)])).catch(() => {})
+      toast(first(m) + ' left ' + gm[g]!.n, () => {
+        patch([m.id], (x) => ({ ...x, groups: [...x.groups, g] }))
+        if (live) save(wsApi.addToGroup(ws, g, [uuidOf(m.id)])).catch(() => {})
+      })
     } else {
       patch([m.id], (x) => ({ ...x, groups: [...x.groups, g] }))
+      if (live) save(wsApi.addToGroup(ws, g, [uuidOf(m.id)])).catch(() => {})
       toast(first(m) + ' joined ' + gm[g]!.n + '. Their agents can open ' + gm[g]!.repos.join(' and '))
     }
   }
@@ -261,7 +356,12 @@ export function MembersPage() {
     const was = m.status
     const to = was === 'suspended' ? 'active' : 'suspended'
     patch([m.id], (x) => ({ ...x, status: to }))
-    toast(to === 'suspended' ? first(m) + ' is suspended. Running tasks paused.' : first(m) + ' can sign in again', () => patch([m.id], (x) => ({ ...x, status: was })))
+    const call = (s: typeof to) => live && save(s === 'suspended' ? wsApi.suspend(ws, [uuidOf(m.id)]) : wsApi.restore(ws, [uuidOf(m.id)])).catch(() => {})
+    call(to)
+    toast(to === 'suspended' ? first(m) + ' is suspended. Running tasks paused.' : first(m) + ' can sign in again', () => {
+      patch([m.id], (x) => ({ ...x, status: was }))
+      call(was === 'suspended' ? 'suspended' : 'active')
+    })
   }
   const removeOne = (m: Person) =>
     setDialog({
@@ -274,13 +374,24 @@ export function MembersPage() {
           const keep = members
           setDrawerId(null)
           setMembers((cur) => cur.filter((x) => x.id !== m.id))
-          toast('Removed ' + m.n, () => setMembers(keep))
+          if (live) save(wsApi.remove(ws, [uuidOf(m.id)])).catch(() => {})
+          toast('Removed ' + m.n, () => {
+            setMembers(keep)
+            if (live) save(wsApi.restore(ws, [uuidOf(m.id)])).catch(() => {})
+          })
         },
       },
     })
 
   // groups
   const saveGroup = (id: string | null, v: { n: string; lead: string; repos: string[] }) => {
+    if (live) {
+      const leadId = mQ.data?.find((x) => x.name === v.lead)?.id ?? null
+      const body = { name: v.n, leadId, repos: v.repos }
+      const done = id ? save(wsApi.updateGroup(ws, id, body)) : save(wsApi.createGroup(ws, body))
+      done.then(() => toast(id ? v.n + ' saved' : v.n + ' created. Add people from their profiles.')).catch(() => {})
+      return
+    }
     if (id) {
       setGroups((gs) => gs.map((g) => (g.id === id ? { ...g, n: v.n, lead: v.lead, repos: v.repos } : g)))
       toast(v.n + ' saved')
@@ -295,38 +406,69 @@ export function MembersPage() {
   const onInvite = (k: number, a: InviteAction) => {
     const inv = invites[k]!
     const fresh = (i: PInvite, e = i.e): PInvite => ({ ...i, e, st: 'pending', exp: 'Expires in 7 days', sent: 'just now' })
+    const iid = inv.id
     if (a === 'copy') {
-      navigator.clipboard?.writeText(`https://${NAME}.example/invite/${(k + 1) * 7919}`).catch(() => {})
-      toast('Invite link copied. It works once, for ' + inv.e)
+      const url = live && iid ? wsApi.inviteLink(ws, iid).then((r) => r.url) : Promise.resolve(`${location.origin}/invite/${(k + 1) * 7919}`)
+      url.then(
+        (u) => {
+          navigator.clipboard?.writeText(u).catch(() => {})
+          toast('Invite link copied. It works once, for ' + inv.e)
+        },
+        (e: unknown) => toast(errText(e)),
+      )
     }
     if (a === 'resend') {
       setInvites((is) => is.map((i, j) => (j === k ? fresh(i) : i)))
+      if (live && iid) save(wsApi.resend(ws, iid)).catch(() => {})
       toast('Sent again to ' + inv.e)
     }
     if (a === 'fix') {
       const e = inv.e.replace('exmaple', 'example')
       setInvites((is) => is.map((i, j) => (j === k ? fresh(i, e) : i)))
+      if (live && iid) save(wsApi.fixInvite(ws, iid, e)).catch(() => {})
       toast('Fixed the address and sent it to ' + e)
     }
     if (a === 'revoke') {
       setGone(k)
+      if (live && iid) save(wsApi.revokeInvite(ws, iid)).catch(() => {})
       later(() => {
         setGone(null)
         setInvites((is) => is.filter((_, j) => j !== k))
-        toast('Revoked. The link no longer works.', () => setInvites((is) => [...is.slice(0, k), inv, ...is.slice(k)]))
+        toast('Revoked. The link no longer works.', () => {
+          setInvites((is) => [...is.slice(0, k), inv, ...is.slice(k)])
+          if (live && iid) save(wsApi.restoreInvite(ws, iid)).catch(() => {})
+        })
       }, 250)
     }
   }
   const resendAll = () => {
     setBusy('resend')
+    if (live) {
+      save(wsApi.resendAll(ws)).then(
+        (r) => toast(`Resent ${r.resent} invites`),
+        () => {},
+      ).finally(() => setBusy(null))
+      return
+    }
     later(() => {
       setBusy(null)
       toast(`Resent ${pending} invites`)
     }, 800)
   }
   const sendInvites = (r: InviteResult) => {
+    if (live) {
+      save(wsApi.invite(ws, [...r.fresh, ...r.again], ROLE_KEY[r.role], r.groups)).then(
+        (res) => {
+          showTab('invites')
+          const n = res.sent + res.refreshed
+          toast(res.skipped.length ? `Sent ${n} invite${n === 1 ? '' : 's'}. ${res.skipped.length} couldn\u2019t be sent.` : `Sent ${n} invite${n === 1 ? '' : 's'}. Seats bill as people accept.`)
+        },
+        () => {},
+      )
+      return
+    }
     setInvites((is) => [
-      ...r.fresh.map((e): PInvite => ({ e, role: r.role, groups: r.groups, by: 'Akashdeep', sent: 'just now', st: 'pending', exp: 'Expires in 7 days', ext: !e.endsWith('@' + WORKSPACE.domain) })),
+      ...r.fresh.map((e): PInvite => ({ e, role: r.role, groups: r.groups, by: 'Akashdeep', sent: 'just now', st: 'pending', exp: 'Expires in 7 days', ext: !e.endsWith('@' + ctx.domain) })),
       ...is.map((i) => (r.again.includes(i.e) ? { ...i, sent: 'just now', exp: 'Expires in 7 days' } : i)),
     ])
     showTab('invites')
@@ -336,6 +478,23 @@ export function MembersPage() {
 
   const exportCsv = () => {
     setBusy('export')
+    if (live) {
+      // The server builds the file; the browser saves it.
+      apiFetch(wsApi.csvUrl(ws))
+        .then(async (res) => {
+          if (!res.ok) throw new Error('export')
+          const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'members.csv'
+          const a = document.createElement('a')
+          a.href = URL.createObjectURL(await res.blob())
+          a.download = name
+          a.click()
+          URL.revokeObjectURL(a.href)
+          toast(`${name} · ${members.length} rows, with roles, groups and hours`)
+        })
+        .catch(() => toast('Couldn\u2019t prepare the file. Try again.'))
+        .finally(() => setBusy(null))
+      return
+    }
     later(() => {
       setBusy(null)
       toast(`kirana-labs-members.csv · ${members.length} rows, with roles, groups and hours`)
@@ -343,6 +502,10 @@ export function MembersPage() {
   }
   const retry = () => {
     setBusy('retry')
+    if (state === 'filled') {
+      void Promise.all([mQ.refetch(), gQ.refetch(), iQ.refetch()]).finally(() => setBusy(null))
+      return
+    }
     later(() => setState('filled'), 800)
   }
 
@@ -354,11 +517,12 @@ export function MembersPage() {
     ;(e.currentTarget.querySelector(`[data-p=${n}]`) as HTMLElement | null)?.focus()
   }
 
-  const tabLabel: Record<Tab, [string, number | null]> = { people: ['People', members.length], groups: ['Groups', 6], invites: ['Pending invites', invites.length], roles: ['Roles', null] }
+  const tabLabel: Record<Tab, [string, number | null]> = { people: ['People', members.length], groups: ['Groups', groups.length], invites: ['Pending invites', invites.length], roles: ['Roles', null] }
   const dlgIds = dialog && (dialog.k === 'role' || dialog.k === 'group') ? byId(dialog.ids) : []
   const editing = dialog?.k === 'edit' && dialog.id ? (gm[dialog.id] ?? null) : null
 
   return (
+    <MembersContext.Provider value={ctx}>
     <div className="wrap pg-members">
       <AdminTop>
         <button type="button" className="btn pri" onClick={() => setDialog({ k: 'invite', pre: [] })}>
@@ -513,7 +677,10 @@ export function MembersPage() {
         onRole={(m) => setDialog({ k: 'role', ids: [m.id] })}
         onToggleGroup={toggleGroup}
         onNudge={(m) => toast('Sent ' + first(m) + ' a link to sign in with Okta')}
-        onSignOut={(m) => toast(first(m) + ' is signed out on every device')}
+        onSignOut={(m) => {
+          if (live) save(wsApi.signOut(ws, uuidOf(m.id))).then(() => toast(first(m) + ' is signed out on every device'), () => {})
+          else toast(first(m) + ' is signed out on every device')
+        }}
         onTransfer={() => toast('Pick an admin in their profile, then confirm by email')}
         onSuspend={suspendOne}
         onRemove={removeOne}
@@ -528,5 +695,6 @@ export function MembersPage() {
       <PreviewBar states={STATES} value={state} onChange={setState} />
       {toastNode}
     </div>
+    </MembersContext.Provider>
   )
 }

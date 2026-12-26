@@ -156,24 +156,24 @@ export const ListLoading = () => (
   </div>
 )
 
-export const ListOne = () => (
+export const ListOne = ({ name = 'Kirana Labs', ent = 'Kirana Group' }: { name?: string; ent?: string }) => (
   <div className="card">
     <div className="emptyent">
       <div className="ghosts" aria-hidden>
-        <span className="wsq q1">K</span>
+        <span className="wsq q1">{name[0]}</span>
         <i />
         <i />
       </div>
       <b>One workspace so far</b>
       <small>
-        Kirana Labs is the only workspace in Kirana Group. A second workspace gets its own members, repositories and admins, and still follows the ten company rules below. People and repositories can move between them later.
+        {name} is the only workspace in {ent}. A second workspace gets its own members, repositories and admins, and still follows the ten company rules below. People and repositories can move between them later.
       </small>
       <div style={{ display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
         <Link className="btn pri" to={route('/workspace/new')}>
           Create a workspace
         </Link>
         <Link className="btn" to={route('/admin')}>
-          Open Kirana Labs admin
+          Open {name} admin
         </Link>
       </div>
     </div>

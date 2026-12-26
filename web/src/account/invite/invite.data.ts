@@ -1,6 +1,7 @@
 // Sample data for the invite screen (design: invite.html): who invited whom,
 // to which group, and what that group's agents can reach. Repository names
-// come from the shared workspace data. Nothing comes from the server yet.
+// come from the shared workspace data. The live page builds the same shape
+// (InviteView) from the server's invite.
 import { G, WORKSPACE, type Repo } from '@/app/org/data'
 
 export const INVITE = {
@@ -22,7 +23,7 @@ export const EXPIRED = { email: 'lena.h@kirana.example', from: 'Akashdeep', when
 export const PERSONAL_EMAIL = 'neha.kapoor@mail.example'
 
 export interface RepoAccess {
-  n: Repo
+  n: Repo | string
   /** Reachable through Payments. */
   on: boolean
   /** What it is (reachable) or the groups it belongs to (not). */
@@ -48,3 +49,32 @@ export const CREW_LIT = [
   { background: '#ffdeea', color: '#c23b6c' },
   { background: '#e2f3e8', color: '#2d8a52' },
 ]
+
+/** Everything the invite screens show, sample or live. */
+export interface InviteView {
+  invite: {
+    email: string
+    first: string
+    from: string
+    fromFirst: string
+    fromRole: string
+    when: string
+    role: string
+    group: { n: string; lead: string; c: string }
+    expires: string
+    workspace: string
+    /** The group's repositories, as the lead line names them. */
+    repos: string[]
+  }
+  expired: { email: string; from: string; fromRole: string; when: string; ended: string; workspace: string }
+  /** The address someone is signed in with when it isn't the invited one. */
+  personalEmail: string
+  access: { workspace: string; tag: string; group: string; repos: RepoAccess[] }
+}
+
+export const SAMPLE_VIEW: InviteView = {
+  invite: { ...INVITE, group: { n: INVITE.group.n, lead: INVITE.group.lead, c: INVITE.group.c }, repos: ['billing-api', 'kirana-app'] },
+  expired: { ...EXPIRED, fromRole: 'Owner', workspace: WORKSPACE.name },
+  personalEmail: PERSONAL_EMAIL,
+  access: { workspace: WORKSPACE.name, tag: 'Team · 48 members', group: 'Payments', repos: REPO_ACCESS },
+}

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { useQueryClient } from '@tanstack/react-query'
+import { api } from '@/lib/api'
+import { errText, wsApi } from '@/app/org/api'
 import { usePreview } from '@/app/ui-kit/preview'
 import { route } from '@/app/org/routes'
 import { getUser } from '@/lib/api'
@@ -13,12 +16,15 @@ import {
   CAPS,
   EXTRA_C,
   FIRST_PICK,
-  GH_REPOS,
+  ghRepos,
+  setGh,
   GROUP_COLOR,
   HOST,
   PRICE,
   STEPS,
   TAKEN,
+  emails,
+  ghOrg,
   budgetOf,
   n0,
   slugify,
@@ -31,8 +37,10 @@ import './workspace-new.css'
 /**
  * Create a company workspace (workspace-new.html): name and address,
  * the first groups, GitHub and repositories, who pays, the first rules, and
- * the ready workspace, with a picture of it assembling on the right. Sample
- * data for now: nothing is sent anywhere.
+ * the ready workspace, with a picture of it assembling on the right. Opened
+ * plainly (the Start state) it is live: the address is checked with the
+ * server, repositories come from the person's GitHub, Create workspace makes
+ * it, and Open sends the held invitations. The other states are samples.
  */
 export function WorkspaceNewPage() {
   const [preview, setPreview] = usePreview(PREVIEW)
@@ -69,6 +77,11 @@ const SETTLE: SettleTarget[] = ['wt', 'groups', 'repos', 'foot', 'frame']
 
 function Setup({ preview, toast }: { preview: PreviewState; toast: (t: string) => void }) {
   const [s, setS] = useState<WsState>(() => initial(preview))
+  // The Start state is the real thing.
+  const live = preview === 'start'
+  const [createdId, setCreatedId] = useState<string | null>(null)
+  const navigate = useNavigate()
+  const qc = useQueryClient()
   const up = useCallback((p: Partial<WsState> | ((s: WsState) => Partial<WsState>)) => setS((s) => ({ ...s, ...(typeof p === 'function' ? p(s) : p) })), [])
   const [nameErr, setNameErr] = useState(false)
   const [forceBad, setForceBad] = useState(false)
@@ -130,7 +143,18 @@ function Setup({ preview, toast }: { preview: PreviewState; toast: (t: string) =
     setForceBad(false)
     if (!slug) return up({ slugSt: 'idle' })
     up({ slugSt: 'checking' })
-    slugTimer.current = setTimeout(() => up({ slugSt: slug.length < 3 ? 'short' : TAKEN.includes(slug) ? 'taken' : 'ok' }), reducedMotion() ? 0 : 420)
+    slugTimer.current = setTimeout(
+      () => {
+        if (slug.length < 3) return up({ slugSt: 'short' })
+        if (!live) return up({ slugSt: TAKEN.includes(slug) ? 'taken' : 'ok' })
+        // The server says whether the address is free (unique, not reserved).
+        wsApi.slugAvailable(slug).then(
+          (r) => setS((cur) => (cur.slug === slug ? { ...cur, slugSt: r.available ? 'ok' : 'taken' } : cur)),
+          () => setS((cur) => (cur.slug === slug ? { ...cur, slugSt: 'idle' } : cur)),
+        )
+      },
+      reducedMotion() ? 0 : 420,
+    )
   }
   const onName = (v: string) => {
     setNameErr(false)
@@ -186,8 +210,48 @@ function Setup({ preview, toast }: { preview: PreviewState; toast: (t: string) =
   const onBlurEmails = (id: string) => up((s) => ({ groups: shownAll(s.groups) }))
 
   // 3. GitHub
+  /** Live: the person's repositories, once their GitHub is connected. */
+  const loadRepos = async () => {
+    const st = await api<{ connected: boolean; login?: string | null }>('/integrations/github/status')
+    if (!st.connected) return false
+    const r = await api<{ repos: { full_name: string; private: boolean; default_branch: string }[] }>('/integrations/github/repos?all=1')
+    const org = r.repos[0]?.full_name.split('/')[0] ?? st.login ?? 'GitHub'
+    setGh(
+      r.repos.map((x) => ({ name: x.full_name, d: `${x.private ? 'Private' : 'Public'} · ${x.default_branch}` })),
+      org,
+    )
+    up((s) => ({ gh: 'ok', repos: s.repos.length ? s.repos : r.repos.slice(0, 4).map((x) => x.full_name) }))
+    toast(`Connected to ${org} on GitHub`)
+    return true
+  }
+  const ghPoll = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
+  useEffect(() => () => clearInterval(ghPoll.current), [])
   const connectGh = (fail: boolean) => {
     up({ gh: 'wait' })
+    if (live && !fail) {
+      // Already connected: straight to the list. Otherwise GitHub opens in a
+      // new tab to install the app, and this page waits for it.
+      void loadRepos()
+        .then(async (ok) => {
+          if (ok) return
+          const { url } = await api<{ url: string }>('/integrations/github/connect')
+          window.open(url, '_blank', 'noopener')
+          clearInterval(ghPoll.current)
+          let tries = 0
+          ghPoll.current = setInterval(() => {
+            if (++tries > 100) {
+              clearInterval(ghPoll.current)
+              return up({ gh: 'pending' })
+            }
+            void loadRepos().then((done) => done && clearInterval(ghPoll.current), () => {})
+          }, 3000)
+        })
+        .catch((e: unknown) => {
+          up({ gh: 'pending' })
+          toast(errText(e))
+        })
+      return
+    }
     later(
       () => {
         if (fail) return up({ gh: 'pending' })
@@ -203,7 +267,7 @@ function Setup({ preview, toast }: { preview: PreviewState; toast: (t: string) =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const onRepo = (n: string, on: boolean) => {
-    up((s) => ({ repos: on ? GH_REPOS.map((r) => r[0]).filter((x) => x === n || s.repos.includes(x)) : s.repos.filter((x) => x !== n) }))
+    up((s) => ({ repos: on ? ghRepos(allGroups(s)).map((r) => r[0]).filter((x) => x === n || s.repos.includes(x)) : s.repos.filter((x) => x !== n) }))
     setPop(on ? n : null)
   }
   const onLater = () => {
@@ -272,7 +336,51 @@ function Setup({ preview, toast }: { preview: PreviewState; toast: (t: string) =
       later(() => up((s) => ({ build: s.build.map((b, k) => (k === j ? 'on' : b)) })), j * step)
       later(() => up((s) => ({ build: s.build.map((b, k) => (k === j ? 'ok' : b)) })), j * step + step * 0.85)
     }
-    later(() => up({ phase: 'ready' }), 5 * step + 150)
+    const shownAt = Date.now()
+    const done = () => later(() => up({ phase: 'ready' }), Math.max(0, 5 * step + 150 - (Date.now() - shownAt)))
+    if (!live) return done()
+    // Live: everything in one call; invitations wait until Open.
+    const picked = ghRepos(allGroups(s)).filter(([n]) => s.repos.includes(n))
+    const body = {
+      name: s.name.trim(),
+      slug: s.slug,
+      emailDomain: s.dom.trim() || null,
+      groups: allGroups(s)
+        .filter((g) => s.groups[g.id])
+        .map((g) => ({ name: g.n, colour: g.c, emails: emails(s.groups[g.id]!.e).filter(validE), repos: picked.filter(([, , gs]) => gs.includes(g.id)).map(([n]) => n) })),
+      repos: s.gh === 'ok' ? s.repos : [],
+      plan: pay === 'trial' ? 'trial' : 'team',
+      period: s.period === 'y' ? 'yearly' : 'monthly',
+      billingEmail: pay === 'trial' ? null : s.email.trim(),
+      rules: { review: r.review, parallel: r.par, network: r.net, route: r.route, budget: bud },
+    }
+    const call = createdId
+      ? wsApi.update(createdId, { name: body.name, emailDomain: body.emailDomain ?? '', billingEmail: body.billingEmail ?? '' }).then(() => ({ id: createdId }))
+      : wsApi.create(body)
+    call.then(
+      (w) => {
+        setCreatedId(w.id)
+        void qc.invalidateQueries({ queryKey: ['workspaces'] })
+        done()
+      },
+      (e: unknown) => {
+        up({ phase: 'form', step: 4 })
+        toast(errText(e))
+      },
+    )
+  }
+  /** Live: open it. The held invitations go out and it becomes the current workspace. */
+  const openIt = () => {
+    if (!createdId) return void navigate({ to: '/chat' })
+    wsApi.open(createdId).then(
+      async (r) => {
+        await qc.invalidateQueries({ queryKey: ['workspaces'] })
+        await qc.invalidateQueries({ queryKey: ['conversations'] })
+        if (r.invitesSent) toast(`Sent ${r.invitesSent} ${r.invitesSent === 1 ? 'invitation' : 'invitations'}`)
+        void navigate({ to: '/chat' })
+      },
+      (e: unknown) => toast(errText(e)),
+    )
   }
   const change = (i: number) => {
     up({ phase: 'form' })
@@ -283,7 +391,9 @@ function Setup({ preview, toast }: { preview: PreviewState; toast: (t: string) =
   const groupsOn = allGroups(s)
     .filter((g) => s.groups[g.id])
     .map((g) => ({ g, e: s.groups[g.id]!.e }))
-  const reposOn = GH_REPOS.filter((x) => s.repos.includes(x[0])).map(([name, , g]) => ({ name, colors: g.filter((x) => s.groups[x]).map((x) => GROUP_COLOR[x]!) }))
+  const reposOn = ghRepos(allGroups(s))
+    .filter((x) => s.repos.includes(x[0]))
+    .map(([name, , g]) => ({ name: name.split('/').pop() ?? name, colors: g.filter((x) => s.groups[x]).map((x) => GROUP_COLOR[x] ?? allGroups(s).find((y) => y.id === x)?.c ?? '#9aa0ad') }))
   const chips = ['main protected', r.review ? 'human review' : 'no human review', r.net ? 'network closed' : 'network open', `${r.par} tasks each`, r.route, `$${n0(bud)} budget`]
   const capText = s.step === 5 && !created ? 'Switching on the lights' : CAPS[s.step]!
 
@@ -368,7 +478,7 @@ function Setup({ preview, toast }: { preview: PreviewState; toast: (t: string) =
                 create={create}
               />
             )}
-            {s.step === 5 && <StepReady s={s} pay={pay} onChange={change} />}
+            {s.step === 5 && <StepReady s={s} pay={pay} onChange={change} onOpen={live ? openIt : undefined} />}
           </div>
         </div>
       </section>
@@ -395,7 +505,7 @@ function Setup({ preview, toast }: { preview: PreviewState; toast: (t: string) =
 }
 
 /** 6. Creating, then ready: what was set up, each part with a way back to change it. */
-function StepReady({ s, pay, onChange }: { s: WsState; pay: Pay; onChange: (i: number) => void }) {
+function StepReady({ s, pay, onChange, onOpen }: { s: WsState; pay: Pay; onChange: (i: number) => void; onOpen?: () => void }) {
   const nm = s.name.trim() || 'Kirana Labs'
   const gs = allGroups(s).filter((g) => s.groups[g.id])
   const seats = seatsOf(s)
@@ -407,9 +517,9 @@ function StepReady({ s, pay, onChange }: { s: WsState; pay: Pay; onChange: (i: n
     ['People', `${gs.length} ${gs.length === 1 ? 'group' : 'groups'}, ${seats - 1} ${seats - 1 === 1 ? 'invitation' : 'invitations'} ready`, gs.map((g) => g.n).join(', ') || 'Just you for now'],
     [
       'Code',
-      s.gh === 'ok' ? `${s.repos.length} repositories from kirana-labs` : 'GitHub waiting for approval',
+      s.gh === 'ok' ? `${s.repos.length} repositories from ${ghOrg()}` : 'GitHub waiting for approval',
       s.gh === 'ok'
-        ? s.repos.slice(0, 3).join(', ') + (s.repos.length > 3 ? ` and ${s.repos.length - 3} more` : '')
+        ? s.repos.slice(0, 3).map((x) => x.split('/').pop()).join(', ') + (s.repos.length > 3 ? ` and ${s.repos.length - 3} more` : '')
         : 'Wei Chen approves on GitHub; then pick repositories',
     ],
     [
@@ -475,9 +585,15 @@ function StepReady({ s, pay, onChange }: { s: WsState; pay: Pay; onChange: (i: n
             <Link className="btn ghost" to={route('/admin')}>
               Admin console
             </Link>
-            <Link className="btn next" to={route('/chat')}>
-              Open {nm}
-            </Link>
+            {onOpen ? (
+              <button type="button" className="btn next" onClick={onOpen}>
+                Open {nm}
+              </button>
+            ) : (
+              <Link className="btn next" to={route('/chat')}>
+                Open {nm}
+              </Link>
+            )}
           </div>
         </>
       )}
