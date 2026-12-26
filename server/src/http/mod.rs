@@ -1,10 +1,12 @@
 mod admin;
-mod agent;
+pub(crate) mod agent;
 mod agent_skills;
 pub(crate) mod audit;
 mod audit_dest;
 mod audit_read;
 mod auth;
+pub(crate) mod billing;
+pub(crate) mod compliance;
 mod codex;
 mod conversations;
 mod error;
@@ -17,9 +19,14 @@ mod logs;
 mod meta;
 mod pull_request;
 mod perm;
+pub(crate) mod org_providers;
+pub(crate) mod policy;
+pub(crate) mod run_gate;
+pub(crate) mod runners;
 mod security;
 mod session;
 mod sso;
+pub(crate) mod support;
 mod tokens;
 pub(crate) mod settings;
 mod team;
@@ -31,6 +38,8 @@ mod uploads;
 pub(crate) mod workspaces;
 #[cfg(test)]
 mod tests_admin;
+#[cfg(test)]
+mod tests_gov;
 #[cfg(test)]
 mod tests_db;
 
@@ -59,6 +68,13 @@ pub fn spawn_jobs(state: &AppState) {
     auth::spawn_jobs(state.db.clone());
     security::spawn_jobs(state.clone());
     sso::spawn_jobs(state.clone());
+    // Policies, company keys, budgets, compliance, runners and the line of waiting runs.
+    policy::spawn_jobs(state.clone());
+    org_providers::spawn_jobs(state.clone());
+    billing::spawn_jobs(state.clone());
+    compliance::spawn_jobs(state.clone());
+    runners::spawn_jobs(state.clone());
+    run_gate::spawn_jobs(state.clone());
 }
 
 pub fn router(state: AppState) -> Router {
@@ -206,6 +222,12 @@ pub fn router(state: AppState) -> Router {
         .merge(tokens::routes())
         .merge(security::routes())
         .merge(sso::routes())
+        .merge(policy::routes())
+        .merge(org_providers::routes())
+        .merge(billing::routes())
+        .merge(compliance::routes())
+        .merge(support::routes())
+        .merge(runners::routes())
         // API tokens: scope, workspace and call counting on every route.
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), tokens::guard))
         // The caller's address, for workspaces that list where people may sign in from.

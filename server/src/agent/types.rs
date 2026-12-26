@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 pub type RunId = Uuid;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RunRequest {
     /// Initial user prompt that kicks off the run.
     pub prompt: String,
@@ -64,7 +64,7 @@ pub struct RunRequest {
 /// The runner converts these into provider-native content blocks
 /// (OpenAI `image_url`, Anthropic `image` with URL source) for the first
 /// user turn so vision-capable models can actually see the image.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AttachmentInput {
     pub url: String,
     #[serde(default, alias = "mimeType", alias = "mime_type")]

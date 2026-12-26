@@ -277,7 +277,7 @@ pub async fn check_custom_endpoint(url: &str) -> AppResult<()> {
     Ok(())
 }
 
-async fn fetch_models(provider: &str, api_key: &str, base_url: Option<&str>) -> AppResult<Vec<String>> {
+pub(crate) async fn fetch_models(provider: &str, api_key: &str, base_url: Option<&str>) -> AppResult<Vec<String>> {
     // A custom endpoint is fetched through the public-only client.
     let client = if base_url.is_some() { crate::agent::net_guard::client().clone() } else { reqwest::Client::new() };
     let models = match provider {

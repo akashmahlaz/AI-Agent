@@ -27,7 +27,7 @@ pub async fn recover_interrupted_runs(db: &Pool<Postgres>) -> Result<usize> {
     let runs = sqlx::query(
         "update runs set status = 'failed', last_error = 'interrupted: the server restarted',
                 completed_at = now(), updated_at = now()
-          where status in ('queued', 'running', 'paused')
+          where status in ('queued', 'running', 'paused') and wait_reason is null
           returning id, conversation_id, user_id, model, parent_run_id",
     )
     .fetch_all(db)

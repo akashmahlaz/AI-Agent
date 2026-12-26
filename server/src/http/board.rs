@@ -555,7 +555,7 @@ pub async fn inbox_count(State(state): State<AppState>, headers: HeaderMap, Path
 
 async fn my_item(state: &AppState, headers: &HeaderMap, id: Uuid) -> AppResult<(perm::Authed, sqlx::postgres::PgRow)> {
     let auth = perm::authed(state, headers).await?;
-    let row = sqlx::query("select id, workspace_id, user_id, kind, question_id, conversation_id, state, answered_with, delivered_at, body from inbox_items where id = $1")
+    let row = sqlx::query("select id, workspace_id, user_id, kind, question_id, conversation_id, state, answered_with, delivered_at, body, approval_id from inbox_items where id = $1")
         .bind(id)
         .fetch_optional(&state.db)
         .await?
@@ -613,7 +613,12 @@ pub async fn inbox_answer(State(state): State<AppState>, headers: HeaderMap, Pat
         return Err(AppError::Conflict("that item is already done".into()));
     }
     resolved(&row, id)?;
-    if let Some(q) = row.try_get::<Option<Uuid>, _>("question_id")? {
+    // An approval (a policy request, a sign-off, a budget) is decided now.
+    if let Some(a) = row.try_get::<Option<Uuid>, _>("approval_id")? {
+        let yes = answer.to_ascii_lowercase().starts_with("approve") || answer.eq_ignore_ascii_case("yes");
+        super::policy::decide(&state, a, auth.user_id, yes).await?;
+        sqlx::query("update inbox_items set delivered_at = now() where id = $1").bind(id).execute(&state.db).await?;
+    } else if let Some(q) = row.try_get::<Option<Uuid>, _>("question_id")? {
         let (st, hd, answer, who) = (state.clone(), headers.clone(), answer.to_owned(), auth.clone());
         tokio::spawn(async move {
             tokio::time::sleep(UNDO_WINDOW).await;
@@ -791,8 +796,9 @@ fn expiry(days: Option<i64>) -> AppResult<Option<DateTime<Utc>>> {
 
 /// POST /workspaces/{id}/tasks/{tid}/shares
 pub async fn create_share(State(state): State<AppState>, headers: HeaderMap, Path((ws, id)): Path<(Uuid, Uuid)>, Json(b): Json<ShareBody>) -> AppResult<Json<Value>> {
-    let (auth, _) = in_ws(&state, &headers, ws).await?;
+    let (auth, m) = in_ws(&state, &headers, ws).await?;
     task_in(&state, &auth, ws, id).await?;
+    super::policy::may_share(&state, &m, id).await?;
     let sid = format!("{}{}", Uuid::new_v4().simple(), &Uuid::new_v4().simple().to_string()[..8]);
     let row = sqlx::query(
         "insert into shares (id, conversation_id, workspace_id, created_by, include_code, expires_at) values ($1, $2, $3, $4, $5, $6)
