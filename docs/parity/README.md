@@ -40,7 +40,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [org-providers](org-providers.md) | 5 | 22 | 30 | 21 | 2 | 0 | 80 |
 | [org-security](org-security.md) | 38 | 17 | 8 | 7 | 3 | 0 | 73 |
 | [org](org.md) | 38 | 19 | 22 | 8 | 0 | 6 | 93 |
-| [palette](palette.md) | 8 | 41 | 24 | 4 | 1 | 6 | 84 |
+| [palette](palette.md) | 43 | 37 | 0 | 0 | 1 | 3 | 84 |
 | [policies](policies.md) | 4 | 34 | 43 | 16 | 3 | 0 | 100 |
 | [pricing](pricing.md) | 19 | 24 | 1 | 0 | 8 | 8 | 60 |
 | [privacy](privacy.md) | 38 | 9 | 0 | 0 | 12 | 2 | 61 |
@@ -62,7 +62,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 13 | 18 | 26 | 10 | 2 | 2 | 71 |
-| **All** | 1391 | 1248 | 519 | 306 | 209 | 174 | 3847 |
+| **All** | 1426 | 1244 | 495 | 302 | 209 | 171 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 63.
 
