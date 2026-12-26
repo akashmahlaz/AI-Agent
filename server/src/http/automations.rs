@@ -1005,6 +1005,14 @@ pub async fn jira_hook(State(state): State<AppState>, headers: HeaderMap, body: 
 
 /// Starts the schedules that are due, each once even with several servers.
 pub async fn run_due(state: &AppState) -> anyhow::Result<usize> {
+    // Planned maintenance: what falls due inside it runs a quarter of an hour after.
+    if let Some(end) = super::maintenance::until() {
+        sqlx::query("update automations set next_run_at = $1 where enabled and trig = 'cron' and next_run_at <= now()")
+            .bind(end + chrono::Duration::minutes(15))
+            .execute(&state.db)
+            .await?;
+        return Ok(0);
+    }
     let due = sqlx::query(
         "select a.* from automations a where a.enabled and a.trig = 'cron' and a.next_run_at <= now()
           order by a.next_run_at limit 20 for update skip locked",

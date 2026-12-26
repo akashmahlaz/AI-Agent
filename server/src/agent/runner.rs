@@ -746,6 +746,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         if handle.cancel.is_cancelled() {
             anyhow::bail!("run cancelled");
         }
+        // Planned maintenance: pause here and pick up when it ends.
+        maintenance_pause(&spec, &handle).await?;
         // Policy and relay checks at the step boundary: the task's length,
         // and whether its provider key is still one it may use.
         if let Some(gov) = spec.gov.clone() {
@@ -1778,6 +1780,30 @@ async fn switch_key(spec: &mut RunnerSpec, handle: &RunHandle, gov: &super::rela
     spec.base_url = sw.base_url;
     spec.custom_endpoint = sw.custom_endpoint;
     handle.emit(&events::warning(&text)).await?;
+    Ok(())
+}
+
+/// Planned maintenance on the agents: the run pauses at this step and picks
+/// up again on its own when the window ends (or the person cancels).
+async fn maintenance_pause(spec: &RunnerSpec, handle: &RunHandle) -> Result<()> {
+    let Some(end) = crate::http::maintenance::until() else { return Ok(()) };
+    let words = crate::http::maintenance::end_words(end);
+    handle.emit(&events::warning(&format!("Paused for planned maintenance. Picks up again at {words}."))).await?;
+    sqlx::query("update runs set status = 'paused', updated_at = now() where id = $1 and status = 'running'").bind(spec.run_id).execute(&spec.db).await?;
+    if spec.is_lead() {
+        team::set_state(&spec.db, spec.conversation_id, "running", Some(&format!("Paused for planned maintenance until {words}"))).await?;
+    }
+    while crate::http::maintenance::until().is_some() {
+        tokio::select! {
+            _ = handle.cancel.cancelled() => anyhow::bail!("run cancelled"),
+            _ = tokio::time::sleep(std::time::Duration::from_secs(15)) => {}
+        }
+    }
+    sqlx::query("update runs set status = 'running', updated_at = now() where id = $1 and status = 'paused'").bind(spec.run_id).execute(&spec.db).await?;
+    if spec.is_lead() {
+        team::set_state(&spec.db, spec.conversation_id, "running", Some("Picked up again after maintenance")).await?;
+    }
+    handle.emit(&events::warning("Maintenance is done. Picking up where it stopped.")).await?;
     Ok(())
 }
 

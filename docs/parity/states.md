@@ -59,12 +59,12 @@ A gallery of the main window's 13 error and empty states, each drawn inside the 
 | states-053 | Offline | Queued message | "Also add a loading state to the Pay button." · "Queued. Sends when you're back online." | missing | client outbox for messages typed offline, sent on reconnect |
 | states-054 | Offline | Reconnect now | Spinner "Reconnecting"; "Back online. Caught up on 3 minutes of work across 6 tasks."; "While you were away" summary (Coder edited 2 files, Tester ran 212 tests, Reviewer left 1 note); queued message sent; Coder "Thinking…"; banner hides after 3.5s | differs (the run stream resumes from the last event id, `?last_seq=` or Last-Event-ID; no catch-up summary) | catch-up summary endpoint and a client outbox |
 | states-055 | Offline | Real flow | Appears over any task view when the connection drops | missing | as 051–054 |
-| states-056 | Maintenance | Page | "Scheduled maintenance · Tonight, 02:00 to 02:30 IST" + Status page button | sample | maintenance windows from the status system (`GET /status/maintenance`) |
-| states-057 | Maintenance | Countdown | "Starts in 29:41" ticking each second; "now" marker moves on a 00:00–04:00 timeline with the 30-min window | simulated | window start/end times |
-| states-058 | Maintenance | Affected list | React 19 task "no pause", deploy task "pauses 02:00, resumes 02:30", nightly automation "moved to 02:45" | sample | runs expected to overlap the window + automation schedules |
+| states-056 | Maintenance | Page | "Scheduled maintenance · Tonight, 02:00 to 02:30 IST" + Status page button | real | nothing (the next window from GET /status/maintenance, in the person's own time zone; the design's night when none is planned) |
+| states-057 | Maintenance | Countdown | "Starts in 29:41" ticking each second; "now" marker moves on a 00:00–04:00 timeline with the 30-min window | real | nothing (counts down to the window's start, then to its end; the timeline spans the four hours around it) |
+| states-058 | Maintenance | Affected list | React 19 task "no pause", deploy task "pauses 02:00, resumes 02:30", nightly automation "moved to 02:45" | real | nothing (GET /status/maintenance/{id}/affected: the person's running tasks, which finish first by the workspace's typical task time, and schedules due inside it, moved to 15 minutes after) |
 | states-059 | Maintenance | Follow it on the status page | → /status | real | nothing |
-| states-060 | Maintenance | Email me when it's done | Toggle; toast "We'll email akashdeep@kirana.example at 02:30" / "No email for this one" | simulated | `POST /status/maintenance/{id}/subscribe` + email service |
-| states-061 | Maintenance | Real flow | Shown as a banner/state in the app before and during a window; runs pause and resume on their own | missing | maintenance table, runner pause/resume around windows, automations rescheduled |
+| states-060 | Maintenance | Email me when it's done | Toggle; toast "We'll email akashdeep@kirana.example at 02:30" / "No email for this one" | real | nothing (POST /status/maintenance/{id}/subscribe; maintenance_watchers get an email when the window is done) |
+| states-061 | Maintenance | Real flow | Shown as a banner/state in the app before and during a window; runs pause and resume on their own | real | nothing (while a window on agents, sandbox or models is on: running tasks pause at their next step with a note in the thread and pick up on their own, new tasks wait in line, schedules due inside it move to 15 minutes after) |
 | states-062 | Policy | Held change | Coder: "Held .github/workflows/deploy.yml +8 −3" with lock; status "1 change held for approval" | simulated | policy engine on changed paths (policies table: path globs → approving group) |
 | states-063 | Policy | Card | "A workspace policy is holding one change · In Kirana Labs, changes to CI workflows and infra/ need an approval from the Platform group. Farah Qureshi set this policy on 30 November." | sample | policy row (paths, group, created_by, created_at) |
 | states-064 | Policy | Locked diff | File, line numbers, removed/added lines, "Waiting for Platform" lock | simulated | held hunk from the work branch diff |
@@ -109,4 +109,4 @@ A gallery of the main window's 13 error and empty states, each drawn inside the 
 - Real multi-agent runner (per-agent status in the top bar)
 
 ## Counts
-real: 25 · real (client only): 15 · sample: 13 · simulated: 20 · missing: 9 · differs: 7 · total: 89
+real: 30 · real (client only): 15 · sample: 11 · simulated: 18 · missing: 8 · differs: 7 · total: 89

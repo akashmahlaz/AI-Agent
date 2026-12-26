@@ -64,7 +64,7 @@ pub async fn prepare(
 ) -> AppResult<Prepared> {
     if m.kind != Kind::Team {
         let (api_key, base_url, custom_endpoint) = access.ok_or_else(|| AppError::ServiceUnavailable(format!("no API key for provider '{provider}'")))?;
-        return Ok(Prepared { provider: provider.into(), model: model.into(), api_key, base_url, custom_endpoint, key_id: None, gov: None, policy_version: None, wait: None });
+        return Ok(Prepared { provider: provider.into(), model: model.into(), api_key, base_url, custom_endpoint, key_id: None, gov: None, policy_version: None, wait: maintenance_wait() });
     }
     let ws = m.workspace_id;
     let pins = super::org_providers::pins(state, ws).await?;
@@ -125,6 +125,10 @@ pub async fn prepare(
             wait = Some(why);
         }
     }
+    // Planned maintenance: new tasks wait in line until it ends.
+    if wait.is_none() {
+        wait = maintenance_wait();
+    }
     let gov = Arc::new(RunGov { task_minutes: rules.task_minutes, group: rules.group.or(group), ..gov });
     Ok(Prepared {
         provider: chosen.provider,
@@ -137,6 +141,11 @@ pub async fn prepare(
         policy_version: Some(rules.version),
         wait,
     })
+}
+
+/// Why a new task waits while planned maintenance is on.
+fn maintenance_wait() -> Option<String> {
+    super::maintenance::until().map(|end| format!("Planned maintenance until {}. This task starts when it ends.", super::maintenance::end_words(end)))
 }
 
 // ---------------------------------------------------------------------------
