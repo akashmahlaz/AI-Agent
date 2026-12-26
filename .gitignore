@@ -66,3 +66,6 @@ DEPLOY.md
 # Files uploaded during local runs
 server/local_uploads/
 /perf-results.json
+
+# Private handover with all live secrets (never commit)
+handover.md
