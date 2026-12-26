@@ -71,6 +71,8 @@ export function WorkspacesPage() {
   const liveWss = live && eQ.data ? eQ.data.workspaces.map(toWs) : null
   const entName = live && eQ.data ? (eQ.data.enterprise?.name ?? eQ.data.workspaces.find((w) => w.current)?.name ?? '') : null
   const [toastNode, toast] = useToast()
+  // Cost centers typed on the live bill (kept in the page; not saved yet).
+  const [costCenters, setCostCenters] = useState<Record<string, string>>({})
   const scroller = useAdminScroller()
   const root = useRef<HTMLDivElement>(null)
 
@@ -298,7 +300,7 @@ export function WorkspacesPage() {
           </div>
         </div>
 
-        {loading ? <TilesLoading /> : one ? <TilesOne /> : <Tiles wss={lag.wss} share={lag.share} onGo={goTo} />}
+        {loading ? <TilesLoading /> : one ? <TilesOne w={liveWss?.[0]} /> : <Tiles wss={liveWss ?? lag.wss} share={lag.share} onGo={goTo} unknownDrift={!!liveWss} />}
 
         <div className="blk mt">
           <h2>
@@ -357,14 +359,14 @@ export function WorkspacesPage() {
 
         {!one && (
           <CombinedBill
-            wss={world.wss}
+            wss={liveWss ? liveWss.map((w) => ({ ...w, cc: costCenters[w.id] ?? '' })) : world.wss}
             share={world.share}
             loading={loading}
             onShare={(v) => {
               apply({ ...world, share: v })
               toast(v ? 'Unused hours now cover Kirana Payments’ 380 extra hours' : 'Each workspace pays for its own extra hours')
             }}
-            onCostCenter={(ws, cc) => apply({ ...world, wss: world.wss.map((w) => (w.id === ws ? { ...w, cc } : w)) })}
+            onCostCenter={(ws, cc) => (liveWss ? setCostCenters((c) => ({ ...c, [ws]: cc })) : apply({ ...world, wss: world.wss.map((w) => (w.id === ws ? { ...w, cc } : w)) }))}
             toast={toast}
           />
         )}
