@@ -7,14 +7,14 @@ import './runners.css'
 // yet and Runner offline. Sample data for now; nothing is sent anywhere.
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { WORKSPACE, type Repo } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import { NAME } from '@/lib/brand'
-import { useWorkspaceId } from '@/app/org/workspace'
+import { useWorkspaceId, useWorkspaces } from '@/app/org/workspace'
 import { POOL_ID, applyLive, applySample, runnersApi, useLiveRunners } from './runners.api'
 import { AdminTop, useAdminScroller } from '../shell'
 import { ConnectDialog, type Connected } from './connect-dialog'
@@ -44,9 +44,9 @@ export function RunnersPage() {
   const [wallKey, setWallKey] = useState(0)
   const [region, setRegion] = useState<RegionId>('in')
   const [moving, setMoving] = useState<RegionId | null>(null)
-  const [pools, setPools] = useState<Pool[]>(seedPools)
+  const [pools, setPools] = useState<Pool[]>(DESIGN_TOOLS ? seedPools : [])
   const [open, setOpen] = useState(() => new Set(['mumbai-prod']))
-  const [place, setPlace] = useState<Record<Repo, Placement>>(SEED_PLACE)
+  const [place, setPlace] = useState<Record<Repo, Placement>>(DESIGN_TOOLS ? SEED_PLACE : ({} as Record<Repo, Placement>))
   const [names, setNames] = useState(false)
   const [conn, setConn] = useState<{ n: number; pool?: Pool }>({ n: 0 })
   const [ask, setAsk] = useState<{ p: Pool; a: 'drain' | 'rm' } | null>(null)
@@ -56,6 +56,7 @@ export function RunnersPage() {
   const pingT = useRef<ReturnType<typeof setTimeout>>(undefined)
   const focusPool = useRef<string | null>(null)
   const wsId = useWorkspaceId()
+  const wsName = useWorkspaces().current?.name ?? ''
   const isLive = state === 'filled' && !!wsId
   const q = useLiveRunners(wsId, isLive)
   const live = isLive ? q.data : undefined
@@ -83,6 +84,8 @@ export function RunnersPage() {
       setWallKey((k) => k + 1)
       return
     }
+    // Outside development the page waits for the live workspace; it never draws the sample.
+    if (!DESIGN_TOOLS) return
     applySample()
     setOffline(null)
     const draw = (m: Mode) => {
@@ -190,7 +193,7 @@ export function RunnersPage() {
   const p = ask?.p
   return (
     <div className="wrap pg-runners">
-      <AdminTop sub={`${WORKSPACE.name} · Runners and data region`}>
+      <AdminTop sub={`${live ? wsName : DESIGN_TOOLS ? WORKSPACE.name : wsName} · Runners and data region`}>
         <Link className="btn" to={route('/docs')}>
           Runner guide
         </Link>

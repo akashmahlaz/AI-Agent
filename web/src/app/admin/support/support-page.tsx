@@ -12,7 +12,7 @@ import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { route } from '@/app/org/routes'
 import { reducedMotion } from '@/app/ui-kit/cx'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { useWorkspaceId } from '@/app/org/workspace'
 import { AdminTop, useAdminScroller } from '../shell'
@@ -38,7 +38,7 @@ export function SupportPage() {
   const [view, setView] = useState<View>(state === 'filled' ? 'loading' : state)
   const loaded = useRef(false)
   const [sev, setSev] = useState<Sev>('2')
-  const [tickets, setTickets] = useState<Ticket[]>(freshTickets)
+  const [tickets, setTickets] = useState<Ticket[]>(DESIGN_TOOLS ? freshTickets : [])
   const [tab, setTab] = useState<Tab>('open')
   const [cur, setCur] = useState<string | null>('T-2041')
   const [toastNode, toast] = useToast()
@@ -100,7 +100,8 @@ export function SupportPage() {
   }, [])
 
   useEffect(() => {
-    if (isLive) return
+    // Outside development the page waits for the live workspace; it never draws the sample.
+    if (isLive || !DESIGN_TOOLS) return
     applySample()
     if (state === 'filled' && !loaded.current) {
       loaded.current = true

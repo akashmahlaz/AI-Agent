@@ -2,7 +2,14 @@
 import type { GroupId } from '@/app/org/data'
 import { GNAME, H, HOURS, MIN, START, T, TYPES, groupsOfName, plain, type AuditEvent, type TypeId } from './audit.data'
 
-export type Tz = 'Asia/Kolkata' | 'UTC'
+/** UTC or the viewer's own zone (the design's sample is set in India). */
+export type Tz = string
+export const LOCAL_TZ: Tz = import.meta.env.DEV ? 'Asia/Kolkata' : Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+/** "IST", "CET", "UTC"… */
+export const zoneShort = (tz: Tz) =>
+  tz === 'UTC' ? 'UTC' : (new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(Date.now()).find((p) => p.type === 'timeZoneName')?.value ?? tz)
+/** "India (IST)", "Berlin (CET)", "UTC". */
+export const zoneLong = (tz: Tz) => (tz === 'UTC' ? 'UTC' : tz === 'Asia/Kolkata' ? 'India (IST)' : `${(tz.split('/').pop() ?? tz).replace(/_/g, ' ')} (${zoneShort(tz)})`)
 
 /** The live workspace's group names, by id (the chips name a group). */
 let LIVE_GROUP_NAMES = new Map<string, string>()

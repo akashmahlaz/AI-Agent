@@ -11,7 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { money } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import { Dialog } from '@/app/ui-kit/dialog'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { AdminTop } from '../shell'
 import { useWorkspaceId } from '@/app/org/workspace'
 import { DEF_B, SEATS, TAX0, USED, cloneB, type Budget, type Budgets as BudgetMap, type TaxForm } from './billing.data'
@@ -34,7 +34,9 @@ const STATES = [
 export function BillingPage() {
   const [state, setState] = usePreview(STATES)
   const [toastNode, toast] = useBillingToast()
-  const [loading, setLoading] = useState(state === 'loading')
+  // Outside development the page starts loading, never on the sample.
+  const [loading, setLoading] = useState(state === 'loading' || !DESIGN_TOOLS)
+  const [loadErr, setLoadErr] = useState(false)
   const [B, setB] = useState<BudgetMap>(() => cloneB(DEF_B))
   const [capUsd, setCapUsd] = useState(500)
   const capToasted = useRef(500)
@@ -49,6 +51,8 @@ export function BillingPage() {
   const isLive = state === 'filled' && !!wsId
   const q = useLiveBilling(wsId, isLive)
   const live = isLive ? q.data : undefined
+  // The yearly dialog's numbers: the live seats and prices, or the design's.
+  const yr = live ? { seats: live.b.seats, pm: live.b.priceMonthly, py: live.b.priceYearly } : { seats: 48, pm: 40, py: 32 }
   // A fresh draw of the lists once the live figures are in.
   const [drawn, setDrawn] = useState(0)
 
@@ -69,15 +73,17 @@ export function BillingPage() {
     setDrawn((n) => n + 1)
   }, [isLive, live])
   useEffect(() => {
-    if (isLive && q.isError) {
-      applySample()
+    // A failed read shows the error with a retry, never the sample.
+    if (isLive && q.isError && !q.data) {
+      setLoadErr(true)
       setLoading(false)
-    }
-  }, [isLive, q.isError])
+    } else if (q.data) setLoadErr(false)
+  }, [isLive, q.isError, q.data])
 
   // Draw a preview state, as the design's preview switch does.
   useEffect(() => {
-    if (isLive) return
+    // Outside development the page waits for the live workspace; it never draws the sample.
+    if (isLive || !DESIGN_TOOLS) return
     applySample()
     timers.current.forEach(clearTimeout)
     timers.current = []
@@ -99,6 +105,29 @@ export function BillingPage() {
 
   const empty = state === 'empty'
   const mode = loading ? 'loading' : empty ? 'empty' : 'filled'
+  // The live read failed: say so, offer a retry, and draw nothing else.
+  if (loadErr)
+    return (
+      <div className="wrap pg-billing">
+        <AdminTop />
+        <div className="phead">
+          <div className="tx">
+            <h1>Billing</h1>
+          </div>
+        </div>
+        <div className="errbox" role="alert">
+          <Svg>
+            <path d="M8 2l6.5 11.5h-13z" />
+            <path d="M8 6.5v3M8 11.6v.1" />
+          </Svg>
+          <span className="sp">Billing didn{'\u2019'}t load. Nothing has changed; try again in a moment.</span>
+          <button type="button" className="btn sm" onClick={() => void q.refetch()}>
+            Try again
+          </button>
+        </div>
+        {toastNode}
+      </div>
+    )
   return (
     <div className="wrap pg-billing">
       <AdminTop>
@@ -210,6 +239,7 @@ export function BillingPage() {
         }
         onSubmit={(v) => {
           if (v !== 'ok') return
+          if (live) return void toast('Payments aren\u2019t connected yet, so the plan can\u2019t switch to yearly.')
           setYearly(true)
           toast('Switching to yearly on January 1. You save $4,608.')
         }}
@@ -218,21 +248,25 @@ export function BillingPage() {
           <table>
             <tbody>
               <tr>
-                <td>48 seats × $32 × 12 months</td>
-                <td>$18,432</td>
+                <td>{`${yr.seats} seats × $${yr.py} × 12 months`}</td>
+                <td>{money(yr.seats * yr.py * 12)}</td>
               </tr>
               <tr>
                 <td>The same seats monthly</td>
-                <td style={{ textDecoration: 'line-through', color: 'var(--faint)' }}>$23,040</td>
+                <td style={{ textDecoration: 'line-through', color: 'var(--faint)' }}>{money(yr.seats * yr.pm * 12)}</td>
               </tr>
               <tr className="t">
                 <td>You save</td>
-                <td style={{ color: 'var(--add)' }}>$4,608 a year</td>
+                <td style={{ color: 'var(--add)' }}>{`${money(yr.seats * (yr.pm - yr.py) * 12)} a year`}</td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p style={{ fontSize: 13, color: 'var(--soft)' }}>Starts January 1, charged to the Visa ending in 4242. Seats you add later are billed for the rest of the year at the same price.</p>
+        <p style={{ fontSize: 13, color: 'var(--soft)' }}>
+          {live
+            ? `Would start ${day.format(new Date(live.b.upcoming.date))}. Payments aren\u2019t connected yet, so nothing can be charged and the plan stays monthly for now.`
+            : 'Starts January 1, charged to the Visa ending in 4242. Seats you add later are billed for the rest of the year at the same price.'}
+        </p>
       </Dialog>
 
       <PreviewBar states={STATES} value={state} onChange={setState} />

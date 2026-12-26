@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { G, MEMBERS } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import { reducedMotion } from '@/app/ui-kit/cx'
-import { PreviewBar, usePreview } from '@/app/ui-kit/preview'
+import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { useWorkspaceId } from '@/app/org/workspace'
 import { AdminTop } from '../shell'
@@ -59,8 +59,8 @@ export function CompliancePage() {
   // What is drawn. The first time Filled opens it shows Loading for a moment.
   const [view, setView] = useState<View>(state === 'filled' ? 'loading' : state)
   const loaded = useRef(false)
-  const [reqs, setReqs] = useState<DeletionRequest[]>(freshRequests)
-  const [holds, setHolds] = useState<Hold[]>(freshHolds)
+  const [reqs, setReqs] = useState<DeletionRequest[]>(DESIGN_TOOLS ? freshRequests : [])
+  const [holds, setHolds] = useState<Hold[]>(DESIGN_TOOLS ? freshHolds : [])
   // The freeze: a request just held draws once without .held (arming),
   // then with it and a flash.
   const [arming, setArming] = useState<string | null>(null)
@@ -127,7 +127,8 @@ export function CompliancePage() {
   const refresh = useCallback(() => q.refetch(), [q])
 
   useEffect(() => {
-    if (isLive) return
+    // Outside development the page waits for the live workspace; it never draws the sample.
+    if (isLive || !DESIGN_TOOLS) return
     applySample()
     if (state === 'filled' && !loaded.current) {
       loaded.current = true

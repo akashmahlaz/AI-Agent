@@ -4,7 +4,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { KitLayer } from '@/app/ui-kit/layer'
 import { H, HOURS, START, T, TYPES, type AuditEvent, type TypeId } from './audit.data'
-import { fmtT, hm, hourCounts, hourLabel, match, rangeLabel, type Filters, type Tz } from './audit.logic'
+import { fmtT, hm, hourCounts, hourLabel, match, rangeLabel, type Filters, type Tz, zoneLong } from './audit.logic'
 import { Skel } from './bits'
 
 const HT = 132
@@ -234,7 +234,7 @@ export function Timeline({
               <b>{inView}</b> events in view · busiest hour <b>{busiest}</b>
             </span>
             <span className="sp" />
-            <span className="tzn">Times in {tz === 'UTC' ? 'UTC' : 'India (IST)'}</span>
+            <span className="tzn">Times in {zoneLong(tz)}</span>
           </>
         )}
       </div>
