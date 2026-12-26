@@ -93,6 +93,9 @@ pub struct UserResponse {
     display_name: Option<String>,
     name: Option<String>,
     image: Option<String>,
+    /// Whether the email is verified (on GET /auth/me).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    email_verified: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -253,8 +256,11 @@ pub async fn signup(
 
     let user = user_from_row(row)?;
     let id = user.id;
+    let to = user.email.clone();
     let out = issue_auth_response(&state, user, &req_headers, "password").await?;
     audit::write(&state.db, Audit::person(id, "auth.signed_up").after(serde_json::json!({ "method": "password" })).req(&req_headers)).await?;
+    // The page goes on to /verify, where this code is entered.
+    send_code(&state, id, &to).await?;
     Ok(out)
 }
 
@@ -680,13 +686,15 @@ pub async fn me(
 ) -> AppResult<Json<UserResponse>> {
     let auth = super::perm::authed(&state, &headers).await?;
 
-    let row = sqlx::query("select id, email, display_name, avatar_url, password_hash from users where id = $1")
+    let row = sqlx::query("select id, email, display_name, avatar_url, password_hash, email_verified_at is not null as verified from users where id = $1")
         .bind(auth.user_id)
         .fetch_optional(&state.db)
         .await?
         .ok_or(AppError::Unauthorized)?;
-
-    Ok(Json(user_response(user_from_row(row)?)))
+    let verified: bool = row.try_get("verified")?;
+    let mut out = user_response(user_from_row(row)?);
+    out.email_verified = Some(verified);
+    Ok(Json(out))
 }
 
 fn validate_email_password(email: &str, password: &str) -> AppResult<()> {
@@ -747,6 +755,14 @@ fn user_from_row(row: sqlx::postgres::PgRow) -> AppResult<UserRecord> {
 async fn issue_bearer_token(state: &AppState, user: UserRecord, headers: Option<&HeaderMap>, method: &str) -> AppResult<AuthResponse> {
     super::workspaces::ensure_personal(&state.db, user.id).await?;
     let sid = super::session::create(state, user.id, headers, method, state.config.access_token_ttl_seconds).await?;
+    if let Some(h) = headers {
+        let (st, uid, to, agent, ip, m) = (state.clone(), user.id, user.email.clone(), super::session::user_agent(h), super::session::client_ip(h), method.to_owned());
+        tokio::spawn(async move {
+            if let Err(err) = new_device_alert(&st, uid, sid, &to, agent, ip, &m).await {
+                tracing::warn!("could not check for a new device: {err}");
+            }
+        });
+    }
     let now = Utc::now();
     let expires_at = now + Duration::seconds(state.config.access_token_ttl_seconds);
     let claims = Claims {
@@ -794,6 +810,7 @@ fn user_response(user: UserRecord) -> UserResponse {
         name: user.display_name.clone(),
         display_name: user.display_name,
         image: user.avatar_url,
+        email_verified: None,
     }
 }
 
@@ -934,4 +951,250 @@ mod tests {
         assert_eq!(cookie_named(&h, GOOGLE_COOKIE), Some("abc.def"));
         assert_eq!(cookie_named(&h, "missing"), None);
     }
+}
+
+
+// ---------------------------------------------------------------------------
+// Account emails: the sign-up code, password reset and new-device alerts
+// ---------------------------------------------------------------------------
+
+/// A detailed error the pages show as is.
+fn said(status: axum::http::StatusCode, code: &'static str, message: &str) -> AppError {
+    AppError::Detail(status, code, message.to_owned(), serde_json::json!({}))
+}
+
+fn web(state: &AppState) -> String {
+    state.config.web_origin.trim_end_matches('/').to_owned()
+}
+
+/// Six random digits, evenly spread.
+fn six_digits() -> AppResult<String> {
+    loop {
+        let mut b = [0u8; 4];
+        aws_lc_rs::rand::fill(&mut b).map_err(|_| AppError::Internal("no randomness available".into()))?;
+        let n = u32::from_le_bytes(b);
+        // Drop the top sliver so every code is equally likely.
+        if n < u32::MAX - (u32::MAX % 1_000_000) {
+            return Ok(format!("{:06}", n % 1_000_000));
+        }
+    }
+}
+
+fn code_hash(user_id: Uuid, code: &str) -> String {
+    super::workspaces::hash_token(&format!("{user_id}:{code}"))
+}
+
+/// Makes a new sign-up code (the older ones stop working) and emails it.
+async fn send_code(state: &AppState, user_id: Uuid, to: &str) -> AppResult<()> {
+    let code = six_digits()?;
+    let mut tx = state.db.begin().await?;
+    sqlx::query("update email_codes set expires_at = least(expires_at, now()) where user_id = $1 and purpose = 'verify' and used_at is null").bind(user_id).execute(&mut *tx).await?;
+    sqlx::query("insert into email_codes (id, user_id, purpose, code_hash, expires_at) values ($1, $2, 'verify', $3, now() + interval '10 minutes')")
+        .bind(Uuid::now_v7())
+        .bind(user_id)
+        .bind(code_hash(user_id, &code))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let mail = crate::email::templates::verify(to, &code, &format!("{}/verify", web(state)));
+    state.mailer.send(&state.db, mail).await.map_err(|e| AppError::Internal(format!("could not send the code: {e}")))
+}
+
+#[derive(Deserialize)]
+pub struct VerifyEmailRequest {
+    code: String,
+}
+
+/// The most wrong codes one code takes before it stops working.
+const CODE_TRIES: i32 = 5;
+
+/// POST /auth/verify-email {code}: checks the newest code; on a match the
+/// account's email is verified.
+pub async fn verify_email(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<VerifyEmailRequest>) -> AppResult<Json<serde_json::Value>> {
+    use axum::http::StatusCode;
+    let auth = super::perm::authed(&state, &headers).await?;
+    let verified: bool = sqlx::query_scalar("select email_verified_at is not null from users where id = $1").bind(auth.user_id).fetch_one(&state.db).await?;
+    if verified {
+        return Ok(Json(serde_json::json!({ "verified": true })));
+    }
+    let code: String = b.code.chars().filter(char::is_ascii_digit).collect();
+    let row = sqlx::query("select id, code_hash, attempts, expires_at > now() as live from email_codes where user_id = $1 and purpose = 'verify' and used_at is null order by created_at desc limit 1")
+        .bind(auth.user_id)
+        .fetch_optional(&state.db)
+        .await?;
+    let Some(row) = row else { return Err(said(StatusCode::BAD_REQUEST, "expired", "That code has expired. Resend for a new one.")) };
+    let id: Uuid = row.try_get("id")?;
+    if !row.try_get::<bool, _>("live")? {
+        return Err(said(StatusCode::BAD_REQUEST, "expired", "That code has expired. Resend for a new one."));
+    }
+    if row.try_get::<i32, _>("attempts")? >= CODE_TRIES {
+        return Err(said(StatusCode::TOO_MANY_REQUESTS, "too_many", "Too many wrong tries. Resend for a new code."));
+    }
+    let want: String = row.try_get("code_hash")?;
+    // Both sides are hashes of the same length; compare without leaking where they differ.
+    let got = code_hash(auth.user_id, &code);
+    let same = want.len() == got.len() && want.bytes().zip(got.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0;
+    if code.len() != 6 || !same {
+        sqlx::query("update email_codes set attempts = attempts + 1 where id = $1").bind(id).execute(&state.db).await?;
+        audit::write(&state.db, Audit::person(auth.user_id, "auth.sign_in_failed").failed().after(serde_json::json!({ "why": "wrong email code" })).req(&headers)).await?;
+        return Err(said(StatusCode::BAD_REQUEST, "wrong_code", "That code doesn't match. Check the latest email, or resend."));
+    }
+    let mut tx = state.db.begin().await?;
+    sqlx::query("update email_codes set used_at = now() where id = $1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("update users set email_verified_at = now() where id = $1").bind(auth.user_id).execute(&mut *tx).await?;
+    audit::write(&mut *tx, Audit::person(auth.user_id, "auth.email_verified").req(&headers)).await?;
+    tx.commit().await?;
+    Ok(Json(serde_json::json!({ "verified": true })))
+}
+
+/// POST /auth/verify-email/resend: a fresh code, at most every 30 seconds
+/// (the page's countdown).
+pub async fn resend_code(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<serde_json::Value>> {
+    let auth = super::perm::authed(&state, &headers).await?;
+    let row = sqlx::query(
+        "select u.email, u.email_verified_at is not null as verified,
+                (select extract(epoch from now() - max(c.created_at))::float8 from email_codes c where c.user_id = u.id and c.purpose = 'verify') as since
+           from users u where u.id = $1",
+    )
+    .bind(auth.user_id)
+    .fetch_one(&state.db)
+    .await?;
+    if row.try_get::<bool, _>("verified")? {
+        return Ok(Json(serde_json::json!({ "verified": true })));
+    }
+    let since: Option<f64> = row.try_get("since")?;
+    if let Some(s) = since.filter(|s| *s < 30.0) {
+        let wait = (30.0 - s).ceil() as i64;
+        return Err(AppError::Detail(axum::http::StatusCode::TOO_MANY_REQUESTS, "wait", format!("Wait {wait} seconds for a new code."), serde_json::json!({ "wait": wait })));
+    }
+    send_code(&state, auth.user_id, &row.try_get::<String, _>("email")?).await?;
+    Ok(Json(serde_json::json!({ "sent": true })))
+}
+
+#[derive(Deserialize)]
+pub struct ResetRequest {
+    email: String,
+}
+
+/// POST /auth/password-reset {email}: the same answer whether or not the
+/// account exists. An account that has one gets a link that works once,
+/// for 30 minutes. One link per address every 30 seconds, and 20 an hour
+/// from one network address.
+pub async fn password_reset(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<ResetRequest>) -> AppResult<Json<serde_json::Value>> {
+    validate_email(&b.email)?;
+    let ip = super::session::client_ip(&headers).map(|i| i.to_string());
+    let row = sqlx::query(
+        "select u.id, u.email,
+                exists (select 1 from password_resets r where r.user_id = u.id and r.created_at > now() - interval '30 seconds') as recent,
+                (select count(*) from password_resets r where $2::inet is not null and r.ip = $2::inet and r.created_at > now() - interval '1 hour') as from_ip
+           from users u where u.email = lower($1) and not u.is_service",
+    )
+    .bind(b.email.trim())
+    .bind(ip.as_deref())
+    .fetch_optional(&state.db)
+    .await?;
+    if let Some(r) = row {
+        let recent: bool = r.try_get("recent")?;
+        let from_ip: i64 = r.try_get("from_ip")?;
+        if !recent && from_ip < 20 {
+            let uid: Uuid = r.try_get("id")?;
+            let token = super::workspaces::random_token()?;
+            sqlx::query("insert into password_resets (id, user_id, token_hash, expires_at, ip) values ($1, $2, $3, now() + interval '30 minutes', $4::inet)")
+                .bind(Uuid::now_v7())
+                .bind(uid)
+                .bind(super::workspaces::hash_token(&token))
+                .bind(ip.as_deref())
+                .execute(&state.db)
+                .await?;
+            let mail = crate::email::templates::password_reset(&r.try_get::<String, _>("email")?, &format!("{}/reset?token={token}", web(&state)));
+            state.mailer.send(&state.db, mail).await.map_err(|e| AppError::Internal(format!("could not send the link: {e}")))?;
+            audit::write(&state.db, Audit::person(uid, "auth.password_reset_requested").req(&headers)).await?;
+        }
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct ResetConfirm {
+    token: String,
+    password: String,
+}
+
+/// POST /auth/password-reset/confirm {token, password}: sets the new
+/// password, uses up the link, signs out every other session and signs in
+/// here. The account's owner gets an email about it.
+pub async fn password_reset_confirm(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<ResetConfirm>) -> AppResult<(HeaderMap, Json<AuthResponse>)> {
+    use axum::http::StatusCode;
+    if b.password.len() < 12 {
+        return Err(said(StatusCode::BAD_REQUEST, "weak", "Use at least 12 characters."));
+    }
+    let hash = hash_password(&b.password)?;
+    let mut tx = state.db.begin().await?;
+    let uid: Option<Uuid> = sqlx::query_scalar("update password_resets set used_at = now() where token_hash = $1 and used_at is null and expires_at > now() returning user_id")
+        .bind(super::workspaces::hash_token(b.token.trim()))
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(uid) = uid else { return Err(said(StatusCode::BAD_REQUEST, "expired", "This link has expired or was already used. Ask for a new one.")) };
+    // Any other link for the account stops working too.
+    sqlx::query("update password_resets set used_at = now() where user_id = $1 and used_at is null").bind(uid).execute(&mut *tx).await?;
+    // Opening the link proves the email, so it's verified now as well.
+    let row = sqlx::query("update users set password_hash = $2, email_verified_at = coalesce(email_verified_at, now()) where id = $1 returning id, email, display_name, avatar_url, password_hash")
+        .bind(uid)
+        .bind(hash)
+        .fetch_one(&mut *tx)
+        .await?;
+    audit::write(&mut *tx, Audit::person(uid, "auth.password_reset").req(&headers)).await?;
+    tx.commit().await?;
+    super::session::revoke_all(&state, uid, None).await?;
+    let user = user_from_row(row)?;
+    let to = user.email.clone();
+    let out = issue_auth_response(&state, user, &headers, "password").await?;
+    let mail = crate::email::templates::password_changed(&to, &format!("{}/settings?section=account", web(&state)));
+    if let Err(err) = state.mailer.send(&state.db, mail).await {
+        tracing::warn!("could not send the password-changed email: {err}");
+    }
+    Ok(out)
+}
+
+/// Emails the person when a sign-in comes from a device they haven't used
+/// before (not on their very first sign-in).
+async fn new_device_alert(state: &AppState, user_id: Uuid, sid: Uuid, to: &str, agent: Option<String>, ip: Option<std::net::IpAddr>, method: &str) -> AppResult<()> {
+    let earlier: Vec<Option<String>> = sqlx::query_scalar("select user_agent from auth_sessions where user_id = $1 and id <> $2 order by created_at desc limit 50")
+        .bind(user_id)
+        .bind(sid)
+        .fetch_all(&state.db)
+        .await?;
+    if earlier.is_empty() {
+        return Ok(());
+    }
+    let device = super::session::device(agent.as_deref());
+    if earlier.iter().any(|a| super::session::device(a.as_deref()) == device) {
+        return Ok(());
+    }
+    let method = match method {
+        "google" => "Google",
+        "github" => "GitHub",
+        "oidc" => "Single sign-on",
+        _ => "A password",
+    };
+    let when = Utc::now().format("%B %-d at %H:%M UTC").to_string();
+    let ip = ip.map(|i| i.to_string()).unwrap_or_else(|| "Unknown".into());
+    let link = format!("{}/settings?section=account", web(state));
+    let mail = crate::email::templates::device(&crate::email::templates::Device { to, device: &device, ip: &ip, when: &when, method, settings_link: &link });
+    state.mailer.send(&state.db, mail).await.map_err(|e| AppError::Internal(e.to_string()))
+}
+
+/// Clears used and old codes and reset links every hour.
+pub fn spawn_jobs(db: sqlx::PgPool) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+        loop {
+            tick.tick().await;
+            let a = sqlx::query("delete from email_codes where expires_at < now() - interval '1 day'").execute(&db).await;
+            let b = sqlx::query("delete from password_resets where expires_at < now() - interval '1 day'").execute(&db).await;
+            if let Err(err) = a.and(b) {
+                tracing::warn!("could not clear old codes: {err}");
+            }
+        }
+    });
 }

@@ -49,7 +49,7 @@ async fn main() -> Result<()> {
         agents: agents.clone(),
         config: config.clone(),
         db: pool,
-        mailer: email::Mailer::default(),
+        mailer: email::Mailer::from_env(),
     };
 
     http::spawn_jobs(&state);

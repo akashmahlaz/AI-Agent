@@ -479,3 +479,192 @@ async fn personal_tokens_act_as_their_person_and_stop_with_them() {
     tokens::revoke_personal(State(st.clone()), h(&admin.token), Path((ws, tid))).await.unwrap();
     assert_eq!(call(&base, "GET", "/agent/conversations", &token, None).await.0, 401);
 }
+
+
+// ---------------------------------------------------------------------------
+// Email: the outbox, Resend's reports, the sign-up code and password reset
+// ---------------------------------------------------------------------------
+
+/// A backend that fails the first `fail` tries to `to`, then succeeds; it remembers the keys it saw.
+struct Flaky {
+    to: String,
+    fail: std::sync::atomic::AtomicUsize,
+    keys: std::sync::Mutex<Vec<String>>,
+}
+
+impl crate::email::Backend for Flaky {
+    fn name(&self) -> &'static str {
+        "flaky"
+    }
+    fn deliver<'a>(&'a self, e: &'a crate::email::Email, key: &'a str) -> futures::future::BoxFuture<'a, Result<Option<String>, crate::email::SendError>> {
+        Box::pin(async move {
+            if e.to != self.to {
+                return Ok(None);
+            }
+            self.keys.lock().unwrap().push(key.to_owned());
+            if self.fail.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                self.fail.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                return Err(crate::email::SendError::retry("503 service_unavailable"));
+            }
+            Ok(Some(format!("re_{key}")))
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_outbox_retries_with_one_key_and_never_blocks_the_request() {
+    let st = st!();
+    let to = format!("out.{}@kirana.example", Uuid::now_v7().simple());
+    let flaky = std::sync::Arc::new(Flaky { to: to.clone(), fail: 1.into(), keys: Default::default() });
+    let mailer = Mailer::new(flaky.clone());
+    // Other tests leave emails queued; send them all through, 50 at a time.
+    let drain = |m: Mailer, st: AppState| async move { while m.deliver_due(&st.db).await.unwrap() == 50 {} };
+    mailer.send(&st.db, crate::email::simple("test", &to, "Hello".into(), &["One line".into()], ("Open", "https://app.test/x"), None)).await.unwrap();
+    let id: Uuid = sqlx::query_scalar("select id from sent_emails where to_address = $1").bind(&to).fetch_one(&st.db).await.unwrap();
+    let status = |st: AppState| async move { sqlx::query_scalar::<_, String>("select status from sent_emails where id = $1").bind(id).fetch_one(&st.db).await.unwrap() };
+    // Queued until the sender runs.
+    assert_eq!(status(st.clone()).await, "queued");
+    drain(mailer.clone(), st.clone()).await;
+    assert_eq!(status(st.clone()).await, "queued");
+    let err: Option<String> = sqlx::query_scalar("select last_error from sent_emails where id = $1").bind(id).fetch_one(&st.db).await.unwrap();
+    assert!(err.unwrap().contains("503"));
+    // Not again before its wait is over...
+    drain(mailer.clone(), st.clone()).await;
+    assert_eq!(flaky.keys.lock().unwrap().iter().filter(|k| **k == id.to_string()).count(), 1);
+    // ...then it goes, with the same idempotency key.
+    sqlx::query("update sent_emails set next_attempt_at = now() where id = $1").bind(id).execute(&st.db).await.unwrap();
+    drain(mailer.clone(), st.clone()).await;
+    assert_eq!(status(st.clone()).await, "sent");
+    let keys: Vec<String> = flaky.keys.lock().unwrap().iter().filter(|k| **k == id.to_string()).cloned().collect();
+    assert_eq!(keys.len(), 2);
+    let pid: Option<String> = sqlx::query_scalar("select provider_id from sent_emails where id = $1").bind(id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(pid, Some(format!("re_{id}")));
+}
+
+#[tokio::test]
+async fn a_signed_bounce_marks_the_email_and_its_invite() {
+    use base64ct::{Base64, Encoding};
+    use hmac::{KeyInit, Mac};
+    let mut st = st!();
+    st.mailer.webhook_secret = Some(format!("whsec_{}", Base64::encode_string(b"webhook test key")));
+    let owner = person(&st, "Owner").await;
+    let invitee = format!("gone.{}@kirana.example", Uuid::now_v7().simple());
+    let (ws, _) = team(&st, &owner, &[&invitee]).await;
+    workspaces::open(State(st.clone()), h(&owner.token), Path(ws)).await.unwrap();
+    let mid: Uuid = sqlx::query_scalar("select id from sent_emails where to_address = $1 and kind = 'invite'").bind(&invitee).fetch_one(&st.db).await.unwrap();
+    sqlx::query("update sent_emails set status = 'sent', provider_id = $2 where id = $1").bind(mid).bind(format!("re-{mid}")).execute(&st.db).await.unwrap();
+
+    let base = serve(&st).await;
+    let payload = json!({ "type": "email.bounced", "data": { "email_id": format!("re-{mid}"), "to": [invitee], "bounce": { "type": "Permanent", "message": "No such mailbox" } } }).to_string();
+    let ts = chrono::Utc::now().timestamp().to_string();
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(b"webhook test key").unwrap();
+    mac.update(format!("msg_1.{ts}.{payload}").as_bytes());
+    let sig = Base64::encode_string(&mac.finalize().into_bytes());
+    let c = reqwest::Client::new();
+    let post = |sig: String| c.post(format!("{base}/webhooks/resend")).header("svix-id", "msg_1").header("svix-timestamp", &ts).header("svix-signature", sig).header("content-type", "application/json").body(payload.clone()).send();
+    // A bad signature is refused and changes nothing.
+    assert_eq!(post("v1,AAAA".into()).await.unwrap().status(), 401);
+    assert_eq!(post(format!("v1,{sig}")).await.unwrap().status(), 200);
+    let (status, why): (String, Option<String>) = sqlx::query_as("select status, last_error from sent_emails where id = $1").bind(mid).fetch_one(&st.db).await.unwrap();
+    assert_eq!((status.as_str(), why.as_deref()), ("bounced", Some("No such mailbox")));
+    let inv: String = sqlx::query_scalar("select status from workspace_invites where workspace_id = $1 and email = $2").bind(ws).bind(&invitee).fetch_one(&st.db).await.unwrap();
+    assert_eq!(inv, "bounced");
+}
+
+/// The code in the newest sign-up email to an address.
+async fn mailed_code(st: &AppState, to: &str) -> String {
+    let text: String = sqlx::query_scalar("select text_body from sent_emails where to_address = lower($1) and kind = 'verify' order by created_at desc limit 1").bind(to).fetch_one(&st.db).await.unwrap();
+    text.lines().find(|l| l.starts_with("    ")).unwrap().trim().replace(' ', "")
+}
+
+#[tokio::test]
+async fn sign_up_mails_a_code_that_verifies_the_email() {
+    let st = st!();
+    let p = person(&st, "Asha").await;
+    let Json(me) = auth::me(State(st.clone()), h(&p.token)).await.unwrap();
+    assert_eq!(serde_json::to_value(&me).unwrap()["email_verified"], false);
+    let code = mailed_code(&st, &p.email).await;
+    assert_eq!(code.len(), 6);
+    // A wrong code is refused and counted.
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let e = auth::verify_email(State(st.clone()), h(&p.token), body(json!({ "code": wrong }))).await.unwrap_err();
+    assert!(matches!(e, AppError::Detail(_, "wrong_code", _, _)));
+    // Resend waits 30 seconds, as the page's countdown does.
+    let e = auth::resend_code(State(st.clone()), h(&p.token)).await.unwrap_err();
+    assert_eq!(status(&e), StatusCode::TOO_MANY_REQUESTS);
+    // A newer code replaces the old one.
+    sqlx::query("update email_codes set created_at = now() - interval '1 minute' where user_id = $1").bind(p.id).execute(&st.db).await.unwrap();
+    auth::resend_code(State(st.clone()), h(&p.token)).await.unwrap();
+    let fresh = mailed_code(&st, &p.email).await;
+    if fresh != code {
+        assert!(auth::verify_email(State(st.clone()), h(&p.token), body(json!({ "code": code }))).await.is_err());
+    }
+    let Json(ok) = auth::verify_email(State(st.clone()), h(&p.token), body(json!({ "code": format!("{} {}", &fresh[..3], &fresh[3..]) }))).await.unwrap();
+    assert_eq!(ok["verified"], true);
+    let Json(me) = auth::me(State(st.clone()), h(&p.token)).await.unwrap();
+    assert_eq!(serde_json::to_value(&me).unwrap()["email_verified"], true);
+    // Five wrong tries end a code.
+    let q = person(&st, "Bilal").await;
+    for _ in 0..5 {
+        let _ = auth::verify_email(State(st.clone()), h(&q.token), body(json!({ "code": "999999x" }))).await;
+    }
+    let right = mailed_code(&st, &q.email).await;
+    let e = auth::verify_email(State(st.clone()), h(&q.token), body(json!({ "code": right }))).await.unwrap_err();
+    assert_eq!(status(&e), StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn password_reset_is_quiet_single_use_and_signs_out_everywhere() {
+    let st = st!();
+    let p = person(&st, "Chen").await;
+    // The same answer for an account that exists and one that doesn't.
+    let Json(a) = auth::password_reset(State(st.clone()), h("x"), body(json!({ "email": p.email }))).await.unwrap();
+    let Json(b) = auth::password_reset(State(st.clone()), h("x"), body(json!({ "email": "nobody.here@kirana.example" }))).await.unwrap();
+    assert_eq!(a, b);
+    // A second ask within 30 seconds sends nothing more.
+    auth::password_reset(State(st.clone()), h("x"), body(json!({ "email": p.email.to_uppercase() }))).await.unwrap();
+    let texts: Vec<String> = sqlx::query_scalar("select text_body from sent_emails where to_address = lower($1) and kind = 'password_reset'").bind(&p.email).fetch_all(&st.db).await.unwrap();
+    assert_eq!(texts.len(), 1);
+    let token = texts[0].split("token=").nth(1).unwrap().split_whitespace().next().unwrap().to_owned();
+    // Too short a password is refused before the link is used up.
+    assert!(auth::password_reset_confirm(State(st.clone()), h("x"), body(json!({ "token": token, "password": "short" }))).await.is_err());
+    let (_, Json(signed)) = auth::password_reset_confirm(State(st.clone()), h("x"), body(json!({ "token": token, "password": "a brand new long password" }))).await.unwrap();
+    // The old session is gone; the new one works; the link can't be used again.
+    assert!(perm::authed(&st, &h(&p.token)).await.is_err());
+    let fresh_token = serde_json::to_value(&signed).unwrap()["access_token"].as_str().unwrap().to_owned();
+    assert!(perm::authed(&st, &h(&fresh_token)).await.is_ok());
+    assert!(auth::password_reset_confirm(State(st.clone()), h("x"), body(json!({ "token": token, "password": "another long password!" }))).await.is_err());
+    // The new password signs in; the owner was told.
+    auth::login(State(st.clone()), h("x"), body(json!({ "email": p.email, "password": "a brand new long password" }))).await.unwrap();
+    let told: i64 = sqlx::query_scalar("select count(*) from sent_emails where to_address = lower($1) and kind = 'password_changed'").bind(&p.email).fetch_one(&st.db).await.unwrap();
+    assert_eq!(told, 1);
+    // An expired link does nothing.
+    sqlx::query("update password_resets set created_at = now() - interval '1 hour' where user_id = $1").bind(p.id).execute(&st.db).await.unwrap();
+    auth::password_reset(State(st.clone()), h("x"), body(json!({ "email": p.email }))).await.unwrap();
+    let t2: String = sqlx::query_scalar("select text_body from sent_emails where to_address = lower($1) and kind = 'password_reset' order by created_at desc limit 1").bind(&p.email).fetch_one(&st.db).await.unwrap();
+    let token2 = t2.split("token=").nth(1).unwrap().split_whitespace().next().unwrap().to_owned();
+    sqlx::query("update password_resets set expires_at = now() - interval '1 second' where user_id = $1").bind(p.id).execute(&st.db).await.unwrap();
+    assert!(auth::password_reset_confirm(State(st.clone()), h("x"), body(json!({ "token": token2, "password": "a third long password" }))).await.is_err());
+}
+
+#[tokio::test]
+async fn a_sign_in_from_a_new_device_sends_an_alert() {
+    let st = st!();
+    let p = person(&st, "Dev").await;
+    let mut other = h("x");
+    other.insert(header::USER_AGENT, HeaderValue::from_static("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Firefox/133.0"));
+    // Same device as sign-up: nothing. A new one: an alert.
+    auth::login(State(st.clone()), h("x"), body(json!({ "email": p.email, "password": "a long enough password" }))).await.unwrap();
+    auth::login(State(st.clone()), other, body(json!({ "email": p.email, "password": "a long enough password" }))).await.unwrap();
+    let mut n = 0i64;
+    for _ in 0..50 {
+        n = sqlx::query_scalar("select count(*) from sent_emails where to_address = lower($1) and kind = 'new_device'").bind(&p.email).fetch_one(&st.db).await.unwrap();
+        if n > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(n, 1);
+    let subject: String = sqlx::query_scalar("select subject from sent_emails where to_address = lower($1) and kind = 'new_device'").bind(&p.email).fetch_one(&st.db).await.unwrap();
+    assert!(subject.starts_with("New sign-in from Firefox"), "{subject}");
+}
