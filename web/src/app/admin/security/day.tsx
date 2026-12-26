@@ -6,11 +6,20 @@ import { useState } from 'react'
 import { Avatar } from '@/app/ui-kit/avatar'
 import { cx } from '@/app/ui-kit/cx'
 import { DAYS, H1, IDLES, LENGTHS, PEOPLE, dur, hm, pct, simulate } from './security.data'
+import { secApi, useLive } from './security.api'
+import { errText } from '@/app/org/api'
 
 const AXIS = [8, 10, 12, 14, 16, 18, 20, 22]
 
 export function DayUnderRules({ loading, fresh, toast }: { loading: boolean; fresh: boolean; toast: (msg: string) => void }) {
-  const start = { len: fresh ? 168 : 12, idle: fresh ? 4 : 1 }
+  const live = useLive()
+  // Live: the workspace's saved rules (no limit set reads as the longest choice).
+  const start = live
+    ? {
+        len: LENGTHS.find(([h]) => h === live.data.sessions.maxHours)?.[0] ?? 168,
+        idle: IDLES.find(([h]) => Math.round(h * 60) === live.data.sessions.idleMinutes)?.[0] ?? 4,
+      }
+    : { len: fresh ? 168 : 12, idle: fresh ? 4 : 1 }
   const [who, setWho] = useState('Meera Iyer')
   const [len, setLen] = useState(start.len)
   const [idle, setIdle] = useState(start.idle)
@@ -29,8 +38,8 @@ export function DayUnderRules({ loading, fresh, toast }: { loading: boolean; fre
         <div className="tx">
           <h2 id="hDay">A day under these rules</h2>
           <p>
-            Every security setting is a trade between how often people are interrupted and how long an open laptop stays useful to someone else. See it on a real Tuesday before
-            you save it.
+            Every security setting is a trade between how often people are interrupted and how long an open laptop stays useful to someone else. See it on a real Tuesday before you
+            save it.
           </p>
         </div>
         <div className="people" role="group" aria-label="Whose day">
@@ -62,13 +71,23 @@ export function DayUnderRules({ loading, fresh, toast }: { loading: boolean; fre
         <div className="strip" role="img" aria-label={`${who}'s day: asked to sign in ${n} times, at ${asks.map((a) => hm(a[0])).join(', ')}.`}>
           <div className="base" />
           {outs.map(([a, b], i) => (
-            <div key={`${run}o${i}`} className="out" style={{ left: `${pct(a)}%`, width: `${pct(Math.min(b, H1)) - pct(a)}%` }} />
+            <div
+              key={`${run}o${i}`}
+              className="out"
+              style={{
+                left: `${pct(a)}%`,
+                width: `${pct(Math.min(b, H1)) - pct(a)}%`,
+              }}
+            />
           ))}
           {d.acts.map(([a, b, t, ph], i) => (
             <div
               key={`${who}a${i}`}
               className={cx('blk2', ph && 'ph')}
-              style={{ left: `${pct(a)}%`, width: `${Math.max(0.6, pct(b) - pct(a))}%` }}
+              style={{
+                left: `${pct(a)}%`,
+                width: `${Math.max(0.6, pct(b) - pct(a))}%`,
+              }}
               title={`${hm(a)} to ${hm(b)}: ${t}${ph ? ' (phone app)' : ''}`}
             />
           ))}
@@ -109,7 +128,11 @@ export function DayUnderRules({ loading, fresh, toast }: { loading: boolean; fre
       </div>
       <div className="dleg">
         <span>
-          <i style={{ background: 'linear-gradient(90deg,#ffb38a,#ff8aa8 55%,#9db4ff)' }} />
+          <i
+            style={{
+              background: 'linear-gradient(90deg,#ffb38a,#ff8aa8 55%,#9db4ff)',
+            }}
+          />
           Working on a laptop
         </span>
         <span>
@@ -117,11 +140,22 @@ export function DayUnderRules({ loading, fresh, toast }: { loading: boolean; fre
           On the phone app
         </span>
         <span>
-          <i style={{ background: 'repeating-linear-gradient(135deg,var(--faint) 0 2px,transparent 2px 5px)' }} />
+          <i
+            style={{
+              background: 'repeating-linear-gradient(135deg,var(--faint) 0 2px,transparent 2px 5px)',
+            }}
+          />
           Signed out
         </span>
         <span>
-          <i style={{ background: 'var(--ink)', width: 8, height: 8, borderRadius: '50%' }} />
+          <i
+            style={{
+              background: 'var(--ink)',
+              width: 8,
+              height: 8,
+              borderRadius: '50%',
+            }}
+          />
           Asked to sign in again
         </span>
       </div>
@@ -168,8 +202,18 @@ export function DayUnderRules({ loading, fresh, toast }: { loading: boolean; fre
                 className="btn pri"
                 disabled={!dirty}
                 onClick={() => {
-                  setSaved({ len, idle })
-                  toast('Saved. It applies at each person’s next sign-in; nobody is signed out now.')
+                  const done = () => {
+                    setSaved({ len, idle })
+                    toast('Saved. It applies at each person’s next sign-in; nobody is signed out now.')
+                  }
+                  if (!live) return done()
+                  secApi.saveSessions(live.ws, len, Math.round(idle * 60)).then(
+                    () => {
+                      done()
+                      live.refresh()
+                    },
+                    (e) => toast(errText(e)),
+                  )
                 }}
               >
                 Save for everyone

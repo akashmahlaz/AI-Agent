@@ -572,6 +572,16 @@ pub struct TwoStepPolicy {
 /// PUT /workspaces/{id}/security/two-step {required, methods}
 pub async fn set_two_step(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>, Json(b): Json<TwoStepPolicy>) -> AppResult<Json<Value>> {
     let (auth, _) = changer(&state, &headers, ws).await?;
+    // Requiring it waits for the screens where people set it up and enter
+    // the code at sign-in; until then it would only lock people out.
+    if b.required == Some(true) {
+        return Err(AppError::Detail(
+            StatusCode::CONFLICT,
+            "not_yet",
+            "Two-step sign-in can't be required yet: people can't set it up from their settings. Remind them instead.".into(),
+            json!({}),
+        ));
+    }
     if let Some(m) = &b.methods {
         // Authenticator apps are what the server checks today.
         if m.iter().any(|x| x != "totp") {
