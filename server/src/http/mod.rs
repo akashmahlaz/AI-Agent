@@ -36,6 +36,7 @@ mod agents_md;
 mod tests_team;
 mod uploads;
 pub(crate) mod workspaces;
+mod workspace_danger;
 #[cfg(test)]
 mod tests_admin;
 #[cfg(test)]
@@ -72,6 +73,7 @@ pub fn spawn_jobs(state: &AppState) {
     forms::spawn_jobs(state.db.clone());
     limit::spawn_jobs();
     account::spawn_jobs(state.db.clone());
+    workspace_danger::spawn_jobs(state.db.clone());
 }
 
 pub fn router(state: AppState) -> Router {
@@ -224,6 +226,7 @@ pub fn router(state: AppState) -> Router {
         .merge(subscribe::routes())
         .merge(forms::routes())
         .merge(account::routes())
+        .merge(workspace_danger::routes())
         // API tokens: scope, workspace and call counting on every route.
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), tokens::guard))
         // The caller's address, for workspaces that list where people may sign in from.

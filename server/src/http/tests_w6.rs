@@ -502,3 +502,56 @@ async fn export_delete_chats_and_close_the_account_with_a_way_back() {
     let left: i64 = sqlx::query_scalar("select count(*) from users where id = $1").bind(id).fetch_one(&st.db).await.unwrap();
     assert_eq!(left, 0);
 }
+
+// ---------------------------------------------------------------------------
+// Settings: usage and the workspace danger zone
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn owners_pause_export_and_delete_a_team_workspace() {
+    let st = st!();
+    let base = serve(&st).await;
+    let (owner, _, _) = signup(&base, "owner").await;
+    let (other, _, _) = signup(&base, "member").await;
+    let slug = format!("ws-{}", &Uuid::now_v7().simple().to_string()[20..]);
+    let (code, w, _) = call(&base, "POST", "/workspaces", &owner, &ip(), Some(json!({ "name": "Kirana Labs", "slug": slug, "groups": [], "repos": [], "plan": "trial" }))).await;
+    assert_eq!(code, 200, "{w}");
+    let ws = w["id"].as_str().unwrap().to_owned();
+
+    // Usage reads the runs of the current workspace.
+    let (code, u, _) = call(&base, "GET", "/me/usage", &owner, &ip(), None).await;
+    assert_eq!(code, 200, "{u}");
+    assert!(u["days"].is_array());
+    let (code, _, _) = call(&base, "GET", "/me/usage?month=bad", &owner, &ip(), None).await;
+    assert_eq!(code, 400);
+
+    // Only the owner.
+    let (code, _, _) = call(&base, "POST", &format!("/workspaces/{ws}/pause"), &other, &ip(), None).await;
+    assert_eq!(code, 403);
+    let (code, _, _) = call(&base, "POST", &format!("/workspaces/{ws}/pause"), &owner, &ip(), None).await;
+    assert_eq!(code, 200);
+    let (_, d, _) = call(&base, "GET", &format!("/workspaces/{ws}/danger"), &owner, &ip(), None).await;
+    assert!(d["pausedAt"].is_string());
+    let uid: Uuid = sqlx::query_scalar("select user_id from workspace_members where workspace_id = $1::uuid and role = 'owner'").bind(&ws).fetch_one(&st.db).await.unwrap();
+    sqlx::query("update users set current_workspace_id = $1::uuid where id = $2").bind(&ws).bind(uid).execute(&st.db).await.unwrap();
+    super::perm::changed();
+    let err = super::workspace_danger::refuse_if_paused(&st, uid, None).await.unwrap_err();
+    assert!(err.to_string().contains("workspace_paused"));
+    call(&base, "POST", &format!("/workspaces/{ws}/resume"), &owner, &ip(), None).await;
+    assert!(super::workspace_danger::refuse_if_paused(&st, uid, None).await.is_ok());
+
+    let (code, ex, h) = call(&base, "GET", &format!("/workspaces/{ws}/export"), &owner, &ip(), None).await;
+    assert_eq!(code, 200);
+    assert!(h.get("content-disposition").is_some());
+    assert_eq!(ex["workspace"]["name"], "Kirana Labs");
+
+    let (code, _, _) = call(&base, "POST", &format!("/workspaces/{ws}/delete"), &owner, &ip(), Some(json!({ "confirm": "delete nope" }))).await;
+    assert_eq!(code, 400);
+    let (code, v, _) = call(&base, "POST", &format!("/workspaces/{ws}/delete"), &owner, &ip(), Some(json!({ "confirm": format!("delete {slug}") }))).await;
+    assert_eq!(code, 200, "{v}");
+    assert!(v["deleteOn"].is_string());
+    let (code, _, _) = call(&base, "POST", &format!("/workspaces/{ws}/restore"), &owner, &ip(), None).await;
+    assert_eq!(code, 200);
+    let (_, d, _) = call(&base, "GET", &format!("/workspaces/{ws}/danger"), &owner, &ip(), None).await;
+    assert!(d["deleteOn"].is_null());
+}

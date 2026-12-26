@@ -1,6 +1,9 @@
 // Team and members: the pooled hours, invites, members and their roles,
-// and what each role can do. Sample data; nothing is sent.
+// and what each role can do. Invites, roles and removals go to the server
+// (the same endpoints as the admin console); the plan and hours pool are
+// sample until billing exists.
 import { useState, type FormEvent } from 'react'
+import { errText, wsApi, ROLE_KEY } from '@/app/org/api'
 import { Check, Mail } from '../icons'
 import { PLANS, ROLES, type Role } from '../settings.data'
 import s from '../settings.module.css'
@@ -8,7 +11,18 @@ import { cx, emailOk, fmt, n0, plural, Sec, useStore } from '../store'
 
 export function TeamSection() {
   const store = useStore()
-  const { members, setMembers, plan } = store
+  const { members, plan } = store
+  const [busy, setBusy] = useState(false)
+  // Each change goes to the server; the table refreshes from it.
+  const act = async (fn: () => Promise<unknown>, ok: string) => {
+    try {
+      await fn()
+      store.toast(ok)
+    } catch (e) {
+      store.toast(errText(e))
+    }
+    await store.refetchMembers()
+  }
   const P = PLANS[plan]
   const [confirm, setConfirm] = useState<string | null>(null)
   const [mail, setMail] = useState('')
@@ -19,16 +33,29 @@ export function TeamSection() {
   const pct = Math.min(100, (store.used / store.includedHours) * 100)
   const hours = `${fmt(store.used)} of ${n0(store.includedHours)} ${P.perMember ? 'pooled ' : ''}hours used`
 
-  const invite = (e: FormEvent) => {
+  const invite = async (e: FormEvent) => {
     e.preventDefault()
+    if (busy) return
     const v = mail.trim().toLowerCase()
     if (!emailOk(v)) return setErr('Enter a valid email address.')
     if (members.some((u) => u.m === v)) return setErr('That person is already in the workspace.')
-    if (!P.perMember) return setErr(`${plan} is for one person. Switch to Team to invite members.`)
+    if (!store.team) return setErr('This is your personal workspace. Create a team workspace to invite people.')
     setErr(null)
-    setMembers([...members, { n: v.split('@')[0]!, m: v, r: role, pending: true, g: 'g5' }])
-    setMail('')
-    store.toast(`Invite sent to ${v}`)
+    setBusy(true)
+    try {
+      const r = await wsApi.invite(store.wsId, [v], ROLE_KEY[role], [])
+      const skipped = r.skipped[0]
+      if (skipped) setErr(skipped.reason)
+      else {
+        setMail('')
+        store.toast(`Invite sent to ${v}`)
+      }
+    } catch (e2) {
+      setErr(errText(e2))
+    } finally {
+      setBusy(false)
+    }
+    await store.refetchMembers()
   }
 
   return (
@@ -52,7 +79,7 @@ export function TeamSection() {
             <b style={{ width: `${pct}%` }} />
           </div>
         </div>
-        <form className={s.invite} noValidate onSubmit={invite}>
+        <form className={s.invite} noValidate onSubmit={(e) => void invite(e)}>
           <div className={s.fld}>
             <input
               className={cx(s.inp, err && s.bad)}
@@ -72,7 +99,7 @@ export function TeamSection() {
             <option>Admin</option>
             <option>Viewer</option>
           </select>
-          <button className={cx(s.btn, s.pri)} type="submit" style={{ height: 38 }}>
+          <button className={cx(s.btn, s.pri)} type="submit" style={{ height: 38 }} disabled={busy}>
             Send invite
           </button>
         </form>
@@ -114,10 +141,10 @@ export function TeamSection() {
                       style={{ width: 120, height: 32 }}
                       aria-label={`Role for ${u.n}`}
                       value={u.r}
+                      disabled={u.pending}
                       onChange={(e) => {
                         const r = e.target.value as Role
-                        setMembers(members.map((x, j) => (j === i ? { ...x, r } : x)))
-                        store.toast(`${u.n} is now ${r === 'Admin' ? 'an' : 'a'} ${r}`)
+                        if (u.id) void act(() => wsApi.setRoles(store.wsId, [u.id!], ROLE_KEY[r]), `${u.n} is now ${r === 'Admin' ? 'an' : 'a'} ${r}`)
                       }}
                     >
                       <option>Admin</option>
@@ -137,9 +164,8 @@ export function TeamSection() {
                         type="button"
                         className={cx(s.btn, s.sm, s.red)}
                         onClick={() => {
-                          setMembers(members.filter((x) => x.m !== u.m))
                           setConfirm(null)
-                          store.toast(`${u.n} removed. Their open tasks move to you.`)
+                          if (u.id) void act(() => wsApi.remove(store.wsId, [u.id!]), `${u.n} removed. Their open tasks move to you.`)
                         }}
                       >
                         Remove
@@ -154,8 +180,7 @@ export function TeamSection() {
                       className={cx(s.btn, s.sm)}
                       onClick={() => {
                         if (!u.pending) return setConfirm(u.m)
-                        setMembers(members.filter((x) => x.m !== u.m))
-                        store.toast('Invite cancelled')
+                        if (u.inviteId) void act(() => wsApi.revokeInvite(store.wsId, u.inviteId!), 'Invite cancelled')
                       }}
                     >
                       {u.pending ? 'Cancel invite' : 'Remove'}

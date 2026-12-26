@@ -55,7 +55,7 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 | security-047 | 04 Encryption | Key management | Managed key service, yearly rotation, keys apart from data | missing | KMS (e.g. AWS KMS) holding the key-encryption key; rotation job |
 | security-048 | 04 Encryption | Per-account keys | Envelope encryption, a data key per account | missing | users.data_key_ciphertext (wrapped by KMS); re-encrypt provider keys per account |
 | security-049 | 05 Retention | Workspace disk row | 7 days after close; delete any time by deleting the task | missing | security-035 |
-| security-050 | 05 Retention | Task threads row | While account open; delete per task or all at once | differs (per chat delete exists via DELETE /agent/conversations/{id}; no "delete all") | New DELETE /agent/conversations (all of mine) |
+| security-050 | 05 Retention | Task threads row | While account open; delete per task or all at once | real | nothing (DELETE /agent/conversations/{id} per task, DELETE /agent/conversations for all of yours) |
 | security-051 | 05 Retention | Model keys row | Until removed, in Settings | real (DELETE /providers/{provider}/profiles/{id}) | nothing |
 | security-052 | 05 Retention | Logs, backups, closed accounts rows | Ops logs 30 days; backups 35 days rolling; account data deleted within 30 days of closing | missing (built shows one "Planned" row) | Log purge job (30 d) over logs/run_events/audit_logs; backup policy with 35-day expiry; DELETE /account + 30-day purge job |
 | security-053 | 06 GitHub | Permissions table | Contents rw (write only when you open a PR), Pull requests rw, Metadata r, Checks and statuses r, Issues r (optional) | differs (built: Issues rw "granted today… planned to drop"; "Checks and Actions" read) | Change the GitHub App's permissions to the design's set (Issues read only, add Checks/Statuses read) in the app settings |
@@ -99,4 +99,4 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 - Business/BLOCKED: SOC 2, pen test, counsel-reviewed DPA, written policy PDFs, staffed security inbox, operational access controls
 
 ## Counts
-real: 15 · real (client only): 19 · sample: 0 · simulated: 1 · missing: 18 · differs: 25 · total: 78
+real: 16 · real (client only): 19 · sample: 0 · simulated: 1 · missing: 18 · differs: 24 · total: 78

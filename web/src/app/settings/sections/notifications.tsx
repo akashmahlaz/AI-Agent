@@ -1,16 +1,48 @@
-// Notifications: what is worth interrupting you for, the paired phone with
-// its test notification, and quiet hours. Kept on this page for now.
+// Notifications: what is worth interrupting you for and quiet hours, saved
+// to your preferences (PUT /preferences); the paired phone waits for the
+// phone app.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
+import { api } from '@/lib/api'
 import { NAME } from '@/lib/brand'
 import { EVENTS } from '../settings.data'
 import s from '../settings.module.css'
 import { cx, Sec, useStore, wait } from '../store'
 
+/** Each event's key in the saved choices, in the order of EVENTS. */
+const EVENT_KEYS = ['review', 'question', 'checks', 'merged', 'limit', 'weekly', 'billing'] as const
+const CHANNELS = ['email', 'phone', 'app'] as const
+type Chans = Partial<Record<(typeof CHANNELS)[number], boolean>>
+type Quiet = { on: boolean; from: string; to: string; urgent: boolean }
+type NPrefs = { notifications: Record<string, Chans>; quietHours: Quiet }
+
 export function Notifications() {
   const store = useStore()
+  const qc = useQueryClient()
+  const { data: prefs } = useQuery({ queryKey: ['preferences'], queryFn: () => api<NPrefs>('/preferences') })
+  const save = async (patch: Partial<NPrefs>, label: string) => {
+    qc.setQueryData(['preferences'], (old: NPrefs | undefined) => (old ? { ...old, ...patch } : old))
+    try {
+      qc.setQueryData(['preferences'], await api<NPrefs>('/preferences', { method: 'PUT', body: JSON.stringify(patch) }))
+      store.toast(label)
+    } catch (e) {
+      void qc.invalidateQueries({ queryKey: ['preferences'] })
+      store.toast(e instanceof Error ? e.message : 'Could not save that')
+    }
+  }
+  const on = (i: number, j: number, fallback: boolean) => prefs?.notifications[EVENT_KEYS[i]!]?.[CHANNELS[j]!] ?? fallback
+  const toggle = (i: number, j: number, value: boolean) => {
+    const key = EVENT_KEYS[i]!
+    const cur: Record<string, Chans> = { ...(prefs?.notifications ?? {}) }
+    cur[key] = { ...Object.fromEntries(CHANNELS.map((c, k) => [c, on(i, k, EVENTS[i]![2 + k] as boolean)])), [CHANNELS[j]!]: value }
+    void save({ notifications: cur }, 'Notifications saved')
+  }
+  const q: Quiet = prefs?.quietHours ?? { on: false, from: '22:00', to: '07:00', urgent: true }
+  const setQ = (patch: Partial<Quiet>) => void save({ quietHours: { ...q, ...patch } }, 'Quiet hours saved')
   const [push, setPush] = useState(false)
-  const [paired, setPaired] = useState(true)
-  const [quiet, setQuiet] = useState(true)
+  // No phone app exists yet, so nothing is paired.
+  const [paired, setPaired] = useState(false)
+  const quiet = q.on
   const [clock] = useState(() => {
     const d = new Date()
     return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0')
@@ -53,15 +85,15 @@ export function Notifications() {
             </tr>
           </thead>
           <tbody>
-            {EVENTS.map(([t, d, ...v]) => (
+            {EVENTS.map(([t, d, ...v], i) => (
               <tr key={t}>
                 <td>
                   <b>{t}</b>
                   {d && <small>{d}</small>}
                 </td>
-                {v.map((on, j) => (
+                {v.map((def, j) => (
                   <td key={j}>
-                    <input type="checkbox" className={s.sw} defaultChecked={on} aria-label={`${t}: ${['email', 'phone', 'in app'][j]}`} />
+                    <input type="checkbox" className={s.sw} checked={on(i, j, def)} onChange={(e) => toggle(i, j, e.target.checked)} aria-label={`${t}: ${['email', 'phone', 'in app'][j]}`} />
                   </td>
                 ))}
               </tr>
@@ -109,7 +141,7 @@ export function Notifications() {
               <small>Agents keep working. You get one summary when quiet hours end.</small>
             </div>
             <div className={s.rc}>
-              <input type="checkbox" className={s.sw} checked={quiet} onChange={(e) => setQuiet(e.target.checked)} aria-label="Quiet hours" />
+              <input type="checkbox" className={s.sw} checked={quiet} onChange={(e) => setQ({ on: e.target.checked })} aria-label="Quiet hours" />
             </div>
           </div>
           {quiet && (
@@ -118,13 +150,13 @@ export function Notifications() {
                 <b>From</b>
               </div>
               <div className={s.rc}>
-                <select className={s.sel} style={{ width: 110 }} aria-label="Quiet hours start" defaultValue="22:00">
+                <select className={s.sel} style={{ width: 110 }} aria-label="Quiet hours start" value={q.from} onChange={(e) => setQ({ from: e.target.value })}>
                   <option>21:00</option>
                   <option>22:00</option>
                   <option>23:00</option>
                 </select>
                 <span style={{ color: 'var(--faint)' }}>to</span>
-                <select className={s.sel} style={{ width: 110 }} aria-label="Quiet hours end" defaultValue="08:00">
+                <select className={s.sel} style={{ width: 110 }} aria-label="Quiet hours end" value={q.to} onChange={(e) => setQ({ to: e.target.value })}>
                   <option>06:00</option>
                   <option>07:00</option>
                   <option>08:00</option>
@@ -138,7 +170,7 @@ export function Notifications() {
               <small>When an agent is blocked and cannot continue without you.</small>
             </div>
             <div className={s.rc}>
-              <input type="checkbox" className={s.sw} defaultChecked aria-label="Let urgent asks through" />
+              <input type="checkbox" className={s.sw} checked={q.urgent} onChange={(e) => setQ({ urgent: e.target.checked })} aria-label="Let urgent asks through" />
             </div>
           </div>
         </div>

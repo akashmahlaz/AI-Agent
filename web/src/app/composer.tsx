@@ -7,6 +7,15 @@ import { githubQuery, type ConversationDetail } from '@/lib/queries'
 import type { ReasoningLevel } from '@/lib/reasoning'
 import { BranchChip, ConnectGitHub, EffortChip, FixedChip, REPO_RE, RepoChip, TeamChip } from './pickers'
 
+/** Settings > Account > Send with Enter (kept as lc-send-enter). */
+const sendsOnEnter = () => {
+  try {
+    return localStorage.getItem('lc-send-enter') !== '0'
+  } catch {
+    return true
+  }
+}
+
 export interface Attachment {
   key: string
   name: string
@@ -121,7 +130,8 @@ export function Composer(props: ComposerProps) {
           props.onAttach(e.clipboardData.files)
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+          // Enter sends, unless "Send with Enter" is off in Settings; then ⌘/Ctrl + Enter does.
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (sendsOnEnter() || e.metaKey || e.ctrlKey)) {
             e.preventDefault()
             submit()
           }
