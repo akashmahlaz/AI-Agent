@@ -224,7 +224,7 @@ export function NewSkillDialog({
   open: boolean
   agents: Mark[]
   onClose: () => void
-  onAdd: (s: { n: string; d: string; who: string }) => void
+  onAdd: (s: { n: string; d: string; who: string; steps: string[] }) => void
 }) {
   const [n, setN] = useState('')
   const [w, setW] = useState('')
@@ -260,7 +260,7 @@ export function NewSkillDialog({
         const e = { n: !n.trim(), w: !w.trim(), steps: !steps.trim() }
         setErrs(e)
         if (e.n || e.w || e.steps) return false
-        onAdd({ n: n.trim(), d: w.trim(), who: who.join('') || 'C' })
+        onAdd({ n: n.trim(), d: w.trim(), who: who.join('') || 'C', steps: steps.split('\n').map((x) => x.trim()).filter(Boolean) })
       }}
       actions={
         <>

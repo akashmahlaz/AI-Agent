@@ -51,13 +51,20 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month
 export const permKeys: Record<string, string[]> = {}
 
 /** The directory, with the tools the server knows replaced by their real state. */
+/** The catalogue before the workspace's own tools load: nothing connected. */
+export const blankList = (): Integration[] =>
+  INT.map((d) => ({ ...structuredClone(d), st: d.st === 'on' || d.st === 'attn' ? 'off' : d.st, by: undefined, stats: undefined, deps: undefined }))
+
 export function toList(r: IntsResponse, repos: string[]): Integration[] {
   return INT.map((d) => {
     const x = structuredClone(d)
     const s = r.integrations.find((i) => i.id === x.id)
     if (!s) {
-      // Not built here yet: never shown as connected.
+      // Not built here yet: never shown as connected, and nothing about it invented.
       if (x.st === 'on' || x.st === 'attn') x.st = 'off'
+      x.by = undefined
+      x.stats = undefined
+      x.deps = undefined
       if (!x.yes && x.perms) {
         x.yes = x.perms.filter((p) => p.d === 'out' || p.lock).map((p) => p.t)
         x.no = x.never
@@ -67,7 +74,7 @@ export function toList(r: IntsResponse, repos: string[]): Integration[] {
     }
     permKeys[x.id] = s.perms.map((p) => p.key)
     x.st = s.status
-    x.by = s.by && s.at ? `Connected by ${s.by} on ${day(s.at)}${s.account ? ` · ${s.account}` : ''}${s.attention ? ` · ${s.attention}` : ''}` : s.account ? `Connected as ${s.account}` : x.by
+    x.by = s.by && s.at ? `Connected by ${s.by} on ${day(s.at)}${s.account ? ` · ${s.account}` : ''}${s.attention ? ` · ${s.attention}` : ''}` : s.account ? `Connected as ${s.account}` : undefined
     x.perms = s.perms.map((p): Perm => ({ d: p.d, t: p.t, s: p.s, on: p.on, lock: p.lock }))
     x.never = s.never
     x.stats = s.stats

@@ -22,17 +22,21 @@ export type GateReq = (typeof REQ)[number]
  */
 export function Gate({ script, seed }: { script?: GateReq[]; seed?: LogLine[] } = {}) {
   const [playing, setPlaying] = useState(() => !reducedMotion())
-  const scriptRef = useRef<GateReq[]>(script?.length ? script : REQ)
+  // Outside development only the workspace's own requests are replayed; with none, the gate waits.
+  const scriptRef = useRef<GateReq[]>(script?.length ? script : import.meta.env.DEV ? REQ : [])
+  const real = !!script?.length || !import.meta.env.DEV
   useEffect(() => {
     if (script?.length) scriptRef.current = script
   }, [script])
   const [pill, setPill] = useState<{ who: string; txt: string; no: boolean }>({ who: '', txt: '', no: false })
   const [verdict, setVerdict] = useState<{ v: '' | 'ok' | 'no'; text: string }>({ v: '', text: GATE_IDLE })
   const [hit, setHit] = useState<string | null>(null)
-  const [log, setLog] = useState<LogLine[]>(seed?.length ? seed : SEED_LOG)
+  const [log, setLog] = useState<LogLine[]>(seed?.length ? seed : import.meta.env.DEV ? SEED_LOG : [])
   useEffect(() => {
     if (seed?.length) setLog(seed.slice(0, 4))
   }, [seed])
+  const realRef = useRef(real)
+  realRef.current = real
   const playRef = useRef(playing)
   const resume = useRef<(() => void) | null>(null)
   const stage = useRef<HTMLDivElement>(null)
@@ -71,6 +75,10 @@ export function Gate({ script, seed }: { script?: GateReq[]; seed?: LogLine[] } 
         await hold()
         if (!alive) return
         const S = scriptRef.current
+        if (!S.length) {
+          await wait(2000)
+          continue
+        }
         const q = S[gi++ % S.length]!
         const p = pillRef.current
         if (!p || !sbx.current || !gate.current) return
@@ -101,9 +109,12 @@ export function Gate({ script, seed }: { script?: GateReq[]; seed?: LogLine[] } 
           opacity(0)
         }
         if (!alive) return
-        clock += 1 + (gi % 3)
-        const ts = `${String(Math.floor(clock / 60)).padStart(2, '0')}:${String(clock % 60).padStart(2, '0')}`
-        setLog((l) => [{ ts, ok: q.ok, text: q.log, key: gi }, ...l].slice(0, 4))
+        // A replay of real requests leaves the real log as it is.
+        if (!realRef.current) {
+          clock += 1 + (gi % 3)
+          const ts = `${String(Math.floor(clock / 60)).padStart(2, '0')}:${String(clock % 60).padStart(2, '0')}`
+          setLog((l) => [{ ts, ok: q.ok, text: q.log, key: gi }, ...l].slice(0, 4))
+        }
         await wait(900)
         if (!alive) return
         setVerdict({ v: '', text: GATE_IDLE })
@@ -152,7 +163,7 @@ export function Gate({ script, seed }: { script?: GateReq[]; seed?: LogLine[] } 
             </svg>
             Task sandbox
           </b>
-          <small>Offline. “Add UPI payments at checkout” · kirana-app</small>
+          <small>{real ? 'Offline. Every task runs in its own' : 'Offline. “Add UPI payments at checkout” · kirana-app'}</small>
           <span className="ags">
             {(['P', 'C', 'T', 'R'] as const).map((k, i) => (
               <span key={k} className={'ag p' + (i + 1)} title={AGN[k]}>
@@ -198,6 +209,12 @@ export function Gate({ script, seed }: { script?: GateReq[]; seed?: LogLine[] } 
         </div>
       </div>
       <div className="glog" aria-live="polite">
+        {!log.length && (
+          <div>
+            <span className="ts" />
+            <span>No requests yet. Each one the agents make to a tool shows up here, allowed or refused.</span>
+          </div>
+        )}
         {log.map((r) => (
           <div key={r.key}>
             <span className="ts">{r.ts}</span>

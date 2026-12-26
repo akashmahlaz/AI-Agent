@@ -10,7 +10,7 @@ import { githubReposQuery } from '@/lib/queries'
 import { listen } from '@/lib/live'
 import { getUser } from '@/lib/api'
 import { connectGitHub } from '@/lib/github'
-import { gateQuery, intApi, intsQuery, toGate, toList, type GateRow } from './live'
+import { blankList, gateQuery, intApi, intsQuery, toGate, toList, type GateRow } from './live'
 import { NAME } from '@/lib/brand'
 import { WORKSPACE } from '@/app/org/data'
 import { route } from '@/app/org/routes'
@@ -98,7 +98,7 @@ function Card({ x, flash, onAct }: { x: Integration; flash: boolean; onAct: (k: 
 }
 
 export function IntegrationsPage() {
-  const [list, setList] = useState<Integration[]>(() => structuredClone(INT))
+  const [list, setList] = useState<Integration[]>(() => (import.meta.env.DEV ? structuredClone(INT) : blankList()))
   const [filt, setFilt] = useState<FilterId>('all')
   const [query, setQuery] = useState('')
   const [flash, setFlash] = useState<{ id: string; n: number } | null>(null)
@@ -178,7 +178,7 @@ export function IntegrationsPage() {
     <SetupFrame
       page="integrations"
       top={
-        <SetupTop title="Integrations" sub={`${wsNow?.name ?? WORKSPACE.name} · Setup · ${connected} connected`}>
+        <SetupTop title="Integrations" sub={`${wsNow?.name ?? (import.meta.env.DEV ? WORKSPACE.name : '')} · Setup · ${connected} connected`}>
           <button type="button" className="btn" onClick={() => setReq({ open: true, name: '' })}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
               <path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z" />

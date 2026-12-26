@@ -4,7 +4,7 @@
 // the AGENTS.md pull request. Mapped into the page's own shapes
 // (agents.data.ts); the built-in agents keep the design's words.
 import { api, post } from '@/lib/api'
-import { TEAM, type BuiltIn, type Custom, type Effort, type Kind, type MdState, type Route, type When } from './agents.data'
+import { TEAM, type BuiltIn, type Custom, type Effort, type Kind, type MdState, type Route, type When, type Skill } from './agents.data'
 
 interface ApiBuiltIn {
   k: string
@@ -53,6 +53,27 @@ export function toTeam(r: AgentsResponse): BuiltIn[] {
 
 export const toCustoms = (r: AgentsResponse): Custom[] =>
   r.customs.map((c) => ({ k: c.k, n: c.n, c: c.c, kind: c.kind, when: c.when, glob: c.glob, repos: c.repos, route: c.route, eff: c.eff, on: c.on, by: c.by, tasks: c.tasks, extra: c.ins }))
+
+/** A workspace skill as GET /skills gives it. */
+export interface ApiSkill {
+  id: string
+  name: string
+  trigger: string
+  steps: string[]
+  agents: string[]
+  enabled: boolean
+  uses: number
+}
+export const skillsQuery = (ws: string) => ({
+  queryKey: ['skills', ws] as const,
+  queryFn: () => api<{ skills: ApiSkill[] }>('/skills').then((r) => r.skills),
+})
+export const toSkill = (s: ApiSkill): Skill & { id: string } => ({ id: s.id, n: s.name, d: s.trigger, who: s.agents.join('') || 'C', src: 'Workspace', uses: s.uses, on: s.enabled })
+export const skillsApi = {
+  add: (s: { n: string; d: string; who: string; steps: string[] }) =>
+    api<ApiSkill>('/skills', { method: 'POST', body: JSON.stringify({ name: s.n, trigger: s.d, steps: s.steps, agents: [...s.who] }) }),
+  enable: (id: string, enabled: boolean) => api('/skills/' + id, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
+}
 
 export const agentsApi = {
   saveBuiltIn: (k: string, v: { route: Route; eff: Effort; extra: string; num?: number; on?: boolean }) =>

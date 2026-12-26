@@ -224,9 +224,18 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
         })).collect::<Vec<_>>());
         out.push(v);
     }
+    // The workspace's hours this month against its pool, as billing counts them.
+    let pool = super::billing::seats(db, m.workspace_id).await? * super::billing::HOURS_PER_SEAT;
+    let used: f64 = sqlx::query_scalar(
+        "select coalesce(sum(extract(epoch from coalesce(completed_at, now()) - started_at)) / 3600.0, 0)::float8
+           from runs where workspace_id = $1 and started_at >= date_trunc('month', now())",
+    )
+    .bind(m.workspace_id)
+    .fetch_one(db)
+    .await?;
     Ok(Json(json!({
         "automations": out,
-        "stats": { "runs": total_runs, "skipped": total_skip, "prs": total_prs, "people": people },
+        "stats": { "runs": total_runs, "skipped": total_skip, "prs": total_prs, "people": people, "hours": (used * 10.0).round() / 10.0, "pool": pool },
         "approvers": approvers.iter().map(|r| json!({ "id": r.get::<Uuid, _>("id"), "name": r.get::<String, _>("name"), "role": r.get::<String, _>("role"), "group": r.get::<Option<String>, _>("grp") })).collect::<Vec<_>>(),
         "canEdit": can_edit(&m),
         "mention": mention(),
