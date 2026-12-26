@@ -422,17 +422,8 @@ async fn ask_notice(state: &AppState, user: Uuid, question: Uuid) -> Result<Stri
     let key: String = q.get::<Option<String>, _>("agent_key").unwrap_or_default();
     let name = agent_name(&key);
     let title: String = q.get("title");
-    let phone = push_to(
-        state,
-        user,
-        &p,
-        Event::Question,
-        json!({ "title": format!("The {name} needs you · {title}"), "body": text.chars().take(180).collect::<String>(), "url": format!("/chat/{conversation}"), "tag": format!("ask-{question}") }),
-    )
-    .await;
-    if !p.wants(Event::Question, Channel::Email) {
-        return Ok(sent_words(false, phone));
-    }
+    // One signed answer link per suggested answer, for the email and the
+    // notification's buttons alike; whichever is used first answers.
     let api = api_base(state);
     let exp = (Utc::now() + Days::days(7)).timestamp();
     let options: Vec<String> = q.get::<Value, _>("options").as_array().map(|a| a.iter().filter_map(Value::as_str).take(3).map(str::to_owned).collect()).unwrap_or_default();
@@ -440,6 +431,23 @@ async fn ask_notice(state: &AppState, user: Uuid, question: Uuid) -> Result<Stri
     for o in &options {
         let t = seal(&json!({ "k": "answer", "u": user, "q": question, "a": o, "exp": exp }))?;
         answers.push((o.clone(), format!("{api}/email/answer?t={t}")));
+    }
+    // Browsers show at most two buttons on a notification.
+    let actions: Vec<Value> = answers.iter().take(2).enumerate().map(|(i, (l, _))| json!({ "action": format!("a{i}"), "title": l.chars().take(40).collect::<String>() })).collect();
+    let links: serde_json::Map<String, Value> = answers.iter().take(2).enumerate().map(|(i, (_, u))| (format!("a{i}"), json!(u))).collect();
+    let phone = push_to(
+        state,
+        user,
+        &p,
+        Event::Question,
+        json!({
+            "title": format!("The {name} needs you · {title}"), "body": text.chars().take(180).collect::<String>(),
+            "url": format!("/chat/{conversation}"), "tag": format!("ask-{question}"), "actions": actions, "answers": links,
+        }),
+    )
+    .await;
+    if !p.wants(Event::Question, Channel::Email) {
+        return Ok(sent_words(false, phone));
     }
     let web = web_base(state);
     let unsub = unsubscribe_link(state, &to, Event::Question)?;
