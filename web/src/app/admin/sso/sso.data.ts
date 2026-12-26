@@ -51,6 +51,9 @@ export interface Domain {
   err?: boolean
   /** Live checks run so far: the first sees 3 of 8, the next all 8. */
   tries?: number
+  /** The server's id and the TXT value to add (live data). */
+  id?: string
+  token?: string
 }
 
 /** The TXT value for a domain, stable for each name. */
