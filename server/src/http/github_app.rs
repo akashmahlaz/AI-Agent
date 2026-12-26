@@ -381,8 +381,7 @@ fn authorize(state: &AppState, user_id: Option<Uuid>) -> AppResult<(HeaderMap, S
 
 /// GET /integrations/github/connect
 pub async fn connect_url(State(state): State<AppState>, headers: HeaderMap) -> AppResult<(HeaderMap, Json<Value>)> {
-    let token = super::token_from_request(&headers).ok_or(AppError::Unauthorized)?;
-    let user_id = super::decode_claims_public(&state, token)?;
+    let user_id = super::perm::authed(&state, &headers).await?.user_id;
     let (cookie, url) = start(&state, user_id)?;
     Ok((cookie, Json(json!({ "url": url }))))
 }
@@ -460,6 +459,7 @@ pub async fn callback(
             });
             let signed_in = super::auth::github_sign_in(
                 &state,
+                &headers,
                 id,
                 login,
                 me.get("name").and_then(Value::as_str),
@@ -527,9 +527,10 @@ pub async fn callback(
     // One row per user, so two people on one organisation's install don't
     // overwrite each other.
     .bind(format!("{installation}:{user_id}"))
-    .bind(vec![login])
+    .bind(vec![login.clone()])
     .execute(&mut *tx)
     .await?;
+    super::audit::write(&mut *tx, super::audit::Audit::person(user_id, "integration.github_connected").target_named("integration", "github").after(json!({ "installation": installation, "login": login })).req(&headers)).await?;
     tx.commit().await?;
     match after {
         Some(url) => {

@@ -16,9 +16,12 @@ use axum::{
 use ignore::WalkBuilder;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::Row;
 use uuid::Uuid;
 
+use super::{
+    audit::{self, Audit},
+    perm::TaskAccess,
+};
 use crate::{
     agent::{sandbox, tools::Workspace},
     http::error::{AppError, AppResult},
@@ -40,21 +43,17 @@ pub struct SaveFile {
     content: String,
 }
 
-/// The signed-in owner's workspace for this conversation.
+/// The task's files, for someone the task check lets in: its starter, or a
+/// teammate who may see it (reads only).
+async fn workspace_for(state: &AppState, headers: &HeaderMap, id: Uuid, access: TaskAccess) -> AppResult<(Workspace, super::perm::Task)> {
+    let auth = super::perm::authed(state, headers).await?;
+    let task = super::perm::task(state, &auth, id, access).await?;
+    let root = super::agent::workspace_path_for(state, &task.owner_id, &id, None)?;
+    Ok((Workspace::new(root).map_err(|err| AppError::Internal(err.to_string()))?, task))
+}
+
 async fn workspace(state: &AppState, headers: &HeaderMap, id: Uuid) -> AppResult<Workspace> {
-    let token = super::token_from_request(headers).ok_or(AppError::Unauthorized)?;
-    let user_id = super::decode_claims_public(state, token)?;
-    let row = sqlx::query("select user_id from conversations where id = $1")
-        .bind(id)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or(AppError::BadRequest("unknown conversation".into()))?;
-    let owner: Uuid = row.try_get("user_id")?;
-    if owner != user_id {
-        return Err(AppError::Unauthorized);
-    }
-    let root = super::agent::workspace_path_for(state, &user_id, &id, None)?;
-    Workspace::new(root).map_err(|err| AppError::Internal(err.to_string()))
+    Ok(workspace_for(state, headers, id, TaskAccess::Read).await?.0)
 }
 
 fn bad(err: impl std::fmt::Display) -> AppError {
@@ -125,7 +124,7 @@ pub async fn save_file(
     headers: HeaderMap,
     Json(body): Json<SaveFile>,
 ) -> AppResult<Json<Value>> {
-    let ws = workspace(&state, &headers, id).await?;
+    let (ws, task) = workspace_for(&state, &headers, id, TaskAccess::Write).await?;
     if body.content.len() > MAX_EDIT_BYTES {
         return Err(bad("file is too large"));
     }
@@ -140,6 +139,7 @@ pub async fn save_file(
     // can't send the write outside the workspace.
     let path = ws.resolve(&body.path).map_err(bad)?;
     tokio::fs::write(&path, body.content.as_bytes()).await.map_err(bad)?;
+    audit::write(&state.db, Audit::person(task.member.user_id, "task.file_saved").workspace(task.workspace_id).target("task", id, Some(&body.path)).after(json!({ "bytes": body.content.len() })).req(&headers)).await?;
     Ok(Json(json!({ "path": body.path, "bytes": body.content.len() })))
 }
 
