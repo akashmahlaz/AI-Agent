@@ -1,0 +1,120 @@
+# Performance budgets: fails the change when the app gets bigger, hungrier
+# or slower than the numbers in budgets.json. Builds the web app and the
+# release server, starts the server on a fresh Postgres, then measures:
+# bundle sizes, binary size, server memory (idle, per connection, per open
+# stream), API latency under load, and the first load of / and /chat in
+# headless Chrome. docs/performance.md says how to run it locally and how to
+# raise a budget on purpose. This workflow deploys nothing.
+name: Budgets
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: budgets-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  budgets:
+    name: Size, memory and speed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: operon
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+        ports:
+          - 5432:5432
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/operon
+      PERF_OUT: ${{ github.workspace }}/perf-results.json
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            server/target/
+          key: ${{ runner.os }}-budgets-cargo-${{ hashFiles('server/Cargo.lock', 'server/rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-budgets-cargo-
+
+      - name: Build the web app
+        id: web
+        working-directory: web
+        env:
+          VITE_API_URL: ""
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Check web sizes
+        if: ${{ !cancelled() && steps.web.outcome == 'success' }}
+        run: node scripts/perf/web-size.mjs
+
+      - name: Build the server (release)
+        id: server
+        if: ${{ !cancelled() }}
+        working-directory: server
+        run: cargo build --release --locked
+
+      - name: Check server size
+        if: ${{ !cancelled() && steps.server.outcome == 'success' }}
+        run: node scripts/perf/server-size.mjs
+
+      - name: Start the server
+        id: start
+        if: ${{ !cancelled() && steps.server.outcome == 'success' && steps.web.outcome == 'success' }}
+        run: |
+          scripts/perf/serve.sh start
+          echo "SERVER_PID=$(cat /tmp/lovecode-perf/server.pid)" >> "$GITHUB_ENV"
+
+      - name: Load test and memory
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node scripts/perf/load.mjs
+
+      - name: First page loads
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: |
+          # puppeteer-core only drives the runner's own Chrome; it is not a
+          # project dependency, so it goes in a temporary folder.
+          npm i --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/perf-deps" puppeteer-core@26.3.0
+          PERF_DEPS="$RUNNER_TEMP/perf-deps" CHROME_PATH="$(command -v google-chrome || command -v chromium)" node scripts/perf/pages.mjs
+
+      - name: Server log
+        if: ${{ always() && steps.start.outcome != 'skipped' }}
+        run: |
+          scripts/perf/serve.sh stop || true
+          tail -n 50 /tmp/lovecode-perf/server.log || true
+
+      - name: Keep the numbers
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-results
+          path: perf-results.json
+          if-no-files-found: ignore
