@@ -4,19 +4,19 @@ The admin page for getting help from a person: open a ticket by severity, see wh
 
 | ID | Area | Item | What the design does | Today | Needs |
 |---|---|---|---|---|---|
-| support-001 | Shell | Workspace switcher button | Shows workspace mark, name "Kirana Labs" and plan "Team"; opens the workspace menu | sample | GET /workspaces (the signed-in person's workspaces with plan and member count); `workspaces` + `workspace_members` tables |
-| support-002 | Shell | Workspace menu | Kirana Labs (Team · 48 members, checked) and Personal (Pro · just you); arrow keys move, Esc closes and refocuses the button, outside click closes | sample | GET /workspaces |
-| support-003 | Shell | Switch to Personal | Ticks Personal, renames the button, toasts "Switching to your personal workspace", opens the app after 0.9 s | simulated | POST /workspaces/{id}/switch (active workspace on the session) |
+| support-001 | Shell | Workspace switcher button | Shows workspace mark, name "Kirana Labs" and plan "Team"; opens the workspace menu | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
+| support-002 | Shell | Workspace menu | Kirana Labs (Team · 48 members, checked) and Personal (Pro · just you); arrow keys move, Esc closes and refocuses the button, outside click closes | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
+| support-003 | Shell | Switch to Personal | Ticks Personal, renames the button, toasts "Switching to your personal workspace", opens the app after 0.9 s | real | nothing (shared sidebar: POST /workspaces/{id}/switch, then the page reads the new workspace) |
 | support-004 | Shell | Create a workspace / Admin console / Your settings | Menu links to onboarding, the admin overview and settings | real (client only) | nothing |
 | support-005 | Shell | New task (⌘K) and Search tasks | Opens a new task; opens the command palette | real (client only) | nothing |
-| support-006 | Shell | Team nav | Inbox (badge 3), Board, Automations, Analytics | sample | Unread count: GET /inbox/count |
+| support-006 | Shell | Team nav | Inbox (badge 3), Board, Automations, Analytics | real | nothing (shared sidebar: unread count from GET /inbox/count, kept current by the live channel) |
 | support-007 | Shell | Sidebar task list | Running / Ready for review / Earlier with repo, agents, +/− lines, merged icon, age | real | nothing (uses /agent/conversations and runs) |
-| support-008 | Shell | User row | "Akashdeep · Owner · Kirana Labs" | sample | Name from /auth/me; role from workspace_members |
+| support-008 | Shell | User row | "Akashdeep · Owner · Kirana Labs" | real | nothing (shared sidebar: name from /auth/me; role and workspace from GET /workspaces) |
 | support-009 | Shell | Theme switch | Light/dark, remembered in localStorage `lc-theme` | real (client only) | nothing |
 | support-010 | Shell | Phone drawer | Menu button opens the sidebar; close button and Esc close it | real (client only) | nothing |
-| support-011 | Shell | Top bar title | "Admin console" with shield and breadcrumb "Kirana Labs · Support" | sample | Workspace name from GET /workspaces/current |
-| support-012 | Shell | Admin tabs | 14 tabs with this one current and Members showing 48; on phones the bar scrolls to the current tab | sample | Member count from GET /admin/members |
-| support-013 | Shell | Owners and admins only | The console is for owners and admins | missing | Role guard on every /admin/* endpoint and on the route |
+| support-011 | Shell | Top bar title | "Admin console" with shield and breadcrumb "Kirana Labs · Support" | real | nothing (admin shell: the workspace name from GET /workspaces) |
+| support-012 | Shell | Admin tabs | 14 tabs with this one current and Members showing 48; on phones the bar scrolls to the current tab | real | nothing (admin shell: member count from the workspace) |
+| support-013 | Shell | Owners and admins only | The console is for owners and admins | real | nothing (the admin shell sends anyone else to /chat; the admin endpoints answer 403) |
 | support-014 | Top bar | Status | "All systems normal" with a green dot (short "Status" on phones), linking to the status page | sample | GET /status (current overall state from the status page source) |
 | support-015 | Header | Title and intro | "A person, with the whole story" and what comes with a ticket | real | nothing |
 | support-016 | Ticket | Severity | Sev 1 "Agents down for everyone, or data exposed", Sev 2 (default) "Broken for a team…", Sev 3 "…there's a workaround", Sev 4 "A question or a request" | real (client only) | nothing |
@@ -69,4 +69,4 @@ The admin page for getting help from a person: open a ticket by severity, see wh
 - Shared: workspace model, role guard, runs and repos for the workspace
 
 ## Counts
-real: 27 · real (client only): 14 · sample: 9 · simulated: 2 · missing: 1 · differs: 0 · total: 53
+real: 35 · real (client only): 14 · sample: 3 · simulated: 1 · missing: 0 · differs: 0 · total: 53

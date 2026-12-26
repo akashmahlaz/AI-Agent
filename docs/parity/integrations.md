@@ -4,15 +4,15 @@ The directory of tools the team works in (GitHub, GitLab, Slack, Microsoft Teams
 
 | ID | Area | Item | What the design does | Today | Needs |
 |---|---|---|---|---|---|
-| integrations-001 | Chrome | Workspace switcher button and menu | Kirana Labs · Team; menu with Kirana Labs (48 members) and Personal | sample | `GET /workspaces` (new workspaces, workspace_members tables) |
+| integrations-001 | Chrome | Workspace switcher button and menu | Kirana Labs · Team; menu with Kirana Labs (48 members) and Personal | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
 | integrations-002 | Chrome | Create a workspace / Admin console items | Links; "Owners and admins" | real | hide admin item by workspace_members.role |
 | integrations-003 | Chrome | Menu dismiss | Outside click and Escape | real (client only) | nothing |
 | integrations-004 | Chrome | New task ⌘K and Search tasks | Link and ⌘K palette | real | nothing |
-| integrations-005 | Chrome | Inbox badge "3" | Unread count | sample | `GET /inbox/count` |
+| integrations-005 | Chrome | Inbox badge "3" | Unread count | real | nothing (shared sidebar: unread count from GET /inbox/count, kept current by the live channel) |
 | integrations-006 | Chrome | Board, Automations, Analytics links | Navigate | real | nothing |
 | integrations-007 | Chrome | Task list groups | Running / Ready for review / Earlier with spinner, repo, time, +/− | real | nothing |
-| integrations-008 | Chrome | "· 4 agents" and "merged" state | Agent count; merged label | missing | multi-agent runs; PR merge state from GitHub |
-| integrations-009 | Chrome | User row role line | "Owner · Kirana Labs" | sample | workspace_members.role |
+| integrations-008 | Chrome | "· 4 agents" and "merged" state | Agent count; merged label | real | nothing (sidebar: how many agents worked a running task, from its team state; merged from the GitHub webhook and poll) |
+| integrations-009 | Chrome | User row role line | "Owner · Kirana Labs" | real | nothing (shared sidebar: name from /auth/me; role and workspace from GET /workspaces) |
 | integrations-010 | Chrome | Theme toggle, Settings link, phone drawer | Theme saved in localStorage; drawer open/close/Escape | real (client only) | nothing |
 | integrations-011 | Top bar | Back to tasks | Link | real | nothing |
 | integrations-012 | Top bar | Breadcrumb "Kirana Labs · Setup · 6 connected" | Count of connected + needs-attention, updates on connect/disconnect | real | nothing |
@@ -99,4 +99,4 @@ The directory of tools the team works in (GitHub, GitLab, Slack, Microsoft Teams
 - workspaces / members / roles; `GET /inbox/count`
 
 ## Counts
-real: 43 · real (client only): 23 · sample: 9 · simulated: 3 · missing: 1 · differs: 3 · total: 82
+real: 47 · real (client only): 23 · sample: 6 · simulated: 3 · missing: 0 · differs: 3 · total: 82

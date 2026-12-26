@@ -4,16 +4,16 @@ The list of tasks that start on their own when something happens in the team's t
 
 | ID | Area | Item | What the design does | Today | Needs |
 |---|---|---|---|---|---|
-| automations-001 | Chrome | Workspace switcher button | Mark, "Kirana Labs", "Team" tag; opens menu | sample | `GET /workspaces` (new workspaces, workspace_members tables) |
-| automations-002 | Chrome | Workspace menu list | Kirana Labs (Team · 48 members, checked), Personal (Pro · just you) | sample | `GET /workspaces` with member counts and plan; `PUT /me/workspace` |
+| automations-001 | Chrome | Workspace switcher button | Mark, "Kirana Labs", "Team" tag; opens menu | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
+| automations-002 | Chrome | Workspace menu list | Kirana Labs (Team · 48 members, checked), Personal (Pro · just you) | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
 | automations-003 | Chrome | Create a workspace / Admin console items | Links; admin item notes "Owners and admins" | real | hide admin item by workspace_members.role |
 | automations-004 | Chrome | Menu dismiss | Outside click and Escape close | real (client only) | nothing |
 | automations-005 | Chrome | New task ⌘K and Search tasks | New task link; search opens ⌘K palette | real | nothing |
-| automations-006 | Chrome | Inbox badge "3 waiting" | Unread count on the Inbox link | sample | `GET /inbox/count` |
+| automations-006 | Chrome | Inbox badge "3 waiting" | Unread count on the Inbox link | real | nothing (shared sidebar: unread count from GET /inbox/count, kept current by the live channel) |
 | automations-007 | Chrome | Board, Automations, Analytics links | Navigate | real | nothing |
 | automations-008 | Chrome | Task list groups (Running / Ready for review / Earlier) | Spinner, title, repo, elapsed, +/− counts, merged icon | real | nothing (`/agent/conversations`, runs, changes) |
-| automations-009 | Chrome | "· 4 agents" on running task and "merged" state | Agent count; merged label | missing | real multi-agent runs; PR merge state from GitHub |
-| automations-010 | Chrome | User row role line | "Owner · Kirana Labs" | sample | workspace_members.role |
+| automations-009 | Chrome | "· 4 agents" on running task and "merged" state | Agent count; merged label | real | nothing (sidebar: how many agents worked a running task, from its team state; merged from the GitHub webhook and poll) |
+| automations-010 | Chrome | User row role line | "Owner · Kirana Labs" | real | nothing (shared sidebar: name from /auth/me; role and workspace from GET /workspaces) |
 | automations-011 | Chrome | Theme toggle, Settings link | Dark/light saved in localStorage; settings link | real (client only) | nothing |
 | automations-012 | Chrome | Phone sidebar drawer | Menu opens, X / Escape close | real (client only) | nothing |
 | automations-013 | Top bar | Back to tasks | Link | real | nothing |
@@ -101,4 +101,4 @@ The list of tasks that start on their own when something happens in the team's t
 - workspaces, workspace_members, groups; `GET /inbox/count`; audit_logs entries
 
 ## Counts
-real: 48 · real (client only): 24 · sample: 7 · simulated: 1 · missing: 1 · differs: 5 · total: 86
+real: 53 · real (client only): 24 · sample: 3 · simulated: 1 · missing: 0 · differs: 5 · total: 86

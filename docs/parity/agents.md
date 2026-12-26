@@ -4,15 +4,15 @@ Where the team that works every task is set up: the four built-in agents in hand
 
 | ID | Area | Item | What the design does | Today | Needs |
 |---|---|---|---|---|---|
-| agents-001 | Chrome | Workspace switcher button and menu | Kirana Labs · Team; Kirana Labs (48 members) and Personal | sample | `GET /workspaces` (new workspaces, workspace_members tables) |
+| agents-001 | Chrome | Workspace switcher button and menu | Kirana Labs · Team; Kirana Labs (48 members) and Personal | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
 | agents-002 | Chrome | Create a workspace / Admin console items | Links; "Owners and admins" | real | hide admin item by workspace_members.role |
 | agents-003 | Chrome | Menu dismiss | Outside click and Escape | real (client only) | nothing |
 | agents-004 | Chrome | New task ⌘K and Search tasks | Link and ⌘K palette | real | nothing |
 | agents-005 | Chrome | Inbox badge "3" | Unread count | real | nothing (GET /workspaces/{id}/inbox/count, live) |
 | agents-006 | Chrome | Board, Automations, Analytics links | Navigate | real | nothing |
 | agents-007 | Chrome | Task list groups | Running / Ready for review / Earlier | real | nothing |
-| agents-008 | Chrome | "· 4 agents" and "merged" state | Agent count; merged label | missing | multi-agent runs; PR merge state |
-| agents-009 | Chrome | User row role line | "Owner · Kirana Labs" | sample | workspace_members.role |
+| agents-008 | Chrome | "· 4 agents" and "merged" state | Agent count; merged label | real | nothing (sidebar: how many agents worked a running task, from its team state; merged from the GitHub webhook and poll) |
+| agents-009 | Chrome | User row role line | "Owner · Kirana Labs" | real | nothing (shared sidebar: name from /auth/me; role and workspace from GET /workspaces) |
 | agents-010 | Chrome | Theme toggle, Settings link, phone drawer | Theme in localStorage; drawer | real (client only) | nothing |
 | agents-011 | Top bar | Back to tasks | Link | real | nothing |
 | agents-012 | Top bar | Breadcrumb "Kirana Labs · Setup · 6 agents" | Count of built-in + custom, updates live | real | nothing |
@@ -95,4 +95,4 @@ Where the team that works every task is set up: the four built-in agents in hand
 - workspaces / members; `GET /inbox/count`
 
 ## Counts
-real: 36 · real (client only): 35 · sample: 4 · simulated: 3 · missing: 2 · differs: 0 · total: 80
+real: 39 · real (client only): 35 · sample: 2 · simulated: 3 · missing: 1 · differs: 0 · total: 80

@@ -4,19 +4,19 @@ The admin page for where agents' sandboxes run and where Kirana Labs' data lives
 
 | ID | Area | Item | What the design does | Today | Needs |
 |---|---|---|---|---|---|
-| runners-001 | Shell | Workspace switcher button | Shows workspace mark, name "Kirana Labs" and plan "Team"; opens the workspace menu | sample | GET /workspaces (the signed-in person's workspaces with plan and member count); `workspaces` + `workspace_members` tables |
-| runners-002 | Shell | Workspace menu | Kirana Labs (Team · 48 members, checked) and Personal (Pro · just you); arrow keys move, Esc closes and refocuses the button, outside click closes | sample | GET /workspaces |
-| runners-003 | Shell | Switch to Personal | Ticks Personal, renames the button, toasts "Switching to your personal workspace", opens the app after 0.9 s | simulated | POST /workspaces/{id}/switch (active workspace on the session) |
+| runners-001 | Shell | Workspace switcher button | Shows workspace mark, name "Kirana Labs" and plan "Team"; opens the workspace menu | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
+| runners-002 | Shell | Workspace menu | Kirana Labs (Team · 48 members, checked) and Personal (Pro · just you); arrow keys move, Esc closes and refocuses the button, outside click closes | real | nothing (shared sidebar: GET /workspaces with each one's plan and member count) |
+| runners-003 | Shell | Switch to Personal | Ticks Personal, renames the button, toasts "Switching to your personal workspace", opens the app after 0.9 s | real | nothing (shared sidebar: POST /workspaces/{id}/switch, then the page reads the new workspace) |
 | runners-004 | Shell | Create a workspace / Admin console / Your settings | Menu links to onboarding, the admin overview and settings | real (client only) | nothing |
 | runners-005 | Shell | New task (⌘K) and Search tasks | Opens a new task; opens the command palette | real (client only) | nothing |
-| runners-006 | Shell | Team nav | Inbox (badge 3), Board, Automations, Analytics | sample | Unread count: GET /inbox/count |
+| runners-006 | Shell | Team nav | Inbox (badge 3), Board, Automations, Analytics | real | nothing (shared sidebar: unread count from GET /inbox/count, kept current by the live channel) |
 | runners-007 | Shell | Sidebar task list | Running / Ready for review / Earlier with repo, agents, +/− lines, merged icon, age | real | nothing (uses /agent/conversations and runs) |
-| runners-008 | Shell | User row | "Akashdeep · Owner · Kirana Labs" | sample | Name from /auth/me; role from workspace_members |
+| runners-008 | Shell | User row | "Akashdeep · Owner · Kirana Labs" | real | nothing (shared sidebar: name from /auth/me; role and workspace from GET /workspaces) |
 | runners-009 | Shell | Theme switch | Light/dark, remembered in localStorage `lc-theme` | real (client only) | nothing |
 | runners-010 | Shell | Phone drawer | Menu button opens the sidebar; close button and Esc close it | real (client only) | nothing |
-| runners-011 | Shell | Top bar title | "Admin console" with shield and breadcrumb "Kirana Labs · Runners and data region" | sample | Workspace name from GET /workspaces/current |
-| runners-012 | Shell | Admin tabs | 14 tabs with this one current and Members showing 48; on phones the bar scrolls to the current tab | sample | Member count from GET /admin/members |
-| runners-013 | Shell | Owners and admins only | The console is for owners and admins | missing | Role guard on every /admin/* endpoint and on the route |
+| runners-011 | Shell | Top bar title | "Admin console" with shield and breadcrumb "Kirana Labs · Runners and data region" | real | nothing (admin shell: the workspace name from GET /workspaces) |
+| runners-012 | Shell | Admin tabs | 14 tabs with this one current and Members showing 48; on phones the bar scrolls to the current tab | real | nothing (admin shell: member count from the workspace) |
+| runners-013 | Shell | Owners and admins only | The console is for owners and admins | real | nothing (the admin shell sends anyone else to /chat; the admin endpoints answer 403) |
 | runners-014 | Top bar | Runner guide | Button linking to the docs | real (client only) | Docs page section for runners |
 | runners-015 | Header | Title and intro | "Runners and data region" and how runners clone, work and push themselves | real | nothing |
 | runners-016 | Header | Connect a runner pool | Opens the connect dialog | real (client only) | nothing |
@@ -91,4 +91,4 @@ The admin page for where agents' sandboxes run and where Kirana Labs' data lives
 - Audit events for every change; shared workspace model and role guard
 
 ## Counts
-real: 33 · real (client only): 19 · sample: 10 · simulated: 9 · missing: 3 · differs: 0 · total: 74
+real: 41 · real (client only): 19 · sample: 4 · simulated: 8 · missing: 2 · differs: 0 · total: 74
