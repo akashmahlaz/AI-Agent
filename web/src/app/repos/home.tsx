@@ -108,8 +108,8 @@ function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
   // A replay needs each gate's real time; the server keeps only start and end, so live pages show none yet.
   const replay = S.live ? null : replayFor(n, r, lead)
   const month = S.live ? new Date().toLocaleString(undefined, { month: 'long' }) : 'December'
-  const peopleIn = (g: string) => (x?.people?.[g] ? x.people[g].count : MEMBERS.filter((m) => m.groups.includes(g as never)).length)
-  const facesIn = (g: string) => (x?.people?.[g] ? x.people[g].faces : MEMBERS.filter((m) => m.groups.includes(g as never)).map((m) => m.n))
+  const peopleIn = (g: string) => (x?.people?.[g] ? x.people[g].count : S.live ? 0 : MEMBERS.filter((m) => m.groups.includes(g as never)).length)
+  const facesIn = (g: string) => (x?.people?.[g] ? x.people[g].faces : S.live ? [] : MEMBERS.filter((m) => m.groups.includes(g as never)).map((m) => m.n))
   const [menu, setMenu] = useState(false)
 
   useEffect(() => {
@@ -138,7 +138,7 @@ function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
             </span>
             <span>{r.d}</span>
             <span className="mono" style={{ fontSize: 12.5 }}>
-              github.com/{WORKSPACE.githubOrg}/{n}
+              github.com/{x?.full ?? `${WORKSPACE.githubOrg}/${n}`}
             </span>
             <span>
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
@@ -351,7 +351,7 @@ function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
           <div className="blk">
             <h2>Environment</h2>
             <div className="card">
-              <EnvCard n={n} r={r} builds={x?.builds} host={S.live ? (x?.envHost ?? null) : undefined} />
+              <EnvCard n={n} r={r} builds={x?.builds ?? (S.live ? [] : undefined)} host={S.live ? (x?.envHost ?? null) : undefined} />
             </div>
           </div>
           <div className="blk">

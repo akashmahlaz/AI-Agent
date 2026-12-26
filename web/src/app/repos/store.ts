@@ -26,9 +26,10 @@ interface State {
   }
 }
 
+// Outside development the store starts empty and fills from the server.
 let state: State = {
-  repos: structuredClone(CONNECTED),
-  nc: structuredClone(NOT_CONNECTED),
+  repos: import.meta.env.DEV ? structuredClone(CONNECTED) : {},
+  nc: import.meta.env.DEV ? structuredClone(NOT_CONNECTED) : [],
   requested: { me: {}, ishaan: {} },
   viewer: 'me',
   loaded: false,
