@@ -179,6 +179,7 @@
 .lcw .ccard .btn.primary:not(:where(.kit *)) { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .lcw .ccard .btn:disabled:not(:where(.kit *)) { opacity: .55; }
 .lcw .ccard .qin:not(:where(.kit *)) { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2); background: transparent; color: inherit; font: inherit; font-size: 13px; }
+.lcw .tail .pass:not(:where(.kit *)) { color: var(--add); }
 .lcw .plan:not(:where(.kit *)) { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .lcw .plan li:not(:where(.kit *)) { display: flex; gap: 10px; align-items: center; }
 .lcw .plan .ok:not(:where(.kit *)) { color: var(--add); flex: none; }

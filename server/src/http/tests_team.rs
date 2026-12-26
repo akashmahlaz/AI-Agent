@@ -216,6 +216,8 @@ async fn the_team_plans_hands_off_asks_and_finishes() {
     let st = st!();
     let akash = person(&st, "Akash Deep").await;
     let ws = personal_ws(&st, &akash).await;
+    // A small plan limit, so the Planner's 10-line plan needs a person's approval.
+    team::update(State(st.clone()), h(&akash.token), Path("P".into()), j(json!({ "opt": { "on": true, "num": 5 } }))).await.unwrap();
     let (run, task) = start(&st, &akash, "Add a greeting file", json!({})).await;
 
     // The Coder asks; the run waits, and the task needs its person.
@@ -246,6 +248,11 @@ async fn the_team_plans_hands_off_asks_and_finishes() {
     assert_eq!(item["acts"][1]["label"], "Hello");
     let Json(count) = board::inbox_count(State(st.clone()), h(&akash.token), Path(ws)).await.unwrap();
     assert_eq!(count["open"], 1);
+
+    // The plan guard told the Planner to get the plan approved.
+    let results: Vec<Value> = sqlx::query_scalar("select payload from run_events where run_id = $1 and event_type = 'tool-call-output-available'").bind(run).fetch_all(&st.db).await.unwrap();
+    let note = results.iter().find_map(|p| p.pointer("/data/result/note").or_else(|| p.pointer("/result/note")).and_then(Value::as_str).map(str::to_owned)).unwrap_or_default();
+    assert!(note.contains("over this workspace's limit of 5"), "plan guard note: {note}");
 
     // The team view shows the plan and the question.
     let Json(view) = team::get_team(State(st.clone()), h(&akash.token), Path(task)).await.unwrap();
