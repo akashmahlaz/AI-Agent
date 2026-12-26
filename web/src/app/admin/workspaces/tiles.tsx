@@ -1,7 +1,7 @@
 // The four tiles over the enterprise account: people, hours, spend, drift.
-import { fmt, money } from '@/app/org/data'
+import { EXTRA, fmt, money, PRICE } from '@/app/org/data'
 import { cx } from '@/app/ui-kit/cx'
-import { dirOf, looser, RULES, spendOf, totals, wsDrifting, type Workspace } from './workspaces.data'
+import { dirOf, looser, poolOf, RULES, spendOf, totals, wsDrifting, type Workspace } from './workspaces.data'
 
 /** Ten small dots, one per company rule, raised or lowered by drift. */
 export function MiniTicks({ list }: { list: Workspace[] }) {
@@ -14,7 +14,7 @@ export function MiniTicks({ list }: { list: Workspace[] }) {
   )
 }
 
-export function Tiles({ wss, share, onGo }: { wss: Workspace[]; share: boolean; onGo: (sec: 'top' | 'drift' | 'bill') => void }) {
+export function Tiles({ wss, share, onGo, unknownDrift }: { wss: Workspace[]; share: boolean; onGo: (sec: 'top' | 'drift' | 'bill') => void; /** Live: drift between workspaces isn't compared yet. */ unknownDrift?: boolean }) {
   const T = totals(wss, share)
   const L = looser(wss)
   const go = (sec: 'top' | 'bill') => (e: React.MouseEvent) => {
@@ -61,7 +61,11 @@ export function Tiles({ wss, share, onGo }: { wss: Workspace[]; share: boolean; 
       <button type="button" className={cx('tile drift', !L && 'ok')} onClick={() => onGo('drift')}>
         <small>Drift</small>
         <b>
-          {L ? (
+          {unknownDrift ? (
+            <>
+              — <em>not compared yet</em>
+            </>
+          ) : L ? (
             <>
               {L} <em>{L > 1 ? 'rules' : 'rule'} looser than baseline</em>
             </>
@@ -74,7 +78,7 @@ export function Tiles({ wss, share, onGo }: { wss: Workspace[]; share: boolean; 
         <div className="mini" style={{ margin: '8px 0 4px' }} aria-hidden>
           <MiniTicks list={wss} />
         </div>
-        <span>{L ? `In ${wsDrifting(wss)} of 4 workspaces · see the map` : 'Stricter rules are fine and stay'}</span>
+        <span>{unknownDrift ? 'Company rules across workspaces come later' : L ? `In ${wsDrifting(wss)} of 4 workspaces · see the map` : 'Stricter rules are fine and stay'}</span>
       </button>
     </div>
   )
@@ -90,25 +94,25 @@ export const TilesLoading = () => (
 )
 
 /** The tiles when the account holds one workspace. */
-export const TilesOne = () => (
+export const TilesOne = ({ w }: { w?: Workspace }) => (
   <div className="tiles">
     <div className="tile">
       <small>People</small>
       <b>
-        48 <em>in 1 workspace</em>
+        {w ? w.members : 48} <em>in 1 workspace</em>
       </b>
-      <span>All in Kirana Labs</span>
+      <span>All in {w ? w.n : 'Kirana Labs'}</span>
     </div>
     <div className="tile">
       <small>Workspace hours · December</small>
       <b>
-        8,254 <em>of 12,000</em>
+        {w ? fmt(w.hours) : '8,254'} <em>of {w ? fmt(poolOf(w)) : '12,000'}</em>
       </b>
-      <span>No extra hours</span>
+      <span>{w && w.hours > poolOf(w) ? `${fmt(w.hours - poolOf(w))} extra hours` : 'No extra hours'}</span>
     </div>
     <div className="tile">
       <small>Spend this month</small>
-      <b>$1,920</b>
+      <b>{w ? money(w.members * PRICE + Math.max(0, w.hours - poolOf(w)) * EXTRA) : '$1,920'}</b>
       <span>One invoice on January 1</span>
     </div>
     <div className="tile drift ok">
