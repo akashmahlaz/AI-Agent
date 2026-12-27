@@ -37,7 +37,7 @@ export function AboutPage() {
               <b>Built with our own product</b>Every change we ship goes through it
             </div>
             <div>
-              <b>One rule</b>Nothing merges until you say so
+              <b>One rule</b>Nothing reaches your repository until you say so
             </div>
           </div>
         </div>
@@ -67,7 +67,7 @@ export function AboutPage() {
             <p>
               We wanted a third option. Give the legwork to a team, not a single bot, so one agent plans, others write, one breaks the work on purpose and one
               reads every line. Run that team somewhere sealed, where it can't reach anything it shouldn't. Then hand the result back the way a good colleague
-              would: a clear summary, the tests it ran, and a pull request for you to review.
+              would: a clear summary, passing tests, and a pull request you choose to open.
             </p>
             <p className="pull">The pull request is the handshake. Agents do the work up to it. People decide what happens after.</p>
           </div>

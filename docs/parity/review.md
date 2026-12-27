@@ -106,7 +106,7 @@ The hand-off page between the agents and a pull request. It tells the story of t
 | review-096 | Loading | Loading / error | (app adds) "Loading the changes…" and the conversation error | real | nothing |
 | review-097 | Sample | /review/sample | The whole design story, simulated, nothing sent | simulated | Keep as a demo; it is not a real task |
 | review-098 | Sample data | Sample diff and story | Nine-file UPI diff, notes, suites, reviewers | sample | Design content; real tasks use their own data |
-| review-099 | Safety | Nothing reached GitHub until you press | Sub line: "Until you press the button, nothing has reached akash/kirana-app." | differs | Partly true: the pull request opens only from the review page (POST /agent/conversations/{id}/pull-request), but the agent's publish_changes can still push the task's own branch before you press (never the default branch, the starting branch or a branch that was on GitHub before the task). Fully true needs publish_changes to stop pushing |
+| review-099 | Safety | Nothing reached GitHub until you press | Sub line: "Until you press the button, nothing has reached akash/kirana-app." | real | publish_changes commits locally; the review page's Open pull request pushes |
 
 ## Server work this page needs
 - Done Dec 26: POST /agent/conversations/{id}/pull-request {base, title, body, draft, reviewers[], comments[]} pushes the task branch and opens the PR through the GitHub App. Still needed: GET of the same for PR state, requested reviewers and CI checks

@@ -9,9 +9,9 @@ Why the company exists and what it believes about people and agents building sof
 | about-003 | Header | Log in / Start building | Ghost "Log in" to login, solid "Start building" to signup | real | nothing |
 | about-004 | Header (phone) | Burger menu | Burger toggles a drawer with the six links plus Log in; aria-expanded follows it | real (client only) | nothing |
 | about-005 | Hero | Pill, headline, lead | "About lovecode" pill, headline with gradient words "The team just got bigger.", lead paragraph | real | nothing |
-| about-006 | Hero | Three meta facts | Remote first; Built with our own product; One rule: "Nothing reaches your repository until you say so" | differs (third fact reads "Nothing merges until you say so") | Restore design wording once the product decision in about-008 is made |
+| about-006 | Hero | Three meta facts | Remote first; Built with our own product; One rule: "Nothing reaches your repository until you say so" | real | Restored: Nothing reaches your repository until you say so |
 | about-007 | Story | "Why we exist" copy | Opening line, two columns of story text, pull quote "The pull request is the handshake…" | real | nothing |
-| about-008 | Story | Hand-back sentence | "a clear summary, passing tests, and a pull request you choose to open" | differs (built: "the tests it ran, and a pull request for you to review", because the server opens the PR itself today) | Product rule from the design: agents stop at a branch + diff; the person presses "Open pull request". Needs new POST /agent/conversations/{id}/pull-request (human-triggered), and the agent's publish_changes tool limited to pushing the task branch without opening a PR |
+| about-008 | Story | Hand-back sentence | "a clear summary, passing tests, and a pull request you choose to open" | real | publish_changes only commits in the workspace; the push happens when the person opens the pull request |
 | about-009 | Relay | Section heading and intro | "Who holds the pen" eyebrow, heading, explanation | real | nothing |
 | about-010 | Relay | Two lanes | Dashed "You" lane on top, "The team" lane below with four-colour dot | real (client only) | nothing |
 | about-011 | Relay | Seven step nodes | Buttons placed on the path (You on top, agents below), role=tab, aria-selected, roving tabindex, caption under each | real (client only) | nothing |
