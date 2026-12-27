@@ -1057,6 +1057,7 @@ pub async fn save(State(state): State<AppState>, headers: HeaderMap, Path(ws): P
     sqlx::query("update workspaces set policy_version = $2, updated_at = now() where id = $1").bind(ws).bind(version).execute(&mut *tx).await?;
     tx.commit().await?;
     perm::changed();
+    crate::agent::gateway::forget(ws);
     let pol = load(&state.db, ws).await?;
     let mut out = pol.ws.clone();
     out.remove("review");
@@ -1451,6 +1452,28 @@ async fn grants(state: &AppState, ws: Uuid, user: Uuid) -> AppResult<Vec<(String
         .fetch_all(&state.db)
         .await?;
     rows.iter().map(|r| Ok((r.try_get("kind")?, r.try_get("subject")?))).collect()
+}
+
+/// The page's providers this person's agents may think with in a team
+/// workspace (the policy's final list and approved asks); None in a
+/// personal workspace, where the policy doesn't apply.
+pub async fn providers_for(db: &sqlx::PgPool, ws: Uuid, user: Uuid) -> AppResult<Option<Vec<String>>> {
+    let kind: Option<String> = sqlx::query_scalar("select kind from workspaces where id = $1").bind(ws).fetch_optional(db).await?;
+    if kind.as_deref() != Some("team") {
+        return Ok(None);
+    }
+    let pol = load(db, ws).await?;
+    let who = load_who(db, &pol, ws, user).await?;
+    let xs = exceptions(db, ws, Some(user)).await?;
+    let e = resolve(&pol, &xs, &who);
+    let mut list = strs(e.get("providers").map(|r| &r.fin));
+    let asked: Vec<String> = sqlx::query_scalar("select subject from approvals where workspace_id = $1 and requested_by = $2 and state = 'approved' and kind = 'provider' and (until is null or until > now())")
+        .bind(ws)
+        .bind(user)
+        .fetch_all(db)
+        .await?;
+    list.extend(asked);
+    Ok(Some(list))
 }
 
 // ---------------------------------------------------------------------------

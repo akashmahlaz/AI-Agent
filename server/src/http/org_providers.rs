@@ -172,7 +172,7 @@ pub async fn add_key(State(state): State<AppState>, headers: HeaderMap, Path(ws)
     if known.len() != b.groups.len() {
         return Err(AppError::BadRequest("One of those groups isn't in this workspace.".into()));
     }
-    let sealed = crate::tools::encrypt_token(key).map_err(|_| AppError::Internal("could not seal the key".into()))?;
+    let sealed = crate::http::kms::seal(&state.db, ws, key).await.map_err(|_| AppError::Internal("could not seal the key with the workspace's encryption key".into()))?;
     let id = Uuid::now_v7();
     let default_model = b.default_model.filter(|m| models.is_empty() || models.contains(m));
     sqlx::query(
@@ -330,7 +330,7 @@ pub async fn rotate(State(state): State<AppState>, headers: HeaderMap, Path((ws,
     let key = b.key.trim();
     check_fields(&provider, key, base_url.as_deref())?;
     let models = try_key(&provider, key, base_url.as_deref()).await.map_err(AppError::BadRequest)?;
-    let sealed = crate::tools::encrypt_token(key).map_err(|_| AppError::Internal("could not seal the key".into()))?;
+    let sealed = crate::http::kms::seal(&state.db, ws, key).await.map_err(|_| AppError::Internal("could not seal the key with the workspace's encryption key".into()))?;
     let id = Uuid::now_v7();
     let mut tx = state.db.begin().await?;
     sqlx::query(

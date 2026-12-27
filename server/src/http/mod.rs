@@ -30,6 +30,7 @@ mod github_app;
 mod health;
 mod integrations;
 mod invites;
+pub mod kms;
 mod logs;
 mod meta;
 pub(crate) mod pull_request;
@@ -95,6 +96,7 @@ pub fn spawn_jobs(state: &AppState) {
     state.mailer.spawn_worker(state.db.clone());
     auth::spawn_jobs(state.db.clone());
     security::spawn_jobs(state.clone());
+    kms::spawn_jobs(state.clone());
     sso::spawn_jobs(state.clone());
     // Policies, company keys, budgets, compliance, runners and the line of waiting runs.
     policy::spawn_jobs(state.clone());
@@ -304,6 +306,7 @@ pub fn router(state: AppState) -> Router {
         .merge(audit_dest::routes())
         .merge(tokens::routes())
         .merge(security::routes())
+        .merge(kms::routes())
         .merge(sso::routes())
         .merge(scim::routes())
         .merge(policy::routes())

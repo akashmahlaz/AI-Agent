@@ -30,8 +30,8 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::{
-    anthropic, context, events,
-    openai::{self, ChatMessage, OpenAiEvent, ToolCall, ToolCallFunction},
+    context, events,
+    openai::{ChatMessage, OpenAiEvent, ToolCall, ToolCallFunction},
     prompt::build_system_message,
     team::{self, AgentSlot, TeamConfig},
     tools::{self, AgentContext, Workspace},
@@ -920,54 +920,23 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         let client = llm_client(spec.custom_endpoint).clone();
         // A custom provider says which API it speaks and where its key goes.
         let (anthropic_style, auth_header) = custom_style(&spec).await;
-        let stream = match (async {
-        Ok::<_, anyhow::Error>(if spec.provider == "anthropic" || anthropic_style {
-            let s = anthropic::stream_chat_at(
-                &client,
-                anthropic_style.then_some(spec.base_url.as_str()),
-                auth_header.as_deref(),
-                &spec.openai_api_key,
-                &spec.model,
-                &windowed_messages,
-                &tool_definitions,
-                spec.reasoning_level.as_deref(),
-            )
-            .await?;
-            futures::future::Either::Left(futures::future::Either::Left(s))
-        } else if spec.provider == "openai" && openai::requires_responses_api(&spec.model) {
-            let s = openai::stream_responses(
-                &client,
-                &spec.openai_api_key,
-                &spec.base_url,
-                &spec.model,
-                &windowed_messages,
-                &tool_definitions,
-                spec.reasoning_level.as_deref(),
-            )
-            .await?;
-            futures::future::Either::Left(futures::future::Either::Right(s))
-        } else {
-            let s = openai::stream_chat_with(
-                &client,
-                &spec.openai_api_key,
-                auth_header.as_deref(),
-                &spec.base_url,
-                &spec.model,
-                &messages,
-                &tool_definitions,
-                spec.reasoning_level.as_deref(),
-            )
-            .await?;
-            futures::future::Either::Right(s)
-        })
-        })
-        .await
+        // Every model call leaves through the gateway.
+        let caller = super::gateway::Caller { db: &spec.db, gov: spec.gov.as_deref(), workspace: spec.workspace_id, user: spec.user_id, run: Some(spec.run_id) };
+        let target = super::gateway::Target {
+            provider: &spec.provider,
+            model: &spec.model,
+            key: &spec.openai_api_key,
+            base_url: &spec.base_url,
+            client: &client,
+            anthropic_style,
+            auth_header: auth_header.as_deref(),
+        };
+        let stream = match super::gateway::open(&caller, &target, &windowed_messages, &messages, &tool_definitions, spec.reasoning_level.as_deref()).await
         {
             Ok(s) => s,
             Err(err) => {
                 let msg = format!("{err:#}");
                 let status = super::relay::status_of(&msg);
-                super::relay::record(&spec.db, spec.gov.as_deref(), spec.workspace_id, spec.run_id, &spec.provider, status, request_started.elapsed(), None).await;
                 // The key failed before anything streamed: the next key in
                 // the relay picks the step up.
                 if let Some(gov) = spec.gov.clone() {
@@ -1162,17 +1131,13 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         }
         break 'retry_step; // success or non-retriable error — exit retry loop
         } // end 'retry_step loop
-        super::relay::record(
-            &spec.db,
-            spec.gov.as_deref(),
-            spec.workspace_id,
-            spec.run_id,
-            &spec.provider,
-            if stream_failed.is_some() { stream_failed.as_deref().map(super::relay::status_of).filter(|s| *s != 0).unwrap_or(500) } else { 200 },
-            request_started.elapsed(),
-            usage.map(|(p, c, _)| (p, c)),
-        )
-        .await;
+        {
+            let client = llm_client(spec.custom_endpoint).clone();
+            let caller = super::gateway::Caller { db: &spec.db, gov: spec.gov.as_deref(), workspace: spec.workspace_id, user: spec.user_id, run: Some(spec.run_id) };
+            let target = super::gateway::Target { provider: &spec.provider, model: &spec.model, key: "", base_url: &spec.base_url, client: &client, anthropic_style: false, auth_header: None };
+            let status = if stream_failed.is_some() { stream_failed.as_deref().map(super::relay::status_of).filter(|s| *s != 0).unwrap_or(500) } else { 200 };
+            super::gateway::record(&caller, &target, status, request_started.elapsed(), usage.map(|(p, c, _)| (p, c)), stream_failed.as_deref()).await;
+        }
 
         // If the underlying provider stream errored mid-flight, persist the
         // partial assistant turn (so the user sees their inline error card on

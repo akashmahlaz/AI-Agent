@@ -932,7 +932,11 @@ pub async fn slack_hook(State(state): State<AppState>, headers: HeaderMap, body:
     let ts = e["item"]["ts"].as_str().unwrap_or("").to_owned();
     for ws in workspaces_for(&state.db, "slack", &team).await? {
         // The bot token reads the message and the channel's name.
-        let token = sqlx::query_scalar::<_, Option<String>>("select token_ciphertext from workspace_integrations where workspace_id = $1 and provider = 'slack'").bind(ws).fetch_one(&state.db).await?.and_then(|t| crate::tools::crypto::decrypt_token(&t).ok());
+        let sealed = sqlx::query_scalar::<_, Option<String>>("select token_ciphertext from workspace_integrations where workspace_id = $1 and provider = 'slack'").bind(ws).fetch_one(&state.db).await?;
+        let token = match sealed {
+            Some(t) => crate::http::kms::open(&state.db, &t).await.ok(),
+            None => None,
+        };
         let (mut text, mut name) = (String::new(), channel.clone());
         if let Some(tok) = &token {
             let http = crate::agent::net_guard::client();

@@ -367,7 +367,7 @@ pub async fn callback(State(state): State<AppState>, Path(provider): Path<String
             (site, v[0]["name"].as_str().unwrap_or("").to_owned())
         }
     };
-    let sealed = crate::tools::crypto::encrypt_token(&access).map_err(|e| AppError::Internal(e.to_string()))?;
+    let sealed = crate::http::kms::seal(&state.db, ws, &access).await.map_err(|e| AppError::Internal(e.to_string()))?;
     sqlx::query(
         "insert into workspace_integrations (workspace_id, provider, status, config, token_ciphertext, connected_by) values ($1, $2, 'connected', $3, $4, $5)
          on conflict (workspace_id, provider) do update set status = 'connected', attention_reason = null, config = excluded.config,
