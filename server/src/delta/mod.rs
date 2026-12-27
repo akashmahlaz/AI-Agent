@@ -274,7 +274,7 @@ async fn take_inner(db: &PgPool, workspace: Option<Uuid>, conversation: Uuid, ru
         if people.len() > 1 {
             text.push_str(
                 " These came from more than one person. If two of them ask for opposite things, don't choose: ask the task owner \
-                 with ask_user which one wins, naming whose asks they are.",
+                 with ask_user which one wins, naming whose asks they are, with one option for each ask (and your own view in one sentence).",
             );
         }
         text.push('\n');
