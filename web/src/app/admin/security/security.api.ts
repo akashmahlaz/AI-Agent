@@ -195,3 +195,31 @@ export const channelsOf = (ch: Alert[2]) => CH.filter((_, i) => ch[i])
 export function toFeed(d: ApiSecurity): FeedItem[] {
   return d.alerts.recent.map((a) => [a.tone, a.title, a.detail, ago(a.at)])
 }
+
+/** The workspace's customer-managed key (GET /workspaces/{id}/kms). */
+export interface ApiKms {
+  connected: boolean
+  keyArn?: string
+  region?: string
+  status?: 'ok' | 'failing'
+  connectedAt?: string
+  connectedBy?: string | null
+  rotatedAt?: string | null
+  rotation?: { enabled: boolean; days: number | null; next: string | null }
+  lastTest?: { at: string | null; ok: boolean | null; ms: number | null; error: string | null; failedAt: string | null }
+  passedThisWeek?: number
+  policy: { principal: string | null; context: string }
+}
+/** One round trip: the three steps' times, or the step that failed and why. */
+export type KmsTest = { ok: true; ms: [number, number, number]; total: number } | { ok: false; step: number; error: string; message: string }
+
+export const kmsQuery = (ws: string) => ({
+  queryKey: ['workspace', ws, 'kms'] as const,
+  queryFn: () => api<ApiKms>(`/workspaces/${ws}/kms`),
+})
+export const kmsApi = {
+  connect: (ws: string, keyArn: string, provider: string) => post<{ connected: boolean; test: KmsTest }>(`/workspaces/${ws}/kms`, { keyArn, provider }),
+  test: (ws: string) => post<KmsTest>(`/workspaces/${ws}/kms/test`, {}),
+  rotate: (ws: string) => post<{ ok: boolean }>(`/workspaces/${ws}/kms/rotate`, {}),
+  disconnect: (ws: string) => send<{ ok: boolean }>('DELETE', `/workspaces/${ws}/kms`),
+}

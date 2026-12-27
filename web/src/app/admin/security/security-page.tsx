@@ -5,8 +5,8 @@ import './security.css'
 // from, signed-in sessions and devices, two-step sign-in, the customer-managed
 // encryption key and security alerts. Four preview states: Filled, Loading,
 // Defaults and Key not answering. Filled shows the live workspace's settings
-// from the server (the encryption key stays the design's sample: customer
-// keys aren't built); the other states keep the design's sample.
+// from the server, the customer-managed key included; the other states keep
+// the design's sample.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
@@ -21,7 +21,7 @@ import { Alerts } from './alerts'
 import { Allowlist } from './allowlist'
 import { DayUnderRules } from './day'
 import { EncryptionKey } from './keys'
-import { LiveSecurity, securityQuery, sessionsQuery, toFeed, type Live } from './security.api'
+import { kmsQuery, LiveSecurity, securityQuery, sessionsQuery, toFeed, type Live } from './security.api'
 import { seedFeed, type FeedItem } from './security.data'
 import { Sessions } from './sessions'
 import { TwoStep } from './two-step'
@@ -116,6 +116,10 @@ export function SecurityPage() {
   const loading = mode === 'loading'
   const fresh = mode === 'fresh'
   const error = mode === 'error'
+  // The live workspace's own key, when it stopped answering.
+  const kq = useQuery({ ...kmsQuery(ws), enabled: isLive })
+  const keyDown = isLive && kq.data?.status === 'failing'
+  const downAt = kq.data?.lastTest?.failedAt ? new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date(kq.data.lastTest.failedAt)) : ''
   return (
     <div className="wrap pg-security">
       <AdminTop>
@@ -139,19 +143,25 @@ export function SecurityPage() {
           </a>
         ))}
       </nav>
-      {error ? (
+      {error || keyDown ? (
         <div className="errbox" style={{ marginBottom: 22, alignItems: 'flex-start' }}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" style={{ marginTop: 2 }} aria-hidden>
             <path d="M8 2l6.5 11.5h-13z" />
             <path d="M8 6.5v3M8 11.6v.1" />
           </svg>
           <span className="sp">
-            <b style={{ fontWeight: 500 }}>Your encryption key stopped answering at 09:12.</b>
+            <b style={{ fontWeight: 500 }}>Your encryption key stopped answering at {keyDown ? downAt : '09:12'}.</b>
             <br />
-            <span style={{ color: 'var(--ink)', opacity: 0.8 }}>
-              AWS KMS refuses our requests, so we can't unlock Kirana Labs' data. New tasks are paused and transcripts won't open. Running sandboxes are unaffected. PagerDuty paged
-              the security on-call.
-            </span>
+            {keyDown ? (
+              <span style={{ color: 'var(--ink)', opacity: 0.8 }}>
+                AWS KMS refuses our requests, so we can't unlock {wsName}'s secrets. New model calls are paused until it answers. Running sandboxes are unaffected.
+              </span>
+            ) : (
+              <span style={{ color: 'var(--ink)', opacity: 0.8 }}>
+                AWS KMS refuses our requests, so we can't unlock Kirana Labs' data. New tasks are paused and transcripts won't open. Running sandboxes are unaffected. PagerDuty paged
+                the security on-call.
+              </span>
+            )}
           </span>
           <a className="btn sm" href="#keys" onClick={(e) => jump(e, 'keys')}>
             See the key
@@ -186,8 +196,7 @@ export function SecurityPage() {
           onSignedOutAll={(n) => setFeed((f) => [['r', 'Sign out everywhere', `Used by ${live ? 'you' : 'Akashdeep'}. ${n ?? (live ? 0 : 63)} sessions ended.`, 'Now'], ...f])}
         />
         <TwoStep key={'t' + mode + (live ? 'L' : '')} loading={loading} fresh={fresh} toast={toast} />
-        {/* Customer-managed keys aren't built: the live workspace shows the default keys. */}
-        <EncryptionKey key={'k' + mode + (live ? 'L' : '')} loading={loading} fresh={fresh || !!live} error={error} toast={toast} />
+        <EncryptionKey key={'k' + mode + (live ? 'L' : '')} loading={loading} fresh={fresh || !!live} error={error} toast={toast} ws={live ? ws : undefined} />
         <Alerts key={'l' + mode + (live ? 'L' : '')} loading={loading} fresh={fresh} feed={feed} toast={toast} />
       </LiveSecurity.Provider>
 

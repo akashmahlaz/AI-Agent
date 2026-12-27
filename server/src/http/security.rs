@@ -332,7 +332,7 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap, Path(ws
                 Some(r) => (r.try_get::<bool, _>("enabled").unwrap_or(*on), r.try_get::<Vec<String>, _>("channels").unwrap_or_default()),
                 None => (*on, ch.iter().map(|c| (*c).to_owned()).collect()),
             };
-            json!({ "rule": k, "title": t, "detail": d, "enabled": enabled, "channels": channels, "canFire": !matches!(*k, "new_country" | "key_test") })
+            json!({ "rule": k, "title": t, "detail": d, "enabled": enabled, "channels": channels, "canFire": *k != "new_country" })
         })
         .collect();
     let recent = sqlx::query("select rule, tone, title, detail, created_at from security_alerts where workspace_id = $1 and created_at > now() - interval '7 days' order by created_at desc limit 20")
