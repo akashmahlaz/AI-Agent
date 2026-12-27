@@ -68,6 +68,15 @@ pub async fn pins(state: &AppState, ws: Uuid) -> AppResult<Vec<String>> {
     Ok(v.unwrap_or_default())
 }
 
+/// The last four characters shown for a key; a connection shows its role
+/// or service account's.
+fn tail_of(provider: &str, secret: &str) -> String {
+    match serde_json::from_str::<Value>(secret).ok().filter(|_| matches!(provider, "vertex" | "bedrock")) {
+        Some(v) => tail(v["roleArn"].as_str().or(v["email"].as_str().and_then(|e| e.split('@').next())).unwrap_or("")),
+        None => tail(secret),
+    }
+}
+
 fn tail(key: &str) -> String {
     let chars: Vec<char> = key.chars().collect();
     chars[chars.len().saturating_sub(4)..].iter().collect()
@@ -78,13 +87,26 @@ fn provider_name(p: &str) -> &'static str {
         "anthropic" => "Anthropic",
         "openai" => "OpenAI",
         "google" => "Google",
+        "azure" => "Azure OpenAI",
+        "vertex" => "Vertex AI",
+        "bedrock" => "AWS Bedrock",
         _ => "Company endpoint",
     }
 }
 
 /// One tiny request with the key: the provider's list of models. Nothing
 /// is kept but the list. Err: the provider's refusal, in words.
-async fn try_key(provider: &str, key: &str, base_url: Option<&str>) -> Result<Vec<String>, String> {
+async fn try_key(ws: Uuid, provider: &str, key: &str, base_url: Option<&str>) -> Result<Vec<String>, String> {
+    if crate::agent::cloud::is_cloud(provider) {
+        // A cloud connection: the provider's own list, asked as the
+        // workspace (its external id for an assumed role).
+        let base = base_url.unwrap_or("");
+        return match tokio::time::timeout(Duration::from_secs(20), super::settings::cloud_models(provider, key, base, &ws.to_string())).await {
+            Ok(Ok(models)) => Ok(models),
+            Ok(Err(e)) => Err(format!("{} refused: {}. Nothing was saved.", provider_name(provider), e.to_string().trim_end_matches('.'))),
+            Err(_) => Err(format!("{} didn't answer in 20 seconds. Nothing was saved.", provider_name(provider))),
+        };
+    }
     if let Some(u) = base_url {
         super::settings::check_custom_endpoint(u).await.map_err(|e| e.to_string())?;
     }
@@ -102,7 +124,10 @@ pub struct NewKey {
     provider: String,
     #[serde(default)]
     label: String,
+    #[serde(default)]
     key: String,
+    #[serde(flatten)]
+    cloud: CloudFields,
     #[serde(default)]
     base_url: Option<String>,
     #[serde(default)]
@@ -116,8 +141,34 @@ pub struct NewKey {
     default_model: Option<String>,
 }
 
+/// A cloud provider's connection fields (Azure takes the key and the
+/// endpoint as baseUrl).
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudFields {
+    #[serde(default)]
+    project_id: Option<String>,
+    #[serde(default)]
+    service_account: Option<String>,
+    #[serde(default)]
+    role_arn: Option<String>,
+    #[serde(default)]
+    region: Option<String>,
+}
+
+/// What a key saves: the secret and its base URL. A cloud provider's comes
+/// from its connection fields; the rest are checked as keys.
+fn prepare(provider: &str, key: &str, base_url: Option<&str>, c: &CloudFields) -> AppResult<(String, Option<String>)> {
+    if crate::agent::cloud::is_cloud(provider) {
+        let (secret, base) = super::settings::cloud_connection(provider, base_url, Some(key), c.project_id.as_deref(), c.service_account.as_deref(), c.role_arn.as_deref(), c.region.as_deref()).map_err(AppError::BadRequest)?;
+        return Ok((secret, Some(base)));
+    }
+    check_fields(provider, key, base_url)?;
+    Ok((key.trim().to_owned(), base_url.map(str::to_owned)))
+}
+
 fn check_fields(provider: &str, key: &str, base_url: Option<&str>) -> AppResult<()> {
-    if !matches!(provider, "anthropic" | "openai" | "google" | "endpoint") {
+    if !matches!(provider, "anthropic" | "openai" | "google" | "endpoint" | "azure") {
         return Err(AppError::BadRequest("Pick a provider.".into()));
     }
     if key.trim().chars().count() < 20 {
@@ -135,16 +186,19 @@ fn check_fields(provider: &str, key: &str, base_url: Option<&str>) -> AppResult<
 #[serde(rename_all = "camelCase")]
 pub struct CheckBody {
     provider: String,
+    #[serde(default)]
     key: String,
     #[serde(default)]
     base_url: Option<String>,
+    #[serde(flatten)]
+    cloud: CloudFields,
 }
 
 /// POST /workspaces/{id}/providers/keys/check: one tiny request, nothing stored.
 pub async fn check_new(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>, Json(b): Json<CheckBody>) -> AppResult<Json<Value>> {
     admin(&state, &headers, ws).await?;
-    check_fields(&b.provider, &b.key, b.base_url.as_deref())?;
-    Ok(Json(match try_key(&b.provider, b.key.trim(), b.base_url.as_deref()).await {
+    let (secret, base) = prepare(&b.provider, &b.key, b.base_url.as_deref(), &b.cloud)?;
+    Ok(Json(match try_key(ws, &b.provider, &secret, base.as_deref()).await {
         Ok(models) => json!({ "ok": true, "models": models.len(), "message": format!("{} accepted it. It can serve the Deep, Balanced and Fast routes. We sent one tiny request and kept nothing.", provider_name(&b.provider)) }),
         Err(message) => json!({ "ok": false, "message": message }),
     }))
@@ -158,8 +212,8 @@ pub async fn add_key(State(state): State<AppState>, headers: HeaderMap, Path(ws)
     if label.is_empty() || label.chars().count() > 60 {
         return Err(AppError::BadRequest("Give it a label people will recognise.".into()));
     }
-    let key = b.key.trim();
-    check_fields(&b.provider, key, b.base_url.as_deref())?;
+    let (secret, base_url) = prepare(&b.provider, &b.key, b.base_url.as_deref(), &b.cloud)?;
+    let key = secret.as_str();
     let at_budget = b.at_budget.as_deref().unwrap_or("next");
     if !matches!(at_budget, "next" | "pause" | "warn") {
         return Err(AppError::BadRequest("Pick what happens at the budget.".into()));
@@ -167,7 +221,7 @@ pub async fn add_key(State(state): State<AppState>, headers: HeaderMap, Path(ws)
     if b.budget.is_some_and(|d| d < 0) {
         return Err(AppError::BadRequest("A budget can't be below zero.".into()));
     }
-    let models = try_key(&b.provider, key, b.base_url.as_deref()).await.map_err(AppError::BadRequest)?;
+    let models = try_key(ws, &b.provider, key, base_url.as_deref()).await.map_err(AppError::BadRequest)?;
     let known: Vec<Uuid> = sqlx::query_scalar("select id from groups where workspace_id = $1 and id = any($2)").bind(ws).bind(&b.groups).fetch_all(&state.db).await?;
     if known.len() != b.groups.len() {
         return Err(AppError::BadRequest("One of those groups isn't in this workspace.".into()));
@@ -185,8 +239,8 @@ pub async fn add_key(State(state): State<AppState>, headers: HeaderMap, Path(ws)
     .bind(&b.provider)
     .bind(label)
     .bind(sealed)
-    .bind(tail(key))
-    .bind(b.base_url.as_deref())
+    .bind(tail_of(&b.provider, key))
+    .bind(base_url.as_deref())
     .bind(&b.groups)
     .bind(b.budget.map(|d| d * 100))
     .bind(at_budget)
@@ -196,7 +250,7 @@ pub async fn add_key(State(state): State<AppState>, headers: HeaderMap, Path(ws)
     .execute(&state.db)
     .await?;
     relay::forget(ws);
-    audit::write(&state.db, Audit::person(auth.user_id, "provider.key_added").workspace(ws).target("provider_key", id, Some(label)).after(json!({ "provider": b.provider, "tail": tail(key), "groups": b.groups, "budget": b.budget, "atBudget": at_budget })).req(&headers)).await?;
+    audit::write(&state.db, Audit::person(auth.user_id, "provider.key_added").workspace(ws).target("provider_key", id, Some(label)).after(json!({ "provider": b.provider, "tail": tail_of(&b.provider, key), "groups": b.groups, "budget": b.budget, "atBudget": at_budget })).req(&headers)).await?;
     Ok(Json(json!({ "id": id, "models": models.len() })))
 }
 
@@ -264,7 +318,7 @@ pub async fn check_saved(State(state): State<AppState>, headers: HeaderMap, Path
     let all = relay::keys(&state.db, ws).await.map_err(|e| AppError::Internal(e.to_string()))?;
     let k = all.iter().find(|k| k.id == kid).ok_or_else(|| AppError::NotFound("no such key".into()))?;
     let started = std::time::Instant::now();
-    let r = try_key(&k.provider, &k.secret, k.base_url.as_deref()).await;
+    let r = try_key(ws, &k.provider, &k.secret, k.base_url.as_deref()).await;
     let ms = started.elapsed().as_millis() as i64;
     match r {
         Ok(models) => {
@@ -328,8 +382,11 @@ pub async fn rotate(State(state): State<AppState>, headers: HeaderMap, Path((ws,
     let label: String = old.try_get("label")?;
     let base_url: Option<String> = old.try_get("base_url")?;
     let key = b.key.trim();
-    check_fields(&provider, key, base_url.as_deref())?;
-    let models = try_key(&provider, key, base_url.as_deref()).await.map_err(AppError::BadRequest)?;
+    if matches!(provider.as_str(), "vertex" | "bedrock") {
+        return Err(AppError::BadRequest("This key has no secret to rotate: add a new one with the other service account or role, then remove this one.".into()));
+    }
+    check_fields(if provider == "azure" { "openai" } else { &provider }, key, if provider == "azure" { None } else { base_url.as_deref() })?;
+    let models = try_key(ws, &provider, key, base_url.as_deref()).await.map_err(AppError::BadRequest)?;
     let sealed = crate::http::kms::seal(&state.db, ws, key).await.map_err(|_| AppError::Internal("could not seal the key with the workspace's encryption key".into()))?;
     let id = Uuid::now_v7();
     let mut tx = state.db.begin().await?;
