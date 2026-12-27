@@ -5,7 +5,7 @@
 // design's sample workspace (palette.data.ts) stays for the preview states
 // in the footer's menu and ?palette=, so those read as designed.
 import { useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/api'
 import { conversationsQuery, githubReposQuery } from '@/lib/queries'
 import { inboxCountQuery } from '@/lib/live'
@@ -89,7 +89,7 @@ export type Live = {
  * The real workspace in the palette's shapes. `on` is false while the
  * palette is closed, so nothing is fetched for a box nobody opened.
  */
-export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | null, on: boolean): Live {
+export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | null, on: boolean, text = ''): Live {
   const wid = ws?.id ?? ''
   const team = ws?.kind === 'team'
   const admin = ws?.role === 'owner' || ws?.role === 'admin'
@@ -100,6 +100,18 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
     staleTime: 20_000,
   })
   const convQ = useQuery({ ...conversationsQuery, enabled: on })
+  // Words typed: the server also searches every task's messages, a moment after typing stops.
+  const [words, setWords] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setWords(text.trim()), 250)
+    return () => clearTimeout(t)
+  }, [text])
+  const textQ = useQuery({
+    queryKey: ['palette-text', words] as const,
+    queryFn: () => api<NonNullable<typeof convQ.data>>(`/agent/conversations?q=${encodeURIComponent(words)}`),
+    enabled: on && words.length >= 3,
+    staleTime: 30_000,
+  })
   const reposQ = useQuery({ ...githubReposQuery, enabled: on, retry: false })
   const membersQ = useQuery({ ...membersQuery(wid), enabled: on && team && admin, staleTime: 60_000, retry: false })
   const inboxQ = useQuery({ ...inboxCountQuery(wid), enabled: on && !!wid, staleTime: 20_000, retry: false })
@@ -151,7 +163,10 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
       }
     })
     const you = people[me]?.name ?? 'You'
-    const own: TaskEntry[] = (convQ.data ?? [])
+    const seen = new Set((convQ.data ?? []).map((c) => c._id))
+    // Tasks whose messages hold the words carry them as keywords, so the box keeps them.
+    const byText = new Set((textQ.data ?? []).map((c) => c._id))
+    const own: TaskEntry[] = [...(convQ.data ?? []), ...(textQ.data ?? []).filter((c) => !seen.has(c._id))]
       .filter((c) => !onBoard.has(c._id))
       .map((c) => {
         const repo = c.repo?.split('/')[1] ?? 'No repository'
@@ -172,7 +187,7 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
           when: since(c.updatedAt),
           href: '/chat',
           sub: `${repo} · ${you}`,
-          kw: `${c.repo ?? ''} mine`,
+          kw: `${c.repo ?? ''} mine${byText.has(c._id) ? ' ' + words : ''}`,
         }
       })
 
@@ -313,7 +328,7 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
 
     const all: Entry[] = [...tasks, ...own, ...repos, ...folks, ...settings, ...cmds]
     return { all, jump, suggest, goto, ws: wsRows, stop: cur && run ? { title: cur.title, agents: busy } : null, home, guess }
-  }, [tasksQ.data, convQ.data, reposQ.data, membersQ.data, inboxQ.data, teamQ.data, billQ.data, ws, list, team, admin, taskId])
+  }, [tasksQ.data, convQ.data, textQ.data, words, reposQ.data, membersQ.data, inboxQ.data, teamQ.data, billQ.data, ws, list, team, admin, taskId])
 
   const run = teamQ.data?.runs.find((r) => !r.parentRunId && (r.status === 'running' || r.status === 'queued'))
   return {

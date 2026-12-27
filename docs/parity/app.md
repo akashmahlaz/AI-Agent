@@ -12,7 +12,7 @@ The heart of the product: a sidebar of running, ready and finished tasks; a task
 | app-004 | Sidebar | Brand | Logo mark + product name, links to the home page | real | nothing |
 | app-005 | Sidebar | New task button | "New task ⌘K" button opens the empty New task state | real (client only) | nothing (links to /chat) |
 | app-006 | Sidebar | ⌘K shortcut | ⌘K / Ctrl+K anywhere opens New task | differs | App's ⌘K opens the command palette (palette.html design), not New task. Decide which design wins; if both, give New task its own shortcut |
-| app-007 | Sidebar | Search tasks button | "Search tasks" row (no handler in the design) | differs | App opens the ⌘K palette, which searches tasks in memory. Server-side search for many tasks: GET /agent/conversations?q= (title + message text) |
+| app-007 | Sidebar | Search tasks button | "Search tasks" row (no handler in the design) | real | ⌘K searches task titles and repos as you type and, after 3 letters, every task's messages through GET /agent/conversations?q= |
 | app-008 | Sidebar | Group "Running" with count | Header "Running 3": tasks with a run going | real | nothing (from /admin/logs run status, polled every 4s while one runs) |
 | app-009 | Sidebar | Group "Ready for review" | Tasks whose work is done and not yet a PR | real | nothing (stored task state from the runner and GitHub, returned by GET /agent/conversations) |
 | app-010 | Sidebar | Group "Earlier" | Merged and older tasks | real | nothing (same stored state) |

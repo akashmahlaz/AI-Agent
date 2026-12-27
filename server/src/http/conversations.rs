@@ -163,7 +163,8 @@ pub async fn list_conversations(
                 (select count(*) from jsonb_each(team_state) t where t.value <> '\"off\"'::jsonb) as agents
              from conversations
              where workspace_id = $1 and user_id = $2 and ($3::text is null or channel = $3)
-               and ($4::text is null or title ilike $4 or repo ilike $4)
+               and ($4::text is null or title ilike $4 or repo ilike $4
+                    or exists (select 1 from messages m where m.conversation_id = conversations.id and m.content ilike $4))
              order by updated_at desc
              limit 200",
     )
