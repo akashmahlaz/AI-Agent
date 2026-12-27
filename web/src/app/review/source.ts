@@ -182,6 +182,8 @@ export function buildReal(
 ): ReviewModel {
   const msgs = conv.messages ?? []
   const ask = msgs.find((m) => m.role === 'user')
+  // The agent's hand-off: its last reply says what it changed and what it ran.
+  const handoff = [...msgs].reverse().find((m) => m.role === 'assistant' && m.content?.trim())
   const replies = msgs.filter((m) => m.role === 'assistant')
   const relay: ReviewModel['relay'] = []
   if (ask) relay.push({ who: 'A', time: clock(ask.createdAt), text: firstParagraph(ask.content) })
@@ -240,7 +242,7 @@ export function buildReal(
       actions:
         n.author === 'agent' && state !== 'resolved' && state !== 'fixed'
           ? [
-              { act: 'askfix', label: 'Ask the Coder to fix it', primary: true },
+              { act: 'askfix', label: 'Ask the agent to fix it', primary: true },
               { act: 'resolve', label: 'Resolve' },
             ]
           : undefined,
@@ -258,7 +260,7 @@ export function buildReal(
     worked: team?.runs?.some((x) => !x.parentRunId && x.ms)
       ? duration(team.runs.filter((x) => !x.parentRunId).reduce((a, x) => a + (x.ms ?? 0), 0))
       : duration(Date.parse(conv.updatedAt) - Date.parse(conv.createdAt)),
-    lead: ask ? firstParagraph(ask.content, 300) : 'Here is what the agent changed in this task.',
+    lead: handoff ? firstParagraph(handoff.content, 300) : ask ? firstParagraph(ask.content, 300) : 'Here is what the agent changed in this task.',
     relay,
     attention,
     checks: recorded.length ? recorded : checksFrom(msgs),
