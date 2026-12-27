@@ -1,6 +1,8 @@
 // GitHub: the real GitHub App connection, the repositories it can see and
-// the permissions it asks for. Repository access is chosen on GitHub, so
-// those controls open the app's page there.
+// the permissions it asks for. The access switch shows what was chosen on
+// GitHub; turning a repository off takes it away from the app through
+// GitHub's API. All/Only selected and adding repositories are GitHub's
+// own choices, so those open the app's page there.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { api } from '@/lib/api'
@@ -25,6 +27,22 @@ export function GitHubSection() {
   const { data: gh, isLoading } = useQuery(githubQuery)
   const { data: repoData } = useQuery({ ...githubReposQuery, enabled: Boolean(gh?.connected) })
   const repos = repoData?.repos ?? []
+  const selection = repoData?.repositorySelection ?? 'selected'
+  const [gone, setGone] = useState<string[]>([])
+  const removeRepo = async (full: string) => {
+    setGone((g) => [...g, full])
+    try {
+      await api(`/integrations/github/repos/${full}`, { method: 'DELETE' })
+      store.toast(`Agents lost access to ${full}`)
+      void qc.invalidateQueries({ queryKey: githubReposQuery.queryKey })
+    } catch (e) {
+      setGone((g) => g.filter((x) => x !== full))
+      const msg = e instanceof Error ? e.message : ''
+      // An account linked before tokens were kept: GitHub's own page.
+      if (/Connect GitHub again/.test(msg)) manage(`Remove ${full} from the app on GitHub`)
+      else store.toast(msg || 'GitHub didn\u2019t take that change')
+    }
+  }
   const [prefix, setPrefix] = useState('lc/')
   // How agents use GitHub in this workspace (GET/PATCH /workspaces/{id}/github).
   const wsId = useWorkspaceId()
@@ -110,10 +128,10 @@ export function GitHubSection() {
           </div>
           <div className={s.rc}>
             <div className={s.seg} role="group" aria-label="Repository access">
-              <button type="button" aria-pressed={false} onClick={() => manage('Choose All repositories on GitHub')}>
+              <button type="button" aria-pressed={selection === 'all'} onClick={() => manage('Choose All repositories on GitHub')}>
                 All
               </button>
-              <button type="button" aria-pressed onClick={() => manage('Pick the repositories on GitHub')}>
+              <button type="button" aria-pressed={selection !== 'all'} onClick={() => manage('Pick the repositories on GitHub')}>
                 Only selected
               </button>
             </div>
@@ -143,9 +161,9 @@ export function GitHubSection() {
               <input
                 type="checkbox"
                 className={s.sw}
-                checked
+                checked={!gone.includes(r.full_name)}
                 aria-label={`Allow ${r.full_name}`}
-                onChange={() => manage(`Remove ${r.full_name} from the app on GitHub`)}
+                onChange={() => (selection === 'all' ? manage(`Remove ${r.full_name} from the app on GitHub`) : void removeRepo(r.full_name))}
               />
             </div>
           ))}

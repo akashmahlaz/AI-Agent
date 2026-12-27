@@ -210,11 +210,19 @@ pub async fn config_any(state: &AppState, ws: Uuid, user_id: Uuid) -> AppResult<
             keys.insert(provider.clone(), access.zip(model).map(|((k, u, c), m)| (k, u, c, m)));
         }
         if let Some(Some((api_key, base_url, custom_endpoint, model))) = keys.get(&provider) {
+            // A provider with a model per effort tier: a Fast agent thinks
+            // with its Fast model, as the lead does.
+            let model = if level == "low" {
+                let fast: Option<String> = sqlx::query_scalar("select tier_models->>'fast' from provider_profiles where user_id = $1 and provider = $2").bind(user_id).bind(&provider).fetch_optional(&state.db).await?.flatten();
+                fast.filter(|m| !m.is_empty()).unwrap_or_else(|| model.clone())
+            } else {
+                model.clone()
+            };
             cfg.routes.insert(
                 key,
                 Route {
                     provider: provider.clone(),
-                    model: model.clone(),
+                    model,
                     api_key: api_key.clone(),
                     base_url: base_url.clone(),
                     custom_endpoint: *custom_endpoint,
