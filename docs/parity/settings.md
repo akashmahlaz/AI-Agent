@@ -100,7 +100,7 @@ One page for everything you set once: your account and sign-in, notifications an
 | settings-090 | Billing | Switch plan | Disabled when no change or not allowed; spinner "Switching"; plan everywhere updates; toast "You're on Pro now" | simulated | BLOCKED: payment provider. POST /billing/subscription {plan} with proration |
 | settings-091 | Billing | Payment method | "Visa ending 4242 · Expires 08/28 · charged on the 1st" | sample | BLOCKED: payment provider (saved payment method) |
 | settings-092 | Billing | Update card | Dialog: card details are entered on the processor's secure page; "Continue to secure page" | simulated | BLOCKED: payment provider hosted page (Checkout / customer portal) |
-| settings-093 | Billing | Billing details form | Company or name, Invoices go to (email check), GSTIN or VAT (optional), Country; Save details, toast | simulated | billing_details on the workspace + PUT /billing/details; tax number check (GSTIN format) |
+| settings-093 | Billing | Billing details form | Company or name, Invoices go to (email check), GSTIN or VAT (optional), Country; Save details, toast | real | nothing (GET/PUT /workspaces/{id}/billing/details, the same details as Admin → Billing; invoices go to the first contact; GSTIN, VAT, TRN and NZ GST formats checked, optional here) |
 | settings-094 | Billing | Invoices table | Date, number, amount, Paid tag, View | real | nothing (the workspace's drafted invoices, GET /workspaces/{id}/billing; "Not charged" until payments exist) |
 | settings-095 | Billing | Invoice dialog | Lines: plan × members, extra hours, "Model usage · Billed by your providers", total; Print | real | nothing (the invoice's own seats, prices and extra hours; Print uses the browser) |
 | settings-096 | Usage | Period switch | December / November; note "Dec 1 to today · resets January 1" / "closed" | real | nothing (this month and last from GET /me/usage?month=) |
@@ -113,9 +113,9 @@ One page for everything you set once: your account and sign-in, notifications an
 | settings-103 | Usage | Show as table | Toggles a table of days and hours | real (client only) | Needs real series |
 | settings-104 | Usage | By agent (team) | Bars for Planner / Coder / Tester / Reviewer hours | real | nothing (hours by runs.agent_role) |
 | settings-105 | Usage | By repository | Bars per repo | real | nothing (hours by conversations.repo) |
-| settings-106 | Usage | Alerts at 80% and 100% | Switch; "Sent to … and every admin" | simulated | Needs alert settings + a job that emails at the thresholds |
-| settings-107 | Usage | When hours run out | Keep going at $0.25 per extra hour / Pause new tasks; Free disables "keep going" | simulated | Needs the setting and enforcement in POST /agent/runs (refuse new runs when paused by limit) |
-| settings-108 | Usage | Spending cap | "$ 50" field | simulated | Needs the cap stored and enforced with the overage meter |
+| settings-106 | Usage | Alerts at 80% and 100% | Switch; "Sent to … and every admin" | real | nothing (PUT /workspaces/{id}/billing/alerts; the billing job emails admins and billing contacts once at 80% and once at 100% of the included hours each month) |
+| settings-107 | Usage | When hours run out | Keep going at $0.25 per extra hour / Pause new tasks; Free disables "keep going" | real | nothing (Pause sets the extra-hours cap to 0, Keep going sets it to the cap field; new tasks wait in line once included hours, then the cap, are used) |
+| settings-108 | Usage | Spending cap | "$ 50" field | real | nothing (PUT /workspaces/{id}/billing/cap on blur or Enter; enforced when a task starts, with owner emails at 50% and 100% of it) |
 | settings-109 | Danger | Pause every agent | Dialog "Pause every agent? 3 running tasks will stop at their next safe step…"; button flips to Resume; sidebar spinners freeze; toast | real | nothing (POST /workspaces/{id}/pause stops running runs and refuses new ones until /resume; owners only) |
 | settings-110 | Danger | Export workspace data | "Prepare export" → spinner "Preparing" → "Download export" downloads JSON; toast "Your export is ready" | real | nothing (GET /workspaces/{id}/export, or GET /account/export in a personal workspace; no secrets) |
 | settings-111 | Danger | Transfer ownership | Member select enables Transfer; dialog "Make X the owner?"; roles swap in the members table; toast | real | nothing (POST /workspaces/{id}/ownership/transfer to an admin; the owner confirms from an email) |
@@ -140,4 +140,4 @@ One page for everything you set once: your account and sign-in, notifications an
 - Usage metering: workspace hours per day from sandbox time, tasks, PRs, tokens per period, by repository (and by agent once agents are real); 80%/100% alerts, overage rule and spending cap enforced on POST /agent/runs
 
 ## Counts
-real: 71 · real (client only): 25 · sample: 3 · simulated: 6 · missing: 2 · differs: 10 · total: 117
+real: 75 · real (client only): 25 · sample: 3 · simulated: 2 · missing: 2 · differs: 10 · total: 117

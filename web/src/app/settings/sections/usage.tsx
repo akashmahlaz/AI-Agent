@@ -1,8 +1,9 @@
 // Usage: agent hours this month and last from the workspace's own runs
 // (GET /me/usage), a bar chart per day with a tooltip and a table view,
 // splits by agent and repository, and limits. Prices and the included pool
-// follow the plan, which stays sample until billing exists.
-import { useQuery } from '@tanstack/react-query'
+// follow the plan. Limits and alerts are the workspace's (PUT /billing/cap,
+// /billing/alerts).
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import { AGENT_SHARES, PERIODS, PLANS, REPO_SHARES, sum, tasksOn, type Period, type PeriodId } from '../settings.data'
@@ -78,6 +79,32 @@ export function Usage() {
         ? `About ${fmt(proj - incl)} extra hours, ${money(Math.round((proj - incl) * rate * 100) / 100)} at $${rate.toFixed(2)} each`
         : `About ${fmt(proj - incl)} hours over. New tasks wait until the month resets`
   const extraRate = PLANS[store.plan].extra
+  // The workspace's limits: the extra-hours cap (0 pauses new tasks once the
+  // included hours are used) and the 80% / 100% emails.
+  const qc = useQueryClient()
+  const admin = store.current?.role === 'owner' || store.current?.role === 'admin'
+  const limitsKey = ['billing-summary', store.wsId]
+  const limitsQ = useQuery({ queryKey: limitsKey, queryFn: () => api<{ cap: number; poolAlerts: boolean }>(`/workspaces/${store.wsId}/billing`), enabled: admin && !!store.wsId, retry: 0, staleTime: 60_000 })
+  const cap = limitsQ.data?.cap
+  const [capText, setCapText] = useState('50')
+  useEffect(() => {
+    if (cap) setCapText(String(cap))
+  }, [cap])
+  const saveLimit = async (path: string, body: object, ok: string) => {
+    try {
+      await api(`/workspaces/${store.wsId}/billing/${path}`, { method: 'PUT', body: JSON.stringify(body) })
+      await qc.invalidateQueries({ queryKey: limitsKey })
+      store.toast(ok)
+    } catch (e) {
+      store.toast(e instanceof Error ? e.message : 'Could not save that')
+    }
+  }
+  const capDollars = () => Math.max(0, Math.round(Number(capText.replace(/[^0-9.]/g, '')) || 0))
+  const commitCap = () => {
+    const d = capDollars()
+    if (!limitsQ.data || d === cap) return
+    void saveLimit('cap', { dollars: d }, d ? `Extra hours capped at $${d} a month` : 'New tasks pause when included hours run out')
+  }
 
   return (
     <Sec id="usage" desc="A workspace hour is the time a task's private workspace is running, counted by the minute. A task with four agents still counts once, and waiting for you costs nothing.">
@@ -171,7 +198,13 @@ export function Usage() {
               <small>Sent to {store.email || 'you'} and every admin.</small>
             </div>
             <div className={s.rc}>
-              <input type="checkbox" className={s.sw} defaultChecked aria-label="Alert at 80 and 100 percent" />
+              <input
+                type="checkbox"
+                className={s.sw}
+                checked={limitsQ.data?.poolAlerts ?? true}
+                aria-label="Alert at 80 and 100 percent"
+                onChange={(e) => (limitsQ.data ? void saveLimit('alerts', { on: e.target.checked }, e.target.checked ? 'Alerts on at 80% and 100%' : 'Alerts off') : undefined)}
+              />
             </div>
           </div>
           <div className={s.row}>
@@ -180,7 +213,20 @@ export function Usage() {
               <small>Running tasks always finish their current step either way.</small>
             </div>
             <div className={s.rc}>
-              <select key={extraRate ?? 'none'} className={s.sel} style={{ width: 290, maxWidth: '100%' }} aria-label="When included hours run out" defaultValue={extraRate ? 'go' : 'pause'}>
+              <select
+                key={`${extraRate ?? 'none'}-${limitsQ.data ? 'live' : 'plan'}`}
+                className={s.sel}
+                style={{ width: 290, maxWidth: '100%' }}
+                aria-label="When included hours run out"
+                value={limitsQ.data ? (extraRate && cap ? 'go' : 'pause') : undefined}
+                defaultValue={limitsQ.data ? undefined : extraRate ? 'go' : 'pause'}
+                onChange={(e) => {
+                  if (!limitsQ.data) return
+                  const d = e.target.value === 'go' ? capDollars() || 50 : 0
+                  if (d) setCapText(String(d))
+                  void saveLimit('cap', { dollars: d }, d ? `Extra hours on, up to $${d} a month` : 'New tasks pause when included hours run out')
+                }}
+              >
                 <option value="go" disabled={!extraRate}>
                   {extraRate ? `Keep going at $${extraRate.toFixed(2)} per extra hour` : 'Extra hours are not available on Free'}
                 </option>
@@ -195,7 +241,18 @@ export function Usage() {
             <div className={s.rc}>
               <div style={{ position: 'relative' }}>
                 <span style={{ position: 'absolute', left: 12, top: 9, color: 'var(--faint)' }}>$</span>
-                <input className={cx(s.inp, 'mono')} defaultValue="50" style={{ width: 110, paddingLeft: 24 }} aria-label="Spending cap in dollars" inputMode="numeric" />
+                <input
+                  className={cx(s.inp, 'mono')}
+                  value={capText}
+                  onChange={(e) => setCapText(e.target.value)}
+                  onBlur={commitCap}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitCap()
+                  }}
+                  style={{ width: 110, paddingLeft: 24 }}
+                  aria-label="Spending cap in dollars"
+                  inputMode="numeric"
+                />
               </div>
             </div>
           </div>
