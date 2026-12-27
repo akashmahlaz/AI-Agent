@@ -1,14 +1,16 @@
 // Billing: the plan and its switcher, the card on file, billing details and
-// invoices. Sample data; switching plans and saving details stay on the page.
+// invoices. Invoices and billing details are the workspace's (switching plans waits for payments).
 import { Link } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Check } from '../icons'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import type { ApiInvoice } from '@/app/admin/billing/billing.api'
 import { COUNTRIES, INVOICES, invoiceTotal, PLAN_RANK, PLANS, type Invoice, type PlanName } from '../settings.data'
 import s from '../settings.module.css'
 import { cx, emailOk, money, n0, plural, Sec, useStore, wait } from '../store'
+
+type Details = { contacts: string[]; legalName: string | null; country: string | null; taxId: string | null; poNumber: string | null; owner: string | null }
 
 /** "January 1, 2027": the first of next month, when the plan renews. */
 const firstOfNext = () => {
@@ -50,9 +52,27 @@ export function Billing() {
   const [picker, setPicker] = useState(false)
   const [pick, setPick] = useState<PlanName>(plan)
   const [switching, setSwitching] = useState(false)
-  const [billName, setBillName] = useState('Kirana Labs')
-  const [billMail, setBillMail] = useState('accounts@example.com')
+  const [billName, setBillName] = useState(import.meta.env.DEV ? 'Kirana Labs' : '')
+  const [billMail, setBillMail] = useState(import.meta.env.DEV ? 'accounts@example.com' : '')
+  const [billTax, setBillTax] = useState('')
+  const [billCountry, setBillCountry] = useState<string>(COUNTRIES[0] ?? 'India')
   const [mailBad, setMailBad] = useState(false)
+  // The workspace's billing details (the same ones as Admin → Billing).
+  const qc = useQueryClient()
+  const dq = useQuery({
+    queryKey: ['billing-details', store.wsId],
+    queryFn: () => api<Details>(`/workspaces/${store.wsId}/billing/details`),
+    enabled: store.team && admin && !!store.wsId,
+    retry: 0,
+  })
+  useEffect(() => {
+    const d = dq.data
+    if (!d) return
+    setBillName(d.legalName ?? store.current?.name ?? '')
+    setBillMail(d.contacts[0] ?? d.owner ?? '')
+    setBillTax(d.taxId ?? '')
+    if (d.country && (COUNTRIES as readonly string[]).includes(d.country)) setBillCountry(d.country)
+  }, [dq.data, store.current?.name])
 
   const n = members.length
   const Q = PLANS[pick]
@@ -77,11 +97,25 @@ export function Billing() {
     setPicker(false)
     store.toast(`You're on ${pick} now`)
   }
-  const saveDetails = (e: FormEvent) => {
+  const saveDetails = async (e: FormEvent) => {
     e.preventDefault()
-    const ok = emailOk(billMail.trim())
+    const mail = billMail.trim().toLowerCase()
+    const ok = emailOk(mail)
     setMailBad(!ok)
-    if (ok) store.toast('Billing details saved')
+    if (!ok) return
+    if (!dq.data) return store.toast('Billing details saved')
+    // The first contact is where invoices go; the others stay.
+    const contacts = [mail, ...dq.data.contacts.slice(1).filter((c) => c !== mail)]
+    try {
+      const next = await api<Details>(`/workspaces/${store.wsId}/billing/details`, {
+        method: 'PUT',
+        body: JSON.stringify({ contacts, legalName: billName, country: billCountry, taxId: billTax, poNumber: dq.data.poNumber ?? '' }),
+      })
+      qc.setQueryData(['billing-details', store.wsId], next)
+      store.toast('Billing details saved')
+    } catch (err) {
+      store.toast(err instanceof Error ? err.message : 'Could not save the billing details')
+    }
   }
   const viewInvoice = (i: number) => {
     const inv = ROWS[i]!
@@ -267,7 +301,7 @@ export function Billing() {
       </div>
       <div className={s.blk}>
         <h2>Billing details</h2>
-        <form className={s.card} noValidate onSubmit={saveDetails}>
+        <form className={s.card} noValidate onSubmit={(e) => void saveDetails(e)}>
           <div className={s.form2}>
             <div className={s.fld}>
               <label htmlFor="bName">Company or name</label>
@@ -282,11 +316,11 @@ export function Billing() {
               <label htmlFor="bTax">
                 GSTIN or VAT number <span style={{ color: 'var(--faint)', fontWeight: 400 }}>· optional</span>
               </label>
-              <input className={cx(s.inp, 'mono')} id="bTax" placeholder="22AAAAA0000A1Z5" />
+              <input className={cx(s.inp, 'mono')} id="bTax" placeholder="22AAAAA0000A1Z5" value={billTax} onChange={(e) => setBillTax(e.target.value.toUpperCase())} />
             </div>
             <div className={s.fld}>
               <label htmlFor="bCountry">Country</label>
-              <select className={s.sel} id="bCountry">
+              <select className={s.sel} id="bCountry" value={billCountry} onChange={(e) => setBillCountry(e.target.value)}>
                 {COUNTRIES.map((c) => (
                   <option key={c}>{c}</option>
                 ))}

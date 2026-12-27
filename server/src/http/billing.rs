@@ -50,6 +50,7 @@ pub fn routes() -> Router<AppState> {
         .route("/workspaces/{id}/billing/budgets/{gid}", put(set_budget).delete(clear_budget))
         .route("/workspaces/{id}/billing/budgets/{gid}/grants", post(grant))
         .route("/workspaces/{id}/billing/cap", put(set_cap))
+        .route("/workspaces/{id}/billing/alerts", put(set_pool_alerts))
         .route("/workspaces/{id}/billing/details", get(details).put(set_details))
         .route("/workspaces/{id}/billing/invoices/{iid}", get(invoice))
 }
@@ -317,7 +318,7 @@ pub async fn summary(State(state): State<AppState>, headers: HeaderMap, Path(ws)
         "seats": seats, "invited": invited,
         "hoursPerSeat": HOURS_PER_SEAT, "pool": pool, "used": (used * 10.0).round() / 10.0, "pace": pace.round(),
         "today": today.day(), "daysInMonth": dim as u32, "renews": renews,
-        "extraPerHour": EXTRA_PER_HOUR, "cap": cap, "extraHours": extra_h.round(), "extra": (extra_cost * 100.0).round() / 100.0,
+        "extraPerHour": EXTRA_PER_HOUR, "cap": cap, "poolAlerts": pool_alerts(&state.db, ws).await?, "extraHours": extra_h.round(), "extra": (extra_cost * 100.0).round() / 100.0,
         "upcoming": { "date": renews, "period": month_start(today), "seats": seats, "seatTotal": seats * price, "extra": (extra_cost * 100.0).round() / 100.0, "total": seats as f64 * price as f64 + extra_cost },
         "budgets": budgets,
         "invoices": invoices,
@@ -479,9 +480,37 @@ pub struct CapBody {
     dollars: i64,
 }
 
-/// PUT /workspaces/{id}/billing/cap {dollars}
+/// Whether the workspace emails at 80% and 100% of its included hours.
+async fn pool_alerts(db: &sqlx::PgPool, ws: Uuid) -> AppResult<bool> {
+    let v: Option<bool> = sqlx::query_scalar("select pool_alerts from billing_settings where workspace_id = $1").bind(ws).fetch_optional(db).await?;
+    Ok(v.unwrap_or(true))
+}
+
+#[derive(Deserialize)]
+pub struct AlertsBody {
+    on: bool,
+}
+
+/// PUT /workspaces/{id}/billing/alerts {on}: emails at 80% and 100% of the
+/// included hours, to the admins and billing contacts.
+pub async fn set_pool_alerts(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>, Json(b): Json<AlertsBody>) -> AppResult<Json<Value>> {
+    let (auth, m) = reader(&state, &headers, ws).await?;
+    m.require(Perm::BillingManage)?;
+    let before = pool_alerts(&state.db, ws).await?;
+    sqlx::query("insert into billing_settings (workspace_id, pool_alerts, updated_by) values ($1, $2, $3) on conflict (workspace_id) do update set pool_alerts = excluded.pool_alerts, updated_by = excluded.updated_by, updated_at = now()")
+        .bind(ws)
+        .bind(b.on)
+        .bind(auth.user_id)
+        .execute(&state.db)
+        .await?;
+    audit::write(&state.db, Audit::person(auth.user_id, "billing.alerts_set").workspace(ws).before(json!({ "on": before })).after(json!({ "on": b.on })).req(&headers)).await?;
+    Ok(Json(json!({ "ok": true, "on": b.on })))
+}
+
+/// PUT /workspaces/{id}/billing/cap {dollars}: the most extra hours may cost
+/// a month; 0 pauses new tasks once the included hours are used.
 pub async fn set_cap(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>, Json(b): Json<CapBody>) -> AppResult<Json<Value>> {
-    let (auth, m) = manager(&state, &headers, ws).await?;
+    let (auth, m) = reader(&state, &headers, ws).await?;
     m.require(Perm::BillingManage)?;
     if !(0..=1_000_000).contains(&b.dollars) {
         return Err(AppError::BadRequest("Enter a dollar amount, or 0 to never pay for extra hours.".into()));
@@ -525,6 +554,8 @@ pub fn check_tax_id(country: &str, id: &str) -> Result<(), &'static str> {
         "Germany" => (re(r"^DE\d{9}$"), "A German VAT ID is DE and 9 digits."),
         "United States" => (re(r"^(\d{2}-\d{7})?$"), "Use the format 12-3456789, or leave it empty."),
         "Kenya" => (re(r"^[A-Z]\d{9}[A-Z]$"), "A KRA PIN looks like P051234567Q."),
+        "United Arab Emirates" => (re(r"^\d{15}$"), "A TRN has 15 digits."),
+        "New Zealand" => (re(r"^\d{2,3}-?\d{3}-?\d{3}$"), "A GST number has 8 or 9 digits, like 123-456-789."),
         _ => (false, "Pick a country."),
     };
     if ok { Ok(()) } else { Err(err) }
@@ -536,7 +567,10 @@ pub struct DetailsBody {
     contacts: Vec<String>,
     legal_name: String,
     country: String,
-    address: String,
+    /// Left out by Settings → Billing, whose short form has no address: the
+    /// stored one stays, and the tax ID is optional there.
+    #[serde(default)]
+    address: Option<String>,
     #[serde(default)]
     tax_id: String,
     #[serde(default)]
@@ -568,12 +602,18 @@ pub async fn set_details(State(state): State<AppState>, headers: HeaderMap, Path
     if b.legal_name.trim().chars().count() <= 2 {
         return Err(AppError::BadRequest("Enter the name on your company registration.".into()));
     }
-    if b.address.trim().chars().count() <= 8 {
+    if b.address.as_deref().is_some_and(|a| a.trim().chars().count() <= 8) {
         return Err(AppError::BadRequest("Enter the address that should appear on invoices.".into()));
     }
     let tax = b.tax_id.trim().to_ascii_uppercase();
-    check_tax_id(&b.country, &tax).map_err(|e| AppError::BadRequest(e.into()))?;
+    if !(tax.is_empty() && b.address.is_none()) {
+        check_tax_id(&b.country, &tax).map_err(|e| AppError::BadRequest(e.into()))?;
+    }
     let before = details_json(&state, ws).await?;
+    let address = match &b.address {
+        Some(a) => a.trim().to_owned(),
+        None => before.get("address").and_then(Value::as_str).unwrap_or_default().to_owned(),
+    };
     sqlx::query(
         "insert into billing_settings (workspace_id, contacts, legal_name, country, address, tax_id, po_number, updated_by) values ($1, $2, $3, $4, $5, $6, $7, $8)
          on conflict (workspace_id) do update set contacts = excluded.contacts, legal_name = excluded.legal_name, country = excluded.country, address = excluded.address,
@@ -583,7 +623,7 @@ pub async fn set_details(State(state): State<AppState>, headers: HeaderMap, Path
     .bind(&contacts)
     .bind(b.legal_name.trim())
     .bind(&b.country)
-    .bind(b.address.trim())
+    .bind(Some(address).filter(|a| !a.is_empty()))
     .bind(Some(tax).filter(|t| !t.is_empty()))
     .bind(Some(b.po_number.trim().to_owned()).filter(|p| !p.is_empty()))
     .bind(auth.user_id)
@@ -744,11 +784,33 @@ pub async fn alerts(state: &AppState) -> AppResult<()> {
         let body = format!("{name} has used {used:.0} of its {limit:.0} hours this month ({hit}%).");
         tell(state, ws, &people, &contacts(state, ws).await?, &format!("{name} is at {hit}% of its budget"), &body).await;
     }
-    // Extra hours against the cap: owners at 50% and 100%.
-    let spaces: Vec<Uuid> = sqlx::query_scalar("select id from workspaces where kind = 'team'").fetch_all(&state.db).await?;
+    // Included hours at 80% and 100% (admins and billing contacts, unless
+    // turned off), then extra hours against the cap: owners at 50% and 100%.
+    let spaces: Vec<Uuid> = sqlx::query_scalar(
+        "select w.id from workspaces w where w.kind = 'team'
+            or exists (select 1 from runs r where r.workspace_id = w.id and r.started_at >= date_trunc('month', now()))",
+    )
+    .fetch_all(&state.db)
+    .await?;
     for ws in spaces {
         let seats = seats(&state.db, ws).await?;
         let used = workspace_hours(&state.db, ws).await?;
+        let pool = seats * HOURS_PER_SEAT;
+        if pool > 0 && pool_alerts(&state.db, ws).await? {
+            let pct = used * 100.0 / pool as f64;
+            let hit = if pct >= 100.0 { Some(100) } else if pct >= 80.0 { Some(80) } else { None };
+            if let Some(hit) = hit {
+                if first_time(state, ws, "pool", hit).await? {
+                    let people = admins(state, ws, &mut admins_cache).await?;
+                    let body = if hit == 100 {
+                        format!("The workspace has used all {pool} included hours this month. What happens next follows Settings → Usage.")
+                    } else {
+                        format!("The workspace has used {used:.0} of its {pool} included hours this month ({hit}%).")
+                    };
+                    tell(state, ws, &people, &contacts(state, ws).await?, &format!("You've used {hit}% of this month's hours"), &body).await;
+                }
+            }
+        }
         let cap = cap_dollars(&state.db, ws).await?;
         if cap == 0 {
             continue;
