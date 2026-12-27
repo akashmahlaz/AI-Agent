@@ -255,7 +255,7 @@ pub fn router(state: AppState) -> Router {
         .route("/agent/conversations/{id}/files", get(files::list_files))
         .route("/agent/conversations/{id}/files/content", get(files::read_file).put(files::save_file))
         .route("/agent/conversations/{id}/changes", get(files::changes))
-        .route("/agent/conversations/{id}/pull-request", post(pull_request::open_pull_request))
+        .route("/agent/conversations/{id}/pull-request", get(pull_request::pull_request_status).post(pull_request::open_pull_request))
         .route("/agent/conversations/{id}/state", get(run_states::get))
         .route("/agent/conversations/{id}/retry", post(run_states::retry))
         .route("/agent/conversations/{id}/conflicts", get(run_states::conflicts))
