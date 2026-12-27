@@ -805,6 +805,12 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     } else {
         messages.extend(prior);
     }
+    // Shared thread: what teammates sent while no agent was working.
+    if spec.is_lead() && spec.brief.is_none() {
+        if let Some(m) = crate::delta::take(&spec.db, spec.workspace_id, spec.conversation_id, spec.run_id).await {
+            messages.push(m);
+        }
+    }
 
     let mut relay_moves = 0u32;
     let active_since = std::time::Instant::now();
@@ -885,6 +891,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         if spec.design.is_some() {
             tool_definitions.extend(super::design::tool_definitions());
         }
+        tool_definitions.extend(crate::delta::tool_definitions());
         {
             let role = spec.role();
             // Only the lead hands work out, and only when there is a team.
@@ -1283,6 +1290,22 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 .ok(); // non-fatal
             }
 
+            // Shared thread: people sent something while it wrote this
+            // answer. The lead reads it and carries on instead of stopping.
+            if spec.is_lead() {
+                if let Some(m) = crate::delta::take(&spec.db, spec.workspace_id, spec.conversation_id, spec.run_id).await {
+                    messages.push(ChatMessage {
+                        role: "assistant".to_owned(),
+                        content: (!accumulated_text.is_empty()).then(|| Value::String(accumulated_text.clone())),
+                        name: None,
+                        tool_call_id: None,
+                        tool_calls: None,
+                    });
+                    messages.push(m);
+                    continue;
+                }
+            }
+
             handle.emit(&events::message_end()).await?;
             set_status(&spec.db, spec.run_id, RunStatus::Completed, None).await?;
             return Ok(());
@@ -1307,6 +1330,10 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             }
             save(&spec, accumulated_text.as_str(), &pending).await?
         };
+
+        // Shared thread: the worktree before this step's tools, so the step
+        // can be undone later.
+        let tree_before = crate::delta::before_tools(spec.workspace.root(), spec.repo.is_some(), spec.run_id, &final_tool_calls).await;
 
         // Hand-offs next to each other in one step run at the same time.
         let mut handed: std::collections::HashMap<usize, (Result<Value>, std::time::Duration)> = std::collections::HashMap::new();
@@ -1412,6 +1439,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 (r, took)
             } else if tc.function.name == "ask_user" {
                 (ask_person(&spec, &handle, &parsed_input).await, tool_start.elapsed())
+            } else if crate::delta::is_tool(&tc.function.name) {
+                let key = spec.agent_key();
+                (crate::delta::reply_comment(&spec.db, spec.workspace_id, spec.conversation_id, key.as_deref(), &parsed_input).await, tool_start.elapsed())
             } else if team::is_team_tool(&tc.function.name) {
                 let caller = team::Caller {
                     db: &spec.db,
@@ -1526,6 +1556,13 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         resave(&spec.db, step_message_id, accumulated_text.as_str(), &assistant_parts).await?;
         // Marks how far the reply is saved, for recovery after a restart.
         handle.emit(&events::step_saved()).await?;
+        // Shared thread: record what this step changed (for undo), then hand
+        // the agent what people sent and commented while the step ran.
+        let agent_key = spec.agent_key();
+        crate::delta::after_tools(&spec.db, spec.workspace_id, spec.conversation_id, spec.run_id, agent_key.as_deref(), _step, spec.workspace.root(), tree_before).await;
+        if let Some(m) = crate::delta::take(&spec.db, spec.workspace_id, spec.conversation_id, spec.run_id).await {
+            messages.push(m);
+        }
     }
 
     let confirmation_id = format!("continue-{}", spec.run_id);

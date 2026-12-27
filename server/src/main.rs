@@ -2,6 +2,7 @@ mod agent;
 mod codex;
 mod config;
 mod db;
+mod delta;
 mod email;
 mod env;
 mod http;

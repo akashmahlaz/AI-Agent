@@ -9,6 +9,7 @@ import { agentOfKey, asRole, segment, type Role } from './team'
 import { editsOf, isFileRead, isReply, parsed, type ToolBlock } from './reply'
 import { ErrorLine, SummaryCard } from './cards'
 import { Turn, type TurnActions, type TurnItem } from './turn'
+import { threadRowText } from './delta/api'
 
 interface Keyed {
   key: string
@@ -155,7 +156,9 @@ export function ChatList(props: {
       if (m.role === 'system') r.push({ key: m._id, kind: 'summary', text: m.content })
       else {
         userAt = Date.parse(m.createdAt)
-        r.push({ key: m._id, kind: 'user', text: m.content })
+        // What teammates sent through the shared thread, signed.
+        const shared = m.parts?.[0]?.type === 'thread' ? m.parts[0] : undefined
+        r.push({ key: m._id, kind: 'user', text: shared ? threadRowText(shared) : m.content })
       }
     }
     // A run joined on load is still writing the last exchange; after a new
@@ -241,6 +244,7 @@ export function ChatList(props: {
               key={item.key}
               ref={virtualizer.measureElement}
               data-index={item.index}
+              data-key={row.key}
               className="row"
               style={{ transform: `translateY(${item.start}px)` }}
             >

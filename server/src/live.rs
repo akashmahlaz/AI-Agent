@@ -27,6 +27,9 @@ const CAPACITY: usize = 128;
 pub enum Scope {
     User(Uuid),
     Task { repo: Option<String>, people: [Option<Uuid>; 2] },
+    /// A shared thread's event: whoever may open the task, and the people
+    /// invited into its thread.
+    Thread { task: Box<Scope>, members: Vec<Uuid> },
 }
 
 #[derive(Debug)]
@@ -76,6 +79,18 @@ pub async fn publish_task(db: &PgPool, workspace_id: Uuid, task: Uuid, kind: &st
     send(&tx, kind, data, scope);
 }
 
+/// Sends `{type, data}` to everyone watching who falls in `scope`.
+pub fn publish_scoped(workspace_id: Uuid, kind: &str, data: Value, scope: Scope) {
+    if let Some(tx) = sender(workspace_id) {
+        send(&tx, kind, data, scope);
+    }
+}
+
+/// Whether anyone watches the workspace now (to skip building a scope).
+pub fn watching(workspace_id: Uuid) -> bool {
+    sender(workspace_id).is_some()
+}
+
 /// Starts watching a workspace.
 pub fn subscribe(workspace_id: Uuid) -> broadcast::Receiver<Arc<Frame>> {
     HUB.entry(workspace_id)
@@ -100,6 +115,7 @@ impl Viewer {
             Scope::Task { repo, people } => {
                 self.all || people.contains(&Some(self.user)) || repo.as_ref().is_some_and(|r| self.repos.iter().any(|x| x == r))
             }
+            Scope::Thread { task, members } => members.contains(&self.user) || self.sees(task),
         }
     }
 }

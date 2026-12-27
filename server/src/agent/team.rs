@@ -267,7 +267,7 @@ fn does(a: &AgentSlot) -> &'static str {
 /// The tools an agent may use, from the server's full list.
 pub fn allowed(role: &str, tool: &str) -> bool {
     const READ: &[&str] = &["read_file", "list_dir", "search", "tool_search", "design_system"];
-    if READ.contains(&tool) || tool == "ask_user" {
+    if READ.contains(&tool) || tool == "ask_user" || tool == "reply_comment" {
         return true;
     }
     match role {

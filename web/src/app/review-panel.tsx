@@ -10,6 +10,9 @@ import type { Message } from '@/lib/queries'
 import { ReviewLink } from './review-link'
 import { AgentTag } from './turn'
 import { lastSummary, lastTest } from './reply'
+import { threadCommentsQuery } from './delta/api'
+import { LineThread } from './delta/comments'
+import { focusNow } from './delta/use-thread'
 
 export interface Changes {
   repo: boolean
@@ -190,6 +193,13 @@ interface PanelNote {
 }
 
 function FileDiff({ conversationId, file, note, lineNotes = [] }: { conversationId: string; file: FileEntry; note: string | null; lineNotes?: PanelNote[] }) {
+  // Shared thread: comments that follow their line, and the line being commented on.
+  const [openLine, setOpenLine] = useState<number | null>(null)
+  const { data: threadComments } = useQuery(threadCommentsQuery(conversationId))
+  const commented = useMemo(
+    () => new Set((threadComments ?? []).filter((c) => !c.parentId && c.state === 'open' && c.path === file.path && c.place.line).map((c) => c.place.line!)),
+    [threadComments, file.path],
+  )
   // A new file has no diff: show its contents as added lines.
   const { data, isLoading, error } = useQuery({
     queryKey: ['new-file', conversationId, file.path],
@@ -224,7 +234,23 @@ function FileDiff({ conversationId, file, note, lineNotes = [] }: { conversation
             )
           ) : (
             <div className={'ln' + (l.kind === 'add' ? ' add' : l.kind === 'del' ? ' del' : '')}>
-              <i>{l.n}</i>
+              {l.kind === 'del' ? (
+                <i>{l.n}</i>
+              ) : (
+                <i
+                  className="dl-ln"
+                  role="button"
+                  tabIndex={0}
+                  title="Comment on this line"
+                  onClick={() => {
+                    focusNow.current = { path: file.path, line: l.n }
+                    setOpenLine(l.n ?? null)
+                  }}
+                  onKeyDown={(e) => e.key === 'Enter' && setOpenLine(l.n ?? null)}
+                >
+                  {l.n}
+                </i>
+              )}
               <b>{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</b>
               {l.text}
             </div>
@@ -236,6 +262,9 @@ function FileDiff({ conversationId, file, note, lineNotes = [] }: { conversation
                 <b style={{ fontWeight: 500 }}>Reviewer</b> · {note}
               </div>
             </div>
+          )}
+          {l.kind !== 'hunk' && l.kind !== 'del' && l.n != null && (commented.has(l.n) || openLine === l.n) && (
+            <LineThread id={conversationId} path={file.path} line={l.n} open={openLine === l.n} onClose={() => setOpenLine(null)} />
           )}
           {l.kind !== 'hunk' &&
             lineNotes

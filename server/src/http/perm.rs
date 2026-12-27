@@ -518,6 +518,9 @@ pub enum TaskAccess {
     Stop,
     /// Open a pull request from it. Its starter only.
     OpenPr,
+    /// Edit its files: its starter, or an editor invited into its shared
+    /// thread who may still start tasks on its repository.
+    Edit,
 }
 
 /// A task the person may reach.
@@ -566,7 +569,17 @@ pub async fn task(state: &AppState, auth: &Authed, id: Uuid, access: TaskAccess)
     };
     let ok = match access {
         TaskAccess::Read => {
-            (mine && m.can(Perm::TaskRead)) || m.can(Perm::TaskAll) || (m.can(Perm::TaskRead) && in_my_groups().await?)
+            (mine && m.can(Perm::TaskRead))
+                || m.can(Perm::TaskAll)
+                || (m.can(Perm::TaskRead) && in_my_groups().await?)
+                // Invited into the task's shared thread.
+                || (m.can(Perm::TaskRead) && crate::delta::is_member(&state.db, id, auth.user_id).await?)
+        }
+        TaskAccess::Edit => {
+            (mine && m.can(Perm::TaskStart))
+                || (m.can(Perm::TaskStart)
+                    && crate::delta::is_editor(&state.db, id, auth.user_id).await?
+                    && (task.repo.is_none() || m.can(Perm::TaskAll) || in_my_groups().await?))
         }
         TaskAccess::Write => mine && m.can(Perm::TaskStart),
         TaskAccess::OpenPr => mine && m.can(Perm::PrOpen),

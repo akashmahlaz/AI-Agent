@@ -222,6 +222,14 @@ pub async fn open_pull_request(
         .repo
         .split_once('/')
         .ok_or_else(|| AppError::Internal("bad repo name".into()))?;
+    // Shared thread: the description credits everyone who contributed.
+    let described = {
+        let mut text = body.body.clone().unwrap_or_default();
+        if let Some(credit) = crate::delta::credits(&state.db, id).await {
+            text.push_str(&credit);
+        }
+        text
+    };
     let (pr, updated_existing) = match github::create_pull_request(
         http,
         &gh,
@@ -230,7 +238,7 @@ pub async fn open_pull_request(
         &title,
         &pushed.branch,
         &base,
-        body.body.as_deref().filter(|b| !b.trim().is_empty()),
+        Some(described.as_str()).filter(|b| !b.trim().is_empty()),
         body.draft || ws_drafts,
     )
     .await
