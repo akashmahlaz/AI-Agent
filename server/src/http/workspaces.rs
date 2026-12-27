@@ -128,7 +128,7 @@ fn valid_colour(c: &str) -> bool {
 /// Hours of agent time this month: by person in a workspace.
 async fn hours_by_member(db: &sqlx::PgPool, ws: Uuid) -> AppResult<HashMap<Uuid, f64>> {
     let rows = sqlx::query(
-        "select user_id, (sum(extract(epoch from coalesce(completed_at, now()) - started_at - make_interval(secs => paused_ms / 1000.0))) / 3600.0)::float8 as hrs
+        "select user_id, (sum(extract(epoch from coalesce(completed_at, now()) - started_at - make_interval(secs => paused_ms / 1000.0)) * hours_factor) / 3600.0)::float8 as hrs
            from runs
           where workspace_id = $1 and created_at >= date_trunc('month', now()) and started_at is not null
           group by user_id",
@@ -1672,7 +1672,7 @@ pub async fn enterprise(State(state): State<AppState>, headers: HeaderMap) -> Ap
                 (select count(*) from (select repo from workspace_repos where workspace_id = w.id
                                         union select gr.repo from group_repos gr join groups g on g.id = gr.group_id where g.workspace_id = w.id) r) as repos,
                 (select coalesce(u.display_name, u.email) from workspace_members o join users u on u.id = o.user_id where o.workspace_id = w.id and o.role = 'owner') as owner_name,
-                (select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0))) / 3600.0)::float8 from runs r
+                (select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor) / 3600.0)::float8 from runs r
                   where r.workspace_id = w.id and r.created_at >= date_trunc('month', now()) and r.started_at is not null) as hours,
                 (select mm.role from workspace_members mm where mm.workspace_id = w.id and mm.user_id = $3 and mm.status = 'active') as my_role
            from workspaces w

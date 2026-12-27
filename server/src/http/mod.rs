@@ -57,6 +57,7 @@ mod agents_md;
 mod tests_team;
 mod uploads;
 pub(crate) mod workspaces;
+mod task_cleanup;
 mod workspace_danger;
 #[cfg(test)]
 mod tests_admin;
@@ -109,6 +110,7 @@ pub fn spawn_jobs(state: &AppState) {
     limit::spawn_jobs();
     account::spawn_jobs(state.db.clone());
     workspace_danger::spawn_jobs(state.db.clone());
+    task_cleanup::spawn_jobs(state.clone());
     enterprise::spawn_jobs(state.clone());
     maintenance::spawn_jobs(state.clone());
     sso_enforce::spawn_jobs(state.clone());

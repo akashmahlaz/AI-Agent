@@ -21,12 +21,12 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [contact](contact.md) | 14 | 33 | 1 | 0 | 0 | 1 | 49 |
 | [cookies](cookies.md) | 29 | 15 | 0 | 0 | 2 | 1 | 47 |
 | [customers](customers.md) | 24 | 17 | 0 | 0 | 1 | 0 | 42 |
-| [docs](docs.md) | 26 | 24 | 1 | 0 | 9 | 9 | 69 |
+| [docs](docs.md) | 27 | 24 | 1 | 0 | 8 | 9 | 69 |
 | [download](download.md) | 19 | 21 | 0 | 0 | 3 | 1 | 44 |
 | [dpa](dpa.md) | 31 | 9 | 0 | 0 | 14 | 5 | 59 |
 | [emails](emails.md) | 47 | 15 | 1 | 0 | 4 | 2 | 69 |
 | [enterprise](enterprise.md) | 19 | 17 | 1 | 0 | 14 | 12 | 63 |
-| [environments](environments.md) | 68 | 41 | 1 | 0 | 0 | 5 | 115 |
+| [environments](environments.md) | 69 | 41 | 1 | 0 | 0 | 4 | 115 |
 | [forgot](forgot.md) | 15 | 9 | 1 | 0 | 0 | 0 | 25 |
 | [inbox](inbox.md) | 45 | 28 | 1 | 0 | 0 | 1 | 75 |
 | [index](index.md) | 33 | 22 | 0 | 0 | 0 | 6 | 61 |
@@ -62,7 +62,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 50 | 18 | 0 | 2 | 1 | 0 | 71 |
-| **All** | 2091 | 1225 | 119 | 93 | 144 | 175 | 3847 |
+| **All** | 2093 | 1225 | 119 | 93 | 143 | 174 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 47.
 

@@ -48,8 +48,8 @@ One long documentation page with a left nav, a right "On this page" list and a s
 | docs-042 | Workspaces | Intro: fresh machine, toolchain, no network | | differs | Shell has no network (bubblewrap). It is a folder on one server, not a fresh machine; toolchain is whatever the server has |
 | docs-043 | Workspaces | Note: dependencies installed before agents start; Planner asks before new packages | | missing | Needs a prepare step (install from lockfile with network, then cut network) |
 | docs-044 | Workspaces | Lifecycle text: work saved continuously, comes back after restart | | differs | Restart marks runs failed (recovery.rs). Needs resume |
-| docs-045 | Workspaces | Lifecycle diagram | Prepared → Running → Paused → Ready → Cleaned up (14 days after the last change) | missing | Needs workspace states and a cleanup job deleting workspaces 14 days after last change |
-| docs-046 | Workspaces | Limits table | 4 vCPU / 8 GB, 30 GB disk, no network, 6 hours active per run, parallel 3 on Pro / 10 on Team, kept 14 days | differs (content now agrees with pricing: "3 on Pro, 6 per member on Team") | None of these limits is set (no cgroups, no disk quota, no run timeout, no parallel cap) |
+| docs-045 | Workspaces | Lifecycle diagram | Prepared → Running → Paused → Ready → Cleaned up (14 days after the last change) | real | nothing (a task's workspace is removed once it is merged or closed, or 14 days after its last change, by an hourly job; a new message makes it again from a fresh checkout; folders of deleted tasks go daily) |
+| docs-046 | Workspaces | Limits table | 4 vCPU / 8 GB, 30 GB disk, no network, 6 hours active per run, parallel 3 on Pro / 10 on Team, kept 14 days | differs (all set but disk: CPU and memory by machine size, 4 CPU · 8 GB by default, in a cgroup per task; no network; 6 hours of active time per run, paused time not counted; tasks at once by plan; kept 14 days) | 30 GB disk cap: needs filesystem project quotas (XFS/ext4 prjquota) or a disk image per task on the VM |
 | docs-047 | Workspaces | Pricing link | To /pricing | real | nothing |
 | docs-048 | Providers | Intro with Settings → Providers link | Link opens /settings?section=providers | real | nothing (/providers exists) |
 | docs-049 | Providers | "Keys are encrypted at rest and never visible inside a workspace" | | differs | provider_profiles.api_key_ciphertext is written with the plain key. Needs AES-GCM on write |
@@ -79,7 +79,7 @@ One long documentation page with a left nav, a right "On this page" list and a s
 - API tokens: api_tokens table (hashed), create/list/revoke endpoints, bearer auth accepting them.
 - User-pressed pull request; per-task GitHub installation tokens scoped to one repo; POST /integrations/github/token removed Dec 26.
 - Planner plan edit/approve; role agents with @mention routing; pause / resume / mid-run steering.
-- Workspace prepare step (deps with network, then none), states, resume after restart, 14-day cleanup job, resource limits (CPU, memory, disk, 6h, parallel).
+- Workspace disk limit (30 GB); prepare step, states, resume, 14-day cleanup and CPU, memory, 6h and parallel limits are done.
 - Auto/Fast/Deep mode mapping with per-role override; .agents/providers.yml loading; spend limits per provider and per task.
 - Provider keys encrypted on write.
 - Task status ready_for_review + notifications.
@@ -88,4 +88,4 @@ One long documentation page with a left nav, a right "On this page" list and a s
 - GET /status/summary for the footer.
 
 ## Counts
-real: 26 · real (client only): 24 · sample: 1 · simulated: 0 · missing: 9 · differs: 9 · total: 69
+real: 27 · real (client only): 24 · sample: 1 · simulated: 0 · missing: 8 · differs: 9 · total: 69

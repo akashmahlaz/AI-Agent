@@ -3,6 +3,7 @@ pub mod context;
 pub mod events;
 pub mod gate;
 pub mod git;
+pub mod limits;
 pub mod github;
 pub mod net_guard;
 pub mod openai;

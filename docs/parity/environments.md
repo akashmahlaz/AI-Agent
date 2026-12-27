@@ -73,7 +73,7 @@ The setup page for each repository's sandbox: the recipe (setup commands, servic
 | environments-067 | Base image | Image radio cards | Standard (Recommended), Slim, Your Dockerfile, each with glyph and description; change toasts "Base image saved · used from the next task" | differs (saved; every image runs on the runner's own standard toolchain) | runner support for OCI base images (the sandbox uses the host /usr) |
 | environments-068 | Base image | Dockerfile path field | Shown only for Your Dockerfile; default ".lovecode/Dockerfile"; "Built once, cached, and rebuilt when the file changes." | differs (the path is saved; nothing builds it yet) | image build service (rootless BuildKit/Podman) and image cache |
 | environments-069 | Base image | Pinned versions | Per language selects (Node 20/22/24 + pnpm 8/9/10; Go 1.22/1.23; Rust 1.82/1.83; Python 3.11–3.13); hidden for Dockerfile; change toasts "Version pinned for the next task" | differs (pins are saved; the runner's installed versions are used) | toolchain installs per pinned version in the image |
-| environments-070 | Machine size | Size radio cards | 2 CPU · 4 GB (½×), 4 CPU · 8 GB (1×), 8 CPU · 16 GB (2×) with CPU bars; change toasts "Machine size saved" | differs (saved and shown; not enforced) | runner enforces CPU/memory per size (cgroups); hours metering uses the multiplier (w4) |
+| environments-070 | Machine size | Size radio cards | 2 CPU · 4 GB (½×), 4 CPU · 8 GB (1×), 8 CPU · 16 GB (2×) with CPU bars; change toasts "Machine size saved" | real | nothing (each task's commands run in a cgroup capped at the size's CPUs and memory, no swap; runs are metered at ½×, 1× or 2× by size) |
 | environments-071 | Machine size | Hours note | "A one-hour task on this size uses <half a / 1 / 2> workspace hour(s). Bigger machines finish builds faster, not thinking." | real (client only) | workspace-hours metering uses the multiplier |
 | environments-072 | Network | Lane: Setup can reach N addresses | Count follows the allowlist | real | nothing |
 | environments-073 | Network | Lane: Agents work offline, always | Fixed policy text | real | nothing (sandbox already has no network) |
@@ -134,4 +134,4 @@ The setup page for each repository's sandbox: the recipe (setup commands, servic
 - audit_logs entries for recipe, host, cache and secret changes
 
 ## Counts
-real: 68 · real (client only): 41 · sample: 1 · simulated: 0 · missing: 0 · differs: 5 · total: 115
+real: 69 · real (client only): 41 · sample: 1 · simulated: 0 · missing: 0 · differs: 4 · total: 115

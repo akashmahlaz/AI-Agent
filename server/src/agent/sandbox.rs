@@ -81,6 +81,9 @@ pub struct Extra {
     /// Setup only: the proxy socket on the host. The command then runs
     /// under the relay, which serves it on 127.0.0.1:3128 inside.
     pub proxy_socket: Option<std::path::PathBuf>,
+    /// The environment's machine size (`s`, `m`, `l`): the task's CPU and
+    /// memory caps.
+    pub machine: Option<String>,
 }
 
 /// Where the relay listens inside the sandbox, for HTTPS_PROXY.
@@ -141,6 +144,15 @@ pub fn shell_in(command: &str, root: &Path, cwd: &Path, extra: &Extra) -> Comman
             cmd.args(["--", "/bin/sh", "-c", script]).arg(command);
         }
     }
+    // The task's CPU, memory and process caps: a host shell joins the
+    // task's cgroup, then becomes the sandbox, so everything inside is
+    // counted there.
+    if let Some(cgroup) = super::limits::cgroup_for(Path::new(&root), extra.machine.as_deref()) {
+        let args: Vec<std::ffi::OsString> = cmd.as_std().get_args().map(|a| a.to_owned()).collect();
+        let mut joined = Command::new("/bin/sh");
+        joined.arg("-c").arg(super::limits::JOIN).arg(cgroup).arg(BWRAP).args(args);
+        return joined;
+    }
     cmd
 }
 
@@ -185,7 +197,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let px = crate::env::proxy::Proxy::start(crate::env::proxy::socket_path(&std::env::temp_dir(), uuid::Uuid::now_v7()), vec!["allowed.invalid".into()], tx).unwrap();
-        let extra = Extra { env: vec![("MY_SECRET".into(), "s3".into())], cache: None, cache_writable: false, proxy_socket: Some(px.socket.clone()) };
+        let extra = Extra { env: vec![("MY_SECRET".into(), "s3".into())], cache: None, cache_writable: false, proxy_socket: Some(px.socket.clone()), machine: None };
         let out = shell_in("echo $MY_SECRET; curl -sS -m 5 https://blocked.invalid/ 2>&1; echo rc=$?", &dir, &dir, &extra).output().await.unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(text.starts_with("s3\n"), "{text}");

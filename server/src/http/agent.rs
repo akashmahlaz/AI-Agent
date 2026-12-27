@@ -326,6 +326,24 @@ pub(crate) async fn start_run(
         workspace_path_for(&state, &user_id, &conversation_id, payload.workspace.as_deref())?;
     let workspace = Workspace::new(workspace_root)
         .map_err(|e| AppError::ServiceUnavailable(format!("workspace: {e}")))?;
+    // A workspace cleaned up after the task closed or went quiet is made
+    // again (from a fresh checkout); hours are metered by its machine size.
+    sqlx::query("update conversations set workspace_cleaned_at = null where id = $1 and workspace_cleaned_at is not null")
+        .bind(conversation_id)
+        .execute(&state.db)
+        .await?;
+    if let Some(r) = repo.as_deref() {
+        sqlx::query(
+            "update runs set hours_factor = coalesce((select case e.machine_size when 's' then 0.5 when 'l' then 2 else 1 end
+                                                         from environments e where e.workspace_id = $2 and e.repo = lower($3)), 1)
+              where id = $1",
+        )
+        .bind(run_id)
+        .bind(member.workspace_id)
+        .bind(r)
+        .execute(&state.db)
+        .await?;
+    }
 
     // Best-effort GitHub token lookup. If the user hasn't connected GitHub
     // we leave it None and the GitHub tools return a clear error to the model.
