@@ -333,7 +333,7 @@ impl AgentContext {
 /// finds one, which saves their tokens on every step of every task.
 const CORE_TOOLS: &[&str] = &[
     "read_file", "write_file", "apply_patch", "create_file", "list_dir", "search", "tool_search", "exec",
-    "publish_changes", "spawn_subagent", "web_search", "web_fetch",
+    "publish_changes", "spawn_subagent", "try_in_parallel", "web_search", "web_fetch",
     "spawn_background_task", "list_background_tasks", "get_background_task_output", "kill_background_task",
 ];
 
@@ -601,6 +601,19 @@ fn all_tool_definitions() -> Vec<Value> {
                     "auto_init":          { "type": "boolean", "default": true },
                     "gitignore_template": { "type": "string", "description": "e.g. 'Rust', 'Node', 'Python'." },
                     "license_template":   { "type": "string", "description": "e.g. 'mit', 'apache-2.0'." }
+                }
+            }),
+        ),
+        tool_def(
+            "try_in_parallel",
+            "For a hard change where the first approach may well fail (a tricky bug, a change across many files): have 2 to 4 copies of you make it at once, each in its own copy of the workspace, each running the checks. The first whose checks pass wins and its files replace the workspace's. Costs that many times the tokens, so use it only when one careful try is likely to fail.",
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["brief"],
+                "properties": {
+                    "brief": { "type": "string", "description": "The whole task for each try: what to change, where, and how to check it. They have no other context." },
+                    "attempts": { "type": "integer", "minimum": 2, "maximum": 4, "default": 3 }
                 }
             }),
         ),

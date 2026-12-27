@@ -490,7 +490,7 @@ pub fn spawn(spec: RunnerSpec) -> RunHandle {
 
 /// Starts a run and returns a receiver subscribed before its first event,
 /// so the caller can't miss any (a hand-off follows its child this way).
-fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver<AgentEvent>) {
+pub(crate) fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver<AgentEvent>) {
     let handle = RunHandle::new(spec.run_id, spec.db.clone(), spec.agent.as_ref().map(|a| a.tag(spec.run_id)));
     let watcher = handle.subscribe();
     let task_handle = handle.clone();
@@ -931,6 +931,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 (spec.repo.is_some() || name != "publish_changes")
                     && (name != "hand_off" || can_hand_off)
                     && (name != "spawn_subagent" || role == "solo")
+                    && (name != "try_in_parallel" || (role == "solo" && spec.is_lead() && spec.design.is_none() && !spec.baseline && tools::shell_available()))
                     && (team::allowed(role, name)
                         || (name == "publish_changes" && role == "coder" && spec.team.as_deref().is_some_and(TeamConfig::coder_publishes)))
             });
@@ -1519,6 +1520,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 (r, took)
             } else if tc.function.name == "ask_user" {
                 (ask_person(&spec, &handle, &parsed_input).await, tool_start.elapsed())
+            } else if tc.function.name == "try_in_parallel" {
+                (super::tries::run(&spec, &handle, &agent_ctx, &tc.id, &parsed_input).await, tool_start.elapsed())
             } else if crate::delta::is_tool(&tc.function.name) {
                 let key = spec.agent_key();
                 (crate::delta::reply_comment(&spec.db, spec.workspace_id, spec.conversation_id, key.as_deref(), &parsed_input).await, tool_start.elapsed())
