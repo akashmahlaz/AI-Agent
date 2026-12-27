@@ -51,6 +51,7 @@ async fn serve() -> Result<()> {
     }
     // Close runs a previous process left unfinished, before anyone can
     // open them and wait on a stream that will never end.
+    http::bench::recover(&pool).await;
     let interrupted = match agent::recovery::recover_interrupted_runs(&pool).await {
         Ok(list) => {
             if !list.is_empty() {

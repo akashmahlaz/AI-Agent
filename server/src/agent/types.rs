@@ -58,6 +58,10 @@ pub struct RunRequest {
     /// this message alone instead of the whole team.
     #[serde(default)]
     pub agent: Option<String>,
+    /// One agent alone, even where the workspace works with the team (the
+    /// benchmark's solo mode).
+    #[serde(default)]
+    pub solo: Option<bool>,
     /// The composer's Design option: draw options on a canvas, refine
     /// them, or build the picked one (agent/design.rs).
     #[serde(default)]

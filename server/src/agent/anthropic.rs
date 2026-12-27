@@ -367,6 +367,7 @@ fn parse_anthropic_sse(
                                     prompt_tokens: inp,
                                     completion_tokens: out,
                                     total_tokens: inp + out,
+                                    cached_tokens: usage.get("cache_read_input_tokens").and_then(Value::as_u64).unwrap_or(0),
                                 });
                             }
                         }
@@ -435,6 +436,7 @@ fn parse_anthropic_sse(
                                     prompt_tokens: inp,
                                     completion_tokens: out,
                                     total_tokens: inp + out,
+                                    cached_tokens: usage.get("cache_read_input_tokens").and_then(Value::as_u64).unwrap_or(0),
                                 });
                             }
                         }

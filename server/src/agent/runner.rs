@@ -869,6 +869,12 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
 
         #[allow(unused_assignments)]
         let mut request_started = std::time::Instant::now();
+        // Prompt tokens read from the provider's cache, and when the
+        // stream's first event came (time to first token).
+        #[allow(unused_assignments)]
+        let mut cached_tokens: u64 = 0;
+        #[allow(unused_assignments)]
+        let mut first_event: Option<std::time::Duration> = None;
         'retry_step: loop {
         // ---- inner retry loop starts here ----
         // Reset per-attempt state (keep retry counter)
@@ -881,6 +887,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         final_tool_calls.clear();
         finish_reason.clear();
         usage = None;
+        cached_tokens = 0;
+        first_event = None;
         provider_notices.clear();
         provider_request_id = None;
         stream_failed = None;
@@ -978,6 +986,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             if handle.cancel.is_cancelled() {
                 anyhow::bail!("run cancelled");
             }
+            if first_event.is_none() && matches!(event, Ok(OpenAiEvent::TextDelta(_) | OpenAiEvent::ReasoningDelta(_) | OpenAiEvent::ToolCallBegin { .. })) {
+                first_event = Some(request_started.elapsed());
+            }
             let event = match event {
                 Ok(ev) => ev,
                 Err(err) => {
@@ -1063,8 +1074,10 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                     prompt_tokens,
                     completion_tokens,
                     total_tokens,
+                    cached_tokens: cached,
                 } => {
                     usage = Some((prompt_tokens, completion_tokens, total_tokens));
+                    cached_tokens = cached;
                     handle
                         .emit(&events::usage(
                             prompt_tokens,
@@ -1164,7 +1177,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             let caller = super::gateway::Caller { db: &spec.db, gov: spec.gov.as_deref(), workspace: spec.workspace_id, user: spec.user_id, run: Some(spec.run_id) };
             let target = super::gateway::Target { provider: &spec.provider, model: &spec.model, key: "", base_url: &spec.base_url, client: &client, anthropic_style: false, auth_header: None };
             let status = if stream_failed.is_some() { stream_failed.as_deref().map(super::relay::status_of).filter(|s| *s != 0).unwrap_or(500) } else { 200 };
-            super::gateway::record(&caller, &target, status, request_started.elapsed(), usage.map(|(p, c, _)| (p, c)), stream_failed.as_deref()).await;
+            let timing = super::relay::Timing { cached_tokens, first_token: first_event };
+            super::gateway::record_timed(&caller, &target, status, request_started.elapsed(), usage.map(|(p, c, _)| (p, c)), stream_failed.as_deref(), timing).await;
         }
 
         // If the underlying provider stream errored mid-flight, persist the

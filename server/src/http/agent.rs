@@ -237,6 +237,7 @@ pub(crate) async fn start_run(
     // Drawing design options is one designer's job, not the whole team's.
     let (agent, team) = match (&payload.design, mention) {
         (Some(d), None) if d.solo() => (None, None),
+        _ if payload.solo == Some(true) && mention.is_none() => (None, None),
         _ => (agent, team),
     };
     // An agent with its own route thinks with it.

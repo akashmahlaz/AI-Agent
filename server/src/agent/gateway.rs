@@ -148,6 +148,12 @@ fn redact(run: Option<Uuid>, s: &str) -> String {
 
 /// Records one model request: what went where, how it went and its tokens.
 pub async fn record(c: &Caller<'_>, t: &Target<'_>, status: u16, latency: Duration, usage: Option<(u64, u64)>, error: Option<&str>) {
+    record_timed(c, t, status, latency, usage, error, super::relay::Timing::default()).await;
+}
+
+/// [`record`] with the cache reads and the time to the first token.
+#[allow(clippy::too_many_arguments)]
+pub async fn record_timed(c: &Caller<'_>, t: &Target<'_>, status: u16, latency: Duration, usage: Option<(u64, u64)>, error: Option<&str>, timing: super::relay::Timing) {
     let error = error.map(|e| redact(c.run, e).chars().take(300).collect::<String>());
-    super::relay::record(c.db, c.gov, c.workspace, c.run, c.user, t.provider, t.model, status, latency, usage, error.as_deref()).await;
+    super::relay::record_with(c.db, c.gov, c.workspace, c.run, c.user, t.provider, t.model, status, latency, usage, error.as_deref(), timing).await;
 }
