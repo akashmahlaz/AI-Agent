@@ -151,6 +151,10 @@ fn canonical_tool_call(tool_call: &ToolCall) -> ToolCall {
 const BROADCAST_CAPACITY: usize = 1024;
 const DEFAULT_MAX_STEPS: usize = 200;
 const DEFAULT_SUBAGENT_MAX_STEPS: usize = 40;
+/// Most times a run is sent back to check its edits before it finishes.
+const MAX_FINISH_CHECKS: u8 = 2;
+/// What it is told when it tries to finish with unchecked edits.
+const FINISH_CHECK: &str = "You changed files but ran nothing after the last change. Before you finish, run the project's own checks (its tests, build, type check or linter, whichever it has) with `exec`. If they fail, fix the code, not the checks, and run them again until they pass. If the project has no way to check this change, write a quick check of your own, run it, then remove it. Then give your final answer: what you changed and what you ran.";
 const OPENAI_MAX_TOOLS: usize = 128;
 
 fn provider_tool_definitions(
@@ -814,6 +818,16 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
 
     let mut relay_moves = 0u32;
     let active_since = std::time::Instant::now();
+    // The finish check: files changed since the last command that could
+    // have checked them, and how often the agent was sent back to check.
+    let mut unchecked_edits = false;
+    // Catalog tools `tool_search` found in this run; the rest stay out.
+    let mut found_tools: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut finish_checks = 0u8;
+    let checks_its_work = tools::shell_available()
+        && spec.design.is_none()
+        && matches!(spec.role(), "solo" | "coder")
+        && spec.channel == "coding";
     for _step in 0..spec.max_steps {
         if handle.cancel.is_cancelled() {
             anyhow::bail!("run cancelled");
@@ -900,6 +914,10 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             tool_definitions.extend(super::design::tool_definitions());
         }
         tool_definitions.extend(crate::delta::tool_definitions());
+        tool_definitions.retain(|t| {
+            let name = t.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
+            found_tools.contains(name) || !tools::deferred(name)
+        });
         {
             let role = spec.role();
             // Only the lead hands work out, and only when there is a team.
@@ -1317,6 +1335,28 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 .ok(); // non-fatal
             }
 
+            // It changed files and never ran anything after: it goes back
+            // once or twice to run the checks before it may finish.
+            if checks_its_work && unchecked_edits && finish_checks < MAX_FINISH_CHECKS {
+                finish_checks += 1;
+                unchecked_edits = false;
+                messages.push(ChatMessage {
+                    role: "assistant".to_owned(),
+                    content: (!accumulated_text.is_empty()).then(|| Value::String(accumulated_text.clone())),
+                    name: None,
+                    tool_call_id: None,
+                    tool_calls: None,
+                });
+                messages.push(ChatMessage {
+                    role: "user".to_owned(),
+                    content: Some(Value::String(FINISH_CHECK.to_owned())),
+                    name: None,
+                    tool_call_id: None,
+                    tool_calls: None,
+                });
+                continue;
+            }
+
             // Shared thread: people sent something while it wrote this
             // answer. The lead reads it and carries on instead of stopping.
             if spec.is_lead() {
@@ -1361,6 +1401,15 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         // Shared thread: the worktree before this step's tools, so the step
         // can be undone later.
         let tree_before = crate::delta::before_tools(spec.workspace.root(), spec.repo.is_some(), spec.run_id, &final_tool_calls).await;
+
+        // An edit after the last command leaves the work unchecked.
+        for tc in &final_tool_calls {
+            match tc.function.name.as_str() {
+                "write_file" | "apply_patch" | "create_file" => unchecked_edits = true,
+                "exec" | "spawn_background_task" => unchecked_edits = false,
+                _ => {}
+            }
+        }
 
         // Hand-offs next to each other in one step run at the same time.
         let mut handed: std::collections::HashMap<usize, (Result<Value>, std::time::Duration)> = std::collections::HashMap::new();
@@ -1570,6 +1619,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 "state": if error_text.is_some() { "output-error" } else { "output-available" },
             }));
 
+            if tc.function.name == "tool_search" {
+                found_tools.extend(tools::found_tools(&result_value));
+            }
             let tool_message = ChatMessage {
                 role: "tool".to_owned(),
                 content: Some(Value::String(result_value.to_string())),
