@@ -161,7 +161,7 @@ pub async fn stream_chat_at(
 
     let mut body = json!({
         "model": model,
-        "max_tokens": 8192,
+        "max_tokens": super::openai::claude_max_tokens(model, super::openai::draws_pages(tools)),
         "stream": true,
         "system": system_text,
         "messages": to_anthropic_messages(messages),
