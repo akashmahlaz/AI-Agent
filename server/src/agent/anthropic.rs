@@ -132,17 +132,6 @@ fn anthropic_thinking_budget(level: Option<&str>) -> Option<u32> {
     }
 }
 
-pub async fn stream_chat(
-    client: &Client,
-    api_key: &str,
-    model: &str,
-    messages: &[ChatMessage],
-    tools: &[Value],
-    reasoning_level: Option<&str>,
-) -> Result<impl Stream<Item = Result<OpenAiEvent>> + use<>> {
-    stream_chat_at(client, None, None, api_key, model, messages, tools, reasoning_level).await
-}
-
 /// The same against an Anthropic-compatible endpoint: `base` is its base
 /// URL (…/v1), `auth_header` the header its key goes in (x-api-key when
 /// None; Authorization sends a Bearer token).

@@ -30,6 +30,66 @@ pub fn encrypt_token(plaintext: &str) -> Result<String> {
     encrypt_with(&jwt_secret(), plaintext)
 }
 
+// ---------------------------------------------------------------------------
+// Envelope encryption with a workspace's own data key (customer-managed
+// keys): "v2:<workspace>:<iv>:<tag>:<ciphertext>". The data key is unlocked
+// by the workspace's key in AWS KMS (http::kms) and kept only in memory;
+// without it a v2 value can't be read.
+// ---------------------------------------------------------------------------
+
+static DEKS: std::sync::LazyLock<dashmap::DashMap<uuid::Uuid, [u8; 32]>> = std::sync::LazyLock::new(dashmap::DashMap::new);
+
+/// Holds a workspace's unlocked data key.
+pub fn put_dek(ws: uuid::Uuid, key: [u8; 32]) {
+    DEKS.insert(ws, key);
+}
+
+/// Forgets a workspace's data key (its customer key stopped answering, or
+/// was disconnected).
+pub fn drop_dek(ws: uuid::Uuid) {
+    DEKS.remove(&ws);
+}
+
+pub fn has_dek(ws: uuid::Uuid) -> bool {
+    DEKS.contains_key(&ws)
+}
+
+/// Seals with the workspace's data key when it has one, else as v1.
+pub fn encrypt_for(ws: uuid::Uuid, plaintext: &str) -> Result<String> {
+    let Some(key) = DEKS.get(&ws).map(|k| *k) else { return encrypt_token(plaintext) };
+    let (iv, tag, sealed) = seal_raw(&key, plaintext)?;
+    Ok(format!("v2:{ws}:{}:{}:{}", Base64Url::encode_string(&iv), Base64Url::encode_string(&tag), Base64Url::encode_string(&sealed)))
+}
+
+/// The workspace a v2 value is sealed for.
+pub fn sealed_for(stored: &str) -> Option<uuid::Uuid> {
+    stored.strip_prefix("v2:")?.split(':').next()?.parse().ok()
+}
+
+fn seal_raw(key: &[u8; 32], plaintext: &str) -> Result<([u8; NONCE_SIZE], Vec<u8>, Vec<u8>)> {
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| anyhow!("failed to initialize AES-256-GCM cipher"))?;
+    let mut iv = [0u8; NONCE_SIZE];
+    aws_lc_rs::rand::fill(&mut iv).map_err(|_| anyhow!("no randomness available for the nonce"))?;
+    let nonce = Nonce::try_from(iv.as_slice()).map_err(|_| anyhow!("invalid iv length"))?;
+    let mut sealed = cipher.encrypt(&nonce, plaintext.as_bytes()).map_err(|_| anyhow!("AES-GCM encryption failed"))?;
+    let tag = sealed.split_off(sealed.len() - TAG_SIZE);
+    Ok((iv, tag, sealed))
+}
+
+fn open_raw(key: &[u8; 32], iv: &str, tag: &str, ct: &str) -> Result<String> {
+    let iv = decode_field(iv).context("invalid base64url iv")?;
+    let tag = decode_field(tag).context("invalid base64url auth tag")?;
+    let mut payload = decode_field(ct).context("invalid base64url ciphertext")?;
+    if iv.len() != NONCE_SIZE || tag.len() != TAG_SIZE {
+        anyhow::bail!("invalid sealed value");
+    }
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| anyhow!("failed to initialize AES-256-GCM cipher"))?;
+    let nonce = Nonce::try_from(iv.as_slice()).map_err(|_| anyhow!("invalid iv length"))?;
+    payload.extend_from_slice(&tag);
+    let plain = cipher.decrypt(&nonce, payload.as_ref()).map_err(|_| anyhow!("AES-GCM decryption failed — token corrupted or wrong key"))?;
+    String::from_utf8(plain).context("decrypted token is not valid UTF-8")
+}
+
 fn encrypt_with(secret: &str, plaintext: &str) -> Result<String> {
     let key = derive_key(secret);
     let cipher = Aes256Gcm::new_from_slice(&key)
@@ -76,6 +136,15 @@ pub fn decrypt_token(encrypted: &str) -> Result<String> {
 }
 
 fn decrypt_with(secret: &str, encrypted: &str) -> Result<String> {
+    if let Some(rest) = encrypted.strip_prefix("v2:") {
+        let parts: Vec<&str> = rest.split(':').collect();
+        let ws: uuid::Uuid = parts.first().and_then(|w| w.parse().ok()).ok_or_else(|| anyhow!("invalid sealed value"))?;
+        if parts.len() != 4 {
+            anyhow::bail!("invalid sealed value");
+        }
+        let key = DEKS.get(&ws).map(|k| *k).ok_or_else(|| anyhow!("the workspace's encryption key is locked"))?;
+        return open_raw(&key, parts[1], parts[2], parts[3]);
+    }
     let parts: Vec<&str> = encrypted.split(':').collect();
     if parts.len() != 4 || parts[0] != "v1" {
         return Ok(encrypted.to_owned());

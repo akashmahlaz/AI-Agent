@@ -180,6 +180,10 @@ pub async fn keys(db: &PgPool, ws: Uuid) -> anyhow::Result<Arc<Vec<Key>>> {
     .bind(ws)
     .fetch_all(db)
     .await?;
+    // Keys sealed with the workspace's own key need its data key.
+    if let Err(e) = crate::http::kms::unlock(db, ws).await {
+        tracing::warn!(workspace = %ws, "the workspace's encryption key didn't answer: {e}");
+    }
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
         let sealed: String = r.try_get("secret_sealed")?;
@@ -316,9 +320,9 @@ pub fn describe(status: u16) -> &'static str {
     }
 }
 
-/// Records one model request.
+/// Records one model request (the gateway calls this for every one).
 #[allow(clippy::too_many_arguments)]
-pub async fn record(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uuid>, run: Uuid, provider: &str, status: u16, latency: Duration, usage: Option<(u64, u64)>) {
+pub async fn record(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uuid>, run: Option<Uuid>, user: Uuid, provider: &str, model: &str, status: u16, latency: Duration, usage: Option<(u64, u64)>, error: Option<&str>) {
     let key_id = gov.and_then(|g| g.current_key());
     let ws = gov.map(|g| g.workspace_id).or(workspace);
     let mut cost = None;
@@ -332,8 +336,8 @@ pub async fn record(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uuid>, 
     }
     let (p, c) = usage.unwrap_or((0, 0));
     let r = sqlx::query(
-        "insert into provider_requests (id, workspace_id, key_id, run_id, provider, status, latency_ms, prompt_tokens, completion_tokens, cost_micros)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        "insert into provider_requests (id, workspace_id, key_id, run_id, provider, status, latency_ms, prompt_tokens, completion_tokens, cost_micros, model, user_id, error)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
     )
     .bind(Uuid::now_v7())
     .bind(ws)
@@ -345,6 +349,9 @@ pub async fn record(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uuid>, 
     .bind(p as i64)
     .bind(c as i64)
     .bind(cost)
+    .bind(model)
+    .bind(user)
+    .bind(error)
     .execute(db)
     .await;
     if let Err(e) = r {

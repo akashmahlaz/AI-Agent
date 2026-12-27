@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use anyhow::Result;
-use sqlx::{PgExecutor, PgPool, Row};
+use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 static DATA_ROOT: OnceLock<PathBuf> = OnceLock::new();
@@ -117,7 +117,11 @@ pub enum Phase {
 /// The secrets in scope for `repo`, decrypted, as environment variables.
 /// A value that can't be decrypted is left out (and logged), never passed
 /// on garbled.
-pub async fn secrets_for<'e, E: PgExecutor<'e>>(db: E, workspace_id: Uuid, repo: &str, phase: Phase) -> Result<Vec<(String, String)>> {
+pub async fn secrets_for(db: &sqlx::PgPool, workspace_id: Uuid, repo: &str, phase: Phase) -> Result<Vec<(String, String)>> {
+    // Secrets sealed with the workspace's own key need its data key.
+    if let Err(e) = crate::http::kms::unlock(db, workspace_id).await {
+        tracing::warn!(workspace = %workspace_id, "the workspace's encryption key didn't answer: {e}");
+    }
     let rows = sqlx::query(
         "select s.name, s.ciphertext from secrets s
           where s.workspace_id = $1

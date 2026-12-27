@@ -681,7 +681,7 @@ pub async fn add_secret(State(state): State<AppState>, headers: HeaderMap, Json(
     }
     check_secret(&b)?;
     let list = scope_list(&state, &m, &b.scope, &b.list).await?;
-    let sealed = crate::tools::crypto::encrypt_token(&b.value).map_err(|e| AppError::Internal(e.to_string()))?;
+    let sealed = crate::http::kms::seal(&state.db, m.workspace_id, &b.value).await.map_err(|e| AppError::Internal(e.to_string()))?;
     let mut tx = state.db.begin().await?;
     let n = sqlx::query(
         "insert into secrets (id, workspace_id, name, ciphertext, exposure, scope, scope_list, updated_by) values ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -712,7 +712,7 @@ pub async fn replace_secret(State(state): State<AppState>, headers: HeaderMap, P
     m.require(Perm::RepoSecrets)?;
     check_secret(&b)?;
     let list = scope_list(&state, &m, &b.scope, &b.list).await?;
-    let sealed = crate::tools::crypto::encrypt_token(&b.value).map_err(|e| AppError::Internal(e.to_string()))?;
+    let sealed = crate::http::kms::seal(&state.db, m.workspace_id, &b.value).await.map_err(|e| AppError::Internal(e.to_string()))?;
     let mut tx = state.db.begin().await?;
     let n = sqlx::query("update secrets set ciphertext = $3, exposure = $4, scope = $5, scope_list = $6, updated_by = $7, updated_at = now() where workspace_id = $1 and name = $2")
         .bind(m.workspace_id)

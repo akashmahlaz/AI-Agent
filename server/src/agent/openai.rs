@@ -217,18 +217,6 @@ fn openai_reasoning_effort(level: Option<&str>) -> Option<&'static str> {
     }
 }
 
-pub async fn stream_chat(
-    client: &Client,
-    api_key: &str,
-    base_url: &str,
-    model: &str,
-    messages: &[ChatMessage],
-    tools: &[Value],
-    reasoning_level: Option<&str>,
-) -> Result<impl Stream<Item = Result<OpenAiEvent>> + use<>> {
-    stream_chat_with(client, api_key, None, base_url, model, messages, tools, reasoning_level).await
-}
-
 /// The same, with the key in a header of the endpoint's choosing (a custom
 /// provider's "Auth header"); None or Authorization sends a Bearer token.
 #[allow(clippy::too_many_arguments)]
@@ -378,9 +366,16 @@ async fn send_openai_stream_request(
     let mut retries = Vec::new();
 
     for attempt in 1..=MAX_ATTEMPTS {
-        let response = with_key(client.post(url), api_key, auth_header)
+        // A Bedrock key signs the request (SigV4) rather than riding in it.
+        let bytes = serde_json::to_vec(body)?;
+        let req = if auth_header == Some(crate::agent::cloud::SIGV4) {
+            crate::agent::cloud::sign_if_needed(client.post(url), "POST", url, api_key, auth_header, &bytes, "application/json")?
+        } else {
+            with_key(client.post(url), api_key, auth_header)
+        };
+        let response = req
             .header("content-type", "application/json")
-            .json(body)
+            .body(bytes)
             .send()
             .await
             .with_context(|| format!("sending {label} request"))?;

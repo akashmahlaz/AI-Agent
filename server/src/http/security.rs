@@ -969,7 +969,7 @@ pub async fn scan(state: &AppState, since: DateTime<Utc>) -> AppResult<DateTime<
 
 /// Writes an alert and emails the admins, if the rule is on and the same
 /// alert wasn't sent within `window`.
-async fn fire(state: &AppState, ws: Uuid, rule: &str, title: &str, detail: &str, subject: Option<&str>, window: &str) -> AppResult<()> {
+pub(crate) async fn fire(state: &AppState, ws: Uuid, rule: &str, title: &str, detail: &str, subject: Option<&str>, window: &str) -> AppResult<()> {
     let Some(def) = RULES.iter().find(|r| r.0 == rule) else { return Ok(()) };
     let saved = sqlx::query("select enabled, channels from security_alert_rules where workspace_id = $1 and rule = $2").bind(ws).bind(rule).fetch_optional(&state.db).await?;
     let (enabled, channels): (bool, Vec<String>) = match saved {

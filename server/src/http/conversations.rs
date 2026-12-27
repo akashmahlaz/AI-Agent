@@ -586,6 +586,8 @@ async fn run_compaction(
                     tokio::time::sleep(std::time::Duration::from_millis(750)).await;
                 }
                 let summarise_res = summarise_with_provider(
+                    &state.db,
+                    user_id,
                     &client,
                     &provider,
                     &model,
@@ -771,7 +773,10 @@ fn build_summarisation_prompt(rows: &[&sqlx::postgres::PgRow]) -> String {
 /// Stream a summary from the right provider into `summary` and emit
 /// `text-delta` events through `send`. Returns `Ok(())` if the stream
 /// completed cleanly (caller still needs to check `summary` for emptiness).
+#[allow(clippy::too_many_arguments)]
 async fn summarise_with_provider<F, Fut>(
+    db: &sqlx::PgPool,
+    user_id: Uuid,
     client: &reqwest::Client,
     provider: &str,
     model: &str,
@@ -785,27 +790,28 @@ where
     F: Fn(Value) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
-    use crate::agent::{anthropic, openai};
-    use futures::future::Either;
+    use crate::agent::{gateway, openai};
 
-    let stream = if provider == "anthropic" {
-        let s = anthropic::stream_chat(client, api_key, model, messages, &[], None).await?;
-        Either::Left(Either::Left(s))
-    } else if provider == "openai" && openai::requires_responses_api(model) {
-        let s = openai::stream_responses(
-            client, api_key, base_url, model, messages, &[], None,
-        )
-        .await?;
-        Either::Left(Either::Right(s))
-    } else {
-        let s = openai::stream_chat(client, api_key, base_url, model, messages, &[], None).await?;
-        Either::Right(s)
-    };
+    // Through the gateway, like every model call.
+    let caller = gateway::Caller { db, gov: None, workspace: None, user: user_id, run: None };
+    let target = gateway::Target { provider, model, key: api_key, base_url, client, anthropic_style: false, auth_header: None };
+    let started = std::time::Instant::now();
+    let stream = gateway::open(&caller, &target, messages, messages, &[], None).await?;
     tokio::pin!(stream);
 
     use futures::StreamExt as _;
+    let mut usage = None;
     while let Some(item) = stream.next().await {
-        match item? {
+        let item = match item {
+            Ok(i) => i,
+            Err(e) => {
+                let msg = format!("{e:#}");
+                gateway::record(&caller, &target, crate::agent::relay::status_of(&msg).max(500), started.elapsed(), usage, Some(&msg)).await;
+                return Err(e);
+            }
+        };
+        match item {
+            openai::OpenAiEvent::Usage { prompt_tokens, completion_tokens, .. } => usage = Some((prompt_tokens, completion_tokens)),
             openai::OpenAiEvent::TextDelta(t) => {
                 summary.push_str(&t);
                 send(compact_event("text-delta", json!({ "text": t }))).await;
@@ -815,6 +821,7 @@ where
             _ => {}
         }
     }
+    gateway::record(&caller, &target, 200, started.elapsed(), usage, None).await;
     Ok(())
 }
 
