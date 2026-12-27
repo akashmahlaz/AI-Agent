@@ -1314,7 +1314,8 @@ pub fn spawn_jobs(db: sqlx::PgPool) {
             tick.tick().await;
             let a = sqlx::query("delete from email_codes where expires_at < now() - interval '1 day'").execute(&db).await;
             let b = sqlx::query("delete from password_resets where expires_at < now() - interval '1 day'").execute(&db).await;
-            if let Err(err) = a.and(b) {
+            let c = sqlx::query("delete from webauthn_challenges where expires_at < now()").execute(&db).await;
+            if let Err(err) = a.and(b).and(c) {
                 tracing::warn!("could not clear old codes: {err}");
             }
         }
@@ -1355,6 +1356,15 @@ pub async fn login_two_step(State(state): State<AppState>, headers: HeaderMap, J
     Ok(out)
 }
 
+
+/// A session for someone a passkey just vouched for (it verified the
+/// person on the device, so it stands in for password and code).
+pub(crate) async fn passkey_session(state: &AppState, headers: &HeaderMap, user_id: Uuid) -> AppResult<(HeaderMap, Json<AuthResponse>)> {
+    let row = sqlx::query("select id, email, display_name, avatar_url, password_hash from users where id = $1").bind(user_id).fetch_one(&state.db).await?;
+    let out = issue_auth_response(state, user_from_row(row)?, headers, "passkey").await?;
+    audit::write(&state.db, Audit::person(user_id, "auth.signed_in").after(serde_json::json!({ "method": "passkey" })).req(headers)).await?;
+    Ok(out)
+}
 
 /// Signs in someone their company's identity provider vouched for: the
 /// account for that email (made, verified, if it's new), a session marked

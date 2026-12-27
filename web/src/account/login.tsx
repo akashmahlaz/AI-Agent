@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ApiError, login } from '@/lib/api'
 import { NAME } from '@/lib/brand'
+import { passkeyAutofill } from '@/lib/passkey'
 import { AccountPage, AuBar } from './au-bar'
 import { Check, Moon } from './icons'
 import { clock, NIGHT, NIGHT_END, NIGHT_START, STARS, type NightEvent, type Part } from './login.data'
@@ -40,6 +41,21 @@ export function LoginPage({ next, github, google }: { next?: string; github?: st
   const pwRef = useRef<HTMLInputElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
+  // This device's passkeys show in the email field's suggestions; picking
+  // one signs in with no password.
+  useEffect(() => {
+    const ac = new AbortController()
+    passkeyAutofill(ac.signal)
+      .then((auth) => {
+        if (!auth || ac.signal.aborted) return
+        setEntering(true)
+        timer.current = setTimeout(() => void navigate({ to: safeNext(next) ?? '/chat', replace: true }), reducedMotion() ? 200 : 1000)
+      })
+      .catch((err: unknown) => {
+        if (!ac.signal.aborted) setErrs({ email: err instanceof Error && err.message ? err.message : 'That passkey didn’t work. Sign in with your password.' })
+      })
+    return () => ac.abort()
+  }, [navigate, next])
   const note = (github ? GITHUB_NOTES[github] : undefined) ?? (google ? GOOGLE_NOTES[google] : undefined)
 
   const submit = async (e: FormEvent) => {
@@ -116,7 +132,7 @@ export function LoginPage({ next, github, google }: { next?: string; github?: st
                   className="input"
                   id="email"
                   type="email"
-                  autoComplete="username"
+                  autoComplete="username webauthn"
                   placeholder="you@company.com"
                   aria-describedby="emailErr"
                   aria-invalid={errs.email ? true : undefined}

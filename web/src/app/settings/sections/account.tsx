@@ -8,8 +8,9 @@ import { githubQuery } from '@/lib/queries'
 import { Device, GitHub, Passkey } from '../icons'
 import { AVATAR_GRADIENTS, SESSIONS, TIME_ZONES, type SignedIn } from '../settings.data'
 import s from '../settings.module.css'
-import { cx, emailOk, Sec, useStore, wait } from '../store'
+import { cx, emailOk, Sec, useStore } from '../store'
 import { savePref } from '@/lib/prefs'
+import { addPasskey as makePasskey, type Passkey as PasskeyRow } from '@/lib/passkey'
 
 type Theme = 'light' | 'dark' | 'system'
 
@@ -168,12 +169,27 @@ export function Account() {
     setBad({ name: false, mail: false })
     setUserErr('')
   }
-  // Passkeys need WebAuthn on the server, which isn't built yet.
-  const passkeys = 'None yet'
-  const adding = false
+  // Passkeys on the account (GET /auth/passkeys); adding one asks this
+  // device to make it, then the server keeps its public key.
+  const passkeysQ = useQuery({ queryKey: ['passkeys'], queryFn: () => api<{ passkeys: PasskeyRow[] }>('/auth/passkeys') })
+  const added = (iso: string) => {
+    const d = new Date(iso)
+    return d.toDateString() === new Date().toDateString() ? 'added today' : `added ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
+  }
+  const passkeys = passkeysQ.data?.passkeys.length ? passkeysQ.data.passkeys.map((k) => `${k.name} · ${added(k.createdAt)}`).join(' · ') : 'None yet'
+  const [adding, setAdding] = useState(false)
   const addPasskey = async () => {
-    await wait(0)
-    store.toast("Passkeys aren't available yet. Use GitHub, Google or your password.")
+    setAdding(true)
+    try {
+      await makePasskey()
+      await qc.invalidateQueries({ queryKey: ['passkeys'] })
+      store.toast('Passkey added')
+    } catch (e) {
+      const cancelled = e instanceof DOMException && (e.name === 'NotAllowedError' || e.name === 'AbortError')
+      store.toast(cancelled ? 'No passkey was added' : e instanceof DOMException && e.name === 'InvalidStateError' ? 'This device already has a passkey here' : e instanceof Error ? e.message : 'Could not add the passkey')
+    } finally {
+      setAdding(false)
+    }
   }
   const signOut = async (x: SignedIn & { id: string }) => {
     try {

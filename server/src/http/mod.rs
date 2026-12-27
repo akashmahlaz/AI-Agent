@@ -57,6 +57,7 @@ mod agents_md;
 mod tests_team;
 mod uploads;
 pub(crate) mod workspaces;
+mod passkeys;
 mod task_cleanup;
 mod workspace_danger;
 #[cfg(test)]
@@ -156,6 +157,11 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me).patch(account::patch_me))
         .route("/auth/login/two-step", post(auth::login_two_step))
+        .route("/auth/passkey/options", post(passkeys::sign_in_options))
+        .route("/auth/passkey/sign-in", post(passkeys::sign_in))
+        .route("/auth/passkeys", get(passkeys::list).post(passkeys::register))
+        .route("/auth/passkeys/options", post(passkeys::register_options))
+        .route("/auth/passkeys/{id}", delete(passkeys::remove))
         .route("/auth/verify-email", post(auth::verify_email))
         .route("/auth/verify-email/resend", post(auth::resend_code))
         .route("/auth/password-reset", post(auth::password_reset))
