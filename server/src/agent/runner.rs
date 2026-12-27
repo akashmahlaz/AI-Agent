@@ -971,6 +971,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             }
         };
         tokio::pin!(stream);
+        // The design canvas draws artboards while the model writes them.
+        let mut design_drafts = super::design::Drafts::default();
 
         while let Some(event) = stream.next().await {
             if handle.cancel.is_cancelled() {
@@ -1041,6 +1043,12 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                     }
                 }
                 OpenAiEvent::ToolCallInputDelta { id, arguments, .. } => {
+                    if spec.design.is_some() && streamed_tool_info.iter().any(|(i, n)| i == &id && n == "design_canvas") {
+                        for draft in design_drafts.feed(&id, &arguments) {
+                            handle.emit(&draft).await?;
+                        }
+                        continue;
+                    }
                     let parsed = normalize_tool_arguments(&arguments);
                     handle
                         .emit(&events::tool_call_input_streaming(&id, &parsed))

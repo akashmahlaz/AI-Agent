@@ -127,6 +127,17 @@ export function Providers() {
         <h2>
           Providers<span className={s.sp} />
           <input className={cx(s.inp, s.findp)} placeholder="Find a provider" aria-label="Find a provider" style={{ height: 34 }} value={find} onChange={(e) => setFind(e.target.value)} />
+          <button
+            type="button"
+            className={s.btn}
+            style={{ marginLeft: 8 }}
+            onClick={() => {
+              document.getElementById('cName')?.closest('form')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              document.getElementById('cName')?.focus({ preventScroll: true })
+            }}
+          >
+            + Add a custom provider
+          </button>
         </h2>
         <div className={cx(s.card, s.plist)}>
           {error && <div className={s.empty}>Providers are unavailable: {error.message}</div>}
@@ -428,7 +439,7 @@ function CustomProvider({ onAdd }: { onAdd: (row: Row, key: string, url: string,
   return (
     <div className={cx(s.blk, s.custom)}>
       <h2>
-        Custom provider <small>Any endpoint that speaks a supported API</small>
+        Add a custom provider <small>Your own gateway, a local model server, or any company that speaks the OpenAI or Anthropic API. Add as many as you like.</small>
       </h2>
       <form className={s.card} noValidate onSubmit={submit}>
         <div className={s.form2}>

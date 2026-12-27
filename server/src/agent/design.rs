@@ -54,6 +54,12 @@ pub struct DesignReq {
     /// The artboard to build or to focus on.
     #[serde(default)]
     pub artboard: Option<String>,
+    /// Every artboard to build, when the person picked several.
+    #[serde(default)]
+    pub artboards: Option<Vec<String>>,
+    /// screens (a flow), page, wireframe or redesign.
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 impl DesignReq {
@@ -85,6 +91,19 @@ pub struct Artboard {
     pub height: u32,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
+    /// The row it sits in on the canvas ("Flow", "Options for Pay").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    /// Where it leads in the flow: arrows on the canvas, taps in Prototype.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<Link>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct Link {
+    pub to: String,
+    #[serde(default)]
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -414,6 +433,26 @@ pub fn patch(ws: &Workspace, slug: &str, p: Patch, by: &str) -> Result<Manifest>
     Ok(m)
 }
 
+/// The build brief for several artboards: the picked one's brief, plus
+/// the list the person chose to build together.
+fn write_handoff_many(ws: &Workspace, m: &Manifest, ids: &[String]) -> Result<()> {
+    let Some(first) = ids.first() else { return Ok(()) };
+    write_handoff(ws, m, first)?;
+    if ids.len() > 1 {
+        let path = dir(ws, &m.slug)?.join("HANDOFF.md");
+        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+        text.push_str("\n## Every screen to build\n");
+        for id in ids {
+            if let Some(a) = m.artboards.iter().find(|a| &a.id == id) {
+                let links: Vec<String> = a.links.iter().map(|l| format!("{} → `{}`", if l.label.is_empty() { "leads" } else { &l.label }, l.to)).collect();
+                text.push_str(&format!("- `{ROOT}/{}/{}.html` ({}){}\n", m.slug, a.id, a.name, if links.is_empty() { String::new() } else { format!(": {}", links.join(", ")) }));
+            }
+        }
+        std::fs::write(path, text)?;
+    }
+    Ok(())
+}
+
 /// The build brief for the picked artboard, in the repository next to it,
 /// so the build reads it from disk on any later run (the gap in Claude
 /// Code's /design, where the pick lives only on a web page).
@@ -454,6 +493,27 @@ fn write_handoff(ws: &Workspace, m: &Manifest, id: &str) -> Result<()> {
 }
 
 pub fn tool_definitions() -> Vec<Value> {
+    let artboards = json!({ "type": "array", "maxItems": 8, "items": { "type": "object", "additionalProperties": false, "required": ["name", "html"], "properties": {
+                    "id": { "type": "string", "description": "Stable id (lower-case-dashed). Reuse it to update an artboard." },
+                    "name": { "type": "string", "description": "Short option name, e.g. 'A · Calm editorial'." },
+                    "device": { "type": "string", "enum": ["desktop", "tablet", "mobile", "watch", "poster"] },
+                    "width": { "type": "integer" },
+                    "height": { "type": "integer" },
+                    "html": { "type": "string" },
+                    "notes": { "type": "string", "description": "The idea behind this option and its trade-off, one or two lines." },
+                    "group": { "type": "string", "description": "The canvas row it belongs to, e.g. 'Flow' or 'Options for Pay'." },
+                    "links": { "type": "array", "description": "The screens it leads to in the flow: drawn as arrows, followed in Prototype.", "items": { "type": "object", "additionalProperties": false, "required": ["to"], "properties": {
+                        "to": { "type": "string", "description": "The id of the artboard it leads to." },
+                        "label": { "type": "string", "description": "What leads there, e.g. 'Checkout'." }
+                    } } }
+                } } });
+    let tweaks = json!({ "type": "array", "description": "Live controls for the person: each sets one CSS custom property on every artboard.", "items": { "type": "object", "additionalProperties": false, "required": ["id", "label", "kind", "var", "value"], "properties": {
+                    "id": { "type": "string" }, "label": { "type": "string" },
+                    "kind": { "type": "string", "enum": ["range", "color", "select"] },
+                    "var": { "type": "string", "description": "CSS custom property, e.g. --radius." },
+                    "min": { "type": "number" }, "max": { "type": "number" }, "step": { "type": "number" },
+                    "unit": { "type": "string" }, "value": {}, "options": { "type": "array", "items": { "type": "string" } }
+                } } });
     vec![
         json!({ "type": "function", "function": {
             "name": "design_system",
@@ -470,22 +530,9 @@ pub fn tool_definitions() -> Vec<Value> {
                 "title": { "type": "string" },
                 "brief": { "type": "string", "description": "One or two sentences: what this design is for and for whom." },
                 "mode": { "type": "string", "enum": ["merge", "replace"] },
-                "artboards": { "type": "array", "maxItems": 8, "items": { "type": "object", "additionalProperties": false, "required": ["name", "html"], "properties": {
-                    "id": { "type": "string", "description": "Stable id (lower-case-dashed). Reuse it to update an artboard." },
-                    "name": { "type": "string", "description": "Short option name, e.g. 'A · Calm editorial'." },
-                    "device": { "type": "string", "enum": ["desktop", "tablet", "mobile", "watch", "poster"] },
-                    "width": { "type": "integer" },
-                    "height": { "type": "integer" },
-                    "html": { "type": "string" },
-                    "notes": { "type": "string", "description": "The idea behind this option and its trade-off, one or two lines." }
-                } } },
-                "tweaks": { "type": "array", "description": "Live controls for the person: each sets one CSS custom property on every artboard.", "items": { "type": "object", "additionalProperties": false, "required": ["id", "label", "kind", "var", "value"], "properties": {
-                    "id": { "type": "string" }, "label": { "type": "string" },
-                    "kind": { "type": "string", "enum": ["range", "color", "select"] },
-                    "var": { "type": "string", "description": "CSS custom property, e.g. --radius." },
-                    "min": { "type": "number" }, "max": { "type": "number" }, "step": { "type": "number" },
-                    "unit": { "type": "string" }, "value": {}, "options": { "type": "array", "items": { "type": "string" } }
-                } } }
+                "artboards": artboards,
+                "tweaks": tweaks
+
             } }
         } }),
     ]
@@ -547,6 +594,10 @@ struct ArtIn {
     html: String,
     #[serde(default)]
     notes: Option<String>,
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
+    links: Option<Vec<Link>>,
 }
 
 fn canvas(ws: &Workspace, input: &Value) -> Result<Value> {
@@ -607,6 +658,15 @@ fn canvas(ws: &Workspace, input: &Value) -> Result<Value> {
             height: a.height.filter(|h| (120..=8000).contains(h)).unwrap_or(dh),
             device,
             notes: a.notes.unwrap_or_default().chars().take(600).collect(),
+            group: a.group.unwrap_or_default().chars().take(60).collect(),
+            links: a
+                .links
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|l| valid_slug(&slugify(&l.to)))
+                .take(8)
+                .map(|l| Link { to: slugify(&l.to), label: l.label.chars().take(40).collect() })
+                .collect(),
         };
         std::fs::write(d.join(format!("{id}.html")), a.html)?;
         match m.artboards.iter_mut().find(|x| x.id == id) {
@@ -663,19 +723,33 @@ pub fn prompt(req: &DesignReq, ws: &Workspace, has_repo: bool) -> String {
     } else {
         "There is no repository, so choose a fresh, specific visual language and state it in the notes."
     };
+    let kind = match req.kind.as_deref() {
+        Some("page") => "This is one page (a landing, settings or dashboard page): draw it as a tall desktop artboard per option.",
+        Some("wireframe") => "Draw wireframes: grays and simple boxes, real labels, no color or imagery, so the layout is agreed first.",
+        Some("redesign") => "This is a redesign: find the screen in the repository first, draw it as it is today as the first artboard (group \"Today\"), then the new options.",
+        _ => "Draw the screens as a flow, high fidelity.",
+    };
     let mut text = String::from("\n\n<designMode>\n");
     match req.action() {
         "build" => {
             let slug = req.slug.clone().unwrap_or_default();
-            let picked = req
-                .artboard
-                .clone()
-                .or_else(|| read_manifest(ws, &slug).ok().and_then(|m| m.picked))
-                .unwrap_or_default();
+            let manifest = read_manifest(ws, &slug).ok();
+            let mut ids: Vec<String> = req.artboards.clone().unwrap_or_default().into_iter().filter(|a| valid_slug(a)).collect();
+            if ids.is_empty() {
+                if let Some(a) = req.artboard.clone().or_else(|| manifest.as_ref().and_then(|m| m.picked.clone())) {
+                    ids.push(a);
+                }
+            }
+            if let Some(m) = &manifest {
+                let _ = write_handoff_many(ws, m, &ids);
+            }
+            let list: Vec<String> = ids.iter().map(|id| format!("`{ROOT}/{slug}/{id}.html`")).collect();
             text.push_str(&format!(
-                "The person picked a design to build. Read `{ROOT}/{slug}/HANDOFF.md` and the artboard `{ROOT}/{slug}/{picked}.html` first. \
-                 Build it in the app's real code with its own components and tokens (`{SYSTEM_FILE}`), matching the artboard's layout, spacing, type and color exactly, responsive, with every state it shows. \
-                 Don't paste the artboard's HTML into the app. The Reviewer checks the result against the artboard and lists any visible differences."
+                "The person picked screens to build. Read `{ROOT}/{slug}/HANDOFF.md` and these artboards first: {}. \
+                 Build them in the app's real code with its own components and tokens (`{SYSTEM_FILE}`), matching each artboard's layout, spacing, type and color exactly, responsive, with every state it shows, \
+                 and wire the flow between them where the artboards link (`data-go`). \
+                 Don't paste the artboards' HTML into the app. The Reviewer checks the result against each artboard and lists any visible differences.",
+                list.join(", ")
             ));
         }
         action => {
@@ -683,7 +757,11 @@ pub fn prompt(req: &DesignReq, ws: &Workspace, has_repo: bool) -> String {
                 "You are working as a product designer, not a coder. Do not change the app's source files. {style}\n\
                  Draw with `design_canvas`: each artboard is one complete, self-contained HTML page with an inline <style> block, real content (no lorem ipsum), \
                  no <script>, images as inline SVG or CSS. Put the main colors, radius and spacing in CSS custom properties on :root and offer 2 to 6 `tweaks` for them so the person can tune live. \
-                 Give each element meaningful class names. Device: {device}.\n"
+                 Give each element meaningful class names. Device: {device}.\n\
+                 The person watches the canvas while you draw, so call `design_canvas` once per artboard, in the order a person meets the screens, with mode merge and the same slug every time. \
+                 Put each artboard in a `group` (a canvas row such as \"Flow\" or \"Options for Pay\"), and set `links` to the screens it leads to so the canvas draws the flow. \
+                 On every element that leads to another screen (a button, a card, a tab), add `data-go=\"<artboard id>\"` so the person can tap through it in Prototype. \
+                 {kind}\n"
             ));
             if action == "refine" {
                 let slug = req.slug.clone().unwrap_or_default();
@@ -855,4 +933,111 @@ pub fn scan(root: &Path) -> Value {
         "components": components,
         "cssFiles": css_files,
     })
+}
+
+// ---------------------------------------------------------------- live drawing
+
+/// Turns the streaming arguments of a `design_canvas` call into small
+/// `data-design-draft` events, so the canvas draws each artboard while the
+/// model is still writing it. Partial JSON is closed off and parsed at most
+/// every ~1.5 KB; each event carries only the HTML added since the last one.
+#[derive(Default)]
+pub struct Drafts {
+    calls: std::collections::HashMap<String, DraftCall>,
+}
+
+#[derive(Default)]
+struct DraftCall {
+    seen: usize,
+    sent: Vec<usize>,
+}
+
+impl Drafts {
+    pub fn feed(&mut self, id: &str, args: &str) -> Vec<Value> {
+        let call = self.calls.entry(id.to_owned()).or_default();
+        if call.seen != 0 && args.len() < call.seen + 1_500 {
+            return Vec::new();
+        }
+        call.seen = args.len();
+        let Some(v) = close_partial_json(args) else { return Vec::new() };
+        let title = v.get("title").and_then(Value::as_str).unwrap_or("");
+        let slug = v.get("slug").and_then(Value::as_str).map(slugify).unwrap_or_else(|| slugify(title));
+        let mut out = Vec::new();
+        let Some(arts) = v.get("artboards").and_then(Value::as_array) else { return out };
+        for (i, a) in arts.iter().enumerate() {
+            let html = a.get("html").and_then(Value::as_str).unwrap_or("");
+            while call.sent.len() <= i {
+                call.sent.push(usize::MAX);
+            }
+            let from = if call.sent[i] == usize::MAX { 0 } else { call.sent[i] };
+            if call.sent[i] != usize::MAX && html.len() <= from {
+                continue;
+            }
+            let mut start = from.min(html.len());
+            while !html.is_char_boundary(start) {
+                start -= 1;
+            }
+            out.push(json!({ "type": "data-design-draft", "data": {
+                "toolCallId": id, "slug": slug, "title": title, "i": i,
+                "id": a.get("id").and_then(Value::as_str).map(slugify),
+                "name": a.get("name"), "device": a.get("device"), "group": a.get("group"),
+                "width": a.get("width"), "height": a.get("height"),
+                "from": start, "append": &html[start..],
+            } }));
+            call.sent[i] = html.len();
+        }
+        out
+    }
+}
+
+/// Closes a JSON document cut off mid-stream (an open string, array or
+/// object) and parses it; None while it ends somewhere that can't be closed.
+fn close_partial_json(s: &str) -> Option<Value> {
+    let mut out = String::with_capacity(s.len() + 16);
+    let mut stack: Vec<char> = Vec::new();
+    let (mut in_str, mut esc) = (false, false);
+    for ch in s.chars() {
+        out.push(ch);
+        if in_str {
+            if esc {
+                esc = false;
+            } else if ch == '\\' {
+                esc = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_str = true,
+            '{' => stack.push('}'),
+            '[' => stack.push(']'),
+            '}' | ']' => {
+                stack.pop();
+            }
+            _ => {}
+        }
+    }
+    if in_str {
+        if esc {
+            out.pop();
+        }
+        if let Some(pos) = out.rfind("\\u") {
+            if out.len() - pos < 6 {
+                out.truncate(pos);
+            }
+        }
+        out.push('"');
+    }
+    let trimmed = out.trim_end().len();
+    out.truncate(trimmed);
+    if out.ends_with(',') {
+        out.pop();
+    } else if out.ends_with(':') {
+        out.push_str("null");
+    }
+    for c in stack.iter().rev() {
+        out.push(*c);
+    }
+    serde_json::from_str(&out).ok()
 }
