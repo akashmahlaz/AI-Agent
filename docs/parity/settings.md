@@ -34,8 +34,8 @@ One page for everything you set once: your account and sign-in, notifications an
 | settings-024 | Account | Send with Enter | Switch; off means ⌘+Enter sends | real | nothing (PUT /preferences sendWithEnter; with it off, Enter adds a line and ⌘/Ctrl + Enter sends) |
 | settings-025 | Account | Signing in: GitHub | "Signed in as @akash · Connected" | real | GitHub status (GET /integrations/github/status); app offers Connect when not connected |
 | settings-026 | Account | Signing in: Google | (not in design) | missing | Server has Google OAuth; the row isn't shown. Needs GET /auth/methods per user (linked identities) |
-| settings-027 | Account | Passkeys list | "MacBook Pro · added Oct 12" | missing (shows "None yet": no passkeys exist) | WebAuthn: passkeys table + GET /auth/passkeys |
-| settings-028 | Account | Add a passkey | Button → "Waiting for your device…" spinner → list adds "This device · added today", toast | missing (the button says passkeys aren't available yet) | WebAuthn registration: POST /auth/passkeys/options + POST /auth/passkeys/verify; sign-in with passkey on login |
+| settings-027 | Account | Passkeys list | "MacBook Pro · added Oct 12" | real | nothing (GET /auth/passkeys lists "Chrome on Mac · added Oct 12" per passkey) |
+| settings-028 | Account | Add a passkey | Button → "Waiting for your device…" spinner → list adds "This device · added today", toast | real | nothing (POST /auth/passkeys/options, then POST /auth/passkeys checks the challenge, origin, site and the device's check of the person, and keeps the public key; passkeys then sign in from the email field's suggestions on the login page through POST /auth/passkey/options and /auth/passkey/sign-in; DELETE /auth/passkeys/{id}) |
 | settings-029 | Account | Where you're signed in | Rows per device (Mac · Chrome, New Delhi · this device "Current"; iPhone; Windows) | real | nothing (GET /auth/sessions: device, address, last seen, current) |
 | settings-030 | Account | Sign out one session | Removes the row, toast "Signed out of …" | real | nothing (DELETE /auth/sessions/{id}) |
 | settings-031 | Account | Sign out everywhere else | Keeps only the current one; disabled when only one | real | nothing (POST /auth/sessions/revoke-all keepCurrent) |
@@ -129,7 +129,7 @@ One page for everything you set once: your account and sign-in, notifications an
 ## Server work this page needs
 - Profile: PATCH /auth/me (display_name, username, avatar colour, email with confirmation link), users.created_at and role in /auth/me
 - Preferences on the user: default_effort, time_zone, send_with_enter (read by the composer)
-- Passkeys (WebAuthn register + sign in), sessions list and revoke (one, all others)
+- Sessions list and revoke (one, all others); passkeys done (register, list, sign in from autofill)
 - Notifications: notification_prefs, devices (push tokens), test push (APNs/FCM), quiet hours, email sender for each event, in-app inbox
 - Workspaces: workspaces, members, invites (email), roles enforced on every endpoint, transfer ownership, pause/resume all runs, scheduled delete + restore, export job
 - Per-agent routing (agent_routes) and real separate agents; a model call gateway with a call log; key encryption at rest (done Dec 26)
@@ -140,4 +140,4 @@ One page for everything you set once: your account and sign-in, notifications an
 - Usage metering: workspace hours per day from sandbox time, tasks, PRs, tokens per period, by repository (and by agent once agents are real); 80%/100% alerts, overage rule and spending cap enforced on POST /agent/runs
 
 ## Counts
-real: 69 · real (client only): 25 · sample: 3 · simulated: 6 · missing: 4 · differs: 10 · total: 117
+real: 71 · real (client only): 25 · sample: 3 · simulated: 6 · missing: 2 · differs: 10 · total: 117
