@@ -154,13 +154,10 @@ pub async fn models(provider: &str, saved: &str, who: &str) -> Result<Vec<String
     match provider {
         "azure" => bail!("azure models are read through the OpenAI-compatible list"),
         "vertex" => {
-            let v: Value = serde_json::from_str(saved)?;
             let token = access(provider, saved, who).await?.key;
-            let project = v["project"].as_str().unwrap_or("");
             let resp = client
                 .get("https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=200")
                 .bearer_auth(&token)
-                .header("x-goog-user-project", project)
                 .send()
                 .await
                 .context("asking Vertex AI for its models")?;
