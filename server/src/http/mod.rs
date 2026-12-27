@@ -53,6 +53,7 @@ pub(crate) mod support;
 mod tokens;
 pub(crate) mod settings;
 mod team;
+pub(crate) mod bench;
 pub(crate) mod board;
 mod agents_md;
 #[cfg(test)]
@@ -218,6 +219,11 @@ pub fn router(state: AppState) -> Router {
         .route("/invites/{token}/request-new", post(invites::request_new))
         .route("/enterprise", get(workspaces::enterprise).post(workspaces::create_enterprise))
         .route("/workspaces/{id}/github", get(workspaces::github_settings).patch(workspaces::set_github_settings))
+        .route("/bench/suites", get(bench::suites))
+        .route("/bench/suites/{name}", get(bench::suite).put(bench::save_suite))
+        .route("/bench/runs", get(bench::list).post(bench::start))
+        .route("/bench/runs/{id}", get(bench::show))
+        .route("/bench/runs/{id}/cancel", post(bench::cancel))
         .route("/agent/runs", post(agent::create_run))
         .route("/agent/runs/{id}/sse", get(agent::sse_run))
         .route("/agent/runs/{id}/cancel", post(agent::cancel_run))

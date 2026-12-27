@@ -81,6 +81,8 @@ pub enum OpenAiEvent {
         prompt_tokens: u64,
         completion_tokens: u64,
         total_tokens: u64,
+        /// Prompt tokens the provider read from its prompt cache.
+        cached_tokens: u64,
     },
     /// Provider request was rate limited and retried before streaming began.
     ProviderRetry {
@@ -213,6 +215,7 @@ fn supports_stream_options(base_url: &str) -> bool {
         || base_url.contains("api.groq.com")
         || base_url.contains("api.deepseek.com")
         || base_url.contains(".openai.azure.com/openai/v1")
+        || base_url.contains("llm.chutes.ai")
 }
 
 /// Map UI-level reasoning hint ("none"|"auto"|"low"|"medium"|"high") to
@@ -584,8 +587,9 @@ fn parse_sse(
                         let prompt_tokens = usage.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0);
                         let completion_tokens = usage.get("completion_tokens").and_then(Value::as_u64).unwrap_or(0);
                         let total_tokens = usage.get("total_tokens").and_then(Value::as_u64).unwrap_or(prompt_tokens + completion_tokens);
+                        let cached_tokens = usage.pointer("/prompt_tokens_details/cached_tokens").and_then(Value::as_u64).unwrap_or(0);
                         if total_tokens > 0 {
-                            yield OpenAiEvent::Usage { prompt_tokens, completion_tokens, total_tokens };
+                            yield OpenAiEvent::Usage { prompt_tokens, completion_tokens, total_tokens, cached_tokens };
                         }
                     }
 
@@ -832,8 +836,9 @@ fn parse_responses_sse(
                                 let prompt_tokens = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
                                 let completion_tokens = usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
                                 let total_tokens = usage.get("total_tokens").and_then(Value::as_u64).unwrap_or(prompt_tokens + completion_tokens);
+                                let cached_tokens = usage.pointer("/input_tokens_details/cached_tokens").and_then(Value::as_u64).unwrap_or(0);
                                 if total_tokens > 0 {
-                                    yield OpenAiEvent::Usage { prompt_tokens, completion_tokens, total_tokens };
+                                    yield OpenAiEvent::Usage { prompt_tokens, completion_tokens, total_tokens, cached_tokens };
                                 }
                             }
                             let mut tool_calls: Vec<(usize, ToolCall)> = tool_call_indices.drain().collect();

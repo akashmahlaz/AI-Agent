@@ -320,9 +320,23 @@ pub fn describe(status: u16) -> &'static str {
     }
 }
 
+/// What one model request read from the prompt cache, and how long its
+/// first token took.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Timing {
+    pub cached_tokens: u64,
+    pub first_token: Option<Duration>,
+}
+
 /// Records one model request (the gateway calls this for every one).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub async fn record(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uuid>, run: Option<Uuid>, user: Uuid, provider: &str, model: &str, status: u16, latency: Duration, usage: Option<(u64, u64)>, error: Option<&str>) {
+    record_with(db, gov, workspace, run, user, provider, model, status, latency, usage, error, Timing::default()).await;
+}
+
+/// [`record`] with the cache reads and the time to the first token.
+#[allow(clippy::too_many_arguments)]
+pub async fn record_with(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uuid>, run: Option<Uuid>, user: Uuid, provider: &str, model: &str, status: u16, latency: Duration, usage: Option<(u64, u64)>, error: Option<&str>, timing: Timing) {
     let key_id = gov.and_then(|g| g.current_key());
     let ws = gov.map(|g| g.workspace_id).or(workspace);
     let mut cost = None;
@@ -336,8 +350,8 @@ pub async fn record(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uuid>, 
     }
     let (p, c) = usage.unwrap_or((0, 0));
     let r = sqlx::query(
-        "insert into provider_requests (id, workspace_id, key_id, run_id, provider, status, latency_ms, prompt_tokens, completion_tokens, cost_micros, model, user_id, error)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+        "insert into provider_requests (id, workspace_id, key_id, run_id, provider, status, latency_ms, prompt_tokens, completion_tokens, cost_micros, model, user_id, error, cached_tokens, ttft_ms)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
     )
     .bind(Uuid::now_v7())
     .bind(ws)
@@ -352,6 +366,8 @@ pub async fn record(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uuid>, 
     .bind(model)
     .bind(user)
     .bind(error)
+    .bind(timing.cached_tokens as i64)
+    .bind(timing.first_token.map(|d| d.as_millis().min(i32::MAX as u128) as i32))
     .execute(db)
     .await;
     if let Err(e) = r {
