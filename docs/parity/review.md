@@ -23,7 +23,7 @@ The hand-off page between the agents and a pull request. It tells the story of t
 | review-013 | Contents rail | Viewed progress | "Viewed 0 of 9" with a bar; viewed files dim in the tree | real (client only) | Viewed marks are lost on reload. Needs saved review state: review_file_views (conversation_id, user_id, path, viewed_at) or per-user localStorage keyed by task |
 | review-014 | Summary | State pill | "Ready for review · worked 13m 52s" | real | nothing (the top-level runs' time) |
 | review-015 | Summary | Title | Task title | real | nothing |
-| review-016 | Summary | Lead | A written hand-off paragraph of what changed and what to look at | differs | Real task shows the first paragraph of the user's request. Needs an agent-written hand-off summary saved at run end (runs.summary or a `handoff` part) |
+| review-016 | Summary | Lead | A written hand-off paragraph of what changed and what to look at | real | The review page's lead is the agent's last reply (what it changed and what it ran), else the request |
 | review-017 | Summary | Stat: files | "9 files" | real | nothing |
 | review-018 | Summary | Stat: +/− | "+412 −88"; updates after a fix (+4) | real | Refreshes after a live ask (invalidates /changes) |
 | review-019 | Summary | Stat: tests passed | "212 tests passed"; becomes 213 after the fix | real | nothing (the Tester's recorded checks, run_checks) |
