@@ -14,6 +14,8 @@ export interface Person {
   userId: string
   name: string
   role: ThreadRole
+  /** The owner, or an editor whose messages reach the agent without asking. */
+  steers?: boolean
   here: boolean
   focus?: Focus | null
   verdict?: 'approve' | 'changes' | null
@@ -45,6 +47,8 @@ export interface ThreadView {
   people: Person[]
   drafts: Draft[]
   queued: Queued[]
+  /** Teammates' suggestions waiting for the owner. */
+  suggestions: Queued[]
   seq: number
   running: boolean
 }
@@ -84,6 +88,37 @@ export interface ThreadStep {
   at: string
   undoneAt: string | null
   undoneBy: string | null
+  /** What the agent said with the step. */
+  note: string | null
+  /** The people's words the agent had read since its previous step. */
+  asked: { userId: string | null; name: string | null; text: string; approvedBy: string | null }[]
+}
+
+export interface BlameLine {
+  t: string
+  /** The step of the file (1-based) whose agent wrote it. */
+  step?: number
+  /** Or the person who wrote it by hand (id may be unknown). */
+  person?: string | null
+  name?: string | null
+}
+
+export interface BlameStep {
+  id: string
+  index: number
+  agent: string | null
+  agentName: string | null
+  note: string | null
+  asked: ThreadStep['asked']
+  at: string
+  undone: boolean
+}
+
+export interface Blame {
+  path: string
+  lines: BlameLine[]
+  steps: BlameStep[]
+  upto: number
 }
 
 export interface ThreadEvent {
@@ -121,6 +156,17 @@ export const threadEventsQuery = (id: string) => ({
   queryFn: () => api<{ events: ThreadEvent[]; more: boolean }>(`${base(id)}/events?after=0&limit=200`),
 })
 
+export const blameQuery = (id: string, path: string, upto: number | null) => ({
+  queryKey: ['thread-blame', id, path, upto] as const,
+  queryFn: () => api<Blame>(`${base(id)}/blame?path=${encodeURIComponent(path)}${upto == null ? '' : `&upto=${upto}`}`),
+  staleTime: 10_000,
+})
+
+export const creditsQuery = (id: string) => ({
+  queryKey: ['thread-credits', id] as const,
+  queryFn: () => api<{ people: { userId: string; name: string }[]; agents: string[]; text: string | null }>(`${base(id)}/credits`),
+})
+
 const patch = <T>(path: string, body: unknown) => api<T>(path, { method: 'PATCH', body: JSON.stringify(body) })
 const put = <T>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body: JSON.stringify(body) })
 const del = <T>(path: string) => api<T>(path, { method: 'DELETE' })
@@ -129,9 +175,9 @@ export const thread = {
   settings: (id: string, b: { access?: string; steer?: string }) => patch<{ access: string; steer: string }>(base(id), b),
   people: (id: string, q: string) =>
     api<{ people: { userId: string; name: string; email: string }[] }>(`${base(id)}/people?q=${encodeURIComponent(q)}`).then((r) => r.people),
-  add: (id: string, userId: string, role: 'editor' | 'viewer') =>
+  add: (id: string, userId: string, role: 'editor' | 'viewer' | 'steer') =>
     post<{ userId: string; name: string; role: string; note: string | null }>(`${base(id)}/members`, { userId, role }),
-  role: (id: string, userId: string, role: 'editor' | 'viewer') => patch<{ role: string; note: string | null }>(`${base(id)}/members/${userId}`, { role }),
+  role: (id: string, userId: string, role: 'editor' | 'viewer' | 'steer') => patch<{ role: string; note: string | null }>(`${base(id)}/members/${userId}`, { role }),
   remove: (id: string, userId: string) => del<{ ok: true }>(`${base(id)}/members/${userId}`),
   join: (id: string) => post<{ role: ThreadRole }>(`${base(id)}/join`, {}),
   draft: (id: string, body: string) => put<{ ok: true }>(`${base(id)}/draft`, { body }),
@@ -143,6 +189,9 @@ export const thread = {
   patchComment: (id: string, cid: string, b: { state?: 'open' | 'resolved'; body?: string }) => patch<{ state: string }>(`${base(id)}/comments/${cid}`, b),
   verdict: (id: string, verdict: 'approve' | 'changes', note?: string) => post<{ verdict: string }>(`${base(id)}/verdict`, { verdict, note }),
   undo: (id: string, stepId: string) => post<{ ok: true; files: string[] }>(`${base(id)}/steps/${stepId}/undo`, {}),
+  redo: (id: string, stepId: string) => post<{ ok: true; files: string[] }>(`${base(id)}/steps/${stepId}/redo`, {}),
+  suggestion: (id: string, seq: number, action: 'steer' | 'dismiss', text?: string) =>
+    post<{ ok: true }>(`${base(id)}/suggestions/${seq}`, { action, text }),
 }
 
 /** How a transcript row the thread saved reads: who wrote what to the agent. */

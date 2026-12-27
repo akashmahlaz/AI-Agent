@@ -37,8 +37,15 @@ export function useThread(id: string | undefined) {
       if (!e.type.startsWith('thread.') || e.data?.task !== id) return
       later(['thread', id])
       if (e.type === 'thread.comment' || (e.type === 'thread.event' && (e.data?.event as { kind?: string } | undefined)?.kind === 'comment')) later(['thread-comments', id])
-      if (e.type === 'thread.event') later(['thread-events', id])
-      if (e.type === 'thread.step') later(['thread-steps', id])
+      if (e.type === 'thread.event') {
+        later(['thread-events', id])
+        later(['thread-credits', id])
+      }
+      if (e.type === 'thread.step') {
+        later(['thread-steps', id])
+        later(['thread-blame', id])
+        later(['conversation', id])
+      }
       // The agent read the thread: its message is now in the transcript.
       if (e.type === 'thread.delivered') {
         later(['conversation', id])
@@ -46,7 +53,7 @@ export function useThread(id: string | undefined) {
       }
       // A teammate saved a file: the panels show it.
       if (e.type === 'thread.event' && (e.data?.event as { kind?: string } | undefined)?.kind === 'file.edited') {
-        void queryClient.invalidateQueries({ predicate: (x) => ['files', 'changes', 'new-file'].includes(x.queryKey[0] as string) && x.queryKey[1] === id })
+        void queryClient.invalidateQueries({ predicate: (x) => ['files', 'changes', 'new-file', 'thread-blame'].includes(x.queryKey[0] as string) && x.queryKey[1] === id })
       }
     })
     const all = timers.current
