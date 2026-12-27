@@ -72,7 +72,7 @@ export function Providers() {
     client.setQueryData<ProviderState>(providersQuery.queryKey, (old) => fn(old ?? { profiles: [], defaultModel: '' }))
   const refresh = () => client.invalidateQueries({ queryKey: providersQuery.queryKey })
 
-  const connect = async (row: Row, apiKey: string, baseUrl: string, model?: string, extra?: CustomExtra) => {
+  const connect = async (row: Row, apiKey: string, baseUrl: string, model?: string, extra?: CustomExtra | CloudExtra) => {
     const res = await providerPost<{ profile: Profile; models?: { id?: string }[]; defaultModel?: string }>({
       provider: row.id,
       apiKey,
@@ -139,8 +139,8 @@ export function Providers() {
               defaultModel={defaultModel}
               onOpen={() => setOpenForm(row.id)}
               onCancel={() => setOpenForm(null)}
-              onConnect={async (key, url) => {
-                await connect(row, key, url)
+              onConnect={async (key, url, extra) => {
+                await connect(row, key, url, undefined, extra)
                 setOpenForm(null)
                 store.toast(`${row.name} connected. You can route agents to it now.`)
               }}
@@ -179,7 +179,7 @@ function ProviderRow({
   defaultModel: string
   onOpen: () => void
   onCancel: () => void
-  onConnect: (key: string, url: string) => Promise<void>
+  onConnect: (key: string, url: string, extra?: CloudExtra) => Promise<void>
   onDisconnect: () => void
   onDefault: (spec: string) => void
 }) {
@@ -204,7 +204,7 @@ function ProviderRow({
             </select>
           </label>
         )}
-        {open && <ConnectForm row={row} onConnect={onConnect} />}
+        {open && (CLOUD.has(row.id) ? <CloudForm row={row} onConnect={onConnect} /> : <ConnectForm row={row} onConnect={onConnect} />)}
       </div>
       <div className={s.rc}>
         {p ? (
@@ -278,6 +278,96 @@ function ConnectForm({ row, onConnect }: { row: Row; onConnect: (key: string, ur
           </>
         ) : (
           'Save key'
+        )}
+      </button>
+      {err && <span className={s.err}>{err}</span>}
+    </div>
+  )
+}
+
+/** What a cloud provider's connection sends instead of a plain key. */
+interface CloudExtra {
+  projectId?: string
+  serviceAccount?: string
+  roleArn?: string
+  region?: string
+}
+const CLOUD = new Set(['azure', 'vertex', 'bedrock'])
+const REGIONS = ['ap-south-1', 'eu-central-1', 'us-east-1']
+
+/**
+ * The design's forms for the cloud providers: Azure takes the resource
+ * endpoint and its key; Bedrock a role this server assumes and its region;
+ * Vertex the project and the service account this server acts as. The
+ * server checks each by listing the models it can reach.
+ */
+function CloudForm({ row, onConnect }: { row: Row; onConnect: (key: string, url: string, extra?: CloudExtra) => Promise<void> }) {
+  const [a, setA] = useState('')
+  const [b, setB] = useState(row.id === 'bedrock' ? REGIONS[0]! : '')
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const save = async () => {
+    const x = a.trim()
+    const y = b.trim()
+    const bad =
+      row.id === 'azure'
+        ? !/^https:\/\/\S+$/.test(x)
+          ? 'Paste the resource endpoint, like https://your-resource.openai.azure.com'
+          : y.length < 16
+            ? "Paste the resource's key."
+            : null
+        : row.id === 'bedrock'
+          ? !/^arn:aws[a-z-]*:iam::\d{12}:role\/\S+$/.test(x)
+            ? 'Paste the role ARN, like arn:aws:iam::123456789012:role/agents'
+            : null
+          : !x
+            ? 'Paste the project ID.'
+            : !/@.+\.iam\.gserviceaccount\.com$/.test(y)
+              ? 'Paste the service account email.'
+              : null
+    if (bad) return setErr(bad)
+    setErr(null)
+    setBusy(true)
+    try {
+      if (row.id === 'azure') await onConnect(y, x)
+      else if (row.id === 'bedrock') await onConnect('', '', { roleArn: x, region: y })
+      else await onConnect('', '', { projectId: x, serviceAccount: y })
+    } catch (e) {
+      setErr(errText(e))
+      setBusy(false)
+    }
+  }
+  const enter = (e: { key: string }) => e.key === 'Enter' && void save()
+  return (
+    <div className={cx(s.pform, s.wide)}>
+      {row.id === 'azure' ? (
+        <>
+          <input className={cx(s.inp, 'mono', err && s.bad)} placeholder="https://your-resource.openai.azure.com" aria-label="Endpoint" autoFocus value={a} onChange={(e) => setA(e.target.value)} onKeyDown={enter} />
+          <input className={cx(s.inp, 'mono')} type="password" placeholder="API key" aria-label="API key" autoComplete="off" value={b} onChange={(e) => setB(e.target.value)} onKeyDown={enter} />
+        </>
+      ) : row.id === 'bedrock' ? (
+        <>
+          <input className={cx(s.inp, 'mono', err && s.bad)} placeholder="arn:aws:iam::123456789012:role/agents" aria-label="Role ARN" autoFocus value={a} onChange={(e) => setA(e.target.value)} onKeyDown={enter} />
+          <select className={s.sel} style={{ height: 34 }} aria-label="Region" value={b} onChange={(e) => setB(e.target.value)}>
+            {REGIONS.map((r) => (
+              <option key={r}>{r}</option>
+            ))}
+          </select>
+        </>
+      ) : (
+        <>
+          <input className={cx(s.inp, 'mono', err && s.bad)} placeholder="Project ID" aria-label="Project ID" autoFocus value={a} onChange={(e) => setA(e.target.value)} onKeyDown={enter} />
+          <input className={cx(s.inp, 'mono')} placeholder="Service account email" aria-label="Service account email" value={b} onChange={(e) => setB(e.target.value)} onKeyDown={enter} />
+        </>
+      )}
+      <button type="button" className={cx(s.btn, s.pri, s.sm)} style={{ height: 34 }} disabled={busy} onClick={() => void save()}>
+        {busy ? (
+          <>
+            <span className={s.spin} />
+            Checking
+          </>
+        ) : (
+          'Save'
         )}
       </button>
       {err && <span className={s.err}>{err}</span>}

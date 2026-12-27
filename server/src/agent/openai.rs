@@ -200,6 +200,7 @@ fn supports_stream_options(base_url: &str) -> bool {
     base_url.contains("api.openai.com")
         || base_url.contains("api.groq.com")
         || base_url.contains("api.deepseek.com")
+        || base_url.contains(".openai.azure.com/openai/v1")
 }
 
 /// Map UI-level reasoning hint ("none"|"auto"|"low"|"medium"|"high") to

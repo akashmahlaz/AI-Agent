@@ -1,23 +1,30 @@
 // "Who thinks with what": each agent wired to the provider it thinks with.
-// The Coder's route is the server's default model; the other agents'
-// routes are kept on this device until the server routes per agent.
+// Each agent's provider and effort are saved on the server (PUT
+// /agents/{key}) and every run of that agent thinks with them; the Coder's
+// pick also becomes the default model for tasks without a team.
 // Test every route sends a real model-list request down each route.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { api } from '@/lib/api'
+import { agentsQuery } from '@/app/agents/live'
+import { useWorkspaceId } from '@/app/org/workspace'
 import { ProviderIcon } from '@/components/settings/provider-icon'
 import { Pulse } from '../icons'
 import { AGENT_ROUTES, type AgentRoute } from '../settings.data'
 import s from '../settings.module.css'
 import { cx, useActive, useStore } from '../store'
 import { providerPost, type Row } from './providers'
-import { savePref } from '@/lib/prefs'
 
 const ICONS = new Set(['openai', 'anthropic', 'google', 'openrouter', 'github', 'qwen', 'xai', 'mistral', 'groq', 'deepseek', 'cohere', 'fireworks', 'perplexity', 'together', 'nebius', 'minimax'])
 
 /** The provider's mark in the design's 28px tile; custom endpoints get a monogram. */
+/** The design's tile colours for the cloud providers. */
+const TINT: Record<string, string> = { vertex: '#3a7bf0', azure: '#2f7ad8', bedrock: '#e8912d' }
+
 export function ProviderMark({ id, name }: { id: string; name: string }) {
   if (ICONS.has(id)) return <ProviderIcon provider={id} className="size-7 shrink-0 rounded-[8px] text-[18px]" />
   return (
-    <span className={s['mono-ic']} style={{ background: '#55565f' }}>
+    <span className={s['mono-ic']} style={{ background: TINT[id] ?? '#55565f' }}>
       {name.slice(0, 1).toUpperCase()}
     </span>
   )
@@ -27,16 +34,9 @@ type Tier = AgentRoute['tier']
 interface Route extends AgentRoute {
   prov: string
 }
-const STORE_KEY = 'lc-agent-routes'
 const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches
-
-function loadRoutes(): Partial<Record<string, { prov: string; tier: Tier }>> {
-  try {
-    return JSON.parse(localStorage.getItem(STORE_KEY) ?? '{}') as Partial<Record<string, { prov: string; tier: Tier }>>
-  } catch {
-    return {}
-  }
-}
+/** The server's route for an agent as the map's effort. */
+const tierOf = (route: string): Tier => (route === 'Fast' ? 'Fast' : route === 'Deep' ? 'Deep' : 'Auto')
 
 interface Wire {
   d: string
@@ -55,15 +55,20 @@ export function RoutingMap({ connected, defaultModel, setDefault }: { connected:
   const ids = connected.map((r) => r.id)
   const first = ids[0] ?? ''
   const defaultProv = defaultModel.split('/')[0] ?? ''
-  const [saved, setSaved] = useState(loadRoutes)
+  const ws = useWorkspaceId() ?? ''
+  const qc = useQueryClient()
+  const { data: agents } = useQuery({ ...agentsQuery(ws), enabled: !!ws })
+  // What this page just changed, until the server's answer comes back.
+  const [saved, setSaved] = useState<Partial<Record<string, { prov: string; tier: Tier }>>>({})
   const routes: Route[] = useMemo(
     () =>
       AGENT_ROUTES.map((a) => {
+        const srv = agents?.team.find((x) => x.k === a.k)
         const mine = saved[a.k]
-        const want = a.k === 'C' ? defaultProv : (mine?.prov ?? defaultProv)
-        return { ...a, tier: mine?.tier ?? a.tier, prov: ids.includes(want) ? want : first }
+        const want = mine?.prov ?? srv?.provider ?? defaultProv
+        return { ...a, tier: mine?.tier ?? (srv ? tierOf(srv.route) : a.tier), prov: ids.includes(want) ? want : first }
       }),
-    [saved, defaultProv, ids.join(), first], // eslint-disable-line react-hooks/exhaustive-deps
+    [saved, agents, defaultProv, ids.join(), first], // eslint-disable-line react-hooks/exhaustive-deps
   )
   const [note, setNote] = useState("Model calls leave through one audited gateway. The task's sandbox itself never reaches the internet.")
   const [lat, setLat] = useState<Record<string, string>>({})
@@ -75,13 +80,15 @@ export function RoutingMap({ connected, defaultModel, setDefault }: { connected:
   const [box, setBox] = useState({ w: 0, h: 0 })
   const animate = useRef<'all' | number | null>('all')
 
-  const save = (k: string, v: { prov: string; tier: Tier }) => {
-    const next = { ...saved, [k]: v }
-    setSaved(next)
+  const save = async (k: string, v: { prov: string; tier: Tier }) => {
+    const before = saved[k]
+    setSaved((m) => ({ ...m, [k]: v }))
     try {
-      savePref(STORE_KEY, JSON.stringify(next))
-    } catch {
-      /* the routes last for this page only */
+      await api(`/agents/${k}`, { method: 'PUT', body: JSON.stringify({ route: v.tier, provider: v.prov }) })
+      await qc.invalidateQueries({ queryKey: agentsQuery(ws).queryKey })
+    } catch (e) {
+      setSaved((m) => ({ ...m, [k]: before }))
+      throw e
     }
   }
 
@@ -143,19 +150,19 @@ export function RoutingMap({ connected, defaultModel, setDefault }: { connected:
     const a = routes[i]!
     animate.current = i
     const name = connected.find((r) => r.id === prov)?.name ?? prov
-    if (a.k === 'C') {
-      const row = connected.find((r) => r.id === prov)
-      const model = row?.profile?.defaultModel?.split('/').slice(1).join('/') || row?.profile?.models[0] || row?.meta?.recommendedModel || 'manual'
-      try {
+    try {
+      await save(a.k, { prov, tier: a.tier })
+      if (a.k === 'C') {
+        const row = connected.find((r) => r.id === prov)
+        const model = row?.profile?.defaultModel?.split('/').slice(1).join('/') || row?.profile?.models[0] || row?.meta?.recommendedModel || 'manual'
         await setDefault(`${prov}/${model}`)
         setNote(`${a.n} now thinks with ${name}. New tasks use ${prov}/${model}.`)
-      } catch (e) {
-        store.toast(e instanceof Error ? e.message : 'Could not change the route')
+        return
       }
-      return
+      setNote(`${a.n} now thinks with ${name}.`)
+    } catch (e) {
+      store.toast(e instanceof Error ? e.message : 'Could not change the route')
     }
-    save(a.k, { prov, tier: a.tier })
-    setNote(`${a.n} now thinks with ${name}.`)
   }
 
   const test = async () => {
@@ -239,8 +246,11 @@ export function RoutingMap({ connected, defaultModel, setDefault }: { connected:
                   aria-label={`Effort for ${a.n}`}
                   value={a.tier}
                   onChange={(e) => {
-                    save(a.k, { prov: a.k === 'C' ? (saved[a.k]?.prov ?? a.prov) : a.prov, tier: e.target.value as Tier })
-                    setNote(`${a.n} set to ${e.target.value}.`)
+                    const tier = e.target.value as Tier
+                    save(a.k, { prov: a.prov, tier }).then(
+                      () => setNote(`${a.n} set to ${tier}.`),
+                      (err: unknown) => store.toast(err instanceof Error ? err.message : 'Could not change the effort'),
+                    )
                   }}
                 >
                   <option>Auto</option>

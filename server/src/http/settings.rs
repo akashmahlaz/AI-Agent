@@ -30,6 +30,36 @@ pub struct ProviderRequest {
     fast_model: Option<String>,
     #[serde(default, rename = "deepModel")]
     deep_model: Option<String>,
+    /// Vertex AI: the project and the service account we act as.
+    #[serde(default, rename = "projectId")]
+    project_id: Option<String>,
+    #[serde(default, rename = "serviceAccount")]
+    service_account: Option<String>,
+    /// Bedrock: the role we assume and its region.
+    #[serde(default, rename = "roleArn")]
+    role_arn: Option<String>,
+    #[serde(default)]
+    region: Option<String>,
+}
+
+/// A cloud provider's connection from the form: (what to seal, base URL).
+/// Azure takes the endpoint (baseUrl) and key; Vertex the project and
+/// service account; Bedrock the role and region.
+pub(crate) fn cloud_connection(provider: &str, base_url: Option<&str>, api_key: Option<&str>, project: Option<&str>, account: Option<&str>, role: Option<&str>, region: Option<&str>) -> Result<(String, String), String> {
+    use crate::agent::cloud;
+    match provider {
+        "azure" => cloud::azure_secret(base_url.unwrap_or(""), api_key.unwrap_or("")),
+        "vertex" => cloud::vertex_secret(project.unwrap_or(""), account.unwrap_or("")).map(|s| (s, cloud::vertex_base(project.unwrap_or("").trim()))),
+        _ => cloud::bedrock_secret(role.unwrap_or(""), region.unwrap_or("")),
+    }
+}
+
+/// The models a cloud connection can use, asked of the provider.
+pub(crate) async fn cloud_models(provider: &str, secret: &str, base_url: &str, who: &str) -> AppResult<Vec<String>> {
+    if provider == "azure" {
+        return fetch_custom_models("openai", Some("api-key"), secret, base_url).await;
+    }
+    crate::agent::cloud::models(provider, secret, who).await.map_err(|e| AppError::BadRequest(format!("{e:#}")))
 }
 
 /// A header name: letters, digits and dashes, up to 64.
@@ -161,6 +191,58 @@ pub async fn update_provider(
         .bind(&provider)
         .fetch_optional(&state.db)
         .await?;
+    // Azure, Vertex and Bedrock: a connection rather than a plain key.
+    let fresh_cloud = payload.api_key.is_some() || payload.project_id.is_some() || payload.role_arn.is_some();
+    let cloud_conn: Option<(String, String)> = if crate::agent::cloud::is_cloud(&provider) {
+        Some(if fresh_cloud {
+            cloud_connection(&provider, payload.base_url.as_deref(), payload.api_key.as_deref(), payload.project_id.as_deref(), payload.service_account.as_deref(), payload.role_arn.as_deref(), payload.region.as_deref()).map_err(AppError::BadRequest)?
+        } else {
+            let r = saved.as_ref().ok_or_else(|| AppError::BadRequest("provider is not connected".into()))?;
+            let secret = r.try_get::<Option<String>, _>("api_key_ciphertext")?.map(|k| open_key(&k)).transpose()?.ok_or_else(|| AppError::BadRequest("provider has no saved key".into()))?;
+            (secret, r.try_get::<Option<String>, _>("base_url")?.unwrap_or_default())
+        })
+    } else {
+        None
+    };
+    if let Some((secret, base)) = cloud_conn {
+        let model_ids = cloud_models(&provider, &secret, &base, &user_id.to_string()).await?;
+        let default_model = payload.model.clone().unwrap_or_else(|| model_ids.first().map(|m| format!("{provider}/{m}")).unwrap_or_else(|| format!("{provider}/manual")));
+        let row = sqlx::query(
+            "insert into provider_profiles (id, user_id, provider, api_key_ciphertext, models, default_model, base_url)
+                 values ($1, $2, $3, $4, $5, $6, $7)
+                 on conflict (user_id, provider) do update
+                     set api_key_ciphertext = excluded.api_key_ciphertext, base_url = excluded.base_url, models = excluded.models,
+                         default_model = coalesce(provider_profiles.default_model, excluded.default_model), updated_at = now()
+                 returning id, models, default_model, updated_at",
+        )
+        .bind(Uuid::now_v7())
+        .bind(user_id)
+        .bind(&provider)
+        .bind(seal_key(&secret)?)
+        .bind(json!(model_ids))
+        .bind(&default_model)
+        .bind(&base)
+        .fetch_one(&state.db)
+        .await?;
+        let persisted_models: serde_json::Value = row.try_get("models")?;
+        let persisted_default: Option<String> = row.try_get("default_model")?;
+        audit::write(&state.db, Audit::person(user_id, "provider.connected").target_named("provider", &provider).after(json!({ "action": action, "models": persisted_models })).req(&headers)).await?;
+        return Ok(Json(json!({
+            "ok": true,
+            "models": model_ids.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>(),
+            "source": "api",
+            "defaultModel": persisted_default.clone().unwrap_or(default_model),
+            "profile": {
+                "profileId": row.try_get::<Uuid, _>("id")?,
+                "provider": provider,
+                "tokenRef": format!("rust:{}", provider),
+                "baseUrl": base,
+                "models": persisted_models,
+                "defaultModel": persisted_default,
+                "updatedAt": row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at")?
+            }
+        })));
+    }
     let api_key = if let Some(key) = payload.api_key.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         key.to_owned()
     } else {
