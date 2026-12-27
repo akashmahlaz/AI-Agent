@@ -2,6 +2,7 @@ pub mod anthropic;
 pub mod cloud;
 pub mod gateway;
 pub mod context;
+pub mod design;
 pub mod events;
 pub mod gate;
 pub mod git;

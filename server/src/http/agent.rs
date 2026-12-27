@@ -234,6 +234,11 @@ pub(crate) async fn start_run(
         }
         (None, None) => (None, None),
     };
+    // Drawing design options is one designer's job, not the whole team's.
+    let (agent, team) = match (&payload.design, mention) {
+        (Some(d), None) if d.solo() => (None, None),
+        _ => (agent, team),
+    };
     // An agent with its own route thinks with it.
     let (provider, model_id, access, reasoning_level) = match agent.as_ref().and_then(|a| team.as_ref()?.routes.get(&a.key)) {
         Some(r) => (r.provider.clone(), r.model.clone(), Some((r.api_key.clone(), r.base_url.clone(), r.custom_endpoint)), r.reasoning.clone().or(payload.reasoning_level.clone())),
@@ -396,6 +401,7 @@ pub(crate) async fn start_run(
         brief: None,
         parent_run_id: None,
         gov: gate.gov,
+        design: payload.design.clone(),
     });
 
     Ok(CreateRunResponse {

@@ -266,7 +266,7 @@ fn does(a: &AgentSlot) -> &'static str {
 
 /// The tools an agent may use, from the server's full list.
 pub fn allowed(role: &str, tool: &str) -> bool {
-    const READ: &[&str] = &["read_file", "list_dir", "search", "tool_search"];
+    const READ: &[&str] = &["read_file", "list_dir", "search", "tool_search", "design_system"];
     if READ.contains(&tool) || tool == "ask_user" {
         return true;
     }
@@ -275,7 +275,7 @@ pub fn allowed(role: &str, tool: &str) -> bool {
             matches!(tool, "update_plan" | "hand_off" | "web_search" | "web_fetch" | "memory_recall" | "memory_store")
                 || (tool.starts_with("github_") && !tool.starts_with("github_create"))
         }
-        "coder" => matches!(tool, "write_file" | "apply_patch" | "exec" | "create_file" | "web_search" | "web_fetch"),
+        "coder" => matches!(tool, "write_file" | "apply_patch" | "exec" | "create_file" | "web_search" | "web_fetch" | "design_canvas"),
         "tester" => matches!(
             tool,
             "exec" | "write_file" | "apply_patch" | "report_checks" | "record_break_attempt" | "spawn_background_task" | "list_background_tasks" | "get_background_task_output" | "kill_background_task"

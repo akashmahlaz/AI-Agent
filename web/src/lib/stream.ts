@@ -281,6 +281,8 @@ export function createRun(body: {
   attachments?: { url: string; mimeType?: string; name?: string }[]
   /** An @mentioned agent (key, name or handle) works this message alone. */
   agent?: string
+  /** The composer's Design option (lib/design.ts). */
+  design?: import('./design').DesignRun
 }) {
   return post<RunCreated>('/agent/runs', { channel: 'coding', ...body })
 }

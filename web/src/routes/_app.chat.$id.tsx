@@ -1,17 +1,19 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { Chat } from '@/app/chat'
 import { ReviewPanel, changesQuery } from '@/app/review-panel'
-import { Fold } from '@/components/icons'
+import { Fold, Palette } from '@/components/icons'
+import { designsQuery, type DesignRun } from '@/lib/design'
 import { conversationQuery } from '@/lib/queries'
 import { apiFetch } from '@/lib/api'
 import { queryClient } from '@/lib/query'
 import { splitDiff } from '@/lib/diff'
 
 export const Route = createFileRoute('/_app/chat/$id')({
-  validateSearch: (s: Record<string, unknown>): { run?: string } => ({
+  validateSearch: (s: Record<string, unknown>): { run?: string; design?: string } => ({
     run: typeof s.run === 'string' ? s.run : undefined,
+    design: typeof s.design === 'string' ? s.design : undefined,
   }),
   loader: ({ context, params }) => context.queryClient.ensureQueryData(conversationQuery(params.id)),
   component: TaskPage,
@@ -20,14 +22,38 @@ export const Route = createFileRoute('/_app/chat/$id')({
 // The files panel (and its editor) is a separate chunk, fetched on first open.
 const WorkspacePanel = lazy(() => import('@/components/workspace-panel'))
 const preload = () => void import('@/components/workspace-panel')
+// The design canvas is its own chunk too.
+const DesignStudio = lazy(() => import('@/app/design/studio'))
 
 function TaskPage() {
   const { id } = Route.useParams()
-  const { run } = Route.useSearch()
+  const { run, design: linked } = Route.useSearch()
   const { data } = useSuspenseQuery(conversationQuery(id))
   const [panel, setPanel] = useState<'review' | 'files' | null>(null)
   const [focus, setFocus] = useState<{ path?: string; n: number }>()
   const [compact, setCompact] = useState<{ busy: boolean; error?: string }>({ busy: false })
+
+  // Design mode: the canvas (undefined: closed; null: the newest design).
+  const [studio, setStudio] = useState<string | null | undefined>(linked)
+  const [busy, setBusy] = useState(false)
+  const [outbox, setOutbox] = useState<{ prompt: string; design?: DesignRun; n: number }>()
+  const { data: designData } = useQuery(designsQuery(id, busy && studio === undefined))
+  const designs = useMemo(() => (designData?.designs ?? []).map((d) => ({ slug: d.slug, title: d.title })), [designData])
+  // Open the canvas when the designer draws a new design or redraws one.
+  const seen = useRef<Map<string, number> | null>(null)
+  useEffect(() => {
+    if (!designData) return
+    const now = new Map(designData.designs.map((d) => [d.slug, d.versionBy === 'agent' ? d.version : -1]))
+    const before = seen.current
+    seen.current = now
+    if (!before || studio !== undefined) return
+    const fresh = designData.designs.find((d) => !before.has(d.slug) || (d.versionBy === 'agent' && (before.get(d.slug) ?? -1) < d.version))
+    if (fresh) setStudio(fresh.slug)
+  }, [designData, studio])
+  // A run just ended: look for the designer's work.
+  useEffect(() => {
+    if (!busy) void queryClient.invalidateQueries({ queryKey: ['designs', id] })
+  }, [busy, id])
 
   // What the agent changed in the task's copy of the repo, as Review +A −D.
   // The review panel reads the same query, so opening it is instant.
@@ -74,6 +100,11 @@ function TaskPage() {
 
   const extra = (
     <>
+      {designs.length > 0 && (
+        <button type="button" className="iconbtn" aria-label="Open the design canvas" title="Design canvas" onClick={() => setStudio(null)}>
+          <Palette />
+        </button>
+      )}
       {compact.error && (
         <span className="toperr" role="alert">
           {compact.error}
@@ -103,6 +134,9 @@ function TaskPage() {
         runId={run}
         extra={extra}
         counts={counts}
+        outbox={outbox}
+        designs={designs}
+        onBusy={setBusy}
         panel={{
           open: !!panel,
           onReview: (path?: string) => {
@@ -128,6 +162,19 @@ function TaskPage() {
             setPanel('files')
           }}
         />
+      )}
+      {studio !== undefined && (
+        <Suspense fallback={null}>
+          <DesignStudio
+            key={id}
+            conversationId={id}
+            slug={studio}
+            busy={busy}
+            onSlug={setStudio}
+            onClose={() => setStudio(undefined)}
+            onRun={(prompt, design) => setOutbox((o) => ({ prompt, design, n: (o?.n ?? 0) + 1 }))}
+          />
+        </Suspense>
       )}
       {panel === 'files' && (
         <Suspense fallback={null}>
