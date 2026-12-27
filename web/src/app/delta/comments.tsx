@@ -63,6 +63,27 @@ function Reply({ id, root, onDone }: { id: string; root: string; onDone?: () => 
   )
 }
 
+/** The agent proposed a change in its reply: ask it to make it (an editor's
+ * ask waits for the owner, like any suggestion). */
+function MakeChange({ id, short }: { id: string; short: string }) {
+  const [said, setSaid] = useState<string | null>(null)
+  if (said) return <small className="dl-fine">{said}</small>
+  return (
+    <button
+      type="button"
+      className="dl-btn primary"
+      onClick={() =>
+        void thread
+          .send(id, `Make the change you proposed in [c:${short}].`, false)
+          .then(() => setSaid('The agent makes it after its current step, or the owner decides first.'))
+          .catch((e: unknown) => setSaid(e instanceof Error ? e.message : 'Could not ask for it'))
+      }
+    >
+      Make the change
+    </button>
+  )
+}
+
 export function Chain({ id, root, replies, onOpen }: { id: string; root: ThreadComment; replies: ThreadComment[]; onOpen?: (path: string, line?: number) => void }) {
   const p = root.place
   const resolved = root.state === 'resolved'
@@ -88,6 +109,11 @@ export function Chain({ id, root, replies, onOpen }: { id: string; root: ThreadC
           <p>{c.body}</p>
         </div>
       ))}
+      {!resolved && replies.some((c) => c.agent) && (
+        <div className="dl-row" style={{ justifyContent: 'flex-start' }}>
+          <MakeChange id={id} short={root.short} />
+        </div>
+      )}
       <div className="dl-row">
         <Reply id={id} root={root.id} />
         <button

@@ -378,6 +378,120 @@ pub fn guard(conversation: Option<Uuid>, tool: &str, input: &Value) -> anyhow::R
     Ok(())
 }
 
+// ── The agent's caret: the file as it is being written ─────────────────
+
+/// Per tool call: when it last went out, and how much of the text.
+static TYPING: LazyLock<DashMap<String, (Instant, usize)>> = LazyLock::new(DashMap::new);
+/// How often a file being written goes out to watchers.
+const TYPING_EVERY: Duration = Duration::from_millis(150);
+
+/// A JSON string value read from the start of a JSON object that is still
+/// streaming in: the text so far, and whether its closing quote came.
+pub fn partial_string(json: &str, key: &str) -> Option<(String, bool)> {
+    let needle = format!("\"{key}\"");
+    let bytes = json.as_bytes();
+    let mut from = 0;
+    let start = loop {
+        let i = from + json[from..].find(&needle)?;
+        // A key, not the same words inside an earlier string.
+        if i == 0 || bytes[i - 1] != b'\\' {
+            let rest = json[i + needle.len()..].trim_start();
+            if let Some(after) = rest.strip_prefix(':') {
+                let after = after.trim_start();
+                if let Some(val) = after.strip_prefix('"') {
+                    break json.len() - val.len();
+                }
+            }
+        }
+        from = i + needle.len();
+    };
+    let mut out = String::new();
+    let mut chars = json[start..].chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some((out, true)),
+            '\\' => {
+                let Some(e) = chars.next() else { break };
+                match e {
+                    'n' => out.push('\n'),
+                    't' => out.push('\t'),
+                    'r' => out.push('\r'),
+                    'b' => out.push('\u{8}'),
+                    'f' => out.push('\u{c}'),
+                    'u' => {
+                        let hex: String = chars.by_ref().take(4).collect();
+                        if hex.len() < 4 {
+                            break;
+                        }
+                        let Ok(code) = u32::from_str_radix(&hex, 16) else { break };
+                        if (0xD800..0xDC00).contains(&code) {
+                            // A surrogate pair: the low half follows as \\uXXXX.
+                            let next: String = chars.by_ref().take(6).collect();
+                            let low = next.strip_prefix("\\u").and_then(|h| u32::from_str_radix(h, 16).ok());
+                            match low {
+                                Some(lo) if next.len() == 6 => {
+                                    if let Some(ch) = char::from_u32(0x10000 + ((code - 0xD800) << 10) + (lo.wrapping_sub(0xDC00) & 0x3FF)) {
+                                        out.push(ch);
+                                    }
+                                }
+                                _ => break,
+                            }
+                        } else if let Some(ch) = char::from_u32(code) {
+                            out.push(ch);
+                        }
+                    }
+                    other => out.push(other),
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    Some((out, false))
+}
+
+/// While an agent's write_file or apply_patch streams in, everyone in the
+/// thread sees the text arrive: what came since the last send, at most
+/// every 150 ms, only when someone watches.
+pub async fn typing(db: &PgPool, workspace: Option<Uuid>, conversation: Uuid, agent: Option<&str>, call: &str, tool: &str, args: &str) {
+    let key = match tool {
+        "write_file" => "contents",
+        "apply_patch" => "diff",
+        _ => return,
+    };
+    let Some(ws) = workspace else { return };
+    if !crate::live::watching(ws) {
+        return;
+    }
+    let sent = TYPING.get(call).map(|t| *t);
+    if sent.is_some_and(|(at, _)| at.elapsed() < TYPING_EVERY) {
+        return;
+    }
+    let Some((text, _)) = partial_string(args, key) else { return };
+    let mut from = sent.map(|t| t.1).unwrap_or(0);
+    if from > text.len() || !text.is_char_boundary(from) {
+        from = 0;
+    }
+    if from == text.len() {
+        return;
+    }
+    let path = match tool {
+        "write_file" => partial_string(args, "path").filter(|p| p.1).map(|p| p.0),
+        _ => patch_paths(&text).into_iter().next(),
+    };
+    if TYPING.len() > 2000 {
+        TYPING.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(600));
+    }
+    TYPING.insert(call.to_owned(), (Instant::now(), text.len()));
+    publish(
+        db,
+        workspace,
+        conversation,
+        "thread.typing",
+        json!({ "id": call, "agent": agent, "tool": tool, "path": path.map(|p| norm(&p)), "from": from, "chunk": &text[from..] }),
+    )
+    .await;
+}
+
 // ── Steps that can be undone ───────────────────────────────────────────
 
 fn is_tree(s: &str) -> bool {
