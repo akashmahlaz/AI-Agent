@@ -187,7 +187,7 @@ export const NEVER = ['Administration', 'Repository secrets', 'Workflows', 'Orga
 
 export const MODELS: Spec[] = [
   { b: 'We never train on your code', t: 'Not your repositories, not your task chats, not your diffs. Not for us, not for anyone.' },
-  { b: 'You pick where it goes', t: "Requests go only to the providers whose keys you've added." },
+  { b: 'You pick where it goes', t: "Requests go only to the providers whose keys you've added. You can restrict which providers an organization may use." },
   { b: 'Minimal context', t: 'Agents read the files a step needs, not your whole repository.' },
   { b: 'Visible in the chat', t: "Every file an agent reads or changes shows up in the task's chat." },
 ]
