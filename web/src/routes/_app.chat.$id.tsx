@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { Chat } from '@/app/chat'
 import type { QueueChip } from '@/app/composer'
@@ -50,9 +50,8 @@ function TaskPage() {
   const [focus, setFocus] = useState<{ path?: string; n: number }>()
   const [compact, setCompact] = useState<{ busy: boolean; error?: string }>({ busy: false })
 
-  // Design mode: the canvas beside the chat (undefined: closed; null: the
-  // newest design, or the start sheet when there is none).
-  const navigate = useNavigate()
+  // Design mode: the canvas the task morphs into (undefined: closed; null:
+  // the newest design, or the start sheet when there is none).
   const [studio, setStudio] = useState<string | null | undefined>(linked === undefined ? undefined : linked || null)
   const [busy, setBusy] = useState(false)
   const [outbox, setOutbox] = useState<{ prompt: string; design?: DesignRun; n: number }>()
