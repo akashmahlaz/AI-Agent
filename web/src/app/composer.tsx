@@ -36,11 +36,20 @@ export interface QueueChip {
   onRemove: () => void
 }
 
-/** Design mode beside the chat: what the next message refines. */
+/** Design mode: the task is a canvas and every message goes to the designer. */
 export interface DesignMode {
   /** The open design; null before the first one is drawn. */
   slug: string | null
   chips: QueueChip[]
+  /** The part the person pointed at: the next message changes only it. */
+  point?: { aid: string; selector: string; label: string; where: string } | null
+  onUnpoint?: () => void
+  /** What is typed, as it changes (the waiting frame takes its shape). */
+  onText?: (text: string) => void
+  /** A message went to the designer. */
+  onSent?: (prompt: string) => void
+  /** Screens are being picked to build: the build bar takes the box's place. */
+  hidden?: boolean
 }
 
 export interface ComposerProps {
@@ -73,6 +82,8 @@ export interface ComposerProps {
   designing?: DesignMode
   /** In a task, the Design option opens Design mode instead. */
   onDesignMode?: () => void
+  /** On the New task page: Design was turned on or off, and what's typed. */
+  onDesignChange?: (on: boolean, text: string) => void
 }
 
 export function Composer(props: ComposerProps) {
@@ -101,7 +112,10 @@ export function Composer(props: ComposerProps) {
   useEffect(() => {
     if (!props.seed) return
     setText(props.seed.text)
+    props.designing?.onText?.(props.seed.text)
     ref.current?.focus()
+    // Only when a new seed arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.seed])
   const dm = props.designing
   const chips = dm?.chips ?? []
@@ -110,12 +124,16 @@ export function Composer(props: ComposerProps) {
     // Queued comments can go alone: "Update the design from my comments".
     const prompt = typed || (dm && chips.length ? `Update the design from my ${chips.length} queued note${chips.length > 1 ? 's' : ''}.` : '')
     if (!prompt || props.busy || props.uploading) return
+    const pt = dm?.point
+    dm?.onSent?.(prompt)
     props.onSend(
       prompt,
       dm
         ? dm.slug
-          ? { action: 'refine', slug: dm.slug }
-          : { action: 'explore', options: design.options, device: design.device }
+          ? pt
+            ? { action: 'refine', slug: dm.slug, artboard: pt.aid, element: pt.selector, label: `${pt.label} on ${pt.where}` }
+            : { action: 'refine', slug: dm.slug }
+          : { action: 'explore', kind: 'flow', options: 1, device: 'auto' }
         : design.on
         ? design.target
           ? { action: 'refine', slug: design.target }
@@ -123,6 +141,7 @@ export function Composer(props: ComposerProps) {
         : undefined,
     )
     setText('')
+    dm?.onText?.('')
   }
   // Grow with the content up to a cap.
   useEffect(() => {
@@ -136,6 +155,7 @@ export function Composer(props: ComposerProps) {
   const designOn = !!dm || design.on
   return (
     <form
+      hidden={dm?.hidden}
       className={designOn ? 'composer designing' : 'composer'}
       onSubmit={(e) => {
         e.preventDefault()
@@ -148,6 +168,16 @@ export function Composer(props: ComposerProps) {
         props.onAttach(e.dataTransfer.files)
       }}
     >
+      {dm?.point && (
+        <div className="point" aria-live="polite">
+          <i />
+          <b>{dm.point.label}</b>
+          <span>on {dm.point.where}</span>
+          <button type="button" aria-label="Stop pointing at it" onClick={dm.onUnpoint}>
+            <Ic.Close s={11} />
+          </button>
+        </div>
+      )}
       {chips.length > 0 && (
         <ul className="queue" aria-label="Goes to the designer with your next message">
           {chips.map((q) => (
@@ -179,7 +209,11 @@ export function Composer(props: ComposerProps) {
         ref={ref}
         rows={1}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value)
+          dm?.onText?.(e.target.value)
+          if (design.on) props.onDesignChange?.(true, e.target.value)
+        }}
         onPaste={(e) => {
           // Pasted screenshots and files attach; pasted text stays text.
           if (!e.clipboardData.files.length) return
@@ -193,7 +227,7 @@ export function Composer(props: ComposerProps) {
             submit()
           }
         }}
-        placeholder={dm ? props.placeholder : design.on ? (design.target ? 'What should change in this design?' : 'Describe a screen, flow or page to design') : props.placeholder}
+        placeholder={dm ? (dm.point ? 'What should change here?' : props.placeholder) : design.on ? (design.target ? 'What should change in this design?' : 'Describe a screen, flow or page to design') : props.placeholder}
         aria-label="Message"
       />
       <div className="crow">
@@ -222,6 +256,7 @@ export function Composer(props: ComposerProps) {
           title={dm ? 'Design mode is open: messages go to the designer' : 'Design: draw screens on a canvas before any code'}
           onClick={() => {
             if (props.onDesignMode) return props.onDesignMode()
+            props.onDesignChange?.(!design.on, text)
             setDesign((d) => ({ ...d, on: !d.on }))
             ref.current?.focus()
           }}
@@ -241,7 +276,7 @@ export function Composer(props: ComposerProps) {
             </select>
           </label>
         )}
-        {((dm && !dm.slug) || (!dm && design.on && !design.target)) && (
+        {!dm && design.on && !design.target && (
           <>
             <label className="chip dsel" title="How many options to draw side by side">
               <select value={design.options} onChange={(e) => setDesign((d) => ({ ...d, options: Number(e.target.value) }))} aria-label="Options">

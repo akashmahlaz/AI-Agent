@@ -177,7 +177,19 @@ impl ThinkSplitter {
 
 /// Returns a sensible max output token limit based on the provider/model.
 /// Some providers (MiniMax, Groq) have very low defaults if not specified.
-fn provider_max_output_tokens(_base_url: &str, model: &str) -> Option<u64> {
+/// Whether the request carries Design mode's canvas tool: a whole HTML page
+/// goes out in one tool call, so the reply needs more room than chat.
+pub fn draws_pages(tools: &[Value]) -> bool {
+    tools.iter().any(|t| t.pointer("/function/name").or_else(|| t.get("name")).and_then(Value::as_str) == Some("design_canvas"))
+}
+
+/// The output limit for a Claude model; 8,192 for Claude 3, 32,000 for later
+/// models when the reply draws a page (every Claude 4 model allows that much).
+pub fn claude_max_tokens(model: &str, long: bool) -> u64 {
+    if long && !model.contains("claude-3") { 32_000 } else { 8_192 }
+}
+
+fn provider_max_output_tokens(_base_url: &str, model: &str, long: bool) -> Option<u64> {
     // Don't send max_tokens for o1/o3 reasoning models (they use max_completion_tokens)
     if model.contains("o1") || model.contains("o3") {
         return None;
@@ -185,9 +197,9 @@ fn provider_max_output_tokens(_base_url: &str, model: &str) -> Option<u64> {
     let tokens: u64 = if model.contains("gpt-4o") {
         16_384
     } else if model.contains("claude") {
-        8_192
+        claude_max_tokens(model, long)
     } else if model.contains("gemini") {
-        8_192
+        if long && model.contains("gemini-2.5") { 32_768 } else { 8_192 }
     } else {
         // Safe default for MiniMax, Groq, DeepSeek, OpenRouter, etc.
         8_192
@@ -243,7 +255,7 @@ pub async fn stream_chat_with(
     if supports_stream_options(base_url) {
         body["stream_options"] = serde_json::json!({ "include_usage": true });
     }
-    if let Some(max_tokens) = provider_max_output_tokens(base_url, model) {
+    if let Some(max_tokens) = provider_max_output_tokens(base_url, model, draws_pages(tools)) {
         body["max_tokens"] = serde_json::json!(max_tokens);
     }
     // Only include tools/tool_choice when there are actual tools defined.

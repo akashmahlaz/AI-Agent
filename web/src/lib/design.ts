@@ -86,6 +86,9 @@ export interface DesignRun {
   artboards?: string[]
   /** Explore: screens and flow, one page, wireframe or redesign. */
   kind?: 'flow' | 'page' | 'wireframe' | 'redesign'
+  /** Refine: the one element the person pointed at, and what they call it. */
+  element?: string
+  label?: string
 }
 
 /** An artboard the designer is writing right now, from data-design-draft. */

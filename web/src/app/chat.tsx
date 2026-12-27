@@ -6,7 +6,6 @@ import { useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useThrottler } from '@tanstack/react-pacer'
 import { preloadMarkdown } from '@/components/markdown'
-import { Bubble } from '@/components/icons'
 import { queryClient } from '@/lib/query'
 import { conversationsQuery, githubQuery, githubReposQuery, providersQuery, type ConversationDetail, type MessagePart } from '@/lib/queries'
 import { agentRef, applyParts, contextLines, cancelRun, createRun, emptyStream, followRun, respondRun, uploadFile, type StreamState } from '@/lib/stream'
@@ -52,9 +51,14 @@ export interface ChatProps {
   designing?: DesignMode
   /** The composer's Design option opens Design mode (in a task). */
   onDesignMode?: () => void
-  /** Design mode's canvas: it fills the task behind the chat, which folds
-   * into a panel, while the message box stays where it is. */
+  /** Design mode's canvas: it takes the place of the conversation, and the
+   * message box stays where it is. */
   canvas?: ReactNode
+  /** Design mode's line above the box (what the designer is doing, ideas,
+   * the build bar), given the run's stop and a way to fill the box. */
+  designAbove?: (api: { busy: boolean; stop: () => void; seed: (text: string) => void }) => ReactNode
+  /** Shown at the end of the conversation (the design handed to the team). */
+  afterThread?: ReactNode
 }
 
 interface TeamView {
@@ -71,7 +75,7 @@ const loadLevel = (): ReasoningLevel => {
   }
 }
 
-export function Chat({ conversation, runId, extra, counts = null, panel, outbox, designs, onBusy, onEvents, fileOutbox, designing, onDesignMode, canvas }: ChatProps) {
+export function Chat({ conversation, runId, extra, counts = null, panel, outbox, designs, onBusy, onEvents, fileOutbox, designing, onDesignMode, canvas, designAbove, afterThread }: ChatProps) {
   const conversationId = conversation?._id
   const messages = useMemo(() => conversation?.messages ?? [], [conversation])
   const navigate = useNavigate()
@@ -282,14 +286,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
   }, [activeRun])
 
   const empty = messages.length === 0 && !pending && !stream
-  // In Design mode the conversation folds into a panel over the canvas;
-  // its newest reply peeks above the message box.
-  const [threadOpen, setThreadOpen] = useState(false)
-  const peek = useMemo(() => {
-    const live = stream?.blocks.findLast((b) => b.kind === 'text')
-    if (live && live.kind === 'text' && live.text.trim()) return live.text
-    return messages.findLast((m) => m.role === 'assistant' && m.content.trim())?.content ?? ''
-  }, [stream, messages])
+
   const pr = useMemo(() => findPr(messages), [messages])
   const live = useMemo(() => {
     if (stream) return liveTurns(stream, busy)
@@ -332,6 +329,8 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
     [conversationId],
   )
   const [seed, setSeed] = useState<{ text: string; n: number }>()
+  // New task page: Design on shows the canvas around the box.
+  const [newDesign, setNewDesign] = useState<{ on: boolean; text: string }>({ on: false, text: '' })
 
   const composer = (
     <Composer
@@ -376,11 +375,12 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
       designs={designs}
       designing={designing}
       onDesignMode={onDesignMode}
+      onDesignChange={conversationId ? undefined : (on, text) => setNewDesign({ on, text })}
     />
   )
 
   return (
-    <div className={designing && !empty ? 'col designing' : 'col'}>
+    <div className={designing && !empty ? 'col designing' : empty && newDesign.on ? 'col newdesign' : 'col'}>
       <TopBar
         extra={extra}
         task={
@@ -400,6 +400,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
             : null
         }
       />
+      {empty && newDesign.on && <NewCanvas text={newDesign.text} />}
       {empty ? (
         <EmptyState
           composer={composer}
@@ -410,20 +411,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
       ) : (
         <>
           {designing && canvas && <div className="dsbay">{canvas}</div>}
-          {designing && (
-            <button
-              type="button"
-              className={threadOpen ? 'dsfold on' : 'dsfold'}
-              aria-expanded={threadOpen}
-              aria-controls="lc-thread"
-              title={threadOpen ? 'Fold the conversation' : 'Open the conversation'}
-              onClick={() => setThreadOpen((o) => !o)}
-            >
-              <Bubble s={14} />
-              {threadOpen ? 'Fold' : 'Conversation'}
-            </button>
-          )}
-          <div ref={scroller} id="lc-thread" className={designing && !threadOpen ? 'scroll folded' : 'scroll'}>
+          <div ref={scroller} className="scroll" aria-hidden={designing ? true : undefined} inert={designing ? true : undefined}>
             <ChatList
               scroller={scroller}
               conversationId={conversationId}
@@ -439,14 +427,15 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
             />
             {conversationId && <RunStateCard conversationId={conversationId} busy={busy} wait={stream?.wait} onRun={setActiveRun} />}
             {conversationId && <SelectionComment id={conversationId} scroller={scroller} />}
+            {afterThread}
           </div>
           <div className="dock">
-            {designing && !threadOpen && (busy || peek) && (
-              <button type="button" className="dspeek" onClick={() => setThreadOpen(true)} title="Open the conversation">
-                {busy ? <span className="spin" /> : <span className="mark" />}
-                <span>{peek ? peek.replace(/[#*_`>]/g, '').slice(0, 220) : 'The designer is working'}</span>
-              </button>
-            )}
+            {designing &&
+              designAbove?.({
+                busy,
+                stop: () => activeRun && void cancelRun(activeRun),
+                seed: (text) => setSeed((x) => ({ text, n: (x?.n ?? 0) + 1 })),
+              })}
             {conversationId && <ThreadDock id={conversationId} busy={busy || !!shared.data?.running} />}
             {isOwner && composer}
             <p className={designing ? 'hint hidden' : 'hint'}>
@@ -455,6 +444,24 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+/** The canvas the New task page shows with Design on: one frame waiting,
+ * shaped like what you describe. The real canvas opens with the task. */
+function NewCanvas({ text }: { text: string }) {
+  const shape = /\b(poster|flyer|story|instagram)\b/i.test(text) ? 'poster' : /\b(app|mobile|phone|ios|android|onboarding)\b/i.test(text) ? 'phone' : 'wide'
+  return (
+    <div className="dsbay" aria-hidden>
+      <div className="dz">
+        <div className="dz-wait">
+          <div className={`dz-frame0 ${shape}${text.trim() ? ' typing' : ''}`}>
+            <i />
+            <span>{shape === 'phone' ? '390 × 844' : shape === 'poster' ? '1080 × 1440' : '1440 × 900'}</span>
+          </div>
+        </div>
+      </div>
     </div>
   )
 }
