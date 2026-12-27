@@ -6,6 +6,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useThrottler } from '@tanstack/react-pacer'
 import { preloadMarkdown } from '@/components/markdown'
+import { Bubble } from '@/components/icons'
 import { queryClient } from '@/lib/query'
 import { conversationsQuery, githubQuery, githubReposQuery, providersQuery, type ConversationDetail, type MessagePart } from '@/lib/queries'
 import { agentRef, applyParts, contextLines, cancelRun, createRun, emptyStream, followRun, respondRun, uploadFile, type StreamState } from '@/lib/stream'
@@ -21,6 +22,7 @@ import { REPO_RE } from './pickers'
 import { findPr } from './reply'
 import { savePref } from '@/lib/prefs'
 import type { DesignRun } from '@/lib/design'
+import type { DesignMode } from './composer'
 import { ThreadDock, submitDrafts } from './delta/dock'
 import { SelectionComment } from './delta/comments'
 import { useThread } from './delta/use-thread'
@@ -42,6 +44,17 @@ export interface ChatProps {
   designs?: { slug: string; title: string }[]
   /** Whether the team is working, for the design canvas. */
   onBusy?: (busy: boolean) => void
+  /** Every event of the run, as it arrives (the canvas draws from them). */
+  onEvents?: (events: MessagePart[]) => void
+  /** Files to attach to the next message from outside (a sketch). */
+  fileOutbox?: { files: File[]; n: number }
+  /** Design mode is open beside the chat: messages go to the designer. */
+  designing?: DesignMode
+  /** The composer's Design option opens Design mode (in a task). */
+  onDesignMode?: () => void
+  /** Design mode's canvas: it fills the task behind the chat, which folds
+   * into a panel, while the message box stays where it is. */
+  canvas?: ReactNode
 }
 
 interface TeamView {
@@ -58,7 +71,7 @@ const loadLevel = (): ReasoningLevel => {
   }
 }
 
-export function Chat({ conversation, runId, extra, counts = null, panel, outbox, designs, onBusy }: ChatProps) {
+export function Chat({ conversation, runId, extra, counts = null, panel, outbox, designs, onBusy, onEvents, fileOutbox, designing, onDesignMode, canvas }: ChatProps) {
   const conversationId = conversation?._id
   const messages = useMemo(() => conversation?.messages ?? [], [conversation])
   const navigate = useNavigate()
@@ -94,6 +107,8 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
   // at most once per ~2 frames: the first one at once, the rest on the
   // trailing edge.
   const buffer = useRef<MessagePart[]>([])
+  const tap = useRef(onEvents)
+  tap.current = onEvents
   const throttler = useThrottler(
     () => {
       const events = buffer.current
@@ -132,6 +147,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
     followRun(
       activeRun,
       (events) => {
+        tap.current?.(events)
         buffer.current.push(...events)
         throttler.maybeExecute()
       },
@@ -208,7 +224,8 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
       })
       setFiles([])
       if (!conversationId) {
-        await navigate({ to: '/chat/$id', params: { id: run.conversation_id }, search: { run: run.run_id } })
+        // A design run opens Design mode on the new task.
+        await navigate({ to: '/chat/$id', params: { id: run.conversation_id }, search: { run: run.run_id, design: design ? '' : undefined } })
         return
       }
       setActiveRun(run.run_id)
@@ -221,6 +238,15 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
   useEffect(preloadMarkdown, [])
   const busy = !!pending || !!activeRun
   useEffect(() => onBusy?.(busy), [busy, onBusy])
+  // A sketch from the canvas joins the next message.
+  const sentFiles = useRef(0)
+  useEffect(() => {
+    if (!fileOutbox || fileOutbox.n === sentFiles.current) return
+    sentFiles.current = fileOutbox.n
+    void attach(fileOutbox.files)
+    // attach reads the current state when called.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileOutbox])
   // The design canvas asks for a refine or a build.
   const sentOutbox = useRef(0)
   useEffect(() => {
@@ -256,6 +282,14 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
   }, [activeRun])
 
   const empty = messages.length === 0 && !pending && !stream
+  // In Design mode the conversation folds into a panel over the canvas;
+  // its newest reply peeks above the message box.
+  const [threadOpen, setThreadOpen] = useState(false)
+  const peek = useMemo(() => {
+    const live = stream?.blocks.findLast((b) => b.kind === 'text')
+    if (live && live.kind === 'text' && live.text.trim()) return live.text
+    return messages.findLast((m) => m.role === 'assistant' && m.content.trim())?.content ?? ''
+  }, [stream, messages])
   const pr = useMemo(() => findPr(messages), [messages])
   const live = useMemo(() => {
     if (stream) return liveTurns(stream, busy)
@@ -302,7 +336,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
   const composer = (
     <Composer
       busy={busy}
-      placeholder={empty ? 'Describe a task for the team' : 'Ask for a change, or @mention an agent'}
+      placeholder={designing ? (designing.slug ? 'Ask the designer for a change' : 'Describe what to design') : empty ? 'Describe a task for the team' : 'Ask for a change, or @mention an agent'}
       seed={seed}
       models={models}
       model={model}
@@ -340,11 +374,13 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
       onSend={(p, d) => void send(p, d)}
       onStop={() => activeRun && void cancelRun(activeRun)}
       designs={designs}
+      designing={designing}
+      onDesignMode={onDesignMode}
     />
   )
 
   return (
-    <div className="col">
+    <div className={designing && !empty ? 'col designing' : 'col'}>
       <TopBar
         extra={extra}
         task={
@@ -373,7 +409,21 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
         />
       ) : (
         <>
-          <div ref={scroller} className="scroll">
+          {designing && canvas && <div className="dsbay">{canvas}</div>}
+          {designing && (
+            <button
+              type="button"
+              className={threadOpen ? 'dsfold on' : 'dsfold'}
+              aria-expanded={threadOpen}
+              aria-controls="lc-thread"
+              title={threadOpen ? 'Fold the conversation' : 'Open the conversation'}
+              onClick={() => setThreadOpen((o) => !o)}
+            >
+              <Bubble s={14} />
+              {threadOpen ? 'Fold' : 'Conversation'}
+            </button>
+          )}
+          <div ref={scroller} id="lc-thread" className={designing && !threadOpen ? 'scroll folded' : 'scroll'}>
             <ChatList
               scroller={scroller}
               conversationId={conversationId}
@@ -391,9 +441,15 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
             {conversationId && <SelectionComment id={conversationId} scroller={scroller} />}
           </div>
           <div className="dock">
+            {designing && !threadOpen && (busy || peek) && (
+              <button type="button" className="dspeek" onClick={() => setThreadOpen(true)} title="Open the conversation">
+                {busy ? <span className="spin" /> : <span className="mark" />}
+                <span>{peek ? peek.replace(/[#*_`>]/g, '').slice(0, 220) : 'The designer is working'}</span>
+              </button>
+            )}
             {conversationId && <ThreadDock id={conversationId} busy={busy || !!shared.data?.running} />}
             {isOwner && composer}
-            <p className="hint">
+            <p className={designing ? 'hint hidden' : 'hint'}>
               Agents work in a private cloud workspace for each task. Nothing reaches your repository until you open the pull request.
             </p>
           </div>

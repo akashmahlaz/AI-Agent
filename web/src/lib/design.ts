@@ -9,6 +9,10 @@ export interface Artboard {
   width: number
   height: number
   notes?: string
+  /** The row it sits in on the canvas ("The flow", "Other options"). */
+  group?: string
+  /** Where its taps go in the prototype, drawn as arrows on the canvas. */
+  links?: { to: string; label: string }[]
 }
 
 export interface Tweak {
@@ -78,6 +82,53 @@ export interface DesignRun {
   options?: number
   device?: string
   artboard?: string
+  /** Build: every artboard picked for the team. */
+  artboards?: string[]
+  /** Explore: screens and flow, one page, wireframe or redesign. */
+  kind?: 'flow' | 'page' | 'wireframe' | 'redesign'
+}
+
+/** An artboard the designer is writing right now, from data-design-draft. */
+export interface DraftBoard {
+  toolCallId: string
+  slug: string
+  title: string
+  i: number
+  id: string
+  name: string
+  device: string
+  group: string
+  width: number
+  height: number
+  html: string
+}
+
+/** Folds one data-design-draft event into the drafts, keyed by call and index. */
+export function foldDraft(drafts: Record<string, DraftBoard>, d: Record<string, unknown>): Record<string, DraftBoard> {
+  const call = String(d.toolCallId ?? '')
+  const i = Number(d.i ?? 0)
+  if (!call) return drafts
+  const key = `${call}:${i}`
+  const cur = drafts[key]
+  const from = Number(d.from ?? 0)
+  const append = String(d.append ?? '')
+  const base = cur ? cur.html.slice(0, from) : ''
+  return {
+    ...drafts,
+    [key]: {
+      toolCallId: call,
+      slug: String(d.slug ?? cur?.slug ?? ''),
+      title: String(d.title ?? cur?.title ?? ''),
+      i,
+      id: String(d.id ?? cur?.id ?? `draft-${i}`),
+      name: String(d.name ?? cur?.name ?? 'Drawing'),
+      device: String(d.device ?? cur?.device ?? 'desktop'),
+      group: String(d.group ?? cur?.group ?? ''),
+      width: Number(d.width ?? cur?.width ?? 1280) || 1280,
+      height: Number(d.height ?? cur?.height ?? 800) || 800,
+      html: base + append,
+    },
+  }
 }
 
 const base = (id: string) => `/agent/conversations/${id}`
@@ -112,6 +163,12 @@ export const addComment = (
 
 export const restoreDesign = (id: string, slug: string, version: number) =>
   post<{ design: Design }>(`${base(id)}/designs/${slug}/restore`, { version })
+
+/** Puts a design the server returned into the shared cache, so the chat's
+ * queued comments and the canvas agree. */
+export function cacheDesign(qc: { setQueryData: (k: readonly unknown[], f: (old: DesignFull | undefined) => DesignFull | undefined) => unknown }, id: string, design: Design) {
+  qc.setQueryData(['design', id, design.slug], (old) => (old ? { ...old, design } : old))
+}
 
 export const rescanSystem = (id: string) => post<DesignSystem>(`${base(id)}/design-system`, {})
 

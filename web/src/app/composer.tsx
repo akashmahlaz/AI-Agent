@@ -26,6 +26,23 @@ export interface Attachment {
   error?: string
 }
 
+/** A queued item that goes to the designer with the next message. */
+export interface QueueChip {
+  id: string
+  /** The comment's number on the canvas. */
+  n?: number
+  label: string
+  where?: string
+  onRemove: () => void
+}
+
+/** Design mode beside the chat: what the next message refines. */
+export interface DesignMode {
+  /** The open design; null before the first one is drawn. */
+  slug: string | null
+  chips: QueueChip[]
+}
+
 export interface ComposerProps {
   busy: boolean
   placeholder: string
@@ -52,6 +69,10 @@ export interface ComposerProps {
   onStop: () => void
   /** The task's designs, to refine one from the Design option. */
   designs?: { slug: string; title: string }[]
+  /** Design mode is open: every message goes to the designer. */
+  designing?: DesignMode
+  /** In a task, the Design option opens Design mode instead. */
+  onDesignMode?: () => void
 }
 
 export function Composer(props: ComposerProps) {
@@ -82,12 +103,20 @@ export function Composer(props: ComposerProps) {
     setText(props.seed.text)
     ref.current?.focus()
   }, [props.seed])
+  const dm = props.designing
+  const chips = dm?.chips ?? []
   const submit = () => {
-    const prompt = text.trim()
+    const typed = text.trim()
+    // Queued comments can go alone: "Update the design from my comments".
+    const prompt = typed || (dm && chips.length ? `Update the design from my ${chips.length} queued note${chips.length > 1 ? 's' : ''}.` : '')
     if (!prompt || props.busy || props.uploading) return
     props.onSend(
       prompt,
-      design.on
+      dm
+        ? dm.slug
+          ? { action: 'refine', slug: dm.slug }
+          : { action: 'explore', options: design.options, device: design.device }
+        : design.on
         ? design.target
           ? { action: 'refine', slug: design.target }
           : { action: 'explore', options: design.options, device: design.device }
@@ -104,9 +133,10 @@ export function Composer(props: ComposerProps) {
   }, [text])
 
   const chatBranch = c?.workBranch || c?.branch
+  const designOn = !!dm || design.on
   return (
     <form
-      className={design.on ? 'composer designing' : 'composer'}
+      className={designOn ? 'composer designing' : 'composer'}
       onSubmit={(e) => {
         e.preventDefault()
         submit()
@@ -118,6 +148,20 @@ export function Composer(props: ComposerProps) {
         props.onAttach(e.dataTransfer.files)
       }}
     >
+      {chips.length > 0 && (
+        <ul className="queue" aria-label="Goes to the designer with your next message">
+          {chips.map((q) => (
+            <li key={q.id} className="qchip" title={q.where ? `${q.where}: ${q.label}` : q.label}>
+              {q.n !== undefined && <i>{q.n}</i>}
+              <b>{q.label}</b>
+              {q.where && <span>{q.where}</span>}
+              <button type="button" aria-label={`Remove "${q.label}"`} onClick={q.onRemove}>
+                <Ic.Close s={11} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {props.files.length > 0 && (
         <ul className="att">
           {props.files.map((f) => (
@@ -149,7 +193,7 @@ export function Composer(props: ComposerProps) {
             submit()
           }
         }}
-        placeholder={design.on ? (design.target ? 'What should change in this design?' : 'Describe a screen, flow or page to design') : props.placeholder}
+        placeholder={dm ? props.placeholder : design.on ? (design.target ? 'What should change in this design?' : 'Describe a screen, flow or page to design') : props.placeholder}
         aria-label="Message"
       />
       <div className="crow">
@@ -173,10 +217,11 @@ export function Composer(props: ComposerProps) {
         <TeamChip />
         <button
           type="button"
-          className={design.on ? 'chip design on' : 'chip design'}
-          aria-pressed={design.on}
-          title="Design: draw options side by side on a canvas before any code"
+          className={designOn ? 'chip design on' : 'chip design'}
+          aria-pressed={designOn}
+          title={dm ? 'Design mode is open: messages go to the designer' : 'Design: draw screens on a canvas before any code'}
           onClick={() => {
+            if (props.onDesignMode) return props.onDesignMode()
             setDesign((d) => ({ ...d, on: !d.on }))
             ref.current?.focus()
           }}
@@ -184,7 +229,7 @@ export function Composer(props: ComposerProps) {
           <Ic.Palette s={14} />
           Design
         </button>
-        {design.on && !!props.designs?.length && (
+        {!dm && design.on && !!props.designs?.length && (
           <label className="chip dsel" title="Draw new options, or change a design you have">
             <select value={design.target} onChange={(e) => setDesign((d) => ({ ...d, target: e.target.value }))} aria-label="Design to work on">
               <option value="">New options</option>
@@ -196,7 +241,7 @@ export function Composer(props: ComposerProps) {
             </select>
           </label>
         )}
-        {design.on && !design.target && (
+        {((dm && !dm.slug) || (!dm && design.on && !design.target)) && (
           <>
             <label className="chip dsel" title="How many options to draw side by side">
               <select value={design.options} onChange={(e) => setDesign((d) => ({ ...d, options: Number(e.target.value) }))} aria-label="Options">
@@ -245,7 +290,7 @@ export function Composer(props: ComposerProps) {
             <Ic.Stop />
           </button>
         ) : (
-          <button type="submit" className="send" disabled={!text.trim() || props.uploading} aria-label="Send">
+          <button type="submit" className="send" disabled={(!text.trim() && !(dm && chips.length)) || props.uploading} aria-label="Send">
             <Ic.Send />
           </button>
         )}
