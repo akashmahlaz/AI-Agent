@@ -124,7 +124,7 @@ async fn mode(state: &AppState, ws: Uuid) -> AppResult<String> {
         .bind(ws)
         .fetch_optional(&state.db)
         .await?
-        .unwrap_or_else(|| "team".to_owned()))
+        .unwrap_or_else(|| "single".to_owned()))
 }
 
 async fn policy(state: &AppState, ws: Uuid) -> AppResult<Vec<String>> {

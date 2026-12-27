@@ -27,6 +27,12 @@ fn main() -> Result<()> {
     if args.get(1).map(String::as_str) == Some(env::proxy::RELAY_ARG) {
         env::proxy::relay_main(&args[2..]);
     }
+    // The benchmark's command line (http/bench.rs).
+    if matches!(args.get(1).map(String::as_str), Some("bench-queue" | "bench-report")) {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let code = rt.block_on(http::bench::cli(&args[1..]))?;
+        std::process::exit(code);
+    }
     serve()
 }
 
@@ -78,6 +84,7 @@ async fn serve() -> Result<()> {
     // up before anything else starts a process).
     agent::limits::init();
     http::spawn_jobs(&state);
+    http::bench::spawn_queue(state.clone());
     // Tasks a restart cut off pick up where they stopped.
     http::resume_after_restart(state.clone(), interrupted);
     // Probe for the sandbox now, so the log says at startup whether agents
