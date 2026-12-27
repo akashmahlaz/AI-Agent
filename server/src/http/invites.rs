@@ -507,7 +507,31 @@ async fn details(state: &AppState, f: &Found) -> AppResult<Value> {
     .fetch_all(&state.db)
     .await?;
     let inviter_role: Option<String> = w.try_get("inviter_role")?;
+    // Company sign-in, when the workspace has it on: the provider, the date
+    // other sign-ins stop (if set), and whether the invited address's domain
+    // is one the workspace verified.
+    let sso = sqlx::query(
+        "select c.provider, w.slug, e.enforce_at, e.enforced_at,
+                exists (select 1 from workspace_domains d where d.workspace_id = c.workspace_id and d.domain = split_part(lower($2), '@', 2) and d.verified_at is not null) as domain_ok
+           from sso_connections c join workspaces w on w.id = c.workspace_id
+           left join sso_enforcement e on e.workspace_id = c.workspace_id
+          where c.workspace_id = $1 and c.enabled and w.slug is not null",
+    )
+    .bind(f.ws)
+    .bind(&f.email)
+    .fetch_optional(&state.db)
+    .await?;
+    let sso = match sso {
+        Some(r) => json!({
+            "slug": r.try_get::<String, _>("slug")?,
+            "provider": provider_label(&r.try_get::<String, _>("provider")?),
+            "requiredFrom": r.try_get::<Option<DateTime<Utc>>, _>("enforced_at")?.or(r.try_get::<Option<DateTime<Utc>>, _>("enforce_at")?),
+            "domainVerified": r.try_get::<bool, _>("domain_ok")?,
+        }),
+        None => Value::Null,
+    };
     Ok(json!({
+        "sso": sso,
         "email": f.email,
         "role": f.role,
         "sentAt": w.try_get::<Option<DateTime<Utc>>, _>("sent_at")?.unwrap_or(w.try_get("created_at")?),
@@ -663,4 +687,14 @@ pub async fn request_new(State(state): State<AppState>, headers: HeaderMap, Path
     }
     audit::write(&state.db, Audit::new(audit::Actor::Person, None, "invite.new_link_requested").label(f.email.clone()).workspace(f.ws).target("invite", f.id, Some(&f.email)).req(&headers)).await?;
     Ok(Json(json!({ "ok": true, "email": f.email })))
+}
+
+/// How the invite page names an identity provider (as Admin → SSO does).
+fn provider_label(p: &str) -> &'static str {
+    match p {
+        "okta" => "Okta",
+        "google" => "Google Workspace",
+        "entra" => "Microsoft Entra ID",
+        _ => "your identity provider",
+    }
 }

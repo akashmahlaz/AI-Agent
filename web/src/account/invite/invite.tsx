@@ -7,7 +7,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { ApiError, api, apiFetch, clearSession, getUser, post } from '@/lib/api'
+import { API_URL, ApiError, api, apiFetch, clearSession, getUser, post } from '@/lib/api'
 import { short } from '@/app/org/api'
 import { NAME } from '@/lib/brand'
 import { route } from '@/app/org/routes'
@@ -38,6 +38,7 @@ interface ServerInvite {
   workspace: { id: string; name: string; plan: string; members: number }
   groups: { name: string; colour: string; lead: string | null; repos: string[] }[]
   repos: { repo: string; usable: boolean; groups: string[] }[]
+  sso: { slug: string; provider: string; requiredFrom: string | null; domainVerified: boolean } | null
 }
 
 const DATE = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric' })
@@ -45,8 +46,9 @@ const SHORT = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' 
 const firstOf = (s: string) => s.split(/[ @.]/)[0] ?? s
 const cap = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s)
 
-/** The server's invite in the shape the screens draw. */
-function toView(i: ServerInvite): InviteView {
+/** The server's invite in the shape the screens draw; `failed` is what the
+ * company sign-in reported when it sent the person back here. */
+function toView(i: ServerInvite, failed: InviteView['ssoError'] = null): InviteView {
   const days = Math.round((Date.now() - Date.parse(i.sentAt)) / 86_400_000)
   const from = i.inviter.name ?? 'Someone'
   const g = i.groups[0]
@@ -74,6 +76,10 @@ function toView(i: ServerInvite): InviteView {
       group,
       repos: i.repos.map((r) => ({ n: short(r.repo), on: r.usable, d: r.usable ? r.repo : r.groups.join(' and ') || 'no group yet' })),
     },
+    sso: i.sso
+      ? { slug: i.sso.slug, name: i.sso.provider, requiredFrom: i.sso.requiredFrom ? DATE.format(new Date(i.sso.requiredFrom)) : null, domainVerified: i.sso.domainVerified, domain: i.email.split('@')[1] ?? '', githubOpen: !i.sso.requiredFrom || Date.parse(i.sso.requiredFrom) > Date.now() }
+      : null,
+    ssoError: failed,
   }
 }
 
@@ -83,6 +89,8 @@ const BROKEN: InviteView = {
   access: { workspace: 'the workspace', tag: '', group: '', repos: [] },
   expired: { email: '', from: 'Your team', fromRole: 'An admin', when: '', ended: '', workspace: 'the workspace' },
   personalEmail: '',
+  sso: null,
+  ssoError: null,
 }
 
 export function InvitePage() {
@@ -90,7 +98,19 @@ export function InvitePage() {
   const { token } = useParams({ strict: false }) as { token?: string }
   // Opened from a link (no ?state): the real invite.
   // Outside development the Preview switcher is gone and every link is live.
-  const asked = (useSearch({ strict: false }) as Record<string, unknown>).state
+  const search = useSearch({ strict: false }) as Record<string, unknown>
+  const asked = search.state
+  // Back from company sign-in: ?sso=ok (signed in, join now) or
+  // ?sso=failed with the reason, a reference and the time.
+  const ssoBack = typeof search.sso === 'string' ? search.sso : null
+  const failed: InviteView['ssoError'] =
+    ssoBack === 'failed'
+      ? {
+          why: String(search.why ?? 'The sign-in stopped before it reached us.'),
+          ref: String(search.ref ?? ''),
+          at: search.at ? new Date(String(search.at)).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '',
+        }
+      : null
   const live = (!DESIGN_TOOLS || asked === undefined) && !!token
   const q = useQuery({
     queryKey: ['invite', token],
@@ -108,9 +128,9 @@ export function InvitePage() {
   const view: InviteView | null = !live
     ? SAMPLE_VIEW
     : q.data
-      ? toView(q.data)
+      ? toView(q.data, failed)
       : err?.detail?.email
-        ? toView(err.detail as unknown as ServerInvite)
+        ? toView(err.detail as unknown as ServerInvite, failed)
         : err
           ? BROKEN
           : null
@@ -121,7 +141,9 @@ export function InvitePage() {
     : q.data
       ? signedIn?.email && signedIn.email.toLowerCase() !== q.data.email.toLowerCase()
         ? 'wrong'
-        : 'valid'
+        : failed
+          ? 'error'
+          : 'valid'
       : err
         ? 'expired'
         : null
@@ -144,6 +166,8 @@ export function InvitePage() {
           }),
         requestNew: () => post(`/invites/${token}/request-new`, {}),
         signIn: () => `/login?next=${encodeURIComponent('/invite/' + token)}`,
+        ssoStart: q.data?.sso ? () => `${API_URL}/sso/${encodeURIComponent(q.data!.sso!.slug)}/oidc/start?invite=${encodeURIComponent(token)}` : undefined,
+        autoJoin: ssoBack === 'ok' && !!signedIn,
         signOut: async () => {
           await apiFetch('/auth/logout', { method: 'POST' }).catch(() => {})
           clearSession()
@@ -183,6 +207,10 @@ interface LiveOps {
   requestNew: () => Promise<unknown>
   /** Where to sign in and come back to this invite. */
   signIn: () => string
+  /** The company sign-in that comes back to this invite, when it's on. */
+  ssoStart?: () => string
+  /** Back from company sign-in, signed in: join straight away. */
+  autoJoin: boolean
   signOut: () => Promise<void>
   /** The link doesn't find an invite at all (revoked or mistyped). */
   broken: boolean
@@ -193,6 +221,9 @@ function Screen({ state, real, go, v, ops }: { state: State; real: boolean; go: 
   const EXPIRED = v.expired
   const PERSONAL_EMAIL = v.personalEmail
   const navigate = useNavigate()
+  const idp = v.sso?.name ?? 'Okta'
+  // GitHub works until company sign-in is required.
+  const gitHubAllowed = !v.sso || v.sso.githubOpen
   const [opening, setOpening] = useState<Via | null>(null)
   const [map, setMap] = useState<MapState>(state === 'joined' ? 'in' : 'reach')
   const [lit, setLit] = useState(0)
@@ -200,6 +231,15 @@ function Screen({ state, real, go, v, ops }: { state: State; real: boolean; go: 
   const [stayed, setStayed] = useState(false)
   const [request, setRequest] = useState<'idle' | 'sending' | 'sent'>('idle')
   const [askedIt, setAskedIt] = useState(false)
+  /** A draft to the person's IT team, in their own mail app. */
+  const emailIt = () => {
+    if (ops) {
+      const subject = `Access to ${NAME} through ${v.sso?.name ?? 'company sign-in'}`
+      const body = `Hi,\n\nI was invited to ${INVITE.workspace} on ${NAME} as ${INVITE.email}, but ${v.sso?.name ?? 'company sign-in'} stopped the sign-in: ${v.ssoError?.why ?? 'no reason given'}${v.ssoError?.ref ? ` (reference ${v.ssoError.ref})` : ''}.\n\nCould you give my account access to ${NAME}?\n\nThanks`
+      window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+    }
+    setAskedIt(true)
+  }
   const [switching, setSwitching] = useState(false)
   const alive = useRef(true)
   const openRef = useRef<HTMLAnchorElement>(null)
@@ -220,8 +260,11 @@ function Screen({ state, real, go, v, ops }: { state: State; real: boolean; go: 
     if (secs <= 0 && !stayed) void navigate({ to: '/chat' })
   }, [secs, stayed, navigate])
 
-  const join = async (via: Via) => {
+  const join = async (via: Via, back = false) => {
     setOpening(via)
+    // Live company sign-in: off to the provider, which sends the person
+    // back here to join.
+    if (ops && via === 'okta' && !back && ops.ssoStart) return void (window.location.href = ops.ssoStart())
     if (ops) {
       // Live: sign in first, then accept for the signed-in address.
       if (!ops.signedIn) return void navigate({ to: ops.signIn() as never })
@@ -236,7 +279,7 @@ function Screen({ state, real, go, v, ops }: { state: State; real: boolean; go: 
       }
     } else await wait(900)
     if (!alive.current) return
-    if (via === 'okta' && state === 'error') return go('error')
+    if (!ops && via === 'okta' && state === 'error') return go('error')
     setMap('joining')
     // The expired screen has no agents to light up.
     for (let i = 1; i <= 4 && state !== 'expired'; i++) {
@@ -247,6 +290,14 @@ function Screen({ state, real, go, v, ops }: { state: State; real: boolean; go: 
     await wait(400)
     if (alive.current) go('joined', true)
   }
+  // Back from company sign-in, signed in: joining finishes by itself.
+  const autoJoined = useRef(false)
+  useEffect(() => {
+    if (!ops?.autoJoin || state !== 'valid' || autoJoined.current) return
+    autoJoined.current = true
+    void join('okta', true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ops?.autoJoin, state])
   const askNew = () => {
     setRequest('sending')
     if (ops) {
@@ -335,12 +386,16 @@ function Screen({ state, real, go, v, ops }: { state: State; real: boolean; go: 
           <span>{INVITE.expires}</span>
         </div>
         <div className="oauth">
-          {goBtn('okta', 'Continue with Okta')}
-          {goBtn('github', 'Continue with GitHub', true)}
-          <p className="note">
-            <Info />
-            <span>Kirana Labs signs in through Okta. GitHub works until January 6, then Okta is required.</span>
-          </p>
+          {v.sso && goBtn('okta', `Continue with ${v.sso.name}`)}
+          {gitHubAllowed && goBtn('github', 'Continue with GitHub', !!v.sso)}
+          {v.sso && (
+            <p className="note">
+              <Info />
+              <span>
+                {INVITE.workspace} signs in through {v.sso.name}.{v.sso.requiredFrom ? ` GitHub works until ${v.sso.requiredFrom}, then ${v.sso.name} is required.` : ''}
+              </span>
+            </p>
+          )}
         </div>
         <p className="small">
           By joining you agree to the <Link to="/terms">Terms</Link> and the <Link to="/privacy">Privacy Policy</Link>. Admins at {INVITE.workspace} can see the tasks you run in their workspace.
@@ -410,27 +465,36 @@ function Screen({ state, real, go, v, ops }: { state: State; real: boolean; go: 
       <>
         {from}
         <h1 className="au-h" id="h">
-          Okta didn{'\u2019'}t let you in.
+          {idp} didn{'\u2019'}t let you in.
         </h1>
         <p className="au-sub">
-          Your invite is fine. Okta says your account isn{'\u2019'}t assigned to <span>{NAME}</span> yet, so it stopped the sign-in before it reached us.
+          {ops ? (
+            <>Your invite is fine. {idp} stopped the sign-in before it reached us.</>
+          ) : (
+            <>
+              Your invite is fine. Okta says your account isn{'\u2019'}t assigned to <span>{NAME}</span> yet, so it stopped the sign-in before it reached us.
+            </>
+          )}
         </p>
         <div className="alert r">
           <Warn />
           <span>
-            <b>User is not assigned to this application.</b> Your IT team can fix this in Okta in a minute. We let {INVITE.fromFirst} know too.
+            <b>{v.ssoError?.why ?? 'The sign-in stopped before it reached us.'}</b> Your IT team can fix this in {idp} in a minute.{ops ? '' : ` We let ${INVITE.fromFirst} know too.`}
           </span>
         </div>
         <div className="oauth">
-          {goBtn('okta', 'Try Okta again')}
-          <button className="btn ghost" type="button" disabled={askedIt} onClick={() => setAskedIt(true)}>
+          {goBtn('okta', `Try ${idp} again`)}
+          <button className="btn ghost" type="button" disabled={askedIt} onClick={emailIt}>
             {askedIt ? 'Draft opened in your email' : 'Email IT for access'}
           </button>
-          {goBtn('github', 'Use GitHub for now', true)}
+          {gitHubAllowed && goBtn('github', 'Use GitHub for now', true)}
         </div>
-        <p className="small">
-          Error reference <span className="mono">sso-403-7f2a</span> · Dec 25, 10:42
-        </p>
+        {v.ssoError?.ref && (
+          <p className="small">
+            Error reference <span className="mono">{v.ssoError.ref}</span>
+            {v.ssoError.at ? ` · ${v.ssoError.at}` : ''}
+          </p>
+        )}
       </>
     )
   } else if (state === 'expired') {
@@ -479,11 +543,13 @@ function Screen({ state, real, go, v, ops }: { state: State; real: boolean; go: 
               )}
             </button>
           )}
-          {goBtn('okta', 'Sign in with Okta instead', true)}
-          <p className="note">
-            <Info />
-            <span>kirana.example is a verified domain, so signing in with Okta takes you straight to Kirana Labs if your IT team has given you access.</span>
-          </p>
+          {!ops && goBtn('okta', 'Sign in with Okta instead', true)}
+          {!ops && (
+            <p className="note">
+              <Info />
+              <span>kirana.example is a verified domain, so signing in with Okta takes you straight to Kirana Labs if your IT team has given you access.</span>
+            </p>
+          )}
         </div>
         <p className="small">
           Not from {EXPIRED.workspace}? <Link to="/signup">Create your own workspace</Link>

@@ -70,6 +70,10 @@ export interface InviteView {
   /** The address someone is signed in with when it isn't the invited one. */
   personalEmail: string
   access: { workspace: string; tag: string; group: string; repos: RepoAccess[] }
+  /** Company sign-in, when the workspace has it on. */
+  sso: { slug: string; name: string; requiredFrom: string | null; domainVerified: boolean; domain: string; githubOpen: boolean } | null
+  /** Why the last company sign-in from this invite stopped. */
+  ssoError: { why: string; ref: string; at: string } | null
 }
 
 export const SAMPLE_VIEW: InviteView = {
@@ -77,4 +81,6 @@ export const SAMPLE_VIEW: InviteView = {
   expired: { ...EXPIRED, fromRole: 'Owner', workspace: WORKSPACE.name },
   personalEmail: PERSONAL_EMAIL,
   access: { workspace: WORKSPACE.name, tag: 'Team · 48 members', group: 'Payments', repos: REPO_ACCESS },
+  sso: { slug: 'kirana-labs', name: 'Okta', requiredFrom: 'January 6', domainVerified: true, domain: 'kirana.example', githubOpen: true },
+  ssoError: { why: 'User is not assigned to this application.', ref: 'sso-403-7f2a', at: 'Dec 25, 10:42' },
 }

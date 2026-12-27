@@ -31,7 +31,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [inbox](inbox.md) | 45 | 28 | 1 | 0 | 0 | 1 | 75 |
 | [index](index.md) | 33 | 22 | 0 | 0 | 0 | 6 | 61 |
 | [integrations](integrations.md) | 47 | 23 | 6 | 3 | 0 | 3 | 82 |
-| [invite](invite.md) | 27 | 7 | 5 | 6 | 0 | 0 | 45 |
+| [invite](invite.md) | 34 | 7 | 2 | 0 | 0 | 2 | 45 |
 | [login](login.md) | 17 | 13 | 3 | 0 | 1 | 1 | 35 |
 | [members](members.md) | 72 | 32 | 1 | 1 | 2 | 0 | 108 |
 | [mobile](mobile.md) | 8 | 14 | 25 | 10 | 8 | 1 | 66 |
@@ -62,7 +62,7 @@ Every button, field, state, flow and piece of data in all 58 designs, one line e
 | [verify](verify.md) | 12 | 16 | 0 | 0 | 1 | 0 | 29 |
 | [workspace-new](workspace-new.md) | 26 | 36 | 1 | 8 | 1 | 0 | 72 |
 | [workspaces](workspaces.md) | 50 | 18 | 0 | 2 | 1 | 0 | 71 |
-| **All** | 2101 | 1225 | 119 | 89 | 141 | 172 | 3847 |
+| **All** | 2108 | 1225 | 116 | 83 | 141 | 174 | 3847 |
 
 Lines marked BLOCKED (need a decision or contract outside the code): 47.
 

@@ -23,6 +23,10 @@ export const Route = createFileRoute('/auth/callback')({
     })
     // A new GitHub or Google account sets up first; everyone else goes straight in.
     const me = await api<{ onboarded?: boolean }>('/auth/me').catch(() => null)
-    throw redirect({ to: me?.onboarded === false ? '/onboarding' : '/chat', replace: true })
+    if (me?.onboarded === false) throw redirect({ to: '/onboarding', replace: true })
+    // Company sign-in from an invite comes back to the invite to join.
+    const next = params.get('next')
+    if (next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')) throw redirect({ href: next, replace: true })
+    throw redirect({ to: '/chat', replace: true })
   },
 })
