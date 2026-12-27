@@ -96,6 +96,14 @@ async fn may_steer(state: &AppState, h: &Here, id: Uuid) -> AppResult<bool> {
     }
 }
 
+async fn member_steers(state: &AppState, id: Uuid, user: Uuid) -> AppResult<bool> {
+    Ok(sqlx::query_scalar("select coalesce((select steers from thread_members where conversation_id = $1 and user_id = $2 and role = 'editor'), false)")
+        .bind(id)
+        .bind(user)
+        .fetch_one(&state.db)
+        .await?)
+}
+
 fn owner_only(h: &Here) -> AppResult<()> {
     if h.role == Role::Owner {
         Ok(())
@@ -166,14 +174,14 @@ pub async fn get(State(state): State<AppState>, headers: HeaderMap, Path(id): Pa
     let access: String = conv.try_get("thread_access")?;
     let steer: String = conv.try_get("thread_steer")?;
     let members = sqlx::query(
-        "select m.user_id, m.role, m.verdict, m.verdict_at, m.last_seen_at, coalesce(nullif(u.display_name, ''), u.email) as name
+        "select m.user_id, m.role, m.steers, m.verdict, m.verdict_at, m.last_seen_at, coalesce(nullif(u.display_name, ''), u.email) as name
            from thread_members m join users u on u.id = m.user_id where m.conversation_id = $1 order by m.created_at",
     )
     .bind(id)
     .fetch_all(&state.db)
     .await?;
     let mut people = vec![json!({
-        "userId": owner, "name": name_of(&state, owner).await?, "role": "owner",
+        "userId": owner, "name": name_of(&state, owner).await?, "role": "owner", "steers": true,
         "here": present(id, owner).is_some(), "focus": present(id, owner).flatten(),
     })];
     for m in &members {
@@ -181,6 +189,7 @@ pub async fn get(State(state): State<AppState>, headers: HeaderMap, Path(id): Pa
         let p = present(id, u);
         people.push(json!({
             "userId": u, "name": m.try_get::<String, _>("name")?, "role": m.try_get::<String, _>("role")?,
+            "steers": m.try_get::<String, _>("role")? == "editor" && (m.try_get::<bool, _>("steers")? || steer == "editors"),
             "verdict": m.try_get::<Option<String>, _>("verdict")?, "verdictAt": m.try_get::<Option<DateTime<Utc>>, _>("verdict_at")?,
             "lastSeen": m.try_get::<Option<DateTime<Utc>>, _>("last_seen_at")?, "here": p.is_some(), "focus": p.flatten(),
         }));
@@ -205,17 +214,29 @@ pub async fn get(State(state): State<AppState>, headers: HeaderMap, Path(id): Pa
     .iter()
     .map(queued_json)
     .collect::<AppResult<Vec<_>>>()?;
+    let suggestions = sqlx::query(
+        "select e.seq, e.user_id, e.body, e.created_at, coalesce(nullif(u.display_name, ''), u.email) as name
+           from thread_events e left join users u on u.id = e.user_id
+          where e.conversation_id = $1 and e.kind = 'suggestion' order by e.seq",
+    )
+    .bind(id)
+    .fetch_all(&state.db)
+    .await?
+    .iter()
+    .map(queued_json)
+    .collect::<AppResult<Vec<_>>>()?;
     let seq: Option<i64> = sqlx::query_scalar("select max(seq) from thread_events where conversation_id = $1").bind(id).fetch_one(&state.db).await?;
     let steers = may_steer(&state, &h, id).await?;
+    let my_steer = h.role == Role::Owner || (h.role == Role::Editor && (steer == "editors" || member_steers(&state, id, h.auth.user_id).await?));
     let edits = steers || (h.role == Role::Editor && perm::task(&state, &h.auth, id, TaskAccess::Edit).await.is_ok());
     Ok(Json(json!({
         "workspaceId": h.task.workspace_id,
         "me": {
             "userId": h.auth.user_id, "role": h.role.key(), "canSend": steers, "canEdit": edits,
-            "steers": h.role == Role::Owner || (h.role == Role::Editor && steer == "editors"),
+            "steers": my_steer,
             "canJoin": h.role == Role::Reader && access == "workspace",
         },
-        "access": access, "steer": steer, "people": people, "drafts": drafts, "queued": queued,
+        "access": access, "steer": steer, "people": people, "drafts": drafts, "queued": queued, "suggestions": suggestions,
         "seq": seq.unwrap_or(0), "running": running(&state, id).await?,
     })))
 }
@@ -297,15 +318,18 @@ pub async fn people(State(state): State<AppState>, headers: HeaderMap, Path(id):
 pub struct MemberBody {
     #[serde(alias = "userId")]
     user_id: Uuid,
+    /// editor, viewer, or steer (an editor whose messages steer).
     role: String,
 }
 
 /// Adds or changes a member. An editor who can't work on the task's
 /// repository joins as a viewer (they read and comment, never steer).
 async fn put_member(state: &AppState, headers: &HeaderMap, h: &Here, id: Uuid, user: Uuid, role: &str) -> AppResult<Value> {
-    if !matches!(role, "editor" | "viewer") {
-        return Err(AppError::BadRequest("role is editor or viewer".into()));
+    if !matches!(role, "editor" | "viewer" | "steer") {
+        return Err(AppError::BadRequest("role is editor, viewer or steer".into()));
     }
+    let mut steers = role == "steer";
+    let role = if steers { "editor" } else { role };
     if user == h.task.owner_id {
         return Err(AppError::BadRequest("the owner is already in the thread".into()));
     }
@@ -319,22 +343,24 @@ async fn put_member(state: &AppState, headers: &HeaderMap, h: &Here, id: Uuid, u
     let mut note = None;
     if role == "editor" && !could_edit(state, h.task.workspace_id, user, h.task.repo.as_deref()).await? {
         role = "viewer";
+        steers = false;
         note = Some("They can't work on this repository, so they joined as a viewer: they can read and comment, not steer or edit.");
     }
     sqlx::query(
-        "insert into thread_members (conversation_id, user_id, role, added_by) values ($1, $2, $3, $4)
-         on conflict (conversation_id, user_id) do update set role = excluded.role",
+        "insert into thread_members (conversation_id, user_id, role, added_by, steers) values ($1, $2, $3, $4, $5)
+         on conflict (conversation_id, user_id) do update set role = excluded.role, steers = excluded.steers",
     )
     .bind(id)
     .bind(user)
     .bind(role)
     .bind(h.auth.user_id)
+    .bind(steers)
     .execute(&state.db)
     .await?;
     let name = name_of(state, user).await?;
-    super::record(&state.db, Some(h.task.workspace_id), id, "member.added", Some(h.auth.user_id), None, json!({ "userId": user, "name": name, "role": role }), false).await?;
+    super::record(&state.db, Some(h.task.workspace_id), id, "member.added", Some(h.auth.user_id), None, json!({ "userId": user, "name": name, "role": role, "steers": steers }), false).await?;
     audit::write(&state.db, Audit::person(h.auth.user_id, "thread.member_added").workspace(h.task.workspace_id).target("task", id, None).after(json!({ "user": user, "role": role })).req(headers)).await?;
-    Ok(json!({ "userId": user, "name": name, "role": role, "note": note }))
+    Ok(json!({ "userId": user, "name": name, "role": role, "steers": steers, "note": note }))
 }
 
 /// POST /agent/conversations/{id}/thread/members — the owner adds someone.
@@ -513,9 +539,13 @@ pub async fn send(State(state): State<AppState>, headers: HeaderMap, Path(id): P
         return Err(AppError::Forbidden("you can comment here; only the owner and editors write to the agent".into()));
     }
     let steer_mode: String = sqlx::query_scalar("select thread_steer from conversations where id = $1").bind(id).fetch_one(&state.db).await?;
+    let steerers: Vec<Uuid> = sqlx::query_scalar("select user_id from thread_members where conversation_id = $1 and role = 'editor' and steers")
+        .bind(id)
+        .fetch_all(&state.db)
+        .await?;
     let as_of = |user: Uuid| -> (&'static str, bool) {
         let owner = user == h.task.owner_id;
-        (if owner || steer_mode == "editors" { "steer" } else { "suggestion" }, owner)
+        (if owner || steer_mode == "editors" || steerers.contains(&user) { "steer" } else { "suggestion" }, owner)
     };
     // Others' drafts first (they were written before this send), then the sender's words.
     let mut out: Vec<(Uuid, String)> = Vec::new();
@@ -546,15 +576,38 @@ pub async fn send(State(state): State<AppState>, headers: HeaderMap, Path(id): P
         return Ok(Json(json!({ "queued": [], "running": running(&state, id).await? })));
     }
     let mut seqs = Vec::with_capacity(out.len());
+    let mut suggested = false;
     for (user, text) in &out {
         let (as_, owner) = as_of(*user);
-        let seq = super::record(&state.db, Some(h.task.workspace_id), id, "message", Some(*user), None, json!({ "text": text, "as": as_, "owner": owner, "sentBy": h.auth.user_id }), true).await?;
+        // A suggestion waits for the owner, who lets it steer (as it is, or
+        // edited) or dismisses it; only then does the agent read it.
+        let seq = if as_ == "suggestion" {
+            suggested = true;
+            super::record(&state.db, Some(h.task.workspace_id), id, "suggestion", Some(*user), None, json!({ "text": text, "as": "suggestion", "sentBy": h.auth.user_id }), false).await?
+        } else {
+            super::record(&state.db, Some(h.task.workspace_id), id, "message", Some(*user), None, json!({ "text": text, "as": as_, "owner": owner, "sentBy": h.auth.user_id }), true).await?
+        };
         seqs.push(seq);
         super::publish(&state.db, Some(h.task.workspace_id), id, "thread.draft", json!({ "userId": user, "body": "" })).await;
     }
     let busy = running(&state, id).await?;
+    if suggested {
+        let me = name_of(&state, h.auth.user_id).await?;
+        let title: String = sqlx::query_scalar("select title from conversations where id = $1").bind(id).fetch_one(&state.db).await?;
+        crate::http::board::notify(
+            &state,
+            h.task.workspace_id,
+            h.task.owner_id,
+            "mention",
+            Some(id),
+            Some(h.auth.user_id),
+            &format!("{me} suggested something on “{title}”. It waits for you to let it steer or dismiss it."),
+            json!([{ "label": "Open task", "say": null, "to": format!("/chat/{id}") }]),
+        )
+        .await?;
+    }
     // Nobody works on it now: the owner hears that words wait for their next run.
-    if !busy && h.role != Role::Owner {
+    if !busy && h.role != Role::Owner && !suggested {
         let me = name_of(&state, h.auth.user_id).await?;
         let title: String = sqlx::query_scalar("select title from conversations where id = $1").bind(id).fetch_one(&state.db).await?;
         let first: String = out.last().map(|o| o.1.chars().take(180).collect()).unwrap_or_default();
@@ -884,7 +937,7 @@ pub async fn verdict(State(state): State<AppState>, headers: HeaderMap, Path(id)
 pub async fn steps(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     here(&state, &headers, id).await?;
     let rows = sqlx::query(
-        "select s.id, s.run_id, s.agent_key, s.step, s.files, s.created_at, s.undone_at, coalesce(nullif(u.display_name, ''), u.email) as undone_by
+        "select s.id, s.run_id, s.agent_key, s.step, s.files, s.note, s.asked, s.created_at, s.undone_at, coalesce(nullif(u.display_name, ''), u.email) as undone_by
            from thread_steps s left join users u on u.id = s.undone_by where s.conversation_id = $1 order by s.created_at desc limit 200",
     )
     .bind(id)
@@ -898,6 +951,7 @@ pub async fn steps(State(state): State<AppState>, headers: HeaderMap, Path(id): 
                 "id": r.try_get::<Uuid, _>("id")?, "run": r.try_get::<Uuid, _>("run_id")?, "agent": key,
                 "agentName": key.as_deref().and_then(crate::agent::team::AgentSlot::built_in).map(|a| a.name),
                 "step": r.try_get::<i32, _>("step")?, "files": r.try_get::<Value, _>("files")?, "at": r.try_get::<DateTime<Utc>, _>("created_at")?,
+                "note": r.try_get::<Option<String>, _>("note")?, "asked": r.try_get::<Value, _>("asked")?,
                 "undoneAt": r.try_get::<Option<DateTime<Utc>>, _>("undone_at")?, "undoneBy": r.try_get::<Option<String>, _>("undone_by")?,
             }))
         })
@@ -946,9 +1000,214 @@ pub async fn undo(State(state): State<AppState>, headers: HeaderMap, Path((id, s
     Ok(Json(json!({ "ok": true, "files": files })))
 }
 
-/// GET /agent/conversations/{id}/thread/credits — what the pull request's
-/// description adds about who contributed.
+/// GET /agent/conversations/{id}/thread/credits — who the pull request
+/// credits (people whose words or edits shaped the change, and the agents)
+/// and the text its description adds.
 pub async fn credits(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    here(&state, &headers, id).await?;
-    Ok(Json(json!({ "text": super::credits(&state.db, id).await })))
+    let h = here(&state, &headers, id).await?;
+    let people: Vec<Value> = sqlx::query(
+        "select u.id, coalesce(nullif(u.display_name, ''), u.email) as name from users u
+          where u.id = $2
+             or u.id in (select user_id from thread_events where conversation_id = $1 and kind in ('message', 'file.edited', 'suggestion.taken') and user_id is not null)
+             or u.id in (select user_id from thread_comments where conversation_id = $1 and user_id is not null)
+          order by (u.id = $2) desc, name",
+    )
+    .bind(id)
+    .bind(h.task.owner_id)
+    .fetch_all(&state.db)
+    .await?
+    .iter()
+    .map(|r| Ok(json!({ "userId": r.try_get::<Uuid, _>("id")?, "name": r.try_get::<String, _>("name")? })))
+    .collect::<AppResult<_>>()?;
+    let agents: Vec<String> = sqlx::query_scalar("select distinct agent_key from messages where conversation_id = $1 and agent_key is not null")
+        .bind(id)
+        .fetch_all(&state.db)
+        .await?;
+    Ok(Json(json!({ "people": people, "agents": agents, "text": super::credits(&state.db, id).await })))
+}
+
+// ── Suggestions that wait for the owner ────────────────────────────────
+
+#[derive(Deserialize)]
+pub struct SuggestionBody {
+    /// steer: the agent reads it (as written, or `text` edited); dismiss.
+    action: String,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// POST /agent/conversations/{id}/thread/suggestions/{seq} — the owner lets
+/// a teammate's suggestion steer, edits it first, or dismisses it (the
+/// teammate sees which).
+pub async fn suggestion(State(state): State<AppState>, headers: HeaderMap, Path((id, seq)): Path<(Uuid, i64)>, Json(b): Json<SuggestionBody>) -> AppResult<Json<Value>> {
+    let h = here(&state, &headers, id).await?;
+    if h.role != Role::Owner {
+        return Err(AppError::Forbidden("only the task's owner decides on suggestions".into()));
+    }
+    let next = match b.action.as_str() {
+        "steer" => "suggestion.taken",
+        "dismiss" => "suggestion.dismissed",
+        _ => return Err(AppError::BadRequest("action is steer or dismiss".into())),
+    };
+    let row = sqlx::query("update thread_events set kind = $3 where conversation_id = $1 and seq = $2 and kind = 'suggestion' returning user_id, body")
+        .bind(id)
+        .bind(seq)
+        .bind(next)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::Conflict("someone already decided on it".into()))?;
+    let author: Option<Uuid> = row.try_get("user_id")?;
+    let body: Value = row.try_get("body")?;
+    let original = body.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
+    if b.action == "steer" {
+        let text = match b.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            Some(t) => body_ok(t)?.to_owned(),
+            None => original.clone(),
+        };
+        let edited = text != original;
+        super::record(
+            &state.db,
+            Some(h.task.workspace_id),
+            id,
+            "message",
+            author,
+            None,
+            json!({ "text": text, "as": "steer", "owner": false, "approvedBy": h.auth.user_id, "edited": edited, "suggestion": seq }),
+            true,
+        )
+        .await?;
+    } else {
+        let reason = b.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()).map(|r| r.chars().take(500).collect::<String>());
+        super::record(&state.db, Some(h.task.workspace_id), id, "suggestion.dismissed", Some(h.auth.user_id), None, json!({ "suggestion": seq, "author": author, "reason": reason }), false).await?;
+    }
+    Ok(Json(json!({ "ok": true, "action": b.action })))
+}
+
+// ── Who wrote each line, and why ───────────────────────────────────────
+
+#[derive(Deserialize)]
+pub struct BlameQuery {
+    path: String,
+    /// Show the file as it was after this many of its steps (replay).
+    #[serde(default)]
+    upto: Option<usize>,
+}
+
+/// GET /agent/conversations/{id}/thread/blame?path=&upto= — the file's lines
+/// with who wrote each (an agent's step, a person, or the repository as
+/// cloned), the steps that touched the file with what each said and whose
+/// words it acted on, and the file as it was after `upto` steps.
+pub async fn blame(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Query(q): Query<BlameQuery>) -> AppResult<Json<Value>> {
+    let h = here(&state, &headers, id).await?;
+    let path = q.path.trim().trim_start_matches("./").to_owned();
+    if !path_ok(&path) {
+        return Err(AppError::BadRequest("which file?".into()));
+    }
+    let rows = sqlx::query(
+        "select s.id, s.agent_key, s.prev_tree, s.tree, s.note, s.asked, s.created_at, s.undone_at
+           from thread_steps s where s.conversation_id = $1 and s.files ? $2 order by s.created_at",
+    )
+    .bind(id)
+    .bind(&path)
+    .fetch_all(&state.db)
+    .await?;
+    let edits = sqlx::query("select user_id, created_at from thread_events where conversation_id = $1 and kind = 'file.edited' and body->>'path' = $2 order by seq")
+        .bind(id)
+        .bind(&path)
+        .fetch_all(&state.db)
+        .await?;
+    let edits: Vec<(Option<Uuid>, DateTime<Utc>)> = edits.iter().map(|r| Ok((r.try_get("user_id")?, r.try_get("created_at")?))).collect::<AppResult<_>>()?;
+    // The person who last saved the file in a window of time, if one did.
+    let hand_between = |from: Option<DateTime<Utc>>, to: Option<DateTime<Utc>>| {
+        edits.iter().rev().find(|(_, at)| from.is_none_or(|f| *at > f) && to.is_none_or(|t| *at <= t)).map(|e| e.0)
+    };
+    let mut steps = Vec::with_capacity(rows.len());
+    let mut trees: Vec<(String, super::Hand)> = Vec::new();
+    let mut prev_at: Option<DateTime<Utc>> = None;
+    let upto = q.upto.unwrap_or(usize::MAX);
+    for (k, r) in rows.iter().enumerate() {
+        let at: DateTime<Utc> = r.try_get("created_at")?;
+        let key: Option<String> = r.try_get("agent_key")?;
+        steps.push(json!({
+            "id": r.try_get::<Uuid, _>("id")?, "index": k + 1, "agent": key,
+            "agentName": key.as_deref().and_then(crate::agent::team::AgentSlot::built_in).map(|a| a.name),
+            "note": r.try_get::<Option<String>, _>("note")?, "asked": r.try_get::<Value, _>("asked")?, "at": at,
+            "undone": r.try_get::<Option<DateTime<Utc>>, _>("undone_at")?.is_some(),
+        }));
+        if k >= upto {
+            continue;
+        }
+        // Between the last step and this one, a person may have changed it.
+        trees.push((r.try_get("prev_tree")?, super::Hand::Person(hand_between(prev_at, Some(at)).flatten())));
+        trees.push((r.try_get("tree")?, super::Hand::Step(k)));
+        prev_at = Some(at);
+    }
+    let root = crate::http::agent::workspace_path_for(&state, &h.task.owner_id, &id, None)?;
+    let mut chain = super::versions(&root, &path, true, &trees).await.unwrap_or_default();
+    // Live: the file as it is now, with edits made since the last step.
+    if upto >= rows.len() {
+        let now = file_text(&state, h.task.owner_id, id, &path).await;
+        chain.push((super::Hand::Person(hand_between(prev_at, None).flatten()), now));
+    }
+    let lines = super::blame(&chain);
+    let names: std::collections::HashMap<Uuid, String> = sqlx::query("select id, coalesce(nullif(display_name, ''), email) as name from users where id = any($1)")
+        .bind(edits.iter().filter_map(|e| e.0).collect::<Vec<_>>())
+        .fetch_all(&state.db)
+        .await?
+        .iter()
+        .map(|r| Ok((r.try_get("id")?, r.try_get("name")?)))
+        .collect::<AppResult<_>>()?;
+    let out: Vec<Value> = lines
+        .iter()
+        .take(20_000)
+        .map(|(text, hand)| {
+            let text = text.strip_suffix('\n').unwrap_or(text);
+            let text = text.strip_suffix('\r').unwrap_or(text);
+            match hand {
+                super::Hand::Base => json!({ "t": text }),
+                super::Hand::Step(k) => json!({ "t": text, "step": k + 1 }),
+                super::Hand::Person(u) => json!({ "t": text, "person": u, "name": u.and_then(|u| names.get(&u).cloned()) }),
+            }
+        })
+        .collect();
+    Ok(Json(json!({ "path": path, "lines": out, "steps": steps, "upto": q.upto.map(|u| u.min(rows.len())).unwrap_or(rows.len()) })))
+}
+
+/// POST /agent/conversations/{id}/thread/steps/{sid}/redo — brings an undone
+/// step back.
+pub async fn redo(State(state): State<AppState>, headers: HeaderMap, Path((id, sid)): Path<(Uuid, Uuid)>) -> AppResult<Json<Value>> {
+    let h = here(&state, &headers, id).await?;
+    perm::task(&state, &h.auth, id, TaskAccess::Edit).await?;
+    if running(&state, id).await? {
+        return Err(AppError::Conflict("wait for the agent to finish, or stop it, then bring the step back".into()));
+    }
+    let row = sqlx::query("select prev_tree, tree, undone_at from thread_steps where id = $1 and conversation_id = $2")
+        .bind(sid)
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("no such step".into()))?;
+    if row.try_get::<Option<DateTime<Utc>>, _>("undone_at")?.is_none() {
+        return Err(AppError::Conflict("that step isn't undone".into()));
+    }
+    let root = crate::http::agent::workspace_path_for(&state, &h.task.owner_id, &id, None)?;
+    let files = super::redo(&root, &row.try_get::<String, _>("prev_tree")?, &row.try_get::<String, _>("tree")?)
+        .await
+        .map_err(AppError::Conflict)?;
+    sqlx::query("update thread_steps set undone_at = null, undone_by = null where id = $1").bind(sid).execute(&state.db).await?;
+    super::record(&state.db, Some(h.task.workspace_id), id, "step.redone", Some(h.auth.user_id), None, json!({ "step": sid, "files": files }), false).await?;
+    super::record(
+        &state.db,
+        Some(h.task.workspace_id),
+        id,
+        "message",
+        Some(h.auth.user_id),
+        None,
+        json!({ "text": format!("I brought back one of your earlier steps, which changed {}. Read those files again before you edit them.", files.join(", ")), "as": if h.role == Role::Owner { "steer" } else { "suggestion" }, "owner": h.role == Role::Owner }),
+        true,
+    )
+    .await?;
+    Ok(Json(json!({ "ok": true, "files": files })))
 }

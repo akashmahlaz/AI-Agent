@@ -216,10 +216,12 @@ async fn take_inner(db: &PgPool, workspace: Option<Uuid>, conversation: Uuid, ru
         }
         let steer = body.get("as").and_then(Value::as_str) == Some("steer");
         let owner = body.get("owner").and_then(Value::as_bool) == Some(true);
-        let label = match (owner, steer) {
-            (true, _) => format!("{who} (task owner)"),
-            (false, true) => format!("{who} (editor, may steer)"),
-            (false, false) => format!("{who} (teammate, suggestion)"),
+        let approved = body.get("approvedBy").is_some_and(|v| !v.is_null());
+        let label = match (owner, steer, approved) {
+            (true, _, _) => format!("{who} (task owner)"),
+            (false, true, true) => format!("{who} (teammate; the task owner let this steer)"),
+            (false, true, false) => format!("{who} (teammate who may steer)"),
+            (false, false, _) => format!("{who} (teammate, suggestion)"),
         };
         lines.push(format!("- {label}: {text}"));
         items.push(json!({ "seq": seq, "from": who, "userId": user, "as": if steer || owner { "steer" } else { "suggestion" }, "text": text }));
@@ -411,7 +413,7 @@ pub async fn before_tools(root: &Path, has_repo: bool, run: Uuid, calls: &[ToolC
 
 /// Runs after a step's tools: records the step if it changed the worktree.
 #[allow(clippy::too_many_arguments)]
-pub async fn after_tools(db: &PgPool, workspace: Option<Uuid>, conversation: Uuid, run: Uuid, agent: Option<&str>, step: usize, root: &Path, before: Option<String>) {
+pub async fn after_tools(db: &PgPool, workspace: Option<Uuid>, conversation: Uuid, run: Uuid, agent: Option<&str>, step: usize, root: &Path, before: Option<String>, said: &str) {
     let Some(prev) = before else { return };
     let Some(tree) = snapshot(root, run).await else { return };
     if tree == prev {
@@ -424,9 +426,25 @@ pub async fn after_tools(db: &PgPool, workspace: Option<Uuid>, conversation: Uui
         Ok(Ok(out)) => String::from_utf8_lossy(&out.stdout).lines().take(200).map(str::to_owned).collect(),
         _ => Vec::new(),
     };
+    // Why the step was made: what the agent said with it, and the people's
+    // words this run read since its previous step.
+    let note: String = said.trim().chars().take(600).collect();
+    let asked: Value = sqlx::query_scalar(
+        "select coalesce(jsonb_agg(jsonb_build_object('userId', e.user_id, 'name', coalesce(nullif(u.display_name, ''), u.email), 'text', left(e.body->>'text', 300),
+                                    'approvedBy', e.body->>'approvedBy') order by e.seq), '[]'::jsonb)
+           from thread_events e left join users u on u.id = e.user_id
+          where e.conversation_id = $1 and e.handed_run_id = $2 and e.kind = 'message'
+            and e.handed_at > coalesce((select max(created_at) from thread_steps where run_id = $2), '-infinity'::timestamptz)",
+    )
+    .bind(conversation)
+    .bind(run)
+    .fetch_one(db)
+    .await
+    .unwrap_or_else(|_| json!([]));
     let id = Uuid::now_v7();
     let saved = sqlx::query(
-        "insert into thread_steps (id, conversation_id, run_id, agent_key, step, prev_tree, tree, files) values ($1, $2, $3, $4, $5, $6, $7, $8)",
+        "insert into thread_steps (id, conversation_id, run_id, agent_key, step, prev_tree, tree, files, note, asked)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(id)
     .bind(conversation)
@@ -436,6 +454,8 @@ pub async fn after_tools(db: &PgPool, workspace: Option<Uuid>, conversation: Uui
     .bind(&prev)
     .bind(&tree)
     .bind(json!(files))
+    .bind((!note.is_empty()).then_some(note))
+    .bind(&asked)
     .execute(db)
     .await;
     if let Err(err) = saved {
@@ -483,6 +503,115 @@ pub async fn undo(root: &Path, prev: &str, tree: &str) -> Result<Vec<String>, St
         });
     }
     Ok(text.lines().map(str::to_owned).collect())
+}
+
+/// Brings an undone step back: its changes go into the worktree again,
+/// unless later changes touched the same lines.
+pub async fn redo(root: &Path, prev: &str, tree: &str) -> Result<Vec<String>, String> {
+    if !is_tree(prev) || !is_tree(tree) {
+        return Err("this step's record is damaged".into());
+    }
+    if !sandbox::available() {
+        return Err("this needs the sandbox".into());
+    }
+    let script = format!(
+        "p=.git/operon-redo-{prev}.patch; \
+         git -c core.fsmonitor=false diff --binary --no-color --no-ext-diff --no-textconv {prev} {tree} > \"$p\" \
+         && git apply --check \"$p\" 2>&1 >/dev/null && git apply \"$p\" && git diff-tree -r --name-only --no-commit-id {prev} {tree}; \
+         s=$?; rm -f \"$p\"; exit $s"
+    );
+    let mut cmd = sandbox::shell(&script, root, root);
+    cmd.kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(60), cmd.output())
+        .await
+        .map_err(|_| "timed out".to_owned())?
+        .map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    if !out.status.success() {
+        return Err("later changes touch the same lines, so the step can't come back".into());
+    }
+    Ok(text.lines().map(str::to_owned).collect())
+}
+
+// ── Who wrote each line, and why ───────────────────────────────────────
+
+/// Who made a version of a file: an agent's step, or a person's hand.
+#[derive(Clone)]
+pub enum Hand {
+    Base,
+    Step(usize),
+    Person(Option<Uuid>),
+}
+
+/// The file's versions in order, each with who made it, read from the
+/// step trees in one sandbox call. `trees`: (tree id, made by).
+pub async fn versions(root: &Path, path: &str, base_first: bool, trees: &[(String, Hand)]) -> Option<Vec<(Hand, Option<String>)>> {
+    if !sandbox::available() || trees.iter().any(|t| !is_tree(&t.0)) {
+        return None;
+    }
+    let q = shell_words::quote(path).into_owned();
+    let mut script = String::from("set +e; ");
+    if base_first {
+        script.push_str(&format!("printf '\\001'; b=$(git config operon.base || echo HEAD); git -c core.fsmonitor=false show \"$b\":{q} 2>/dev/null; "));
+    }
+    for (t, _) in trees {
+        script.push_str(&format!("printf '\\001'; git -c core.fsmonitor=false show {t}:{q} 2>/dev/null; "));
+    }
+    let mut cmd = sandbox::shell(&script, root, root);
+    cmd.kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(30), cmd.output()).await.ok()?.ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut parts: Vec<&str> = text.split('\u{1}').collect();
+    if !parts.is_empty() {
+        parts.remove(0);
+    }
+    let mut hands: Vec<Hand> = Vec::new();
+    if base_first {
+        hands.push(Hand::Base);
+    }
+    hands.extend(trees.iter().map(|t| t.1.clone()));
+    if parts.len() != hands.len() {
+        return None;
+    }
+    Some(hands.into_iter().zip(parts).map(|(h, p)| (h, Some(p.to_owned()))).collect())
+}
+
+/// Each line of the last version, with the hand that wrote it: lines a
+/// version keeps keep their hand, lines it adds are its own.
+pub fn blame(chain: &[(Hand, Option<String>)]) -> Vec<(String, Hand)> {
+    let mut cur: Vec<(String, Hand)> = Vec::new();
+    let mut text = String::new();
+    for (hand, body) in chain {
+        let Some(next) = body else { continue };
+        if cur.is_empty() && text.is_empty() {
+            cur = next.split_inclusive('\n').map(|l| (l.to_owned(), hand.clone())).collect();
+            text = next.clone();
+            continue;
+        }
+        let diff = similar::TextDiff::from_lines(text.as_str(), next.as_str());
+        let new_lines: Vec<&str> = next.split_inclusive('\n').collect();
+        let mut out = Vec::with_capacity(new_lines.len());
+        for op in diff.ops() {
+            let (tag, old, new) = op.as_tag_tuple();
+            match tag {
+                similar::DiffTag::Equal => {
+                    for (k, j) in new.clone().enumerate() {
+                        let h = cur.get(old.start + k).map(|c| c.1.clone()).unwrap_or_else(|| hand.clone());
+                        out.push((new_lines.get(j).copied().unwrap_or("").to_owned(), h));
+                    }
+                }
+                similar::DiffTag::Delete => {}
+                similar::DiffTag::Insert | similar::DiffTag::Replace => {
+                    for j in new {
+                        out.push((new_lines.get(j).copied().unwrap_or("").to_owned(), hand.clone()));
+                    }
+                }
+            }
+        }
+        cur = out;
+        text = next.clone();
+    }
+    cur
 }
 
 // ── Comments that follow their line ────────────────────────────────────
