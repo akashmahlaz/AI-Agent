@@ -1,5 +1,6 @@
 /* Design mode's canvas parts (studio.tsx): the screens, the designer's pen,
-   the flow, pointing at a part, export and Build. The canvas background
+   the flow, the tools (point, comment, edit, draw, tweaks), versions,
+   share, export and Build. The canvas background
    and the line above the box are in composer.css. */
 .dz button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 .dz-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
@@ -15,6 +16,7 @@
 .dz-note { position: absolute; top: calc(100% + .8em); left: 0; right: 0; margin: 0; color: var(--faint); line-height: 1.45; }
 .dz-frame { position: relative; background: #fff; border-radius: 4px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent), 0 40px 80px -40px #2a1a4a66; transition: box-shadow .3s; }
 .dz-frame iframe { display: block; border: 0; background: #fff; pointer-events: none; }
+.dz-frame.editing iframe { pointer-events: auto; }
 /* a screen being drawn: the sunrise ring and the designer's pen */
 .dz-art.drawing .dz-frame { overflow: hidden; }
 .dz-art.drawing .dz-frame::after { content: ""; position: absolute; inset: -3px; border-radius: 7px; padding: 3px; background: conic-gradient(from 200deg, #ff8a5c, #ff5c8a, #7a8cff, #ffb35c, #ff8a5c); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; animation: dz-ring 1.6s linear infinite; pointer-events: none; }
@@ -32,7 +34,8 @@
 .dz-brief span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .dz-use { position: absolute; right: 16px; top: 16px; z-index: 3; display: flex; gap: 6px; align-items: center; }
 .dz-vers { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 10px 26px -16px #2a1a4a44; font-size: 12.5px; }
-.dz-vers span { height: 26px; padding: 0 9px; border-radius: 8px; color: var(--soft); display: grid; place-items: center; }
+.dz-vers span, .dz-vers button { height: 26px; padding: 0 9px; border-radius: 8px; color: var(--soft); display: grid; place-items: center; }
+.dz-vers button:hover { background: var(--hover); color: var(--ink); }
 .dz-vers span.on { background: var(--ink); color: var(--bg); }
 .dz-export { position: relative; }
 .dz-menu { position: absolute; right: 0; top: calc(100% + 8px); width: 250px; padding: 6px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 20px 50px -18px #2a1a4a40; display: flex; flex-direction: column; z-index: 5; }
@@ -40,7 +43,7 @@
 .dz-menu button:hover { background: var(--hover); }
 .dz-menu button small { margin-left: auto; color: var(--faint); font-size: 12px; }
 .dz-menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 4px; }
-.dz-toast { position: absolute; left: 50%; bottom: 170px; transform: translateX(-50%); z-index: 6; padding: 8px 14px; border-radius: 10px; background: var(--ink); color: var(--bg); font-size: 13px; animation: dz-pop .25s ease; }
+.dz-toast { position: absolute; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 6; padding: 8px 14px; border-radius: 10px; background: var(--ink); color: var(--bg); font-size: 13px; animation: dz-pop .25s ease; }
 /* picking screens to build, and the hand-off */
 .dz-tick { margin-left: auto; width: 1.7em; height: 1.7em; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 2px var(--line2); color: transparent; background: var(--card); font-style: normal; }
 .dz.picking .dz-art { cursor: pointer; }
@@ -49,3 +52,41 @@
 .dz.picking .dz-art.on .dz-frame { box-shadow: 0 0 0 4px var(--ink), 0 40px 80px -40px #2a1a4a66; }
 .dz.flying .dz-art.on { transition: transform .7s cubic-bezier(.6, 0, .3, 1), opacity .7s; transform: translate(var(--fx), 1200px) scale(.2); opacity: 0; }
 .dz.flying .dz-art:not(.on), .dz.flying .dz-flow, .dz.flying .dz-flowtag { transition: opacity .35s; opacity: 0; }
+/* the tools, at the bottom of the canvas */
+.dz-tools { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 14px 34px -16px #2a1a4a55; }
+.dz-tools button { height: 32px; min-width: 32px; padding: 0 9px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--soft); font-size: 13px; }
+.dz-tools button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.dz-tools button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.dz-tools button:disabled { opacity: .4; cursor: default; }
+.dz-tools kbd { font: 10.5px var(--mono); color: var(--faint); }
+.dz-tools button[aria-pressed="true"] kbd { color: inherit; opacity: .6; }
+.dz-tools .sep { width: 1px; height: 18px; background: var(--line); margin: 0 4px; }
+@container (max-width: 1140px) { .dz-tools span, .dz-tools kbd { display: none; } }
+.dz-toolhint, .dz-inkbar { position: absolute; left: 50%; bottom: 66px; transform: translateX(-50%); z-index: 4; white-space: nowrap; font-size: 12.5px; color: var(--soft); animation: dz-pop .25s ease; }
+.dz-toolhint { padding: 5px 11px; border-radius: 9px; background: color-mix(in srgb, var(--card) 85%, transparent); }
+.dz-inkbar { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 14px 34px -16px #2a1a4a55; }
+.dz.tool-comment .dz-hit, .dz.tool-draw .dz-hit { cursor: crosshair; }
+.dz.tool-edit .dz-hit { cursor: text; }
+.dz.tool-draw .dz-hov { display: none; }
+.dz-ink { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.dz-ink path { fill: none; stroke: #ff3d7f; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.dz-pin { position: absolute; z-index: 2; width: 2.3em; height: 2.3em; border-radius: 1.15em 1.15em 1.15em .25em; background: #3b6cff; color: #fff; font-weight: 600; line-height: 2.3em; text-align: center; transform: translate(-.3em, -100%); box-shadow: 0 6px 16px -6px #0007; pointer-events: none; animation: dz-pop .3s ease; }
+.dz-pin.sent { background: #2f9e6a; }
+.dz-cbox { position: fixed; z-index: 70; width: 280px; padding: 10px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 24px 50px -18px #2a1a4a55; display: flex; flex-direction: column; gap: 8px; animation: dz-pop .2s ease; }
+.dz-cbox p { margin: 0; font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dz-cbox textarea { border: 1px solid var(--line2); border-radius: 9px; padding: 8px 10px; min-height: 64px; resize: none; outline: 0; background: var(--bg); color: var(--ink); font: inherit; font-size: 13.5px; }
+.dz-cbox textarea:focus { border-color: var(--ink); }
+.dz-cbox label { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--soft); }
+.dz-cbox .r { display: flex; justify-content: flex-end; gap: 6px; }
+.dz-tweaks { position: absolute; right: 16px; top: 64px; width: 280px; max-height: calc(100% - 150px); overflow: auto; padding: 14px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 24px 60px -24px #2a1a4a44; z-index: 5; display: flex; flex-direction: column; gap: 12px; font-size: 13px; animation: dz-pop .25s ease; }
+.dz-tweaks h3 { margin: 0; font-size: 13.5px; font-weight: 600; display: flex; align-items: center; }
+.dz-tweaks h3 button { margin-left: auto; width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; color: var(--faint); }
+.dz-tweaks p { margin: 0; font-size: 12px; color: var(--faint); }
+.dz-tw { display: flex; flex-direction: column; gap: 6px; }
+.dz-tw > span { display: flex; justify-content: space-between; gap: 8px; }
+.dz-tw code { font: 11.5px var(--mono); color: var(--faint); }
+.dz-tw input[type="range"] { width: 100%; accent-color: var(--ink); }
+.dz-tw input[type="color"] { width: 100%; height: 30px; border: 1px solid var(--line2); border-radius: 8px; background: none; padding: 2px; }
+.dz-tw select, .dz-tw input[type="text"] { height: 30px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg); color: var(--ink); padding: 0 8px; font: inherit; }
+.dz-art.flash .dz-frame { animation: dz-flash 1s ease; }
+@keyframes dz-flash { 30% { box-shadow: 0 0 0 8px #3b6cff55, 0 40px 80px -40px #2a1a4a66; } }
