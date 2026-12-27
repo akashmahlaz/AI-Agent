@@ -290,6 +290,12 @@ pub async fn connect(State(state): State<AppState>, headers: HeaderMap, Path(ws)
     if b.provider.as_deref().is_some_and(|p| p != "aws") {
         return Err(AppError::BadRequest("Only keys in AWS KMS can be connected for now.".into()));
     }
+    // Secrets sealed with a key stay readable only through it: moving to
+    // another key goes back to ours first.
+    let already: bool = sqlx::query_scalar("select exists (select 1 from workspace_kms where workspace_id = $1)").bind(ws).fetch_one(&state.db).await?;
+    if already {
+        return Err(AppError::Conflict("A key is already connected. Stop using it first, then connect the new one.".into()));
+    }
     let arn = b.key_arn.trim().to_owned();
     let Some((region, _)) = parse_arn(&arn) else { return Err(AppError::BadRequest("Paste the full key ID from your cloud console.".into())) };
     let (plain, wrapped) = match new_dek(ws, &arn, &region).await {
@@ -380,6 +386,7 @@ pub async fn rotate(State(state): State<AppState>, headers: HeaderMap, Path(ws):
         out
     };
     crypto::put_dek(ws, plain);
+    let sealed = async {
     let mut tx = state.db.begin().await?;
     for (where_, k, v, p) in &old {
         let mut it = where_.split('|');
@@ -389,6 +396,15 @@ pub async fn rotate(State(state): State<AppState>, headers: HeaderMap, Path(ws):
     }
     sqlx::query("update workspace_kms set wrapped_dek = $2, rotated_at = now() where workspace_id = $1").bind(ws).bind(&wrapped).execute(&mut *tx).await?;
     tx.commit().await?;
+    Ok::<(), AppError>(())
+    }
+    .await;
+    if let Err(e) = sealed {
+        // Nothing changed in the database: the old data key comes back
+        // from its wrapped copy at the next unlock.
+        crypto::drop_dek(ws);
+        return Err(e);
+    }
     crate::agent::relay::forget(ws);
     read_rotation(&state.db, ws, &arn, &region).await;
     audit::write(&state.db, Audit::person(auth.user_id, "kms.rotated").workspace(ws).after(json!({ "resealed": old.len() })).req(&headers)).await?;
