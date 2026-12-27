@@ -1,5 +1,8 @@
-// The design canvas: every option the agent drew, side by side as
-// artboards on a pan-and-zoom board. Select any element to edit it
+// Design mode's canvas. Turning Design on morphs the task: this canvas
+// fills it, the conversation folds into a panel, and the message box stays
+// where it is. Every screen the designer draws lands here as an artboard,
+// in rows (the flow, other options) with arrows for where taps go, and
+// draws itself while the designer writes it. Select any element to edit it
 // (text, color, spacing, size, drag, resize), pin comments for the agent,
 // tune the agent's live tweaks, keep versions, export, and hand the pick
 // to the build. Loaded as its own chunk on first open.
@@ -13,6 +16,7 @@ import { queryClient } from '@/lib/query'
 import * as Ic from '@/components/icons'
 import {
   addComment,
+  cacheDesign,
   colorTokens,
   designQuery,
   designsQuery,
@@ -22,12 +26,12 @@ import {
   saveArtboard,
   type Artboard,
   type Design,
-  type DesignComment,
   type DesignRun,
   type DesignSystem,
+  type DraftBoard,
   type Tweak,
 } from '@/lib/design'
-import { asPrompt, bake, exportHtml, exportPdf, exportPng, exportZip, tweakCss } from './export'
+import { asPrompt, bake, exportHtml, exportPdf, exportPng, exportZip, sketchPng, tweakCss } from './export'
 import './design.css'
 
 export interface StudioProps {
@@ -38,10 +42,22 @@ export interface StudioProps {
   /** Sends a message to the agents from the canvas (refine, build). */
   onRun: (prompt: string, design: DesignRun) => void
   busy: boolean
+  /** Artboards being written right now, from the run's events. */
+  drafts: Record<string, DraftBoard>
+  /** Puts a file (a sketch, a screenshot) on the next message. */
+  onAttach: (file: File) => void
 }
 
-type Tool = 'select' | 'comment' | 'hand'
-type Side = 'props' | 'tweaks' | 'comments' | 'versions' | 'system' | null
+type Tool = 'select' | 'comment' | 'hand' | 'edit' | 'draw'
+type Float = 'tweaks' | 'layers' | null
+type Menu = 'export' | 'files' | 'versions' | 'system' | null
+interface Pos {
+  a: Artboard
+  draft?: DraftBoard
+  x: number
+  y: number
+  h: number
+}
 interface Sel {
   aid: string
   path: number[]
@@ -53,6 +69,8 @@ interface View {
 }
 
 const GAP = 96
+const ROWGAP = 150
+const LABEL = 56
 const CSP =
   "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src data: blob: https:; media-src data: https:"
 
@@ -139,10 +157,13 @@ const toHex = (s: string) => {
   return c ? '#' + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('') : '#000000'
 }
 
-export default function DesignStudio({ conversationId, slug: wanted, onSlug, onClose, onRun, busy }: StudioProps) {
+export default function DesignStudio({ conversationId, slug: wanted, onSlug, onClose, onRun, busy, drafts, onAttach }: StudioProps) {
   const list = useQuery(designsQuery(conversationId, true))
-  const slug = wanted ?? list.data?.designs[0]?.slug ?? null
-  const full = useQuery({ ...designQuery(conversationId, slug ?? ''), enabled: !!slug })
+  const drawing = useMemo(() => Object.values(drafts).sort((a, b) => a.i - b.i), [drafts])
+  const slug = wanted ?? list.data?.designs[0]?.slug ?? drawing[0]?.slug ?? null
+  // A design the designer is drawing for the first time isn't saved yet.
+  const known = !!slug && !!list.data?.designs.some((d) => d.slug === slug)
+  const full = useQuery({ ...designQuery(conversationId, slug ?? ''), enabled: known })
 
   // The design as edited here; the server's copy replaces it when the agent
   // (or a teammate) changes it and nothing here is waiting to save.
@@ -159,19 +180,26 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
   const bump = () => setTick((t) => t + 1)
 
   const [tool, setTool] = useState<Tool>('select')
-  const [side, setSide] = useState<Side>('props')
-  const [layers, setLayers] = useState(true)
+  const [float, setFloat] = useState<Float>(null)
+  const [mode, setMode] = useState<'canvas' | 'proto'>('canvas')
+  const [modal, setModal] = useState<'share' | 'build' | null>(null)
+  const [pinOpen, setPinOpen] = useState<string | null>(null)
+  // Sketches drawn with the Draw tool, per artboard, as SVG path data.
+  const [ink, setInk] = useState<Record<string, string[]>>({})
+  const stroke = useRef<{ aid: string; d: string } | null>(null)
+  const moved = useRef(false)
   const [guides, setGuides] = useState(false)
   const [sel, setSel] = useState<Sel | null>(null)
   const [hover, setHover] = useState<Sel | null>(null)
   const [focusAid, setFocusAid] = useState<string | null>(null)
   const [view, setView] = useState<View>({ x: 80, y: 90, z: 0.5 })
-  const [menu, setMenu] = useState<'export' | 'designs' | null>(null)
+  const [menu, setMenu] = useState<Menu>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [editing, setEditing] = useState<{ aid: string; path: number[]; value: string } | null>(null)
   const [draft, setDraft] = useState<{ aid: string; selector: string; target: string; x: number; y: number; sx: number; sy: number } | null>(null)
   const clip = useRef<string | null>(null)
   const canvas = useRef<HTMLDivElement>(null)
+  const root = useRef<HTMLDivElement>(null)
   const regions = useRef<(HTMLElement | null)[]>([])
 
   const say = useCallback((t: string) => {
@@ -206,15 +234,45 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
     void full.refetch()
   }, [remoteAt, full])
 
-  const boards = design?.artboards ?? []
-  const layout = useMemo(() => {
-    let x = 0
-    return boards.map((a) => {
-      const pos = { a, x, h: Math.max(a.height, heights[a.id] ?? 0) }
-      x += a.width + GAP
-      return pos
-    })
-  }, [boards, heights])
+  const boards = useMemo(() => design?.artboards ?? [], [design])
+  // This design's artboards in rows by group, with what is being drawn now:
+  // a redrawn artboard shows its draft in place, a new one joins its row.
+  const mine = useMemo(() => drawing.filter((d) => d.slug === slug), [drawing, slug])
+  const lay = useMemo(() => {
+    const items: { a: Artboard; draft?: DraftBoard }[] = boards.map((a) => ({ a, draft: mine.find((d) => d.id === a.id) }))
+    for (const d of mine) {
+      if (!boards.some((a) => a.id === d.id)) items.push({ a: { id: d.id, name: d.name, device: d.device, width: d.width, height: d.height, group: d.group }, draft: d })
+    }
+    const rows: { label: string; items: typeof items }[] = []
+    for (const it of items) {
+      const g = it.a.group?.trim() ?? ''
+      let row = rows.find((r) => r.label === g)
+      if (!row) rows.push((row = { label: g, items: [] }))
+      row.items.push(it)
+    }
+    const named = rows.length > 1 || rows.some((r) => r.label)
+    const pos: Pos[] = []
+    const labels: { label: string; y: number; n: number }[] = []
+    let y = 0
+    for (const r of rows) {
+      if (named) {
+        labels.push({ label: r.label || 'More screens', y, n: r.items.length })
+        y += LABEL
+      }
+      let x = 0
+      let rh = 0
+      for (const it of r.items) {
+        const h = it.draft ? it.a.height : Math.max(it.a.height, heights[it.a.id] ?? 0)
+        pos.push({ ...it, x, y, h })
+        x += it.a.width + GAP
+        rh = Math.max(rh, h)
+      }
+      y += rh + ROWGAP
+    }
+    return { pos, labels }
+  }, [boards, mine, heights])
+  const layout = lay.pos
+  const all = useMemo(() => layout.map((p) => p.a), [layout])
 
   const doc = useCallback((aid: string) => frames.current.get(aid)?.contentDocument ?? null, [])
   const elOf = useCallback(
@@ -226,21 +284,24 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
     [doc],
   )
 
+  // Fit everything in view, above the message box.
+  const userMoved = useRef(false)
   const fit = useCallback(() => {
     const box = canvas.current?.getBoundingClientRect()
     if (!box || !layout.length) return
-    const w = layout.reduce((s, p) => s + p.a.width, 0) + GAP * (layout.length - 1)
-    const h = Math.max(...layout.map((p) => p.h))
-    const z = Math.min((box.width - 120) / w, (box.height - 140) / h, 1)
-    setView({ z, x: (box.width - w * z) / 2, y: 70 })
+    const w = Math.max(...layout.map((p) => p.x + p.a.width))
+    const h = Math.max(...layout.map((p) => p.y + p.h))
+    const z = Math.min((box.width - 120) / w, (box.height - 280) / h, 1)
+    setView({ z, x: (box.width - w * z) / 2, y: 84 })
   }, [layout])
-  const fitted = useRef<string | null>(null)
+  const fitted = useRef('')
   useEffect(() => {
-    if (design && fitted.current !== design.slug && layout.length) {
-      fitted.current = design.slug
-      requestAnimationFrame(fit)
-    }
-  }, [design, layout, fit])
+    // Again whenever an artboard joins, until you move the view yourself.
+    const key = `${slug}:${layout.length}`
+    if (!layout.length || fitted.current === key || (userMoved.current && fitted.current.startsWith(`${slug}:`))) return
+    fitted.current = key
+    requestAnimationFrame(fit)
+  }, [slug, layout, fit])
 
   // ---- saving
 
@@ -433,7 +494,15 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
     setFocusAid(aid)
     if (tool === 'hand' || e.button === 1 || space.current) return startPan(e)
     const { x, y, el, body } = pointAt(aid, e, e.currentTarget)
+    if (tool === 'draw') {
+      // A sketch on the artboard, to send with the next message.
+      stroke.current = { aid, d: `M${x.toFixed(1)} ${y.toFixed(1)}` }
+      e.currentTarget.setPointerCapture(e.pointerId)
+      setInk((k) => ({ ...k, [aid]: [...(k[aid] ?? []), stroke.current!.d] }))
+      return
+    }
     if (!el || !body) return
+    if (tool === 'edit') return editText(aid, el, body)
     if (tool === 'comment') {
       const r = e.currentTarget.getBoundingClientRect()
       const a = boards.find((b) => b.id === aid)
@@ -461,7 +530,18 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
   const onLayerMove = (aid: string, e: React.PointerEvent<HTMLDivElement>) => {
     const g = drag.current
     if (g) return dragMove(e)
-    if (tool === 'hand') return
+    if (stroke.current?.aid === aid) {
+      const { x, y } = pointAt(aid, e, e.currentTarget)
+      const st = stroke.current
+      st.d += ` L${x.toFixed(1)} ${y.toFixed(1)}`
+      setInk((k) => {
+        const list = [...(k[aid] ?? [])]
+        list[list.length - 1] = st.d
+        return { ...k, [aid]: list }
+      })
+      return
+    }
+    if (tool === 'hand' || tool === 'draw') return
     const { el, body } = pointAt(aid, e, e.currentTarget)
     const next = el && body ? { aid, path: pathOf(el, body) } : null
     if (next?.aid !== hover?.aid || next?.path.join() !== hover?.path.join()) setHover(next)
@@ -472,7 +552,10 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
     const dx = (e.clientX - g.sx) / (g.kind === 'pan' ? 1 : view.z)
     const dy = (e.clientY - g.sy) / (g.kind === 'pan' ? 1 : view.z)
     if (Math.abs(dx) + Math.abs(dy) > 2) g.moved = true
-    if (g.kind === 'pan') return setView((v) => ({ ...v, x: g.ox + dx, y: g.oy + dy }))
+    if (g.kind === 'pan') {
+      userMoved.current = true
+      return setView((v) => ({ ...v, x: g.ox + dx, y: g.oy + dy }))
+    }
     const el = elOf(sel)
     if (!el) return
     if (g.kind === 'move') el.style.translate = `${Math.round(g.ox + dx)}px ${Math.round(g.oy + dy)}px`
@@ -483,6 +566,7 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
     bump()
   }
   const dragEnd = () => {
+    stroke.current = null
     const g = drag.current
     drag.current = null
     if (g && g.kind !== 'pan' && g.moved) commit(g.aid)
@@ -499,12 +583,15 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
     drag.current = { aid: sel.aid, kind: 'size', sx: e.clientX, sy: e.clientY, ox: 0, oy: 0, w: r.width, h: r.height, moved: false }
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
   }
-  const onLayerDbl = (aid: string, e: React.MouseEvent<HTMLDivElement>) => {
-    const { el, body } = pointAt(aid, e, e.currentTarget)
-    if (!el || !body || el === body) return
+  const editText = (aid: string, el: HTMLElement, body: HTMLElement) => {
+    if (el === body) return
     if (el.children.length > 0 && [...el.children].some((c) => !['B', 'I', 'EM', 'STRONG', 'SPAN', 'BR', 'A', 'SMALL'].includes(c.tagName))) return
     setSel({ aid, path: pathOf(el, body) })
     setEditing({ aid, path: pathOf(el, body), value: el.innerText })
+  }
+  const onLayerDbl = (aid: string, e: React.MouseEvent<HTMLDivElement>) => {
+    const { el, body } = pointAt(aid, e, e.currentTarget)
+    if (el && body) editText(aid, el, body)
   }
   const finishText = (keep: boolean) => {
     if (!editing) return
@@ -523,6 +610,7 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
     if (!c) return
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
+      userMoved.current = true
       if (e.ctrlKey || e.metaKey) {
         const r = c.getBoundingClientRect()
         const px = e.clientX - r.left
@@ -553,16 +641,25 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
     const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
     const down = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
+      // Typing in the message box belongs to the chat.
+      const inside = e.target instanceof Node && !!root.current?.contains(e.target)
+      if (typing(e.target) && !inside) return
       if (e.key === 'Escape') {
-        // The canvas handles Escape, so it never stops the running reply.
-        e.preventDefault()
-        if (editing) return finishText(false)
-        if (draft) return setDraft(null)
-        if (menu) return setMenu(null)
-        if (typing(e.target)) return (e.target as HTMLElement).blur()
-        if (sel) return setSel(sel.path.length ? { ...sel, path: sel.path.slice(0, -1) } : null)
-        return onClose()
+        // Escape closes what the canvas has open first; with nothing open
+        // it goes on to the chat (which stops a running reply).
+        const take = () => e.preventDefault()
+        if (editing) return take(), finishText(false)
+        if (draft) return take(), setDraft(null)
+        if (modal) return take(), setModal(null)
+        if (menu) return take(), setMenu(null)
+        if (pinOpen) return take(), setPinOpen(null)
+        if (typing(e.target)) return take(), (e.target as HTMLElement).blur()
+        if (mode === 'proto') return take(), setMode('canvas')
+        if (sel) return take(), setSel(sel.path.length ? { ...sel, path: sel.path.slice(0, -1) } : null)
+        if (float) return take(), setFloat(null)
+        return
       }
+      if (modal || mode === 'proto') return
       if (e.key === 'F6') {
         e.preventDefault()
         const r = regions.current.filter(Boolean) as HTMLElement[]
@@ -589,16 +686,19 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
       if (mod && k === '-') return e.preventDefault(), zoomBy(0.8)
       if (mod && k === '0') return e.preventDefault(), setView((v) => ({ ...v, z: 1 }))
       if (e.shiftKey && e.key === '!') return e.preventDefault(), fit()
-      if (mod && k === '\\') return e.preventDefault(), setSide((s) => (s ? null : 'props'))
+      if (mod && k === '\\') return e.preventDefault(), setFloat((f) => (f === 'tweaks' ? null : 'tweaks'))
       if (e.shiftKey && !mod && k === 'g') return setGuides((g) => !g)
       if (!mod && !e.shiftKey && !e.altKey) {
         if (k === 'v') return setTool('select')
         if (k === 'c') return setTool('comment')
         if (k === 'h') return setTool('hand')
+        if (k === 'e') return setTool('edit')
+        if (k === 'd') return setTool('draw')
+        if (k === 'p') return setMode('proto')
         if (k === 't') return insert('text')
         if (k === 'r') return insert('shape')
         if (k === 'n') return insert('note')
-        if (k === 'l') return setLayers((l) => !l)
+        if (k === 'l') return setFloat((f) => (f === 'layers' ? null : 'layers'))
       }
       const el = elOf(sel)
       if (!sel || !el) {
@@ -715,21 +815,40 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
   const target = sel?.aid ?? focusAid ?? design?.picked ?? boards[0]?.id ?? null
   const targetBoard = boards.find((b) => b.id === target)
   const openComments = (design?.comments ?? []).filter((c) => c.state === 'open' || !c.state)
-  const build = async () => {
-    if (!design || !targetBoard) return
-    await patch({ picked: targetBoard.id })
-    onRun(`Build "${targetBoard.name}" from the ${design.title} design.`, { action: 'build', slug: design.slug, artboard: targetBoard.id })
-    onClose()
+  const put = useCallback(
+    (d: Design) => {
+      setDesign((cur) => (cur ? { ...d, tweaks: cur.tweaks } : d))
+      cacheDesign(queryClient, conversationId, d)
+    },
+    [conversationId],
+  )
+  const comment = async (c: { artboard: string; selector: string; target: string; text: string; x: number; y: number; all: boolean }) => {
+    if (!slug || !known) return say('Wait for the first screen to finish drawing')
+    try {
+      const r = await addComment(conversationId, slug, c)
+      put(r.design)
+      say('Queued for your next message')
+    } catch (e) {
+      say(e instanceof Error ? e.message : 'Could not add the comment')
+    }
   }
-  const sendComments = () => {
-    if (!design || !openComments.length) return
-    onRun(`Update the ${design.title} design from my ${openComments.length} comment${openComments.length > 1 ? 's' : ''}.`, { action: 'refine', slug: design.slug })
-    say('Sent to the designer')
+  /** A note about the selected element, queued like a comment. */
+  const askAbout = (text: string) => {
+    const el = elOf(sel)
+    const d = sel ? doc(sel.aid) : null
+    const a = boards.find((b) => b.id === sel?.aid)
+    if (!el || !d?.body || !a || !sel) return
+    const r = el.getBoundingClientRect()
+    void comment({ artboard: a.id, selector: cssPath(el, d.body), target: label(el), text, x: (r.left + r.width / 2) / a.width, y: r.top / Math.max(a.height, heights[a.id] ?? 0), all: false })
+  }
+  const askTweak = (text: string) => {
+    const a = targetBoard ?? boards[0]
+    if (a) void comment({ artboard: a.id, selector: 'body', target: 'Tweaks', text: `Add a tweak: ${text}`, x: 0.5, y: 0.02, all: true })
   }
   const more = (a: Artboard, what: 'options' | 'mobile' | 'desktop' | 'states') => {
     if (!design) return
     const ask = {
-      options: `Draw 2 more options in the direction of "${a.name}".`,
+      options: `Draw 2 more options in the direction of "${a.name}", in a row named "Other options for ${a.name}".`,
       mobile: `Add a mobile version of "${a.name}".`,
       desktop: `Add a desktop version of "${a.name}".`,
       states: `Add the empty, loading and error states of "${a.name}" as artboards.`,
@@ -758,10 +877,32 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
       say(e instanceof Error ? e.message : 'Export failed')
     }
   }
-  const share = async () => {
-    if (!design) return
-    await navigator.clipboard.writeText(`${location.origin}/chat/${conversationId}?design=${design.slug}`)
-    say('Link copied. Anyone who can see this task can open and comment.')
+
+  /** The sketch on an artboard, drawn over the page, on the next message. */
+  const sendSketch = async (aid: string) => {
+    const a = all.find((b) => b.id === aid)
+    const strokes = ink[aid] ?? []
+    if (!a || !strokes.length || !design) return
+    try {
+      const h = Math.max(a.height, heights[aid] ?? 0)
+      const file = await sketchPng(`Sketch on ${a.name}`, bake(pages.current[aid] ?? '', design.tweaks), a.width, h, strokes)
+      onAttach(file)
+      setInk((k) => ({ ...k, [aid]: [] }))
+      say('The sketch goes with your next message')
+    } catch (e) {
+      say(e instanceof Error ? e.message : 'Could not draw the sketch')
+    }
+  }
+
+  const goTo = (aid: string) => {
+    const p = layout.find((q) => q.a.id === aid)
+    const box = canvas.current?.getBoundingClientRect()
+    if (!p || !box) return
+    userMoved.current = true
+    const z = Math.min((box.width - 160) / p.a.width, (box.height - 300) / p.h, 1)
+    setView({ z, x: box.width / 2 - (p.x + p.a.width / 2) * z, y: 90 - p.y * z })
+    setFocusAid(aid)
+    setMenu(null)
   }
 
   // ---- render
@@ -775,186 +916,306 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
   }
   void tick
 
-  if (!slug && list.isSuccess) {
-    return (
-      <div className="ds" role="dialog" aria-label="Design canvas">
-        <div className="ds-empty">
-          <Ic.Palette s={28} />
-          <h2>No designs in this task yet</h2>
-          <p>Turn on Design in the message box and describe a screen. The designer draws a few options side by side here.</p>
-          <button type="button" className="ds-btn" onClick={onClose}>
-            Back to the task
-          </button>
-        </div>
+  const system = list.data?.system ?? null
+  const swatches = system ? colorTokens(system.tokens).slice(0, 4) : []
+  const inked = Object.entries(ink).filter(([, v]) => v.length)
+  const flows = useMemo(() => {
+    const out: { key: string; d: string; mx: number; my: number; label: string }[] = []
+    for (const p of layout) {
+      for (const l of p.a.links ?? []) {
+        const q = layout.find((r) => r.a.id === l.to)
+        if (!q || q === p) continue
+        const sy = p.y + Math.min(p.h, 900) / 2
+        const ty = q.y + Math.min(q.h, 900) / 2
+        let d: string
+        if (q.y === p.y && q.x > p.x) {
+          const sx = p.x + p.a.width + 8
+          const tx = q.x - 8
+          const c = (tx - sx) / 2
+          d = `M${sx} ${sy} C${sx + c} ${sy} ${tx - c} ${ty} ${tx} ${ty}`
+        } else {
+          // Back along the row, or to another row: over the top.
+          const sx = p.x + p.a.width / 2
+          const tx = q.x + q.a.width / 2
+          const top = Math.min(p.y, q.y) - 70
+          d = `M${sx} ${p.y - 8} C${sx} ${top} ${tx} ${top} ${tx} ${q.y - 8}`
+        }
+        const mx = q.y === p.y && q.x > p.x ? (p.x + p.a.width + q.x) / 2 : (p.x + q.x + q.a.width) / 2
+        const my = q.y === p.y && q.x > p.x ? (sy + ty) / 2 : Math.min(p.y, q.y) - 52
+        out.push({ key: `${p.a.id}>${q.a.id}:${l.label}`, d, mx, my, label: l.label })
+      }
+    }
+    return out
+  }, [layout])
+  const worldW = Math.max(1, ...layout.map((p) => p.x + p.a.width))
+  const worldH = Math.max(1, ...layout.map((p) => p.y + p.h))
+  const showStart = !slug && !busy && !drawing.length
+  const ghost = busy && !layout.length
+
+  const head = (
+    <div className="ds-head" onPointerDown={(e) => e.stopPropagation()}>
+      <button type="button" className="ds-ic" aria-label="Leave Design mode" title="Back to the chat" onClick={onClose}>
+        <span className="flip"><Ic.ChevR s={14} /></span>
+      </button>
+      <div className="ds-crumb">
+        <input
+          key={design?.slug ?? 'new'}
+          defaultValue={design?.title ?? (mine[0]?.title || 'New design')}
+          aria-label="Design name"
+          disabled={!design}
+          onBlur={(e) => design && e.target.value.trim() && e.target.value !== design.title && void patch({ title: e.target.value.trim() })}
+          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+        />
+        <small>
+          {busy ? (
+            <>
+              <span className="spin" /> {mine.length ? `Drawing ${mine[mine.length - 1]!.name}` : 'The designer is working'}
+            </>
+          ) : design ? (
+            `v${design.version + 1} · ${all.length} screen${all.length === 1 ? '' : 's'}`
+          ) : (
+            'Nothing drawn yet'
+          )}
+        </small>
       </div>
-    )
-  }
+      <div className="ds-rel">
+        <button type="button" className="ds-pill" aria-expanded={menu === 'files'} onClick={() => setMenu(menu === 'files' ? null : 'files')}>
+          <Ic.Layers s={13} /> Design files
+        </button>
+        {menu === 'files' && (
+          <div className="ds-menu" role="menu">
+            {(list.data?.designs ?? []).map((d) => (
+              <div key={d.slug} className="ds-files-d">
+                <button type="button" role="menuitem" className={d.slug === slug ? 'on' : undefined} onClick={() => (onSlug(d.slug), setMenu(null), setSel(null))}>
+                  <b>{d.title || d.slug}</b>
+                  <span>{d.artboards.length} screens</span>
+                </button>
+                {d.slug === slug &&
+                  all.map((a) => (
+                    <button key={a.id} type="button" role="menuitem" className="ds-files-a" onClick={() => goTo(a.id)}>
+                      {design?.picked === a.id && <Ic.Star s={11} />}
+                      {a.name}
+                      <span>{a.group || a.device}</span>
+                    </button>
+                  ))}
+              </div>
+            ))}
+            {!list.data?.designs.length && <p>Nothing saved yet</p>}
+          </div>
+        )}
+      </div>
+      <div className="ds-rel">
+        <button type="button" className="ds-pill" aria-expanded={menu === 'system'} title="Your design system, read from the repository" onClick={() => setMenu(menu === 'system' ? null : 'system')}>
+          <span className="ds-sw">
+            {swatches.length ? swatches.map(([k, v]) => <i key={k} style={{ background: v }} />) : <Ic.Palette s={13} />}
+          </span>
+          Design system
+        </button>
+        {menu === 'system' && (
+          <div className="ds-menu ds-pop" role="dialog" aria-label="Design system">
+            <System
+              system={system}
+              onScan={async () => {
+                try {
+                  await rescanSystem(conversationId)
+                  await list.refetch()
+                  say('Read the repository again')
+                } catch (e) {
+                  say(e instanceof Error ? e.message : 'Could not read the repository')
+                }
+              }}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+
+  const acts = (
+    <div className="ds-acts" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="ds-seg" role="group" aria-label="View">
+        <button type="button" aria-pressed={mode === 'canvas'} onClick={() => setMode('canvas')}>
+          Canvas
+        </button>
+        <button type="button" aria-pressed={mode === 'proto'} disabled={!boards.length} onClick={() => setMode('proto')} title="Tap through the flow (P)">
+          Prototype
+        </button>
+      </div>
+      <div className="ds-rel">
+        <Tb on={menu === 'versions'} label="Versions" onClick={() => setMenu(menu === 'versions' ? null : 'versions')}>
+          <Ic.Clock />
+        </Tb>
+        {menu === 'versions' && (
+          <div className="ds-menu right ds-pop" role="dialog" aria-label="Versions">
+            <Versions
+              versions={full.data?.versions ?? []}
+              onRestore={async (n) => {
+                if (!slug) return
+                try {
+                  await restoreDesign(conversationId, slug, n)
+                  dirty.current.clear()
+                  saved.current = {}
+                  await full.refetch()
+                  setMenu(null)
+                  say(`Restored version ${n}`)
+                } catch (e) {
+                  say(e instanceof Error ? e.message : 'Could not restore')
+                }
+              }}
+            />
+          </div>
+        )}
+      </div>
+      <button type="button" className="ds-btn" disabled={!design} onClick={() => setModal('share')}>
+        Share
+      </button>
+      <div className="ds-rel">
+        <button type="button" className="ds-btn" disabled={!design} aria-expanded={menu === 'export'} onClick={() => setMenu(menu === 'export' ? null : 'export')}>
+          <Ic.Download s={13} /> Export
+        </button>
+        {menu === 'export' && (
+          <div className="ds-menu right" role="menu">
+            <p>{targetBoard ? targetBoard.name : 'Pick an artboard'}</p>
+            <button type="button" role="menuitem" onClick={() => void doExport('png')}>PNG image</button>
+            <button type="button" role="menuitem" onClick={() => void doExport('pdf')}>PDF</button>
+            <button type="button" role="menuitem" onClick={() => void doExport('html')}>Standalone HTML</button>
+            <button type="button" role="menuitem" onClick={() => void doExport('prompt')}>Copy as prompt</button>
+            <p>Whole design</p>
+            <button type="button" role="menuitem" onClick={() => void doExport('zip')}>ZIP of every screen</button>
+            <button type="button" role="menuitem" onClick={() => (setMenu(null), setModal('build'))}>Hand off to the team</button>
+          </div>
+        )}
+      </div>
+      <button type="button" className="ds-build" disabled={!boards.length || busy} onClick={() => setModal('build')} title="Pick screens and hand them to the team to build">
+        <i /> Build
+      </button>
+    </div>
+  )
+
+  const toolbar = (
+    <div className="ds-toolbar" role="toolbar" aria-label="Tools" onPointerDown={(e) => e.stopPropagation()}>
+      <Tk on={tool === 'select'} label="Select" k="V" onClick={() => setTool('select')}>
+        <Ic.Cursor />
+      </Tk>
+      <Tk on={tool === 'hand'} label="Hand" k="H" onClick={() => setTool('hand')}>
+        <Ic.Hand />
+      </Tk>
+      <Tk on={tool === 'comment'} label="Comment" k="C" onClick={() => setTool('comment')}>
+        <Ic.Bubble />
+      </Tk>
+      <Tk on={tool === 'edit'} label="Edit text" k="E" onClick={() => setTool('edit')}>
+        <Ic.Text />
+      </Tk>
+      <Tk on={tool === 'draw'} label="Draw" k="D" onClick={() => setTool('draw')}>
+        <Ic.Pencil />
+      </Tk>
+      <i className="sep" />
+      <Tk on={float === 'tweaks'} label="Tweaks" onClick={() => setFloat(float === 'tweaks' ? null : 'tweaks')}>
+        <Ic.Sliders /> Tweaks
+      </Tk>
+      <Tk on={float === 'layers'} label="Layers" k="L" onClick={() => setFloat(float === 'layers' ? null : 'layers')}>
+        <Ic.Layers />
+      </Tk>
+      <i className="sep" />
+      <Tk label="Undo" k="⌘Z" onClick={() => (sel?.aid ?? focusAid) && step((sel?.aid ?? focusAid)!, true)}>
+        <span className="flip"><Ic.Retry /></span>
+      </Tk>
+      <Tk label="Redo" k="⇧⌘Z" onClick={() => (sel?.aid ?? focusAid) && step((sel?.aid ?? focusAid)!, false)}>
+        <Ic.Retry />
+      </Tk>
+    </div>
+  )
 
   return (
-    <div className="ds" role="dialog" aria-label="Design canvas">
-      <header className="ds-top" tabIndex={-1} ref={(n) => void (regions.current[0] = n)}>
-        <button type="button" className="ds-ic" aria-label="Close the canvas (Esc)" title="Close (Esc)" onClick={onClose}>
-          <Ic.Close />
-        </button>
-        <div className="ds-title">
-          <button type="button" className="ds-switch" onClick={() => setMenu(menu === 'designs' ? null : 'designs')} aria-haspopup="menu">
-            <Ic.Palette s={14} />
-            <input
-              key={design?.slug}
-              defaultValue={design?.title ?? ''}
-              aria-label="Design name"
-              onClick={(e) => e.stopPropagation()}
-              onBlur={(e) => design && e.target.value.trim() && e.target.value !== design.title && void patch({ title: e.target.value.trim() })}
-              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-            />
-            <Ic.ChevD />
-          </button>
-          {menu === 'designs' && (
-            <div className="ds-menu" role="menu">
-              {list.data?.designs.map((d) => (
-                <button key={d.slug} type="button" role="menuitem" className={d.slug === slug ? 'on' : undefined} onClick={() => (onSlug(d.slug), setMenu(null), setSel(null))}>
-                  <b>{d.title || d.slug}</b>
-                  <span>{d.artboards.length} artboards</span>
-                </button>
+    <div className="ds" ref={root} aria-label="Design canvas">
+      <div
+        className={`ds-canvas tool-${tool}${guides ? ' guides' : ''}`}
+        ref={(n) => {
+          canvas.current = n
+          regions.current[0] = n
+        }}
+        tabIndex={0}
+        aria-label="Canvas"
+        onPointerDown={(e) => {
+          if (e.target !== e.currentTarget) return
+          setSel(null)
+          setMenu(null)
+          setPinOpen(null)
+          startPan(e)
+        }}
+        onPointerMove={dragMove}
+        onPointerUp={dragEnd}
+      >
+        <div className="ds-board" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.z})` }}>
+          {lay.labels.map((l) => (
+            <h4 key={l.label + l.y} className="ds-row" style={{ top: l.y, fontSize: 15 / Math.max(view.z, 0.25) }}>
+              {l.label}
+              <small>{l.n}</small>
+            </h4>
+          ))}
+          {flows.length > 0 && (
+            <svg className="ds-flow" width={worldW} height={worldH} viewBox={`0 0 ${worldW} ${worldH}`} style={{ overflow: 'visible' }} aria-hidden>
+              <defs>
+                <marker id="ds-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0 0 10 5 0 10z" fill="context-stroke" />
+                </marker>
+              </defs>
+              {flows.map((f) => (
+                <path key={f.key} d={f.d} markerEnd="url(#ds-arrow)" style={{ strokeWidth: 2 / Math.max(view.z, 0.25) }} />
               ))}
-            </div>
+            </svg>
           )}
-          {design && <span className="ds-ver">v{design.version + 1}</span>}
-          {busy && (
-            <span className="ds-live">
-              <span className="spin" /> The designer is working
-            </span>
+          {flows.map(
+            (f) =>
+              f.label && (
+                <span key={f.key} className="ds-flowtag" style={{ left: f.mx, top: f.my, fontSize: 12 / Math.max(view.z, 0.25) }}>
+                  <i />
+                  {f.label}
+                </span>
+              ),
           )}
-        </div>
-        <div className="ds-tools" role="toolbar" aria-label="Tools">
-          <Tb on={tool === 'select'} label="Select (V)" onClick={() => setTool('select')}>
-            <Ic.Cursor />
-          </Tb>
-          <Tb on={tool === 'hand'} label="Hand (H, or hold Space)" onClick={() => setTool('hand')}>
-            <Ic.Hand />
-          </Tb>
-          <Tb on={tool === 'comment'} label="Comment (C)" onClick={() => setTool('comment')}>
-            <Ic.Bubble />
-          </Tb>
-          <i />
-          <Tb label="Text (T)" onClick={() => insert('text')}>
-            <Ic.Text />
-          </Tb>
-          <Tb label="Shape (R)" onClick={() => insert('shape')}>
-            <Ic.Square />
-          </Tb>
-          <Tb label="Note (N)" onClick={() => insert('note')}>
-            <Ic.Note />
-          </Tb>
-          <i />
-          <Tb on={layers} label="Layers (L)" onClick={() => setLayers((l) => !l)}>
-            <Ic.Layers />
-          </Tb>
-          <Tb on={guides} label="Guides (Shift G)" onClick={() => setGuides((g) => !g)}>
-            <Ic.Grid />
-          </Tb>
-        </div>
-        <div className="ds-acts">
-          <Tb on={side === 'tweaks'} label="Tweaks" onClick={() => setSide(side === 'tweaks' ? null : 'tweaks')}>
-            <Ic.Sliders />
-          </Tb>
-          <Tb on={side === 'comments'} label="Comments" onClick={() => setSide(side === 'comments' ? null : 'comments')}>
-            <Ic.Bubble />
-            {openComments.length > 0 && <em>{openComments.length}</em>}
-          </Tb>
-          <Tb on={side === 'versions'} label="Versions" onClick={() => setSide(side === 'versions' ? null : 'versions')}>
-            <Ic.Clock />
-          </Tb>
-          <Tb on={side === 'system'} label="Design system" onClick={() => setSide(side === 'system' ? null : 'system')}>
-            <Ic.Palette />
-          </Tb>
-          <div className="ds-rel">
-            <Tb label="Export" onClick={() => setMenu(menu === 'export' ? null : 'export')}>
-              <Ic.Download />
-            </Tb>
-            {menu === 'export' && (
-              <div className="ds-menu right" role="menu">
-                <p>{targetBoard ? targetBoard.name : 'Pick an artboard'}</p>
-                <button type="button" role="menuitem" onClick={() => void doExport('png')}>PNG image</button>
-                <button type="button" role="menuitem" onClick={() => void doExport('pdf')}>PDF</button>
-                <button type="button" role="menuitem" onClick={() => void doExport('html')}>Standalone HTML</button>
-                <button type="button" role="menuitem" onClick={() => void doExport('prompt')}>Copy as prompt</button>
-                <p>Whole design</p>
-                <button type="button" role="menuitem" onClick={() => void doExport('zip')}>ZIP of every artboard</button>
-              </div>
-            )}
-          </div>
-          <Tb label="Copy link" onClick={() => void share()}>
-            <Ic.Link />
-          </Tb>
-          <button type="button" className="ds-build" disabled={!targetBoard || busy} onClick={() => void build()} title="Saves the pick in the repository and asks the team to build it">
-            Build {targetBoard ? <b>{targetBoard.name}</b> : 'this'}
-          </button>
-        </div>
-      </header>
-
-      <div className="ds-body">
-        {layers && (
-          <aside className="ds-layers" aria-label="Layers" tabIndex={-1} ref={(n) => void (regions.current[1] = n)}>
-            <h3>Layers</h3>
-            {boards.map((a) => {
-              const d = doc(a.id)
-              return (
-                <details key={a.id} open={(sel?.aid ?? focusAid ?? boards[0]?.id) === a.id}>
-                  <summary className={design?.picked === a.id ? 'picked' : undefined} onClick={() => setFocusAid(a.id)}>
-                    {design?.picked === a.id && <Ic.Star s={11} />}
-                    {a.name}
-                  </summary>
-                  {d?.body && <Tree el={d.body} body={d.body} aid={a.id} depth={0} sel={sel} onSel={setSel} onHover={setHover} />}
-                </details>
-              )
-            })}
-          </aside>
-        )}
-
-        <div
-          className={`ds-canvas tool-${tool}${guides ? ' guides' : ''}`}
-          ref={(n) => {
-            canvas.current = n
-            regions.current[2] = n
-          }}
-          tabIndex={0}
-          aria-label="Canvas"
-          onPointerDown={(e) => e.target === e.currentTarget && (setSel(null), startPan(e))}
-          onPointerMove={dragMove}
-          onPointerUp={dragEnd}
-        >
-          <div className="ds-board" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.z})` }}>
-            {layout.map(({ a, x, h }) => {
-              const html = loaded[a.id]
-              const mine = (s: Sel | null) => (s?.aid === a.id ? s : null)
-              const sb = box(mine(sel) ? selEl : null)
-              const hb = box(mine(hover) && hover?.path.join() !== sel?.path.join() ? hoverEl : null)
-              const pins = (design?.comments ?? []).filter((c) => c.artboard === a.id && c.state !== 'resolved')
-              return (
-                <section key={a.id} className={`ds-art${design?.picked === a.id ? ' picked' : ''}${focusAid === a.id ? ' focus' : ''}`} style={{ left: x, width: a.width }}>
-                  <header style={{ fontSize: 13 / view.z }}>
-                    {design?.picked === a.id && <Ic.Star s={12} />}
+          {layout.map(({ a, draft: drawn, x, y, h }) => {
+            const html = loaded[a.id]
+            const mine = (s: typeof sel) => (s?.aid === a.id ? s : null)
+            const sb = box(mine(sel) ? selEl : null)
+            const hb = box(mine(hover) && hover?.path.join() !== sel?.path.join() ? hoverEl : null)
+            const pins = (design?.comments ?? []).filter((c) => c.artboard === a.id && c.state !== 'resolved')
+            const strokes = ink[a.id] ?? []
+            return (
+              <section
+                key={a.id}
+                className={`ds-art${design?.picked === a.id ? ' picked' : ''}${focusAid === a.id ? ' focus' : ''}${drawn ? ' drawing' : ''}`}
+                style={{ left: x, top: y, width: a.width }}
+              >
+                <header style={{ fontSize: 13 / view.z }}>
+                  {design?.picked === a.id && <Ic.Star s={12} />}
+                  {drawn ? (
+                    <b>{a.name}</b>
+                  ) : (
                     <input key={a.name} defaultValue={a.name} aria-label="Artboard name" onBlur={(e) => renameBoard(a, e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
-                    <span>
-                      {a.device} · {a.width}×{a.height}
-                    </span>
+                  )}
+                  <span>{drawn ? 'Drawing…' : `${a.device} · ${a.width}×${a.height}`}</span>
+                  {!drawn && design && (
                     <ArtMenu
                       z={view.z}
-                      picked={design?.picked === a.id}
-                      onPick={() => pick(design?.picked === a.id ? null : a.id)}
+                      picked={design.picked === a.id}
+                      onPick={() => pick(design.picked === a.id ? null : a.id)}
                       onDup={() => dupBoard(a)}
                       onDrop={() => dropBoard(a)}
                       onLeft={() => moveBoard(a, -1)}
                       onRight={() => moveBoard(a, 1)}
                       onMore={(w) => more(a, w)}
                     />
-                  </header>
-                  {a.notes && (
-                    <p className="ds-notes" style={{ fontSize: 12 / view.z }}>
-                      {a.notes}
-                    </p>
                   )}
+                </header>
+                {a.notes && !drawn && (
+                  <p className="ds-notes" style={{ fontSize: 12 / view.z }}>
+                    {a.notes}
+                  </p>
+                )}
+                {drawn ? (
+                  <DraftFrame draft={drawn} z={view.z} />
+                ) : (
                   <div className="ds-frame" style={{ height: h }}>
                     {html !== undefined && (
                       <iframe
@@ -973,6 +1234,13 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
                         }}
                       />
                     )}
+                    {strokes.length > 0 && (
+                      <svg className="ds-ink" width={a.width} height={h} aria-hidden>
+                        {strokes.map((d, i) => (
+                          <path key={i} d={d} />
+                        ))}
+                      </svg>
+                    )}
                     <div
                       className="ds-hit"
                       onPointerDown={(e) => onLayerDown(a.id, e)}
@@ -981,7 +1249,7 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
                       onPointerLeave={() => setHover(null)}
                       onDoubleClick={(e) => onLayerDbl(a.id, e)}
                     >
-                      {hb && <div className="ds-hov" style={hb} />}
+                      {hb && tool !== 'draw' && <div className="ds-hov" style={hb} />}
                       {sb && (
                         <div className="ds-sel" style={sb}>
                           <span style={{ fontSize: 11 / view.z }}>{selEl ? label(selEl) : ''}</span>
@@ -1006,102 +1274,142 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
                         />
                       )}
                       {pins.map((c, i) => (
-                        <button
-                          key={c.id}
-                          type="button"
-                          className={`ds-pin ${c.state}`}
-                          style={{ left: c.x * a.width, top: c.y * h, transform: `translate(-50%,-100%) scale(${1 / view.z})` }}
-                          title={`${c.author}: ${c.text}`}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={() => setSide('comments')}
-                        >
-                          {i + 1}
-                        </button>
+                        <div key={c.id} className="ds-pinwrap" style={{ left: c.x * a.width, top: c.y * h, transform: `scale(${1 / view.z})` }} onPointerDown={(e) => e.stopPropagation()}>
+                          <button type="button" className={`ds-pin ${c.state}`} title={`${c.author}: ${c.text}`} aria-expanded={pinOpen === c.id} onClick={() => setPinOpen(pinOpen === c.id ? null : c.id)}>
+                            {i + 1}
+                          </button>
+                          {pinOpen === c.id && design && (
+                            <div className="ds-pincard">
+                              <b>{c.author}</b>
+                              <p>{c.text}</p>
+                              <small>{c.state === 'sent' ? 'With the designer' : c.all ? 'Every screen · queued' : 'Queued for your next message'}</small>
+                              <div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void patchDesign(conversationId, design.slug, { comments: design.comments.map((x) => (x.id === c.id ? { ...x, state: 'resolved' } : x)) }).then((r) => (put(r.design), setPinOpen(null)))
+                                  }
+                                >
+                                  Resolve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void patchDesign(conversationId, design.slug, { comments: design.comments.filter((x) => x.id !== c.id) }).then((r) => (put(r.design), setPinOpen(null)))}
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       ))}
                     </div>
                   </div>
-                </section>
-              )
-            })}
-          </div>
-
-          <div className="ds-zoom" onPointerDown={(e) => e.stopPropagation()}>
-            <button type="button" aria-label="Zoom out" onClick={() => zoomBy(0.8)}>
-              −
-            </button>
-            <button type="button" onClick={() => setView((v) => ({ ...v, z: 1 }))} title="Actual size (⌘0)">
-              {Math.round(view.z * 100)}%
-            </button>
-            <button type="button" aria-label="Zoom in" onClick={() => zoomBy(1.25)}>
-              +
-            </button>
-            <button type="button" onClick={fit} title="Fit (Shift 1)">
-              Fit
-            </button>
-          </div>
-          {toast && <div className="ds-toast">{toast}</div>}
-          {!boards.length && <div className="ds-wait">{full.isLoading || list.isLoading ? <span className="spin" /> : 'This design has no artboards yet.'}</div>}
+                )}
+              </section>
+            )
+          })}
         </div>
 
-        {side && design && (
-          <aside className="ds-side" aria-label="Panel" tabIndex={-1} ref={(n) => void (regions.current[3] = n)}>
-            {side === 'props' && <Props key={sel ? sel.aid + sel.path.join('.') : ''} el={selEl} style={style} onCommit={() => sel && commit(sel.aid)} />}
-            {side === 'tweaks' && <Tweaks tweaks={design.tweaks} onChange={setTweak} />}
-            {side === 'comments' && (
-              <Comments
-                comments={design.comments}
-                boards={boards}
-                busy={busy}
-                onSend={sendComments}
-                onResolve={(c) =>
-                  void patch({ comments: design.comments.map((x) => (x.id === c.id ? { ...x, state: x.state === 'resolved' ? 'open' : 'resolved' } : x)) })
-                }
-                onDelete={(c) => void patch({ comments: design.comments.filter((x) => x.id !== c.id) })}
-              />
-            )}
-            {side === 'versions' && (
-              <Versions
-                versions={full.data?.versions ?? []}
-                onRestore={async (n) => {
-                  if (!slug) return
-                  try {
-                    await restoreDesign(conversationId, slug, n)
-                    dirty.current.clear()
-                    saved.current = {}
-                    await full.refetch()
-                    say(`Restored version ${n}`)
-                  } catch (e) {
-                    say(e instanceof Error ? e.message : 'Could not restore')
-                  }
-                }}
-              />
-            )}
-            {side === 'system' && (
-              <System
-                system={list.data?.system ?? null}
-                onScan={async () => {
-                  try {
-                    await rescanSystem(conversationId)
-                    await list.refetch()
-                    say('Read the repository again')
-                  } catch (e) {
-                    say(e instanceof Error ? e.message : 'Could not read the repository')
-                  }
-                }}
-              />
-            )}
-            <nav className="ds-tabs">
-              <button type="button" className={side === 'props' ? 'on' : undefined} onClick={() => setSide('props')}>
-                Properties
-              </button>
-              <button type="button" className={side === 'tweaks' ? 'on' : undefined} onClick={() => setSide('tweaks')}>
-                Tweaks
-              </button>
-              <button type="button" className={side === 'comments' ? 'on' : undefined} onClick={() => setSide('comments')}>
-                Comments
-              </button>
-            </nav>
+        {ghost && (
+          <div className="ds-ghost" aria-live="polite">
+            <div className="ds-ghostart">
+              <i />
+              <i />
+              <i />
+              <i />
+            </div>
+            <p>
+              <span className="spin" /> {system ? 'Reading your design system and planning the screens' : 'Reading your repository and planning the screens'}
+            </p>
+          </div>
+        )}
+
+        {head}
+        {toolbar}
+        {acts}
+
+        {inked.map(([aid]) => {
+          const a = all.find((b) => b.id === aid)
+          return (
+            a && (
+              <div key={aid} className="ds-inkbar" onPointerDown={(e) => e.stopPropagation()}>
+                <Ic.Pencil s={13} /> Sketch on <b>{a.name}</b>
+                <button type="button" className="ds-btn" onClick={() => setInk((k) => ({ ...k, [aid]: [] }))}>
+                  Clear
+                </button>
+                <button type="button" className="ds-btn primary" onClick={() => void sendSketch(aid)}>
+                  Add to message
+                </button>
+              </div>
+            )
+          )
+        })}
+
+        {float === 'tweaks' && design && (
+          <aside className="ds-float" aria-label="Tweaks" onPointerDown={(e) => e.stopPropagation()}>
+            <Tweaks tweaks={design.tweaks} onChange={setTweak} onAsk={askTweak} onClose={() => setFloat(null)} />
           </aside>
+        )}
+        {float === 'layers' && (
+          <aside className="ds-float" aria-label="Layers" onPointerDown={(e) => e.stopPropagation()}>
+            <div className="ds-pane">
+              <h3>
+                Layers
+                <button type="button" className="ds-ic" aria-label="Close" onClick={() => setFloat(null)}>
+                  <Ic.Close s={12} />
+                </button>
+              </h3>
+              <div className="ds-layers">
+                {boards.map((a) => {
+                  const d = doc(a.id)
+                  return (
+                    <details key={a.id} open={(sel?.aid ?? focusAid ?? boards[0]?.id) === a.id}>
+                      <summary className={design?.picked === a.id ? 'picked' : undefined} onClick={() => setFocusAid(a.id)}>
+                        {design?.picked === a.id && <Ic.Star s={11} />}
+                        {a.name}
+                      </summary>
+                      {d?.body && <Tree el={d.body} body={d.body} aid={a.id} depth={0} sel={sel} onSel={setSel} onHover={setHover} />}
+                    </details>
+                  )
+                })}
+              </div>
+            </div>
+          </aside>
+        )}
+        {!float && sel && tool === 'select' && (
+          <aside className="ds-float" aria-label="Inspector" onPointerDown={(e) => e.stopPropagation()}>
+            <Props key={sel.aid + sel.path.join('.')} el={selEl} style={style} onCommit={() => commit(sel.aid)} />
+            <Ask placeholder="Ask about this part" onAsk={askAbout} />
+          </aside>
+        )}
+
+        <div className="ds-zoom" onPointerDown={(e) => e.stopPropagation()}>
+          <button type="button" aria-label="Zoom out" onClick={() => zoomBy(0.8)}>
+            −
+          </button>
+          <button type="button" onClick={() => setView((v) => ({ ...v, z: 1 }))} title="Actual size (⌘0)">
+            {Math.round(view.z * 100)}%
+          </button>
+          <button type="button" aria-label="Zoom in" onClick={() => zoomBy(1.25)}>
+            +
+          </button>
+          <button type="button" onClick={() => ((userMoved.current = false), fit())} title="Fit (Shift 1)">
+            Fit
+          </button>
+        </div>
+        {toast && <div className="ds-toast">{toast}</div>}
+        {!layout.length && !ghost && !showStart && (
+          <div className="ds-wait">{full.isLoading || list.isLoading ? <span className="spin" /> : 'This design has no screens yet.'}</div>
+        )}
+        {showStart && list.isSuccess && <StartSheet system={system} onAttach={onAttach} onStart={(prompt, run) => onRun(prompt, run)} />}
+        {mode === 'proto' && design && (
+          <Prototype
+            design={design}
+            pages={pages.current}
+            start={targetBoard?.id ?? boards[0]?.id ?? ''}
+            onClose={() => setMode('canvas')}
+          />
         )}
       </div>
 
@@ -1109,15 +1417,30 @@ export default function DesignStudio({ conversationId, slug: wanted, onSlug, onC
         <CommentForm
           draft={draft}
           onCancel={() => setDraft(null)}
-          onAdd={async (text, all) => {
-            if (!slug) return
-            try {
-              const r = await addComment(conversationId, slug, { artboard: draft.aid, selector: draft.selector, target: draft.target, text, x: draft.x, y: draft.y, all })
-              setDesign((cur) => (cur ? { ...cur, comments: r.design.comments } : r.design))
-              setDraft(null)
-            } catch (e) {
-              say(e instanceof Error ? e.message : 'Could not add the comment')
-            }
+          onAdd={async (text, every) => {
+            await comment({ artboard: draft.aid, selector: draft.selector, target: draft.target, text, x: draft.x, y: draft.y, all: every })
+            setDraft(null)
+          }}
+        />
+      )}
+      {modal === 'share' && design && <ShareModal design={design} conversationId={conversationId} onClose={() => setModal(null)} say={say} />}
+      {modal === 'build' && design && (
+        <BuildModal
+          design={design}
+          pages={pages.current}
+          heights={heights}
+          initial={design.picked ? [design.picked] : targetBoard ? [targetBoard.id] : []}
+          onClose={() => setModal(null)}
+          onCopy={async (id) => {
+            await navigator.clipboard.writeText(asPrompt(design, id))
+            say('Copied a prompt to build it anywhere')
+          }}
+          onBuild={async (ids) => {
+            await patch({ picked: ids[0] ?? null })
+            const names = ids.map((i) => boards.find((b) => b.id === i)?.name ?? i)
+            onRun(`Build ${names.map((n) => `"${n}"`).join(', ')} from the ${design.title} design.`, { action: 'build', slug: design.slug, artboard: ids[0], artboards: ids })
+            setModal(null)
+            onClose()
           }}
         />
       )}
@@ -1282,11 +1605,17 @@ function Props({ el, style, onCommit }: { el: HTMLElement | null; style: (prop: 
   )
 }
 
-function Tweaks({ tweaks, onChange }: { tweaks: Tweak[]; onChange: (id: string, v: unknown) => void }) {
+function Tweaks({ tweaks, onChange, onAsk, onClose }: { tweaks: Tweak[]; onChange: (id: string, v: unknown) => void; onAsk: (text: string) => void; onClose: () => void }) {
   return (
     <div className="ds-pane">
-      <h3>Tweaks</h3>
-      {!tweaks.length && <p className="ds-hint">The designer adds live controls here (accent color, radius, density). Ask in the chat for the ones you want.</p>}
+      <h3>
+        Tweaks
+        <button type="button" className="ds-ic" aria-label="Close" onClick={onClose}>
+          <Ic.Close s={12} />
+        </button>
+      </h3>
+      <p className="ds-hint">Live controls the designer made for this design. They change every screen at once.</p>
+      {!tweaks.length && <p className="ds-hint">None yet. Ask for one below, like an accent color or corner radius.</p>}
       {tweaks.map((t) => (
         <label key={t.id} className="ds-tweak">
           <span>
@@ -1309,43 +1638,7 @@ function Tweaks({ tweaks, onChange }: { tweaks: Tweak[]; onChange: (id: string, 
           )}
         </label>
       ))}
-    </div>
-  )
-}
-
-function Comments(p: { comments: DesignComment[]; boards: Artboard[]; busy: boolean; onSend: () => void; onResolve: (c: DesignComment) => void; onDelete: (c: DesignComment) => void }) {
-  const open = p.comments.filter((c) => c.state === 'open' || !c.state)
-  const name = (id: string) => p.boards.find((b) => b.id === id)?.name ?? id
-  return (
-    <div className="ds-pane">
-      <h3>Comments</h3>
-      <p className="ds-hint">Press C, then click any element to pin a comment. Teammates who can see this task can comment too.</p>
-      <button type="button" className="ds-btn primary" disabled={!open.length || p.busy} onClick={p.onSend}>
-        Send {open.length || ''} to the designer
-      </button>
-      <ul className="ds-comments">
-        {p.comments.map((c) => (
-          <li key={c.id} className={c.state}>
-            <div>
-              <b>{c.author}</b>
-              <span>
-                {name(c.artboard)} · {c.target}
-                {c.all ? ' · all artboards' : ''}
-              </span>
-            </div>
-            <p>{c.text}</p>
-            <div className="ds-crow">
-              <em>{c.state === 'sent' ? 'With the designer' : c.state === 'resolved' ? 'Resolved' : 'Open'}</em>
-              <button type="button" onClick={() => p.onResolve(c)}>
-                {c.state === 'resolved' ? 'Reopen' : 'Resolve'}
-              </button>
-              <button type="button" onClick={() => p.onDelete(c)}>
-                Delete
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
+      <Ask placeholder="Ask for a control" onAsk={onAsk} />
     </div>
   )
 }
@@ -1437,7 +1730,7 @@ function CommentForm({ draft, onCancel, onAdd }: { draft: { sx: number; sy: numb
       <p>{draft.target}</p>
       <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="What should change here?" rows={3} onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && (e.currentTarget.form?.requestSubmit())} />
       <label>
-        <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Apply to every artboard
+        <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Same change on every screen
       </label>
       <div>
         <button type="button" className="ds-btn" onClick={onCancel}>
@@ -1448,5 +1741,370 @@ function CommentForm({ draft, onCancel, onAdd }: { draft: { sx: number; sy: numb
         </button>
       </div>
     </form>
+  )
+}
+
+/** A toolbar button with its shortcut. */
+function Tk({ on, label, k, onClick, children }: { on?: boolean; label: string; k?: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" className="tb" aria-label={label} aria-pressed={on} title={k ? `${label} (${k})` : label} onClick={onClick}>
+      {children}
+      {k && k.length === 1 && <kbd>{k}</kbd>}
+    </button>
+  )
+}
+
+/** One line to ask the designer something, queued with the next message. */
+function Ask({ placeholder, onAsk }: { placeholder: string; onAsk: (text: string) => void }) {
+  const [text, setText] = useState('')
+  return (
+    <form
+      className="ds-ask"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!text.trim()) return
+        onAsk(text.trim())
+        setText('')
+      }}
+    >
+      <input value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} aria-label={placeholder} />
+      <button type="submit" className="ds-btn" disabled={!text.trim()}>
+        Queue
+      </button>
+    </form>
+  )
+}
+
+/** An artboard the designer is writing: the page is written into its frame
+ * as the words arrive, and the designer's pen sits where it writes. */
+function DraftFrame({ draft, z }: { draft: DraftBoard; z: number }) {
+  const ref = useRef<HTMLIFrameElement>(null)
+  const [ready, setReady] = useState(false)
+  const written = useRef('')
+  const [pen, setPen] = useState(24)
+  useEffect(() => {
+    const d = ref.current?.contentDocument
+    if (!ready || !d) return
+    const html = draft.html
+    if (!written.current || !html.startsWith(written.current)) {
+      d.open()
+      d.write(`<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}">`)
+      d.write(html.replace(/^\s*<!doctype[^>]*>/i, ''))
+    } else if (html.length > written.current.length) d.write(html.slice(written.current.length))
+    written.current = html
+    const h = d.documentElement?.scrollHeight ?? 0
+    setPen(Math.max(24, Math.min(h, draft.height - 30)))
+  }, [ready, draft.html, draft.height])
+  return (
+    <div className="ds-frame" style={{ height: draft.height }}>
+      <iframe ref={ref} title={`${draft.name}, being drawn`} sandbox="allow-same-origin" src="about:blank" width={draft.width} height={draft.height} onLoad={() => setReady(true)} />
+      <span className="ds-pen" style={{ top: pen, transform: `scale(${1 / Math.max(z, 0.2)})` }} aria-hidden>
+        <em>Designer</em>
+      </span>
+    </div>
+  )
+}
+
+const KINDS: { id: NonNullable<DesignRun['kind']>; name: string; hint: string }[] = [
+  { id: 'flow', name: 'Screens and flow', hint: 'Every screen of a journey, joined by taps' },
+  { id: 'page', name: 'One page', hint: 'A landing page, a dashboard, a form' },
+  { id: 'wireframe', name: 'Wireframe', hint: 'Quick grey boxes to agree the layout' },
+  { id: 'redesign', name: 'Redesign', hint: 'Start from a screen you already have' },
+]
+
+/** What a new design starts from: the kind, the context and the brief. */
+function StartSheet({ system, onAttach, onStart }: { system: DesignSystem | null; onAttach: (f: File) => void; onStart: (prompt: string, run: DesignRun) => void }) {
+  const [kind, setKind] = useState<NonNullable<DesignRun['kind']>>('flow')
+  const [brief, setBrief] = useState('')
+  const [site, setSite] = useState('')
+  const [siteOpen, setSiteOpen] = useState(false)
+  const [shots, setShots] = useState<string[]>([])
+  const [options, setOptions] = useState(3)
+  const [device, setDevice] = useState('auto')
+  const picker = useRef<HTMLInputElement>(null)
+  const colors = system ? colorTokens(system.tokens).slice(0, 5) : []
+  const start = () => {
+    const parts = [brief.trim()]
+    if (site.trim()) parts.push(`Match the look and feel of ${site.trim()}.`)
+    onStart(parts.filter(Boolean).join('\n\n'), { action: 'explore', options, device, kind })
+  }
+  return (
+    <div className="ds-start" onPointerDown={(e) => e.stopPropagation()}>
+      <form
+        className="ds-sheet"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (brief.trim()) start()
+        }}
+      >
+        <h2>What should we design?</h2>
+        <p className="ds-lead">The designer reads your repository first, so every screen looks like your product. You watch them draw.</p>
+        <div className="ds-kinds" role="radiogroup" aria-label="Kind">
+          {KINDS.map((k) => (
+            <button key={k.id} type="button" role="radio" aria-checked={kind === k.id} onClick={() => setKind(k.id)}>
+              <b>{k.name}</b>
+              <small>{k.hint}</small>
+            </button>
+          ))}
+        </div>
+        <div className="ds-ctx">
+          <span className="ds-chip on" title={system ? `${Object.keys(system.tokens).length} tokens, ${system.components.length} components` : 'Read on the first run'}>
+            <span className="ds-sw">{colors.length ? colors.map(([k, v]) => <i key={k} style={{ background: v }} />) : <Ic.Palette s={13} />}</span>
+            {system ? 'Your design system' : 'Reads your design system'}
+          </span>
+          <button type="button" className="ds-chip" onClick={() => picker.current?.click()}>
+            <Ic.Attach s={13} /> {shots.length ? `${shots.length} screenshot${shots.length > 1 ? 's' : ''}` : 'Add a screenshot'}
+          </button>
+          <button type="button" className={site ? 'ds-chip on' : 'ds-chip'} onClick={() => setSiteOpen((o) => !o)}>
+            <Ic.Globe s={13} /> {site ? 'Site added' : 'Match a site'}
+          </button>
+          <input
+            ref={picker}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={(e) => {
+              for (const f of Array.from(e.target.files ?? [])) {
+                onAttach(f)
+                setShots((s) => [...s, f.name])
+              }
+              e.target.value = ''
+            }}
+          />
+        </div>
+        {siteOpen && <input className="ds-in" value={site} onChange={(e) => setSite(e.target.value)} placeholder="https://a-site-whose-feel-you-like.com" aria-label="Site to match" />}
+        <textarea
+          className="ds-in"
+          autoFocus
+          rows={4}
+          value={brief}
+          onChange={(e) => setBrief(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && e.currentTarget.form?.requestSubmit()}
+          placeholder={kind === 'redesign' ? 'Which screen, and what feels wrong about it today?' : 'Who is it for, and what should they feel? A checkout that feels like a gift, a dashboard a nurse reads at 3 AM…'}
+          aria-label="Brief"
+        />
+        <div className="ds-foot">
+          <label>
+            <select value={options} onChange={(e) => setOptions(Number(e.target.value))} aria-label="Options">
+              {[1, 2, 3, 4].map((n) => (
+                <option key={n} value={n}>
+                  {n} {n === 1 ? 'direction' : 'directions'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <select value={device} onChange={(e) => setDevice(e.target.value)} aria-label="Screen size">
+              <option value="auto">Any size</option>
+              <option value="mobile">Phone</option>
+              <option value="tablet">Tablet</option>
+              <option value="desktop">Desktop</option>
+              <option value="poster">Poster</option>
+            </select>
+          </label>
+          <span className="sp" />
+          <button type="submit" className="ds-build" disabled={!brief.trim()}>
+            <i /> Start designing
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+/** Tap through the screens: anything marked data-go="<artboard>" goes there. */
+function Prototype({ design, pages, start, onClose }: { design: Design; pages: Record<string, string>; start: string; onClose: () => void }) {
+  const [trail, setTrail] = useState<string[]>([start])
+  const [spots, setSpots] = useState(false)
+  const [rects, setRects] = useState<{ to: string; left: number; top: number; width: number; height: number }[]>([])
+  const frame = useRef<HTMLIFrameElement>(null)
+  const stage = useRef<HTMLDivElement>(null)
+  const [fitZ, setFitZ] = useState(1)
+  const cur = trail[trail.length - 1] ?? start
+  const a = design.artboards.find((b) => b.id === cur) ?? design.artboards[0]
+  useEffect(() => {
+    const r = stage.current?.getBoundingClientRect()
+    if (!r || !a) return
+    setFitZ(Math.min((r.width - 60) / a.width, (r.height - 120) / a.height, 1))
+  }, [a])
+  if (!a) return null
+  const go = (to: string) => design.artboards.some((b) => b.id === to) && setTrail((t) => [...t, to])
+  const measure = () => {
+    const d = frame.current?.contentDocument
+    if (!d) return
+    setRects(
+      [...d.querySelectorAll<HTMLElement>('[data-go]')].map((n) => {
+        const r = n.getBoundingClientRect()
+        return { to: n.dataset.go ?? '', left: r.left, top: r.top, width: r.width, height: r.height }
+      }),
+    )
+  }
+  const mobile = a.device === 'mobile' || a.width <= 480
+  return (
+    <div className="ds-proto" ref={stage} onPointerDown={(e) => e.stopPropagation()}>
+      <div className="ds-protobar">
+        <button type="button" className="ds-btn" onClick={onClose}>
+          Back to canvas
+        </button>
+        <span className="ds-crumbs">
+          {trail.slice(-4).map((id, i, l) => (
+            <span key={i}>
+              {i > 0 && ' › '}
+              {i === l.length - 1 ? <b>{design.artboards.find((b) => b.id === id)?.name ?? id}</b> : design.artboards.find((b) => b.id === id)?.name ?? id}
+            </span>
+          ))}
+        </span>
+        <button type="button" className="ds-btn" disabled={trail.length < 2} onClick={() => setTrail((t) => t.slice(0, -1))}>
+          Back
+        </button>
+        <button type="button" className="ds-btn" onClick={() => setTrail([start])}>
+          Start over
+        </button>
+        <label className="ds-check">
+          <input type="checkbox" checked={spots} onChange={(e) => setSpots(e.target.checked)} /> Show tap areas
+        </label>
+        <button type="button" className="ds-btn" onClick={() => void stage.current?.requestFullscreen?.()}>
+          Present
+        </button>
+      </div>
+      <div className={mobile ? 'ds-device phone' : 'ds-device'} style={{ width: a.width * fitZ + (mobile ? 20 : 0), height: a.height * fitZ + (mobile ? 20 : 0) }}>
+        <div className="ds-screen slide" key={cur} style={{ width: a.width, height: a.height, transform: `scale(${fitZ})` }}>
+          <iframe ref={frame} title={a.name} sandbox="allow-same-origin" srcDoc={prepare(bake(pages[a.id] ?? '', design.tweaks), [])} width={a.width} height={a.height} onLoad={measure} />
+          <div
+            className="ds-taps"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              const d = frame.current?.contentDocument
+              const el = d?.elementFromPoint((e.clientX - r.left) / fitZ, (e.clientY - r.top) / fitZ)
+              const to = (el?.closest('[data-go]') as HTMLElement | null)?.dataset.go
+              if (to) go(to)
+              else {
+                const link = a.links?.[0]
+                if (link && !rects.length) go(link.to)
+              }
+            }}
+          >
+            {spots && rects.map((t, i) => <i key={i} style={{ left: t.left, top: t.top, width: t.width, height: t.height }} title={`Goes to ${t.to}`} />)}
+          </div>
+        </div>
+      </div>
+      {!rects.length && <p className="ds-protohint">{a.links?.length ? 'Tap the screen to go on.' : 'This screen has no taps yet. Ask the designer to join the screens into a flow.'}</p>}
+    </div>
+  )
+}
+
+function Modal({ title, lead, onClose, children }: { title: string; lead: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <div className="ds-scrim" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="ds-modal" role="dialog" aria-modal="true" aria-label={title}>
+        <h2>{title}</h2>
+        <p className="ds-lead">{lead}</p>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function ShareModal({ design, conversationId, onClose, say }: { design: Design; conversationId: string; onClose: () => void; say: (t: string) => void }) {
+  const url = `${location.origin}/chat/${conversationId}?design=${design.slug}`
+  return (
+    <Modal title={`Share ${design.title}`} lead="The link opens this canvas in the task. People who can open the task can see every screen and pin comments; only you send messages to the designer." onClose={onClose}>
+      <div className="ds-link">
+        <input readOnly value={url} aria-label="Link" onFocus={(e) => e.target.select()} />
+        <button
+          type="button"
+          className="ds-btn primary"
+          onClick={() =>
+            void navigator.clipboard.writeText(url).then(() => {
+              say('Link copied')
+              onClose()
+            })
+          }
+        >
+          <Ic.Link s={13} /> Copy link
+        </button>
+      </div>
+      <p className="ds-note">To let someone in, add them to this task from its people menu at the top of the chat.</p>
+      <div className="ds-foot">
+        <span className="sp" />
+        <button type="button" className="ds-btn" onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+function BuildModal(p: {
+  design: Design
+  pages: Record<string, string>
+  heights: Record<string, number>
+  initial: string[]
+  onClose: () => void
+  onCopy: (id: string) => void
+  onBuild: (ids: string[]) => void
+}) {
+  const [picked, setPicked] = useState<string[]>(p.initial.length ? p.initial : p.design.artboards.slice(0, 1).map((a) => a.id))
+  const flip = (id: string) => setPicked((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]))
+  return (
+    <Modal title="Hand it to the team" lead="Pick the screens to build. They're saved in the repository with a hand-off note, so the code matches what you see here." onClose={p.onClose}>
+      <div className="ds-picks">
+        {p.design.artboards.map((a) => {
+          const scale = 168 / a.width
+          return (
+            <button key={a.id} type="button" className="ds-pickcard" aria-pressed={picked.includes(a.id)} onClick={() => flip(a.id)}>
+              <span className="ds-mini" style={{ height: Math.min(130, a.height * scale) }}>
+                <iframe
+                  title=""
+                  tabIndex={-1}
+                  sandbox="allow-same-origin"
+                  srcDoc={prepare(bake(p.pages[a.id] ?? '', p.design.tweaks), [])}
+                  width={a.width}
+                  height={Math.max(a.height, p.heights[a.id] ?? 0)}
+                  style={{ transform: `scale(${scale})` }}
+                />
+              </span>
+              <b>{a.name}</b>
+              <small>{a.group || a.device}</small>
+              <i className="ds-tick">
+                <Ic.Check s={11} />
+              </i>
+            </button>
+          )
+        })}
+      </div>
+      <div className="ds-how">
+        <div>
+          <span className="ag p">P</span>
+          <p>
+            <b>Planner</b> splits the screens into steps and finds the components you already have.
+          </p>
+        </div>
+        <div>
+          <span className="ag c">C</span>
+          <p>
+            <b>Coder</b> builds them in your stack, with your tokens, in this task's workspace.
+          </p>
+        </div>
+        <div>
+          <span className="ag r">R</span>
+          <p>
+            <b>Reviewer</b> holds the result against the design before you open the pull request.
+          </p>
+        </div>
+      </div>
+      <div className="ds-foot">
+        <small>
+          {picked.length} screen{picked.length === 1 ? '' : 's'} picked
+        </small>
+        <button type="button" className="ds-btn" disabled={!picked[0]} onClick={() => picked[0] && p.onCopy(picked[0])}>
+          Copy as prompt
+        </button>
+        <button type="button" className="ds-build" disabled={!picked.length} onClick={() => p.onBuild(picked)}>
+          <i /> Send to the team
+        </button>
+      </div>
+    </Modal>
   )
 }

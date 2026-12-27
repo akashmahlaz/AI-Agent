@@ -33,9 +33,9 @@ function download(name: string, blob: Blob) {
 
 export const exportHtml = (name: string, html: string) => download(`${name}.html`, new Blob([html], { type: 'text/html' }))
 
-/** Draws the page at its size (×2 for sharpness) and saves a PNG. Web
- * fonts the page loads from elsewhere fall back to system fonts here. */
-export async function exportPng(name: string, html: string, width: number, height: number) {
+/** Draws the page at its size (×2 for sharpness) on a canvas. Web fonts
+ * the page loads from elsewhere fall back to system fonts here. */
+async function draw(html: string, width: number, height: number): Promise<{ canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }> {
   const doc = new DOMParser().parseFromString(html, 'text/html')
   doc.querySelectorAll('script,link[rel="stylesheet"]').forEach((n) => n.remove())
   const xhtml = new XMLSerializer().serializeToString(doc.documentElement)
@@ -52,9 +52,31 @@ export async function exportPng(name: string, html: string, width: number, heigh
   if (!ctx) throw new Error('Canvas is not available')
   ctx.scale(scale, scale)
   ctx.drawImage(img, 0, 0)
+  return { canvas, ctx }
+}
+
+const pngOf = async (canvas: HTMLCanvasElement) => {
   const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'))
   if (!blob) throw new Error('Could not draw the artboard')
-  download(`${name}.png`, blob)
+  return blob
+}
+
+/** Saves the page as a PNG. */
+export async function exportPng(name: string, html: string, width: number, height: number) {
+  const { canvas } = await draw(html, width, height)
+  download(`${name}.png`, await pngOf(canvas))
+}
+
+/** The page with the strokes drawn over it (SVG path data in page pixels),
+ * as a PNG file for the next message. */
+export async function sketchPng(name: string, html: string, width: number, height: number, strokes: string[]): Promise<File> {
+  const { canvas, ctx } = await draw(html, width, height)
+  ctx.strokeStyle = '#ff3d7f'
+  ctx.lineWidth = 4
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  for (const d of strokes) ctx.stroke(new Path2D(d))
+  return new File([await pngOf(canvas)], `${name}.png`, { type: 'image/png' })
 }
 
 /** Opens the page alone, sized to the artboard, with the print dialog
