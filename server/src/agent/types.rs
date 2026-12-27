@@ -62,6 +62,10 @@ pub struct RunRequest {
     /// benchmark's solo mode).
     #[serde(default)]
     pub solo: Option<bool>,
+    /// `baseline`: the agent as it was before the short prompt, tools on
+    /// demand and the finish check, for the benchmark to compare.
+    #[serde(default)]
+    pub variant: Option<String>,
     /// The composer's Design option: draw options on a canvas, refine
     /// them, or build the picked one (agent/design.rs).
     #[serde(default)]

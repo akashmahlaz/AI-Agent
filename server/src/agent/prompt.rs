@@ -166,8 +166,8 @@ fn workspace_context(workspace: &Workspace) -> String {
 /// every chat completion request. Equivalent to Copilot's two-message
 /// `<SystemMessage>` + `<SystemMessage>` chain, flattened for the OpenAI
 /// chat-completions API.
-pub fn build_system_message(workspace: &Workspace, channel: &str) -> String {
-    if lean() && channel == "coding" {
+pub fn build_system_message(workspace: &Workspace, channel: &str, baseline: bool) -> String {
+    if !baseline && lean() && channel == "coding" {
         // The workspace line goes last: what changes between tasks comes
         // after what never does, so the cached prefix is as long as it can be.
         return format!("{LEAN_PROMPT}\n\nWorkspace root: {} (use paths relative to it). OS: {}.", workspace.root().display(), std::env::consts::OS);

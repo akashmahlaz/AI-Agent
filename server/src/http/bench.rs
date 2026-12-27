@@ -210,6 +210,9 @@ pub struct StartBench {
     /// Keep each attempt's task (and its transcript) instead of deleting it.
     #[serde(default)]
     keep: bool,
+    /// `new` (the agent now) or `baseline` (as it was, for comparison).
+    #[serde(default)]
+    variant: Option<String>,
 }
 
 fn core_name() -> String {
@@ -242,7 +245,12 @@ pub async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body)
         Some("team") => "team",
         Some(_) => return Err(AppError::BadRequest("mode is solo or team".into())),
     };
-    let busy: bool = sqlx::query_scalar("select exists(select 1 from bench_runs where user_id = $1 and status = 'running')")
+    let variant = match body.variant.as_deref() {
+        None | Some("new") => "new",
+        Some("baseline") => "baseline",
+        Some(_) => return Err(AppError::BadRequest("variant is new or baseline".into())),
+    };
+    let busy: bool = sqlx::query_scalar("select exists(select 1 from bench_runs where user_id = $1 and status in ('running', 'queued'))")
         .bind(auth.user_id)
         .fetch_one(&state.db)
         .await?;
@@ -251,7 +259,7 @@ pub async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body)
     }
     let id = Uuid::now_v7();
     let label = body.label.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(|l| l.chars().take(80).collect::<String>());
-    sqlx::query("insert into bench_runs (id, user_id, suite, model, mode, reasoning, repeats, concurrency, label, status) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'running')")
+    sqlx::query("insert into bench_runs (id, user_id, suite, model, mode, reasoning, repeats, concurrency, label, status, variant) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'running', $10)")
         .bind(id)
         .bind(auth.user_id)
         .bind(&body.suite)
@@ -261,8 +269,26 @@ pub async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body)
         .bind(repeats as i32)
         .bind(concurrency as i32)
         .bind(label.as_deref())
+        .bind(variant)
         .execute(&state.db)
         .await?;
+    let attempts = tasks.len() * repeats;
+    let launch = Launch { model, mode, reasoning: body.reasoning, keep: body.keep, variant };
+    launch.start(&state, auth, id, tasks, repeats, concurrency).await?;
+    Ok(Json(json!({ "id": id, "attempts": attempts, "status": "running" })))
+}
+
+/// How a benchmark runs, once it is in the table.
+struct Launch {
+    model: String,
+    mode: &'static str,
+    reasoning: Option<String>,
+    keep: bool,
+    variant: &'static str,
+}
+
+impl Launch {
+    async fn start(self, state: &AppState, auth: Authed, id: Uuid, tasks: Vec<BenchTask>, repeats: usize, concurrency: usize) -> AppResult<()> {
     for t in &tasks {
         for attempt in 1..=repeats {
             sqlx::query("insert into bench_results (id, bench_id, task_id, attempt, status) values ($1, $2, $3, $4, 'waiting')")
@@ -274,12 +300,12 @@ pub async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body)
                 .await?;
         }
     }
-    let attempts = tasks.len() * repeats;
     let cancel = CancellationToken::new();
     RUNNING.insert(id, cancel.clone());
-    let job = Job { state: state.clone(), auth, bench: id, model, mode, reasoning: body.reasoning, keep: body.keep, cancel };
+    let job = Job { state: state.clone(), auth, bench: id, model: self.model, mode: self.mode, reasoning: self.reasoning, keep: self.keep, variant: self.variant, cancel };
     tokio::spawn(drive(Arc::new(job), tasks, repeats, concurrency));
-    Ok(Json(json!({ "id": id, "attempts": attempts, "status": "running" })))
+    Ok(())
+    }
 }
 
 struct Job {
@@ -290,6 +316,7 @@ struct Job {
     mode: &'static str,
     reasoning: Option<String>,
     keep: bool,
+    variant: &'static str,
     cancel: CancellationToken,
 }
 
@@ -363,6 +390,7 @@ async fn attempt_one(job: &Job, task: &BenchTask, attempt: usize) -> anyhow::Res
         "workspace": folder,
         "solo": job.mode == "solo",
         "reasoningLevel": job.reasoning,
+        "variant": job.variant,
     }))?;
     let started = Instant::now();
     let created = super::agent::start_run(&job.state, &job.auth, request, None, None)
@@ -706,6 +734,7 @@ fn head(r: &sqlx::postgres::PgRow) -> AppResult<Value> {
         "concurrency": r.try_get::<i32, _>("concurrency")?,
         "label": r.try_get::<Option<String>, _>("label")?,
         "status": r.try_get::<String, _>("status")?,
+        "variant": r.try_get::<String, _>("variant")?,
         "createdAt": r.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")?,
         "finishedAt": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("finished_at")?,
     }))
@@ -743,7 +772,7 @@ pub async fn show(State(state): State<AppState>, Path(id): Path<Uuid>, headers: 
     let mut out = head(&r)?;
     out["summary"] = summary(&r)?;
     // The server restarted under it: say so instead of "running" forever.
-    if out["status"] == "running" && !RUNNING.contains_key(&id) {
+    if out["status"] == "running" && !RUNNING.contains_key(&id) && STARTED.get().is_some() {
         out["status"] = json!("interrupted");
     }
 
@@ -795,4 +824,177 @@ pub async fn show(State(state): State<AppState>, Path(id): Path<Uuid>, headers: 
 pub async fn recover(db: &sqlx::PgPool) {
     let _ = sqlx::query("update bench_runs set status = 'interrupted', finished_at = now() where status = 'running'").execute(db).await;
     let _ = sqlx::query("update bench_results set status = 'cancelled', finished_at = now() where status in ('waiting', 'running')").execute(db).await;
+}
+
+/// Set once this process drives benchmarks (the server, not the command line).
+static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// Starts benchmarks queued from the command line, one at a time.
+pub fn spawn_queue(state: AppState) {
+    let _ = STARTED.set(());
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            if let Err(e) = start_queued(&state).await {
+                tracing::warn!(error = %e, "starting a queued benchmark failed");
+            }
+        }
+    });
+}
+
+async fn start_queued(state: &AppState) -> anyhow::Result<()> {
+    // One benchmark at a time on this server: they share its machine.
+    if !RUNNING.is_empty() {
+        return Ok(());
+    }
+    let Some(r) = sqlx::query(
+        "update bench_runs set status = 'running' where id = (select id from bench_runs where status = 'queued' order by created_at limit 1 for update skip locked)
+         returning id, user_id, suite, model, mode, reasoning, repeats, concurrency, variant, tasks",
+    )
+    .fetch_optional(&state.db)
+    .await?
+    else {
+        return Ok(());
+    };
+    let id: Uuid = r.try_get("id")?;
+    let user: Uuid = r.try_get("user_id")?;
+    let suite: String = r.try_get("suite")?;
+    let only: Option<Vec<String>> = r.try_get::<Option<Value>, _>("tasks")?.and_then(|v| serde_json::from_value(v).ok());
+    let result: anyhow::Result<()> = async {
+        let mut tasks = load_suite(state, user, &suite).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        if let Some(only) = &only {
+            tasks.retain(|t| only.contains(&t.id));
+        }
+        anyhow::ensure!(!tasks.is_empty(), "no tasks to run");
+        let mode = if r.try_get::<String, _>("mode")? == "team" { "team" } else { "solo" };
+        let variant = if r.try_get::<String, _>("variant")? == "baseline" { "baseline" } else { "new" };
+        let launch = Launch { model: r.try_get("model")?, mode, reasoning: r.try_get("reasoning")?, keep: false, variant };
+        let repeats = r.try_get::<i32, _>("repeats")?.clamp(1, 10) as usize;
+        let concurrency = r.try_get::<i32, _>("concurrency")?.clamp(1, 4) as usize;
+        launch.start(state, Authed { user_id: user, session_id: None }, id, tasks, repeats, concurrency).await.map_err(|e| anyhow::anyhow!("{e}"))
+    }
+    .await;
+    if let Err(e) = result {
+        sqlx::query("update bench_runs set status = 'failed', error = $2, finished_at = now() where id = $1")
+            .bind(id)
+            .bind(e.to_string())
+            .execute(&state.db)
+            .await?;
+    }
+    Ok(())
+}
+
+/// The server's command line, for the person who runs it:
+///
+///   server bench-queue PROVIDER MODEL|- VARIANT|both REPEATS [TASK,TASK]
+///     queues a benchmark of the core suite for the one account that has a
+///     provider matching PROVIDER (its id or address), on MODEL or the
+///     provider's default model; the running server starts it.
+///   server bench-report ID...
+///     prints each benchmark's score; exits 3 while any still runs.
+pub async fn cli(args: &[String]) -> anyhow::Result<i32> {
+    let url = std::env::var("DATABASE_URL").map_err(|_| anyhow::anyhow!("DATABASE_URL is not set"))?;
+    let db = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect(&url).await?;
+    match args.first().map(String::as_str) {
+        Some("bench-queue") => {
+            let provider = args.get(1).ok_or_else(|| anyhow::anyhow!("PROVIDER is missing"))?;
+            let rows = sqlx::query(
+                "select user_id, provider, default_model, models from provider_profiles
+                  where provider = $1 or provider ilike '%' || $1 || '%' or coalesce(base_url, '') ilike '%' || $1 || '%'",
+            )
+            .bind(provider)
+            .fetch_all(&db)
+            .await?;
+            anyhow::ensure!(rows.len() == 1, "{} saved providers match {provider:?}; it has to be exactly one", rows.len());
+            let row = &rows[0];
+            let user: Uuid = row.try_get("user_id")?;
+            let pid: String = row.try_get("provider")?;
+            let model = match args.get(2).map(String::as_str) {
+                Some(m) if m != "-" && !m.is_empty() => m.to_owned(),
+                _ => row
+                    .try_get::<Option<String>, _>("default_model")?
+                    .filter(|m| !m.is_empty())
+                    .or_else(|| {
+                        let models: Value = row.try_get("models").ok()?;
+                        models.as_array()?.first().and_then(|m| m.as_str().map(str::to_owned).or_else(|| m.get("id")?.as_str().map(str::to_owned)))
+                    })
+                    .ok_or_else(|| anyhow::anyhow!("the provider has no default model; name one"))?,
+            };
+            let model = if model.starts_with(&format!("{pid}/")) { model } else { format!("{pid}/{model}") };
+            let variants: &[&str] = match args.get(3).map(String::as_str) {
+                Some("baseline") => &["baseline"],
+                Some("both") => &["baseline", "new"],
+                _ => &["new"],
+            };
+            let repeats: i32 = args.get(4).and_then(|r| r.parse().ok()).unwrap_or(1).clamp(1, 10);
+            let only: Option<Value> = args.get(5).filter(|t| !t.is_empty()).map(|t| json!(t.split(',').map(str::trim).collect::<Vec<_>>()));
+            for v in variants {
+                let id = Uuid::now_v7();
+                sqlx::query("insert into bench_runs (id, user_id, suite, model, mode, repeats, concurrency, label, status, variant, tasks) values ($1, $2, $3, $4, 'solo', $5, 1, $6, 'queued', $7, $8)")
+                    .bind(id)
+                    .bind(user)
+                    .bind(BUILT_IN)
+                    .bind(&model)
+                    .bind(repeats)
+                    .bind(format!("{v} (command line)"))
+                    .bind(*v)
+                    .bind(&only)
+                    .execute(&db)
+                    .await?;
+                println!("{id} {v} {model}");
+            }
+            Ok(0)
+        }
+        Some("bench-report") => {
+            let mut running = false;
+            for id in &args[1..] {
+                let id: Uuid = id.parse()?;
+                let Some(b) = sqlx::query("select status, model, variant from bench_runs where id = $1").bind(id).fetch_optional(&db).await? else {
+                    println!("{id}: not found");
+                    continue;
+                };
+                let status: String = b.try_get("status")?;
+                running |= matches!(status.as_str(), "queued" | "running");
+                let r = sqlx::query(sqlx::AssertSqlSafe(format!("select {SUMMARY} from bench_results res where res.bench_id = $1"))).bind(id).fetch_one(&db).await?;
+                let sum = summary(&r).map_err(|e| anyhow::anyhow!("{e}"))?;
+                println!(
+                    "{} {} [{}] {}: passed {}/{} of {}, median {}s, p90 {}s, first token {}ms, tokens {} in ({} cached) + {} out, {} model calls",
+                    b.try_get::<String, _>("variant")?,
+                    b.try_get::<String, _>("model")?,
+                    status,
+                    id,
+                    sum["passed"],
+                    sum["finished"],
+                    sum["attempts"],
+                    sum["medianMs"].as_i64().unwrap_or(0) / 1000,
+                    sum["p90Ms"].as_i64().unwrap_or(0) / 1000,
+                    sum["medianFirstTokenMs"].as_i64().unwrap_or(0),
+                    sum["promptTokens"],
+                    sum["cachedTokens"],
+                    sum["completionTokens"],
+                    sum["modelCalls"],
+                );
+                for a in sqlx::query("select task_id, attempt, status, duration_ms, model_calls, tool_calls, prompt_tokens, completion_tokens, coalesce(error, '') error, coalesce(right(check_output, 300), '') out from bench_results where bench_id = $1 order by task_id, attempt").bind(id).fetch_all(&db).await? {
+                    let st: String = a.try_get("status")?;
+                    println!(
+                        "  {:<8} {:<22} #{} {:>5}s calls {:>3} tools {:>3} tokens {:>8}{}",
+                        st,
+                        a.try_get::<String, _>("task_id")?,
+                        a.try_get::<i32, _>("attempt")?,
+                        a.try_get::<Option<i64>, _>("duration_ms")?.unwrap_or(0) / 1000,
+                        a.try_get::<Option<i32>, _>("model_calls")?.unwrap_or(0),
+                        a.try_get::<Option<i32>, _>("tool_calls")?.unwrap_or(0),
+                        a.try_get::<Option<i64>, _>("prompt_tokens")?.unwrap_or(0) + a.try_get::<Option<i64>, _>("completion_tokens")?.unwrap_or(0),
+                        {
+                            let e: String = a.try_get("error")?;
+                            let o: String = a.try_get("out")?;
+                            if st == "passed" { String::new() } else if !e.is_empty() { format!("  error: {}", e.replace('\n', " ")) } else { format!("  check: {}", o.lines().rev().take(3).collect::<Vec<_>>().join(" | ")) }
+                        }
+                    );
+                }
+            }
+            Ok(if running { 3 } else { 0 })
+        }
+        _ => anyhow::bail!("commands: bench-queue, bench-report"),
+    }
 }

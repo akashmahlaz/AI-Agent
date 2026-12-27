@@ -403,6 +403,7 @@ pub(crate) async fn start_run(
         parent_run_id: None,
         gov: gate.gov,
         design: payload.design.clone(),
+        baseline: payload.variant.as_deref() == Some("baseline"),
     });
 
     Ok(CreateRunResponse {

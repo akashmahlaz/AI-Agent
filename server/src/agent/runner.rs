@@ -465,6 +465,9 @@ pub struct RunnerSpec {
     pub gov: Option<Arc<super::relay::RunGov>>,
     /// Design mode for this run (agent/design.rs).
     pub design: Option<super::design::DesignReq>,
+    /// The agent as it was before: long prompt, every tool on every step, no
+    /// finish check (the benchmark's comparison).
+    pub baseline: bool,
 }
 
 impl RunnerSpec {
@@ -544,7 +547,7 @@ fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver<AgentEvent
 /// The system prompt, plus how to work on the repo when there is one, the
 /// agent's role on the team and the repository's AGENTS.md rules for it.
 fn system_message(spec: &RunnerSpec) -> String {
-    let mut text = build_system_message(&spec.workspace, &spec.channel);
+    let mut text = build_system_message(&spec.workspace, &spec.channel, spec.baseline);
     if let Some(agent) = &spec.agent {
         text.push_str("\n\n<role>\n");
         text.push_str(&team::role_prompt(agent, spec.team.as_deref(), spec.repo.is_some()));
@@ -824,7 +827,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     // Catalog tools `tool_search` found in this run; the rest stay out.
     let mut found_tools: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut finish_checks = 0u8;
-    let checks_its_work = tools::shell_available()
+    let checks_its_work = !spec.baseline
+        && tools::shell_available()
         && spec.design.is_none()
         && matches!(spec.role(), "solo" | "coder")
         && spec.channel == "coding";
@@ -916,7 +920,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         tool_definitions.extend(crate::delta::tool_definitions());
         tool_definitions.retain(|t| {
             let name = t.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
-            found_tools.contains(name) || !tools::deferred(name)
+            spec.baseline || found_tools.contains(name) || !tools::deferred(name)
         });
         {
             let role = spec.role();
@@ -2196,6 +2200,7 @@ async fn execute_subagent(
         team: parent_spec.team.clone(),
         brief: Some(prompt.to_string()),
         design: parent_spec.design.clone(),
+        baseline: parent_spec.baseline,
         parent_run_id: Some(parent_spec.run_id),
         gov: if uses_parent_key { parent_spec.gov.as_ref().map(|g| Arc::new(g.fork())) } else { None },
     };
