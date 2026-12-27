@@ -328,6 +328,34 @@ impl AgentContext {
 /// All tools (including exec, write_file, apply_patch) are available in every
 /// channel. The workspace is sandboxed per-user so this is safe.
 #[allow(dead_code)]
+/// The tools every model request carries. The rest of the catalog (GitHub,
+/// memory, HTTP, scraping) stays out of the prompt until `tool_search`
+/// finds one, which saves their tokens on every step of every task.
+const CORE_TOOLS: &[&str] = &[
+    "read_file", "write_file", "apply_patch", "create_file", "list_dir", "search", "tool_search", "exec",
+    "publish_changes", "spawn_subagent", "web_search", "web_fetch",
+    "spawn_background_task", "list_background_tasks", "get_background_task_output", "kill_background_task",
+];
+
+/// A catalog tool that waits for `tool_search` (unless the server sends the
+/// whole catalog: `OPERON_LEAN_TOOLS=off`).
+pub fn deferred(name: &str) -> bool {
+    static LEAN: LazyLock<bool> = LazyLock::new(|| !matches!(std::env::var("OPERON_LEAN_TOOLS").as_deref(), Ok("off" | "0" | "false")));
+    static CATALOG: LazyLock<std::collections::HashSet<String>> = LazyLock::new(|| {
+        all_tool_definitions().iter().filter_map(|d| d.pointer("/function/name").and_then(Value::as_str).map(str::to_owned)).collect()
+    });
+    *LEAN && !CORE_TOOLS.contains(&name) && CATALOG.contains(name)
+}
+
+/// The tool names a `tool_search` result offered.
+pub fn found_tools(result: &Value) -> Vec<String> {
+    result
+        .get("tools")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(|t| t.get("name").and_then(Value::as_str).map(str::to_owned)).collect())
+        .unwrap_or_default()
+}
+
 pub fn tool_definitions(_channel: &str) -> Vec<Value> {
     let mut defs = all_tool_definitions();
     if !shell_available() {
@@ -407,7 +435,7 @@ fn all_tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "tool_search",
-            "Search the native Rust tool catalog by capability. Use this when you need to discover the exact tool name or parameters.",
+            "Find more tools by what they do (GitHub, memory, HTTP requests, scraping). The tools it returns can be called from your next step.",
             json!({
                 "type": "object",
                 "additionalProperties": false,

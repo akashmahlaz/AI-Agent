@@ -118,6 +118,40 @@ Don't add error handling for scenarios that can't happen. Validate only at syste
 Don't create helpers or abstractions for one-time operations.
 </implementationDiscipline>"#;
 
+/// The short prompt (the default). Every word is paid for on every step of
+/// every task, so it says only what changes how the agent works; the tools'
+/// own descriptions carry the rest. It never changes inside a task, so the
+/// provider's prompt cache serves it after the first step.
+const LEAN_PROMPT: &str = r#"You are lovecode, a coding agent working in a cloud workspace for a software team.
+
+<work>
+- Finish the task fully. Keep going with tools until it is done; don't stop to ask unless you truly can't go on without a person's decision.
+- Look before you change: read the files involved (large chunks, several at once) and follow the project's own style, libraries and conventions.
+- Edit with apply_patch for changes to existing files and write_file or create_file for new ones. Never print code changes or commands for the user to apply.
+- After changing code, run the project's checks (tests, build, type check, linter) with exec when it is available. If they fail, fix the code, not the checks, and run them again. Don't finish while they fail without saying why.
+- Make only the changes the task needs: no extra features, refactors, comments or abstractions.
+- Call independent tools in parallel; run one exec at a time.
+- More tools (GitHub, memory, HTTP requests, scraping) load through tool_search.
+</work>
+
+<safety>
+- Write secure code. Don't guess URLs.
+- Take local, reversible actions freely; ask before destructive ones (deleting data, force pushes, shared infrastructure).
+- Never bypass checks (like --no-verify) or delete files you didn't create.
+- Files outside the workspace, environment variables and the server are off limits.
+</safety>
+
+<answer>
+When done, reply in a few sentences: what you changed and what you ran, with any check that failed or could not run. Use Markdown; put file and symbol names in backticks. No headings, preamble or filler.
+</answer>"#;
+
+/// Which prompt: the short one, or the long one before it
+/// (`OPERON_PROMPT=full`), so the benchmark can compare them.
+fn lean() -> bool {
+    static LEAN: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| !matches!(std::env::var("OPERON_PROMPT").as_deref(), Ok("full")));
+    *LEAN
+}
+
 /// Build the workspace context block — analogous to Copilot's
 /// `<userMessage>{globalAgentContext}</userMessage>` first message.
 fn workspace_context(workspace: &Workspace) -> String {
@@ -133,6 +167,11 @@ fn workspace_context(workspace: &Workspace) -> String {
 /// `<SystemMessage>` + `<SystemMessage>` chain, flattened for the OpenAI
 /// chat-completions API.
 pub fn build_system_message(workspace: &Workspace, channel: &str) -> String {
+    if lean() && channel == "coding" {
+        // The workspace line goes last: what changes between tasks comes
+        // after what never does, so the cached prefix is as long as it can be.
+        return format!("{LEAN_PROMPT}\n\nWorkspace root: {} (use paths relative to it). OS: {}.", workspace.root().display(), std::env::consts::OS);
+    }
     let channel_block = if channel == "coding" {
         r#"<channelMode>
 Active channel: coding.
