@@ -520,13 +520,19 @@ async fn conn_by(state: &AppState, ws: Option<Uuid>, slug: Option<&str>) -> AppR
 
 /// The provider's sign-in page for this connection, with a fresh state.
 async fn authorize_url(state: &AppState, c: &Conn, test_by: Option<Uuid>) -> AppResult<String> {
+    authorize_url_for(state, c, test_by, None).await
+}
+
+/// [`authorize_url`], remembering the invite link it started from.
+async fn authorize_url_for(state: &AppState, c: &Conn, test_by: Option<Uuid>, invite: Option<&str>) -> AppResult<String> {
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
     let state_value = super::workspaces::random_token()?;
-    sqlx::query("insert into sso_states (state_hash, workspace_id, verifier, test_by, expires_at) values ($1, $2, $3, $4, now() + interval '10 minutes')")
+    sqlx::query("insert into sso_states (state_hash, workspace_id, verifier, test_by, expires_at, invite) values ($1, $2, $3, $4, now() + interval '10 minutes', $5)")
         .bind(super::workspaces::hash_token(&state_value))
         .bind(c.ws)
         .bind(verifier.secret())
         .bind(test_by)
+        .bind(invite)
         .execute(&state.db)
         .await?;
     let bad = |_| AppError::Internal("the saved endpoints aren't valid URLs".into());
@@ -555,13 +561,44 @@ pub async fn start_test(State(state): State<AppState>, headers: HeaderMap, Path(
     Ok(Json(json!({ "url": authorize_url(&state, &c, Some(m.user_id)).await? })))
 }
 
-/// GET /sso/{slug}/oidc/start: company sign-in, from the log-in page.
-pub async fn start(State(state): State<AppState>, Path(slug): Path<String>) -> AppResult<Redirect> {
+#[derive(Deserialize)]
+pub struct StartQuery {
+    /// The invite link's token, when company sign-in starts from an invite.
+    invite: Option<String>,
+}
+
+/// GET /sso/{slug}/oidc/start[?invite=]: company sign-in, from the log-in
+/// page or an invite (which it comes back to, to join).
+pub async fn start(State(state): State<AppState>, Path(slug): Path<String>, Query(q): Query<StartQuery>) -> AppResult<Redirect> {
     let c = conn_by(&state, None, Some(&slug)).await?;
     if !c.enabled {
         return Err(said(StatusCode::NOT_FOUND, "off", "Single sign-on isn't turned on for this workspace."));
     }
-    Ok(Redirect::temporary(&authorize_url(&state, &c, None).await?))
+    // Only a token-shaped invite for this workspace is carried through.
+    let invite = q.invite.filter(|t| t.len() <= 128 && t.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'));
+    let invite = match invite {
+        Some(t) => sqlx::query_scalar::<_, String>("select $2::text from workspace_invites where workspace_id = $1 and token_hash = $3")
+            .bind(c.ws)
+            .bind(&t)
+            .bind(super::workspaces::hash_token(&t))
+            .fetch_optional(&state.db)
+            .await?,
+        None => None,
+    };
+    Ok(Redirect::temporary(&authorize_url_for(&state, &c, None, invite.as_deref()).await?))
+}
+
+/// Where a failed sign-in from an invite goes: back to the invite, with
+/// what went wrong and a reference that is also in the audit log.
+async fn failed_invite(state: &AppState, ws: Uuid, token: &str, why: String) -> Redirect {
+    let web = state.config.web_origin.trim_end_matches('/').to_owned();
+    let mut b = [0u8; 2];
+    let _ = aws_lc_rs::rand::fill(&mut b);
+    let reference = format!("sso-{:04x}", u16::from_be_bytes(b));
+    let at = chrono::Utc::now();
+    audit::write_logged(&state.db, Audit::system("sso.sign_in_failed").workspace(ws).failed().after(json!({ "why": why, "reference": reference, "from": "invite" }))).await;
+    let q = url::form_urlencoded::Serializer::new(String::new()).append_pair("sso", "failed").append_pair("why", &why).append_pair("ref", &reference).append_pair("at", &at.to_rfc3339()).finish();
+    Redirect::temporary(&format!("{web}/invite/{token}?{q}"))
 }
 
 #[derive(Deserialize)]
@@ -588,13 +625,21 @@ async fn failed(state: &AppState, ws: Uuid, test: bool, why: String) -> Redirect
     Redirect::temporary(&format!("{web}/login?sso=error"))
 }
 
+/// How a round trip with the provider ended.
+enum Done {
+    /// An admin's test: the claims are saved for the page.
+    Tested,
+    /// Someone signed in: the web app's landing link.
+    Session(String),
+}
+
 /// GET /sso/{slug}/oidc/callback
 pub async fn callback(State(state): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, Query(q): Query<CallbackQuery>) -> AppResult<Redirect> {
     let web = state.config.web_origin.trim_end_matches('/').to_owned();
     let to_login = |why: &str| Redirect::temporary(&format!("{web}/login?sso={why}"));
     let Some(sv) = q.state.as_deref() else { return Ok(to_login("error")) };
     // The state is single use: taking it out is the check.
-    let st = sqlx::query("delete from sso_states where state_hash = $1 and expires_at > now() returning workspace_id, verifier, test_by")
+    let st = sqlx::query("delete from sso_states where state_hash = $1 and expires_at > now() returning workspace_id, verifier, test_by, invite")
         .bind(super::workspaces::hash_token(sv))
         .fetch_optional(&state.db)
         .await?;
@@ -604,28 +649,43 @@ pub async fn callback(State(state): State<AppState>, headers: HeaderMap, Path(sl
         return Ok(to_login("error"));
     }
     let test_by: Option<Uuid> = st.try_get("test_by")?;
+    let invite: Option<String> = st.try_get("invite")?;
+    let verifier: String = st.try_get("verifier")?;
+    Ok(match (finish(&state, &headers, &c, verifier, q, test_by).await?, invite) {
+        (Ok(Done::Tested), _) => Redirect::temporary(&format!("{web}/admin/sso?test=ok#connect")),
+        // Back to the invite, signed in, where joining finishes.
+        (Ok(Done::Session(url)), Some(token)) => Redirect::temporary(&format!("{url}&next={}", urlencoding::encode(&format!("/invite/{token}?sso=ok")))),
+        (Ok(Done::Session(url)), None) => Redirect::temporary(&url),
+        (Err(why), Some(token)) if test_by.is_none() => failed_invite(&state, c.ws, &token, why).await,
+        (Err(why), _) => failed(&state, c.ws, test_by.is_some(), why).await,
+    })
+}
+
+/// The code exchange, the claims and the checks on them. Err: why the
+/// sign-in stopped, in words for the person.
+async fn finish(state: &AppState, headers: &HeaderMap, c: &Conn, verifier: String, q: CallbackQuery, test_by: Option<Uuid>) -> AppResult<Result<Done, String>> {
     if let Some(e) = q.error {
-        return Ok(failed(&state, c.ws, test_by.is_some(), format!("The provider said: {e}")).await);
+        return Ok(Err(format!("The provider said: {e}")));
     }
-    let Some(code) = q.code else { return Ok(failed(&state, c.ws, test_by.is_some(), "The provider sent no code.".into()).await) };
+    let Some(code) = q.code else { return Ok(Err("The provider sent no code.".into())) };
     let bad = |_| AppError::Internal("the saved endpoints aren't valid URLs".into());
     let mut client = BasicClient::new(ClientId::new(c.client_id.clone()))
         .set_auth_uri(AuthUrl::new(c.auth_url.clone()).map_err(bad)?)
         .set_token_uri(TokenUrl::new(c.token_url.clone()).map_err(bad)?)
-        .set_redirect_uri(RedirectUrl::new(callback_url(&state, &c.slug)).map_err(bad)?);
+        .set_redirect_uri(RedirectUrl::new(callback_url(state, &c.slug)).map_err(bad)?);
     if let Some(s) = &c.secret {
         client = client.set_client_secret(ClientSecret::new(s.clone()));
     }
-    let token = match client.exchange_code(AuthorizationCode::new(code)).set_pkce_verifier(PkceCodeVerifier::new(st.try_get("verifier")?)).request_async(&super::auth::oauth_http).await {
+    let token = match client.exchange_code(AuthorizationCode::new(code)).set_pkce_verifier(PkceCodeVerifier::new(verifier)).request_async(&super::auth::oauth_http).await {
         Ok(t) => t,
-        Err(e) => return Ok(failed(&state, c.ws, test_by.is_some(), format!("The code exchange failed: {e}")).await),
+        Err(e) => return Ok(Err(format!("The code exchange failed: {e}"))),
     };
     let claims: Value = match super::auth::OAUTH_HTTP.get(&c.userinfo_url).bearer_auth(token.access_token().secret()).send().await.and_then(|r| r.error_for_status()) {
         Ok(r) => match r.json().await {
             Ok(v) => v,
-            Err(_) => return Ok(failed(&state, c.ws, test_by.is_some(), "The userinfo answer isn't JSON.".into()).await),
+            Err(_) => return Ok(Err("The userinfo answer isn't JSON.".into())),
         },
-        Err(e) => return Ok(failed(&state, c.ws, test_by.is_some(), format!("The userinfo request failed: {}", e.without_url())).await),
+        Err(e) => return Ok(Err(format!("The userinfo request failed: {}", e.without_url()))),
     };
     let field = |k: &str| c.mapping[k].as_str().unwrap_or(k).to_owned();
     let email = claim(&claims, &field("email")).and_then(Value::as_str).map(|s| s.trim().to_lowercase());
@@ -636,12 +696,12 @@ pub async fn callback(State(state): State<AppState>, headers: HeaderMap, Path(sl
             .bind(email.is_none().then(|| format!("No {} claim came back; check the attribute map.", field("email"))))
             .execute(&state.db)
             .await?;
-        audit::write(&state.db, Audit::person(admin_id, "sso.tested").workspace(c.ws).after(json!({ "email": email })).req(&headers)).await?;
-        return Ok(Redirect::temporary(&format!("{web}/admin/sso?test=ok#connect")));
+        audit::write(&state.db, Audit::person(admin_id, "sso.tested").workspace(c.ws).after(json!({ "email": email })).req(headers)).await?;
+        return Ok(Ok(Done::Tested));
     }
-    let Some(email) = email else { return Ok(failed(&state, c.ws, test_by.is_some(), "No email claim came back.".into()).await) };
+    let Some(email) = email else { return Ok(Err("No email claim came back.".into())) };
     if claims.get("email_verified").and_then(Value::as_bool) == Some(false) {
-        return Ok(failed(&state, c.ws, test_by.is_some(), format!("{email} isn't verified at the provider.")).await);
+        return Ok(Err(format!("{email} isn't verified at the provider.")));
     }
     let domain = email.rsplit('@').next().unwrap_or_default().to_owned();
     let row = sqlx::query(
@@ -655,13 +715,13 @@ pub async fn callback(State(state): State<AppState>, headers: HeaderMap, Path(sl
     .fetch_one(&state.db)
     .await?;
     if !row.try_get::<bool, _>("domain_ok")? {
-        return Ok(failed(&state, c.ws, test_by.is_some(), format!("{domain} isn't one of this workspace's verified domains.")).await);
+        return Ok(Err(format!("{domain} isn't one of this workspace's verified domains.")));
     }
     if !row.try_get::<bool, _>("known")? {
-        return Ok(failed(&state, c.ws, test_by.is_some(), format!("{email} isn't a member of this workspace yet.")).await);
+        return Ok(Err(format!("{email} isn't a member of this workspace yet.")));
     }
     let name = claim(&claims, &field("name")).and_then(Value::as_str).map(str::to_owned);
-    Ok(Redirect::temporary(&super::auth::sso_session(&state, &headers, &email, name.as_deref(), c.ws).await?))
+    Ok(Ok(Done::Session(super::auth::sso_session(state, headers, &email, name.as_deref(), c.ws).await?)))
 }
 
 /// POST /workspaces/{id}/sso/enable {enabled}: on only after a test that
