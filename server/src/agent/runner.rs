@@ -1559,7 +1559,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         // Shared thread: record what this step changed (for undo), then hand
         // the agent what people sent and commented while the step ran.
         let agent_key = spec.agent_key();
-        crate::delta::after_tools(&spec.db, spec.workspace_id, spec.conversation_id, spec.run_id, agent_key.as_deref(), _step, spec.workspace.root(), tree_before).await;
+        crate::delta::after_tools(&spec.db, spec.workspace_id, spec.conversation_id, spec.run_id, agent_key.as_deref(), _step, spec.workspace.root(), tree_before, accumulated_text.as_str()).await;
         if let Some(m) = crate::delta::take(&spec.db, spec.workspace_id, spec.conversation_id, spec.run_id).await {
             messages.push(m);
         }
