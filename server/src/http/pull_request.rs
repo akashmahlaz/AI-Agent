@@ -380,3 +380,43 @@ mod tests {
         assert_eq!(comments[1]["line"], 9);
     }
 }
+
+/// GET /agent/conversations/{id}/pull-request: the task's pull request as
+/// GitHub last reported it (state, checks on its head, reviewers asked),
+/// read again first when that was more than 30 seconds ago.
+pub async fn pull_request_status(State(state): State<AppState>, Path(id): Path<Uuid>, headers: HeaderMap) -> AppResult<Json<Value>> {
+    use sqlx::Row;
+    let auth = super::perm::authed(&state, &headers).await?;
+    let access = super::perm::task(&state, &auth, id, super::perm::TaskAccess::Read).await?;
+    let read = |state: AppState| async move {
+        sqlx::query(
+            "select repo, pr_number, pr_url, pr_state, pr_checks, pr_reviewers, pr_checked_at,
+                    pr_checked_at is null or pr_checked_at < now() - interval '30 seconds' as stale
+               from conversations where id = $1",
+        )
+        .bind(id)
+        .fetch_one(&state.db)
+        .await
+    };
+    let mut r = read(state.clone()).await?;
+    let number: Option<i32> = r.try_get("pr_number")?;
+    let Some(number) = number else { return Ok(Json(serde_json::json!({ "open": false }))) };
+    if r.try_get::<bool, _>("stale")? {
+        if let Some(repo) = r.try_get::<Option<String>, _>("repo")? {
+            match tokio::time::timeout(std::time::Duration::from_secs(8), super::board::poll_one(&state, id, access.owner_id, &repo, number)).await {
+                Ok(Ok(())) => r = read(state.clone()).await?,
+                Ok(Err(e)) => tracing::debug!(task = %id, error = %e, "couldn't read the pull request from GitHub"),
+                Err(_) => tracing::debug!(task = %id, "GitHub took too long"),
+            }
+        }
+    }
+    Ok(Json(serde_json::json!({
+        "open": true,
+        "number": number,
+        "url": r.try_get::<Option<String>, _>("pr_url")?,
+        "state": r.try_get::<Option<String>, _>("pr_state")?,
+        "checks": r.try_get::<Option<Value>, _>("pr_checks")?,
+        "reviewers": r.try_get::<Option<Vec<String>>, _>("pr_reviewers")?,
+        "checkedAt": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("pr_checked_at")?,
+    })))
+}

@@ -91,8 +91,8 @@ The hand-off page between the agents and a pull request. It tells the story of t
 | review-081 | Success | Team stays on it text | "If a check fails on GitHub or a reviewer asks for changes there, the agents pick it up…" | real | nothing (as review-072) |
 | review-082 | Success | Meta | "akash/kirana-app · lc/upi-checkout → main · draft" | real | nothing |
 | review-083 | Success | Back to the task / Copy link | Link back; copy PR URL with toast "Link copied" (falls back to showing the URL) | real | nothing |
-| review-084 | Success | "CI on GitHub: running" | Spinner with CI state | differs | Real task shows "Open on GitHub" instead. Needs CI status: GitHub checks API for the PR head (GET /agent/conversations/{id}/pull-request → checks) or check_suite webhooks |
-| review-085 | Success | Review asked from | "Review asked from meera-iyer" / "No reviewers asked yet" | differs | Shows what was asked in the prompt, not what GitHub did. Needs requested_reviewers from GitHub |
+| review-084 | Success | "CI on GitHub: running" | Spinner with CI state | real | nothing (GET /agent/conversations/{id}/pull-request reads the PR and the check runs on its head from GitHub, at most every 30 s; the line shows running, passed, N failed, merged or closed and opens the PR) |
+| review-085 | Success | Review asked from | "Review asked from meera-iyer" / "No reviewers asked yet" | real | nothing (requested reviewers and teams as GitHub reports them, saved on the task) |
 | review-086 | Success | Comments posted | "2 review comments posted" | differs | Same: not confirmed from GitHub (review-071) |
 | review-087 | Success | Sidebar updates | This task's row: dot → PR icon, "kirana-app · PR #248 open"; top button "PR #248" | real | nothing (the PR number is stored on the task and the sidebar reads it) |
 | review-088 | Success | PR already open | (app adds) If the task already opened a PR, the page starts in the success state, "Opened earlier in this task" | real | nothing |
@@ -125,4 +125,4 @@ The hand-off page between the agents and a pull request. It tells the story of t
 - Done Dec 26: publish_changes pushes only the task's own branch and never opens a PR; PRs open only from this page
 
 ## Counts
-real: 48 · real (client only): 39 · sample: 1 · simulated: 1 · missing: 1 · differs: 9 · total: 99
+real: 50 · real (client only): 39 · sample: 1 · simulated: 1 · missing: 1 · differs: 7 · total: 99

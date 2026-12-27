@@ -415,7 +415,33 @@ export function PullRequest({
   )
 }
 
+type PrStatus = { open: boolean; url?: string | null; state?: string | null; checks?: { passed: number; failed: number; pending: number } | null; reviewers?: string[] | null }
+
+/** The CI line: GitHub's checks on the pull request's head. */
+function ciLine(st: PrStatus | undefined) {
+  const c = st?.checks
+  if (!st || (!c && !st.state)) return { spin: true, text: 'CI on GitHub: running' }
+  if (st.state === 'merged') return { spin: false, text: 'Merged on GitHub' }
+  if (st.state === 'closed') return { spin: false, text: 'Closed on GitHub' }
+  if (!c) return { spin: true, text: 'CI on GitHub: running' }
+  if (c.failed) return { spin: false, text: `CI on GitHub: ${c.failed} failed` }
+  if (c.pending) return { spin: true, text: 'CI on GitHub: running' }
+  return { spin: false, text: c.passed ? 'CI on GitHub: passed' : 'No CI checks on GitHub' }
+}
+
 function Done({ model, opened, doneRef, onCopy }: { model: ReviewModel; opened: Opened | null; doneRef: React.RefObject<HTMLDivElement | null>; onCopy: () => void }) {
+  // GitHub's view of the pull request, read again every 15 s while checks run.
+  const prQ = useQuery({
+    queryKey: ['pr-status', model.id],
+    queryFn: () => api<PrStatus>(`/agent/conversations/${model.id}/pull-request`),
+    enabled: !model.sample && !!opened,
+    refetchInterval: (q) => {
+      const d = q.state.data
+      return d && (d.state === 'merged' || d.state === 'closed' || (d.checks && !d.checks.pending)) ? false : 15_000
+    },
+  })
+  const ci = ciLine(prQ.data)
+  const asked = prQ.data?.reviewers ?? opened?.reviewers ?? []
   const grad = 'brg' + useId().replace(/[^a-zA-Z0-9]/g, '')
   const o = opened
   return (
@@ -495,11 +521,12 @@ function Done({ model, opened, doneRef, onCopy }: { model: ReviewModel; opened: 
             CI on GitHub: running
           </span>
         ) : (
-          <a href={o?.url} target="_blank" rel="noreferrer" style={{ textDecoration: 'underline', textUnderlineOffset: 2 }}>
-            Open on GitHub
+          <a href={prQ.data?.url ?? o?.url} target="_blank" rel="noreferrer" style={{ color: "inherit", textDecoration: "none" }}>
+            {ci.spin && <span className={s.spin} />}
+            {ci.text}
           </a>
         )}
-        <span>{o?.reviewers.length ? 'Review asked from ' + o.reviewers.join(', ') : 'No reviewers asked yet'}</span>
+        <span>{asked.length ? 'Review asked from ' + asked.join(', ') : 'No reviewers asked yet'}</span>
         <span>{o?.notes}</span>
       </div>
     </div>

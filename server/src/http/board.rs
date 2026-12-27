@@ -1318,7 +1318,7 @@ pub fn summarise_checks(v: &Value) -> Value {
 }
 
 /// Reads one task's pull request from GitHub.
-async fn poll_one(state: &AppState, task: Uuid, owner: Uuid, repo: &str, number: i32) -> anyhow::Result<()> {
+pub(crate) async fn poll_one(state: &AppState, task: Uuid, owner: Uuid, repo: &str, number: i32) -> anyhow::Result<()> {
     let Some(token) = super::github_app::token_for_user(state, owner).await.map_err(|e| anyhow::anyhow!("{e}"))? else {
         return Ok(());
     };
@@ -1354,6 +1354,10 @@ async fn poll_one(state: &AppState, task: Uuid, owner: Uuid, repo: &str, number:
     if let (Some(a), Some(d)) = (pr.get("additions").and_then(Value::as_i64), pr.get("deletions").and_then(Value::as_i64)) {
         let _ = sqlx::query("update conversations set pr_size = $2 where id = $1").bind(task).bind((a + d).min(i32::MAX as i64) as i32).execute(&state.db).await;
     }
+    // Who GitHub was asked to review it: people, then teams.
+    let mut reviewers: Vec<String> = pr.get("requested_reviewers").and_then(Value::as_array).into_iter().flatten().filter_map(|u| u.get("login").and_then(Value::as_str).map(str::to_owned)).collect();
+    reviewers.extend(pr.get("requested_teams").and_then(Value::as_array).into_iter().flatten().filter_map(|t| t.get("slug").and_then(Value::as_str).map(|s| format!("team {s}"))));
+    let _ = sqlx::query("update conversations set pr_reviewers = $2 where id = $1").bind(task).bind(&reviewers).execute(&state.db).await;
     let checks = match pr.pointer("/head/sha").and_then(Value::as_str) {
         Some(sha) => get(format!("https://api.github.com/repos/{repo}/commits/{sha}/check-runs")).await.ok().map(|v| summarise_checks(&v)),
         None => None,
