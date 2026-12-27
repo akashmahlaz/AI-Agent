@@ -79,7 +79,7 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
   )
 
   const taskId = /^\/chat\/([^/]+)/.exec(pathname)?.[1] ?? null
-  const live = useLivePack(ws, wsList, taskId, open && !sample)
+  const live = useLivePack(ws, wsList, taskId, open && !sample, q)
 
   // In a preview state the user's own tasks join the sample ones. A sample
   // task with the same title as one of theirs opens theirs.
