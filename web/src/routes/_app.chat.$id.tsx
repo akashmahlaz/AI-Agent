@@ -44,9 +44,17 @@ function TaskPage() {
     id,
     busy,
     linked,
+    onEnter: (slug) => {
+      setPanel(null)
+      void navigate({ search: (s) => ({ ...s, design: slug ?? 'new' }), replace: true })
+    },
     onLeave: () => void navigate({ search: (s) => ({ ...s, design: undefined }), replace: true }),
     send: (prompt, design) => setOutbox((o) => ({ prompt, design, n: (o?.n ?? 0) + 1 })),
   })
+  // Design mode takes the whole task: no side panel beside the canvas.
+  useEffect(() => {
+    if (dm.open) setPanel(null)
+  }, [dm.open])
 
   // What the agent changed in the task's copy of the repo, as Review +A −D.
   // The review panel reads the same query, so opening it is instant.

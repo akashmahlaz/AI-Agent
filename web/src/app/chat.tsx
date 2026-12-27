@@ -229,7 +229,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
       setFiles([])
       if (!conversationId) {
         // A design run opens Design mode on the new task.
-        await navigate({ to: '/chat/$id', params: { id: run.conversation_id }, search: { run: run.run_id, design: design ? '' : undefined } })
+        await navigate({ to: '/chat/$id', params: { id: run.conversation_id }, search: { run: run.run_id, design: design ? 'new' : undefined } })
         return
       }
       setActiveRun(run.run_id)
@@ -436,7 +436,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
                 stop: () => activeRun && void cancelRun(activeRun),
                 seed: (text) => setSeed((x) => ({ text, n: (x?.n ?? 0) + 1 })),
               })}
-            {conversationId && <ThreadDock id={conversationId} busy={busy || !!shared.data?.running} />}
+            {conversationId && !designing && <ThreadDock id={conversationId} busy={busy || !!shared.data?.running} />}
             {isOwner && composer}
             <p className={designing ? 'hint hidden' : 'hint'}>
               Agents work in a private cloud workspace for each task. Nothing reaches your repository until you open the pull request.
