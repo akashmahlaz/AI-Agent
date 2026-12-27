@@ -189,6 +189,9 @@ fn provider_tool_definitions(
 const EVENT_BATCH_MAX: usize = 256;
 /// Unstored events kept for retry before giving up on them.
 const EVENT_CARRY_MAX: usize = 20_000;
+/// Most active time one run works.
+const MAX_ACTIVE: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+
 /// Longest an event waits in memory before it is written.
 const EVENT_BATCH_WINDOW: std::time::Duration = std::time::Duration::from_millis(25);
 
@@ -216,6 +219,8 @@ pub struct RunHandle {
     /// The agent this run is (`{id, key, role, name, tone}`); every event
     /// it emits carries it, so a client can tell agents apart.
     agent: Option<Arc<Value>>,
+    /// Milliseconds the run has spent paused, waiting for a person.
+    paused_ms: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl RunHandle {
@@ -232,7 +237,13 @@ impl RunHandle {
             pending,
             writer,
             agent: agent.map(Arc::new),
+            paused_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
+    }
+
+    /// Time the run has spent paused for a person's answer.
+    pub fn paused(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.paused_ms.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// The agent's key (P, C, T, R…), when this run is one of the team.
@@ -791,9 +802,15 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     }
 
     let mut relay_moves = 0u32;
+    let active_since = std::time::Instant::now();
     for _step in 0..spec.max_steps {
         if handle.cancel.is_cancelled() {
             anyhow::bail!("run cancelled");
+        }
+        // A run works at most six hours of active time (paused time waiting
+        // for a person doesn't count).
+        if active_since.elapsed().saturating_sub(handle.paused()) >= MAX_ACTIVE {
+            anyhow::bail!("stopped after 6 hours of active time, the most one run works; send a message to carry on");
         }
         // Planned maintenance: pause here and pick up when it ends.
         maintenance_pause(&spec, &handle).await?;
@@ -1965,12 +1982,17 @@ async fn ask_person(spec: &RunnerSpec, handle: &RunHandle, input: &Value) -> Res
         .emit(&json!({ "type": "question", "data": { "id": id, "runId": spec.run_id, "question": question, "options": options, "context": context } }))
         .await?;
     team::set_state(&spec.db, spec.conversation_id, "needs_you", Some(&format!("{who} asked: {question}"))).await?;
+    let asked_at = std::time::Instant::now();
     let answer = tokio::select! {
         a = waiting => a.map_err(|_| anyhow::anyhow!("the question was dropped")),
         _ = handle.cancel.cancelled() => Err(anyhow::anyhow!("run cancelled")),
         _ = tokio::time::sleep(team::ANSWER_WAIT) => Err(anyhow::anyhow!("nobody answered the question within a day")),
     };
     team::stop_waiting(&id);
+    // Waiting for the person is not active time.
+    let waited = asked_at.elapsed().as_millis() as u64;
+    handle.paused_ms.fetch_add(waited, std::sync::atomic::Ordering::Relaxed);
+    sqlx::query("update runs set paused_ms = paused_ms + $2 where id = $1").bind(spec.run_id).bind(waited as i64).execute(&spec.db).await?;
     let answer = answer?;
     sqlx::query("update runs set status = 'running', updated_at = now() where id = $1 and status = 'paused'")
         .bind(spec.run_id)

@@ -559,7 +559,7 @@ pub async fn weekly_for(state: &AppState, ws: Uuid, name: &str, end: DateTime<Ut
     .fetch_one(db)
     .await?;
     let hours: Option<f64> = sqlx::query_scalar(
-        "select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at)) / 3600)::float8 from runs r join conversations c on c.id = r.conversation_id
+        "select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0))) / 3600)::float8 from runs r join conversations c on c.id = r.conversation_id
           where c.workspace_id = $1 and r.started_at >= date_trunc('month', $2::timestamptz)",
     )
     .bind(ws)
@@ -685,7 +685,7 @@ pub async fn budget_alert(state: &AppState, ws: Uuid, group: Uuid, used_hours: i
     let Some(g) = g else { return Ok(false) };
     let (gname, wname): (String, String) = (g.get("name"), g.get("ws"));
     let top = sqlx::query(
-        "select c.repo, (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at)) / 3600)::float8 as h from runs r join conversations c on c.id = r.conversation_id
+        "select c.repo, (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0))) / 3600)::float8 as h from runs r join conversations c on c.id = r.conversation_id
           where c.workspace_id = $1 and c.group_id = $2 and r.started_at >= date_trunc('month', now()) and c.repo is not null group by 1 order by 2 desc limit 1",
     )
     .bind(ws)
