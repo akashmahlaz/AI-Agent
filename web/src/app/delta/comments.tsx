@@ -63,7 +63,7 @@ function Reply({ id, root, onDone }: { id: string; root: string; onDone?: () => 
   )
 }
 
-function Chain({ id, root, replies, onOpen }: { id: string; root: ThreadComment; replies: ThreadComment[]; onOpen?: (path: string, line?: number) => void }) {
+export function Chain({ id, root, replies, onOpen }: { id: string; root: ThreadComment; replies: ThreadComment[]; onOpen?: (path: string, line?: number) => void }) {
   const p = root.place
   const resolved = root.state === 'resolved'
   return (

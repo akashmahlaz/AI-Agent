@@ -37,7 +37,7 @@ function Avatar({ p, size = 26 }: { p: Person; size?: number }) {
   )
 }
 
-export function ThreadBar({ id, onFollow }: { id: string; onFollow?: (path: string, line?: number) => void }) {
+export function ThreadBar({ id, onFollow, onRoom }: { id: string; onFollow?: (path: string, line?: number) => void; onRoom?: () => void }) {
   const q = useThread(id)
   const comments = useQuery(threadCommentsQuery(id))
   const menu = useMenu()
@@ -73,6 +73,12 @@ export function ThreadBar({ id, onFollow }: { id: string; onFollow?: (path: stri
           </span>
         )}
       </button>
+      {onRoom && (
+        <button type="button" className="dl-mini dl-room" onClick={onRoom} title="Open the shared thread: who is here, the file live, replay">
+          <span className="dl-livedot" />
+          Shared thread
+        </button>
+      )}
       {follow && followed && (
         <button type="button" className="dl-following" onClick={() => setFollow(null)} title="Stop following">
           Following {followed.name.split(' ')[0]} <Ic.Close />

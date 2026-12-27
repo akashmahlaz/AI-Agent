@@ -12,9 +12,11 @@ import { splitDiff } from '@/lib/diff'
 import { ThreadBar } from '@/app/delta/people'
 
 export const Route = createFileRoute('/_app/chat/$id')({
-  validateSearch: (s: Record<string, unknown>): { run?: string; design?: string } => ({
+  validateSearch: (s: Record<string, unknown>): { run?: string; design?: string; view?: 'room' } => ({
     run: typeof s.run === 'string' ? s.run : undefined,
     design: typeof s.design === 'string' ? s.design : undefined,
+    // The shared thread room (people, the file live, replay).
+    view: s.view === 'room' ? 'room' : undefined,
   }),
   loader: ({ context, params }) => context.queryClient.ensureQueryData(conversationQuery(params.id)),
   component: TaskPage,
@@ -23,12 +25,15 @@ export const Route = createFileRoute('/_app/chat/$id')({
 // The files panel (and its editor) is a separate chunk, fetched on first open.
 const WorkspacePanel = lazy(() => import('@/components/workspace-panel'))
 const preload = () => void import('@/components/workspace-panel')
+// The shared thread room is its own chunk.
+const Room = lazy(() => import('@/app/delta/room').then((m) => ({ default: m.Room })))
 // The design canvas is its own chunk too.
 const DesignStudio = lazy(() => import('@/app/design/studio'))
 
 function TaskPage() {
   const { id } = Route.useParams()
-  const { run, design: linked } = Route.useSearch()
+  const { run, design: linked, view } = Route.useSearch()
+  const navigate = Route.useNavigate()
   const { data } = useSuspenseQuery(conversationQuery(id))
   const [panel, setPanel] = useState<'review' | 'files' | null>(null)
   const [focus, setFocus] = useState<{ path?: string; n: number }>()
@@ -103,6 +108,7 @@ function TaskPage() {
     <>
       <ThreadBar
         id={id}
+        onRoom={() => void navigate({ search: (s) => ({ ...s, view: 'room' }) })}
         onFollow={(path) => {
           setFocus((f) => ({ path, n: (f?.n ?? 0) + 1 }))
           setPanel('review')
@@ -132,6 +138,16 @@ function TaskPage() {
       )}
     </>
   )
+
+  if (view === 'room') {
+    return (
+      <div className="page">
+        <Suspense fallback={null}>
+          <Room key={id} conversation={data} onBack={() => void navigate({ search: (s) => ({ ...s, view: undefined }) })} />
+        </Suspense>
+      </div>
+    )
+  }
 
   // Keyed by id so switching tasks resets the composer and stream state.
   return (
