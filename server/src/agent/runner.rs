@@ -778,6 +778,13 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     }
 
     let mut system_text = system_message(&spec);
+    let has_skills = match super::skills::catalog(&spec.db, spec.workspace_id, spec.agent_key()).await {
+        Some(block) if !spec.baseline => {
+            system_text.push_str(&block);
+            true
+        }
+        _ => false,
+    };
     // People's line comments from the review page since the last run.
     if spec.brief.is_none() {
         if let Some(block) = hand_people_notes(&spec.db, spec.conversation_id, spec.run_id).await? {
@@ -918,6 +925,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             tool_definitions.extend(super::design::tool_definitions());
         }
         tool_definitions.extend(crate::delta::tool_definitions());
+        if has_skills {
+            tool_definitions.push(super::skills::tool_definition());
+        }
         tool_definitions.retain(|t| {
             let name = t.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
             spec.baseline || found_tools.contains(name) || !tools::deferred(name)
@@ -1520,6 +1530,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 (r, took)
             } else if tc.function.name == "ask_user" {
                 (ask_person(&spec, &handle, &parsed_input).await, tool_start.elapsed())
+            } else if tc.function.name == "use_skill" {
+                (super::skills::load(&spec.db, spec.workspace_id, spec.agent_key(), &parsed_input).await, tool_start.elapsed())
             } else if tc.function.name == "try_in_parallel" {
                 (super::tries::run(&spec, &handle, &agent_ctx, &tc.id, &parsed_input).await, tool_start.elapsed())
             } else if crate::delta::is_tool(&tc.function.name) {

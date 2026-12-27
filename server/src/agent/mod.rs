@@ -20,6 +20,7 @@ pub mod runner;
 pub mod sandbox;
 pub mod states;
 pub mod team;
+pub mod skills;
 pub mod tools;
 pub mod tries;
 pub mod types;

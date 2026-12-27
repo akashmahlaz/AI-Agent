@@ -47,6 +47,8 @@ pub fn routes() -> Router<AppState> {
         .route("/support/staff/tickets", get(staff_list))
         .route("/support/staff/tickets/{tid}", get(staff_ticket))
         .route("/support/staff/tickets/{tid}/messages", post(staff_reply))
+        .route("/support/staff/accounts/{uid}/suspend", post(staff_suspend))
+        .route("/support/staff/accounts/{uid}/unsuspend", post(staff_unsuspend))
 }
 
 // ---------------------------------------------------------------------------
@@ -723,4 +725,78 @@ mod tests {
         assert_eq!(reply_text("Thanks, that fixed it.\n\nOn Mon, Lena wrote:\n> old"), "Thanks, that fixed it.");
         assert_eq!(address("Meera <Meera@Kirana.example>"), "meera@kirana.example");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Enforcement (acceptable use, section 10)
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct SuspendBody {
+    reason: String,
+}
+
+/// POST /support/staff/accounts/{uid}/suspend {reason}: stops the account's
+/// tasks, signs it out everywhere and revokes its API tokens. It can't sign
+/// in or start a task until support lifts it.
+pub async fn staff_suspend(State(state): State<AppState>, headers: HeaderMap, Path(uid): Path<Uuid>, Json(b): Json<SuspendBody>) -> AppResult<Json<Value>> {
+    let (auth, _, _) = staff(&state, &headers).await?;
+    let reason = b.reason.trim();
+    if reason.is_empty() || reason.len() > 1000 {
+        return Err(AppError::BadRequest("say why, in up to 1000 characters".into()));
+    }
+    if uid == auth.user_id {
+        return Err(AppError::BadRequest("you can't suspend your own account".into()));
+    }
+    let mut tx = state.db.begin().await?;
+    let found = sqlx::query("update users set suspended_at = coalesce(suspended_at, now()), suspended_reason = $2 where id = $1")
+        .bind(uid)
+        .bind(reason)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if found == 0 {
+        return Err(AppError::NotFound("no such account".into()));
+    }
+    sqlx::query("update auth_sessions set revoked_at = now() where user_id = $1 and revoked_at is null").bind(uid).execute(&mut *tx).await?;
+    sqlx::query("update api_tokens set status = 'revoked', revoked_at = now(), revoked_by = $2 where user_id = $1 and status <> 'revoked'")
+        .bind(uid)
+        .bind(auth.user_id)
+        .execute(&mut *tx)
+        .await?;
+    let runs: Vec<Uuid> = sqlx::query_scalar("select id from runs where user_id = $1 and status in ('queued', 'running', 'paused')").bind(uid).fetch_all(&mut *tx).await?;
+    sqlx::query("update runs set status = 'cancelled', last_error = 'the account was suspended', completed_at = now(), updated_at = now() where user_id = $1 and status in ('queued', 'paused')")
+        .bind(uid)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    for r in &runs {
+        if let Some(h) = state.agents.get(r) {
+            h.cancel();
+        }
+    }
+    super::session::forget_user(uid, None);
+    audit::write(&state.db, Audit::person(auth.user_id, "account.suspended").target("user", uid, None).after(json!({ "reason": reason, "tasksStopped": runs.len() })).req(&headers)).await?;
+    Ok(Json(json!({ "ok": true, "tasksStopped": runs.len() })))
+}
+
+/// POST /support/staff/accounts/{uid}/unsuspend: lifts it; the person signs
+/// in again.
+pub async fn staff_unsuspend(State(state): State<AppState>, headers: HeaderMap, Path(uid): Path<Uuid>) -> AppResult<Json<Value>> {
+    let (auth, _, _) = staff(&state, &headers).await?;
+    let n = sqlx::query("update users set suspended_at = null, suspended_reason = null where id = $1 and suspended_at is not null").bind(uid).execute(&state.db).await?.rows_affected();
+    if n == 0 {
+        return Err(AppError::NotFound("that account isn't suspended".into()));
+    }
+    audit::write(&state.db, Audit::person(auth.user_id, "account.unsuspended").target("user", uid, None).req(&headers)).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Refuses a suspended account (sign-in and starting a task check this).
+pub async fn refuse_if_suspended(state: &AppState, user: Uuid) -> AppResult<()> {
+    let suspended: Option<chrono::DateTime<Utc>> = sqlx::query_scalar("select suspended_at from users where id = $1").bind(user).fetch_optional(&state.db).await?.flatten();
+    if suspended.is_some() {
+        return Err(AppError::Forbidden("this account is suspended under the acceptable use policy; reply to the notice email to appeal".into()));
+    }
+    Ok(())
 }

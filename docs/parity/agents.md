@@ -82,7 +82,7 @@ Where the team that works every task is set up: the four built-in agents in hand
 | agents-076 | Skill dialog | Fields | Name, When to use it, Steps (mono, one per line), Who can use it (checkboxes, Coder checked) | real (client only) | nothing |
 | agents-077 | Skill dialog | Validation | "Give it a short name." / "Say when an agent should reach for it." / "Add the steps, one per line." | real (client only) | nothing |
 | agents-078 | Skill dialog | Add skill | Adds at the top (flash), toast "“<name>” is ready. Agents load it when a task fits its description." | real | nothing (POST /skills) |
-| agents-079 | Skills | Agents load skills by description | Skills loaded when a task fits | missing | runner offers skill descriptions to agents and loads steps on demand (registry) |
+| agents-079 | Skills | Agents load skills by description | Skills loaded when a task fits | real | The workspace's skills reach the agent as one line each (name, when to use it); use_skill loads a skill's steps on demand and counts the use |
 | agents-080 | Page | Toasts, dark mode, reduced motion, phone layout | 2.6s toast; dark variants; no smooth scroll; stacked | real (client only) | nothing |
 
 ## Server work this page needs
