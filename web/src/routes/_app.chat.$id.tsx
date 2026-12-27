@@ -3,7 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { Chat } from '@/app/chat'
 import { ReviewPanel, changesQuery } from '@/app/review-panel'
-import { Fold, Palette } from '@/components/icons'
+import { Close, Fold, Palette } from '@/components/icons'
 import type { DesignRun } from '@/lib/design'
 import { useDesignMode } from '@/app/design/use-design-mode'
 import { conversationQuery } from '@/lib/queries'
@@ -40,6 +40,7 @@ function TaskPage() {
   // Design mode: the task turns into the canvas; the box stays put.
   const [busy, setBusy] = useState(false)
   const [outbox, setOutbox] = useState<{ prompt: string; design?: DesignRun; n: number }>()
+  const [fileOutbox, setFileOutbox] = useState<{ files: File[]; n: number }>()
   const dm = useDesignMode({
     id,
     busy,
@@ -50,6 +51,7 @@ function TaskPage() {
     },
     onLeave: () => void navigate({ search: (s) => ({ ...s, design: undefined }), replace: true }),
     send: (prompt, design) => setOutbox((o) => ({ prompt, design, n: (o?.n ?? 0) + 1 })),
+    attach: (files) => setFileOutbox((o) => ({ files, n: (o?.n ?? 0) + 1 })),
   })
   // Design mode takes the whole task: no side panel beside the canvas.
   useEffect(() => {
@@ -110,10 +112,11 @@ function TaskPage() {
         }}
       />
       {dm.open ? (
-        <span className="dzmode">
+        <button type="button" className="dzmode" onClick={dm.toggle} title="Leave Design mode: the chat gets its full width back">
           <i />
           Design mode
-        </span>
+          <Close s={11} />
+        </button>
       ) : (
         dm.designs.length > 0 && (
           <button type="button" className="iconbtn" aria-label="Open Design mode" title="Design mode" onClick={dm.toggle}>
@@ -161,6 +164,7 @@ function TaskPage() {
         extra={extra}
         counts={counts}
         outbox={outbox}
+        fileOutbox={fileOutbox}
         designs={dm.designs}
         onBusy={setBusy}
         onDesignMode={dm.toggle}

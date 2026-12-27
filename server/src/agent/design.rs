@@ -773,7 +773,9 @@ pub fn prompt(req: &DesignReq, ws: &Workspace, has_repo: bool) -> String {
             if action == "refine" {
                 let slug = req.slug.clone().unwrap_or_default();
                 text.push_str(&format!(
-                    "Refine the existing design `{slug}`: read its design.json and artboards under `{ROOT}/{slug}/`, change only what is asked, and write back with mode merge and the same slug and artboard ids. Send only the artboards you change."
+                    "Refine the existing design `{slug}`: read its design.json and artboards under `{ROOT}/{slug}/`, change only what is asked, and write back with mode merge and the same slug and artboard ids. Send only the artboards you change. \
+                     The person may have edited text on a screen or tuned its tweaks by hand: keep those changes. A picture attached to the message may be a sketch drawn over a screen in pink: read the strokes as where and what to change. \
+                     When you're done, say in one or two plain sentences what you changed."
                 ));
                 if let (Some(aid), Some(sel)) = (req.artboard.as_deref(), req.element.as_deref()) {
                     text.push_str(&format!(
@@ -808,6 +810,12 @@ pub fn prompt(req: &DesignReq, ws: &Workspace, has_repo: bool) -> String {
                     );
                 }
                 text.push_str(" Avoid generic templates: the design needs one specific, memorable idea that fits the brief.");
+                text.push_str(
+                    "\nBefore you draw: if the brief leaves out something that would change the whole design (who it is for, phone or desktop, the feel), ask one question with `ask_user` first, \
+                     with two or three short options and \"Decide for me\" as the last one; on \"Decide for me\", pick and say in one line what you picked. If the brief is clear enough, don't ask. \
+                     When you can, call `update_plan` with the screens you'll draw, one step each, and mark each done as you draw it. \
+                     After the last screen, reply in two or three plain sentences: what you drew and the idea behind it, with no lists of files.",
+                );
             }
         }
     }

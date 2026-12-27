@@ -20,23 +20,50 @@
 .lcw .composer .point button:not(:where(.kit *)):hover { background: var(--hover); color: var(--ink); }
 @keyframes dz-pop { from { opacity: 0; transform: translateY(4px); } }
 
-/* The switch: the conversation goes, the canvas opens out of the box, and
-   the box never moves. */
+/* The switch (screen 5): the chat narrows into the designer's column with
+   the box under it, and the canvas opens beside it. Your task list stays
+   where it is; Design off gives the chat its width back. */
 .lcw .dsbay { position: absolute; inset: 56px 0 0; }
-.lcw .col .scroll:not(:where(.kit *)) { transition: opacity .35s ease, filter .35s ease, transform .45s cubic-bezier(.2, .7, .2, 1); }
-.lcw .col.designing .scroll:not(:where(.kit *)) { opacity: 0; filter: blur(6px); transform: translateY(-14px) scale(.985); pointer-events: none; }
-.lcw .col.designing .dock:not(:where(.kit *)) { background: none; z-index: 2; }
-.lcw .col.designing .hint:not(:where(.kit *)) { visibility: hidden; }
-.lcw .dzmode { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; border-radius: 999px; background: var(--chip); font-size: 12.5px; color: var(--soft); white-space: nowrap; }
+.lcw .col.designing:not(:where(.kit *)) { --dzw: 380px; }
+.lcw .col.designing .dsbay { left: var(--dzw); border-left: 1px solid var(--line); }
+.lcw .col.designing > .scroll:not(:where(.kit *)), .lcw .col.designing > .dz-files, .lcw .col.designing > .dz-tabs { width: var(--dzw); flex-shrink: 0; }
+.lcw .col.designing > .scroll.away:not(:where(.kit *)) { display: none; }
+.lcw .col.designing .dock:not(:where(.kit *)) { right: auto; width: var(--dzw); padding: 0 12px 12px; z-index: 2; }
+.lcw .col.designing .thread:not(:where(.kit *)) { padding: 0 16px; }
+.lcw .col.designing .u:not(:where(.kit *)) { max-width: 88%; font-size: 13.5px; }
+.lcw .col.designing .hint:not(:where(.kit *)) { display: none; }
+.lcw .col.designing .composer .chip.agents:not(:where(.kit *)), .lcw .col.designing .composer .chip.effort:not(:where(.kit *)) { display: none; }
+.lcw .col.designing .dz-ideas { justify-content: flex-start; }
+.lcw .col.designing .dz-buildbar { flex-wrap: wrap; }
+@container (max-width: 900px) {
+  .lcw .col.designing:not(:where(.kit *)) { --dzw: 100%; }
+  .lcw .col.designing .dsbay { left: 0; bottom: auto; height: 52vh; border-left: 0; border-bottom: 1px solid var(--line); }
+  .lcw .col.designing > .dz-tabs { margin-top: 52vh; }
+}
+.lcw .dz-tabs { display: flex; gap: 2px; padding: 10px 12px 4px; }
+.lcw .dz-tabs button { height: 30px; padding: 0 11px; border-radius: 8px; color: var(--soft); font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+.lcw .dz-tabs button:hover { color: var(--ink); }
+.lcw .dz-tabs button[aria-selected="true"] { background: var(--sel, var(--hover)); color: var(--ink); }
+.lcw .dz-tabs span { font: 11px var(--mono); color: var(--faint); }
+.lcw .dz-files { flex: 1; overflow: auto; padding: 6px 12px 180px; }
+.lcw .dz-files p { margin: 12px 8px; font-size: 13px; color: var(--soft); }
+.lcw .dz-files ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.lcw .dz-files li button { width: 100%; display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 10px; text-align: left; font-size: 13px; }
+.lcw .dz-files li button:hover { background: var(--hover); }
+.lcw .dz-files li span { display: flex; flex-direction: column; min-width: 0; }
+.lcw .dz-files li b { font-weight: 500; }
+.lcw .dz-files li small { font: 11px var(--mono); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lcw .dz-files li em { margin-left: auto; font-style: normal; font-size: 11.5px; color: var(--faint); white-space: nowrap; }
+.lcw .dzmode { border: 0; cursor: pointer; font: inherit; display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; border-radius: 999px; background: var(--chip); font-size: 12.5px; color: var(--soft); white-space: nowrap; }
 .lcw .dzmode i { width: 8px; height: 8px; border-radius: 50%; background: conic-gradient(from 200deg, #ff8a5c, #ff5c8a, #7a8cff, #ffb35c, #ff8a5c); }
 
 /* the canvas itself, and what waits on it before anything is drawn */
 .lcw .dz { position: absolute; inset: 0; overflow: hidden; touch-action: none; color: var(--ink);
   background-color: var(--side); background-image: radial-gradient(color-mix(in srgb, var(--ink) 11%, transparent) 1.1px, transparent 1.3px); background-size: 22px 22px;
-  animation: dz-open .7s cubic-bezier(.65, 0, .25, 1) both; }
-@keyframes dz-open { from { clip-path: circle(0 at 50% calc(100% - 70px)); } to { clip-path: circle(150% at 50% calc(100% - 70px)); } }
+  animation: dz-open .6s cubic-bezier(.65, 0, .25, 1) both; }
+@keyframes dz-open { from { clip-path: inset(0 100% 0 0 round 24px); } to { clip-path: inset(0 0 0 0 round 0); } }
 .lcw .dz-loading { animation: none; }
-.lcw .dz-wait { position: absolute; inset: 0 0 160px; display: grid; place-items: center; align-content: center; gap: 18px; padding: 24px; pointer-events: none; }
+.lcw .dz-wait { position: absolute; inset: 0 0 60px; display: grid; place-items: center; align-content: center; gap: 18px; padding: 24px; pointer-events: none; }
 .lcw .dz-wait p { margin: 0; font-size: 15px; color: var(--soft); text-align: center; max-width: 44ch; animation: dz-rise .6s .5s cubic-bezier(.2, .7, .2, 1) both; }
 .lcw .dz-frame0 { width: min(560px, 70%); aspect-ratio: 16 / 10; border: 1.5px dashed color-mix(in srgb, var(--ink) 22%, transparent); border-radius: 14px; background: color-mix(in srgb, var(--card) 55%, transparent);
   display: grid; place-items: center; position: relative; transition: width .5s cubic-bezier(.2, .7, .2, 1), aspect-ratio .5s cubic-bezier(.2, .7, .2, 1), border-radius .5s; animation: dz-rise .6s .35s cubic-bezier(.2, .7, .2, 1) both; }
@@ -103,3 +130,4 @@
 .lcw .dz-device iframe { display: block; border: 0; transform-origin: 0 0; background: #fff; }
 .lcw .dz-device.slide iframe { animation: dz-slide .35s cubic-bezier(.2, .7, .2, 1); }
 @keyframes dz-slide { from { opacity: 0; translate: 24px 0; } }
+.lcw .dzmode:hover { color: var(--ink); background: var(--hover); }

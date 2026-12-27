@@ -51,14 +51,17 @@ export interface ChatProps {
   designing?: DesignMode
   /** The composer's Design option opens Design mode (in a task). */
   onDesignMode?: () => void
-  /** Design mode's canvas: it takes the place of the conversation, and the
-   * message box stays where it is. */
+  /** Design mode's canvas: it opens beside the conversation, which narrows
+   * into the designer's column with the message box under it. */
   canvas?: ReactNode
   /** Design mode's line above the box (what the designer is doing, ideas,
    * the build bar), given the run's stop and a way to fill the box. */
   designAbove?: (api: { busy: boolean; stop: () => void; seed: (text: string) => void }) => ReactNode
   /** Shown at the end of the conversation (the design handed to the team). */
   afterThread?: ReactNode
+  /** Design mode's column beside the canvas: its Chat and Design files
+   * tabs, and the files list when that tab is open. */
+  designSide?: { tabs: ReactNode; files: ReactNode | null }
 }
 
 interface TeamView {
@@ -75,7 +78,7 @@ const loadLevel = (): ReasoningLevel => {
   }
 }
 
-export function Chat({ conversation, runId, extra, counts = null, panel, outbox, designs, onBusy, onEvents, fileOutbox, designing, onDesignMode, canvas, designAbove, afterThread }: ChatProps) {
+export function Chat({ conversation, runId, extra, counts = null, panel, outbox, designs, onBusy, onEvents, fileOutbox, designing, onDesignMode, canvas, designAbove, afterThread, designSide }: ChatProps) {
   const conversationId = conversation?._id
   const messages = useMemo(() => conversation?.messages ?? [], [conversation])
   const navigate = useNavigate()
@@ -411,7 +414,9 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
       ) : (
         <>
           {designing && canvas && <div className="dsbay">{canvas}</div>}
-          <div ref={scroller} className="scroll" aria-hidden={designing ? true : undefined} inert={designing ? true : undefined}>
+          {designing && designSide?.tabs}
+          {designing && designSide?.files}
+          <div ref={scroller} className={designing && designSide?.files ? 'scroll away' : 'scroll'}>
             <ChatList
               scroller={scroller}
               conversationId={conversationId}
