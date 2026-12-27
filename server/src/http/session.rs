@@ -165,6 +165,7 @@ fn spawn_touch(state: &AppState, user_id: Uuid, sid: Option<Uuid>) {
 
 /// Writes a new session for a sign-in and gives back its id for the token.
 pub async fn create(state: &AppState, user_id: Uuid, headers: Option<&HeaderMap>, method: &str, ttl_seconds: i64) -> AppResult<Uuid> {
+    super::support::refuse_if_suspended(state, user_id).await?;
     let id = Uuid::now_v7();
     let agent = headers.and_then(user_agent);
     let ip = headers.and_then(client_ip).map(|ip| ip.to_string());
