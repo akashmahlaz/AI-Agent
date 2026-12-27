@@ -74,7 +74,7 @@
   {
    "id": "hidden-bug",
    "title": "The tests fail",
-   "prompt": "The tests in this repo fail. Find out why and fix the code, not the tests.",
+   "prompt": "The tests in this repo fail, and a customer says that adding the same item to the cart twice keeps only the last quantity instead of adding them up. Find out why and fix the code, not the tests.",
    "files": {
     "cart.py": "from discounts import apply_discount\n\nclass Cart:\n    def __init__(self):\n        self.lines = []\n\n    def add(self, sku, price, qty=1):\n        for line in self.lines:\n            if line['sku'] == sku:\n                line['qty'] = qty\n                return\n        self.lines.append({'sku': sku, 'price': price, 'qty': qty})\n\n    def total(self, code=None):\n        subtotal = sum(l['price'] * l['qty'] for l in self.lines)\n        return apply_discount(subtotal, code)\n",
     "discounts.py": "CODES = {'SAVE10': 0.10, 'HALF': 0.5}\n\ndef apply_discount(amount, code):\n    rate = CODES.get(code, 0)\n    return round(amount * rate, 2)\n",
@@ -145,7 +145,7 @@
   {
    "id": "inventory-feature",
    "title": "Add reserved stock",
-   "prompt": "This small inventory package tracks stock per SKU. Add reservations: `Inventory.reserve(sku, qty)` holds stock for an order, `release(sku, qty)` gives it back, and `ship(sku, qty)` takes it from the reserved amount. `available(sku)` is on hand minus reserved. Reserving more than is available, or releasing or shipping more than is reserved, raises `StockError`. Keep the existing behavior working.",
+   "prompt": "This small inventory package tracks stock per SKU. Add reservations: `Inventory.reserve(sku, qty)` holds stock for an order, `release(sku, qty)` gives it back, and `ship(sku, qty)` takes it from the reserved amount. `available(sku)` is on hand minus reserved. Reserving more than is available, or releasing or shipping more than is reserved, raises `StockError`. `remove` can't take stock that is reserved. Keep the existing behavior working otherwise.",
    "files": {
     "inventory/__init__.py": "from .store import Inventory\nfrom .errors import StockError\n",
     "inventory/errors.py": "class StockError(Exception):\n    pass\n",
