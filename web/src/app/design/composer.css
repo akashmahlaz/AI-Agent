@@ -50,10 +50,13 @@
 .lcw .dz-ghost i { height: 14px; border-radius: 7px; background: var(--line); animation: dz-pulse 1.4s ease-in-out infinite; }
 .lcw .dz-ghost i:nth-child(2) { width: 70%; } .lcw .dz-ghost i:nth-child(3) { height: 120px; border-radius: 14px; } .lcw .dz-ghost i:nth-child(4) { width: 50%; }
 @keyframes dz-pulse { 50% { opacity: .45; } }
-/* the New task page: the canvas around the centered box */
-.lcw .col.newdesign .empty h1, .lcw .col.newdesign .empty .lead, .lcw .col.newdesign .empty .ideas { visibility: hidden; }
-.lcw .col.newdesign .empty { position: relative; z-index: 1; }
-.lcw .col.newdesign .dz-wait { inset: 0 0 50%; }
+/* the New task page: with Design on, the box goes to the bottom like in a
+   task and the canvas fills the page above it */
+.lcw .col.newdesign .empty h1:not(:where(.kit *)), .lcw .col.newdesign .empty .lead:not(:where(.kit *)), .lcw .col.newdesign .empty .ideas:not(:where(.kit *)) { display: none; }
+.lcw .col.newdesign .empty:not(:where(.kit *)) { z-index: 1; justify-content: flex-end; padding: 0 24px 18px; pointer-events: none; }
+.lcw .col.newdesign .empty:not(:where(.kit *))::before { display: none; }
+.lcw .col.newdesign .empty > *:not(:where(.kit *)) { pointer-events: auto; max-width: 780px; }
+@media (max-width: 760px) { .lcw .col.newdesign .empty:not(:where(.kit *)) { padding: 0 12px 12px; } }
 
 /* the line above the box: what the designer is doing, then what came of it */
 .lcw .dz-bar { max-width: 780px; margin: 0 auto 10px; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 6px 4px 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 10px 26px -16px #2a1a4a44; font-size: 13.5px; color: var(--soft); animation: dz-pop .3s ease; }
@@ -88,3 +91,15 @@
 .lcw .dz-mini iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; background: #fff; }
 @media (max-width: 760px) { .lcw .dz-buildbar small { display: none; } }
 @media (prefers-reduced-motion: reduce) { .lcw .dz { animation: none; } }
+
+/* playing the screens: tap through them, type in their fields */
+.lcw .dz-play { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 16px 16px 170px; background: color-mix(in srgb, var(--side) 92%, transparent); backdrop-filter: blur(6px); animation: dz-pop .3s ease; }
+.lcw .dz-playbar { display: flex; align-items: center; gap: 8px; padding: 5px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 10px 26px -16px #2a1a4a44; font-size: 13px; color: var(--soft); max-width: 100%; overflow: auto; white-space: nowrap; }
+.lcw .dz-playbar b { color: var(--ink); font-weight: 500; }
+.lcw .dz-playbar .dz-btn { height: 30px; box-shadow: none; }
+.lcw .dz-stage { flex: 1; min-height: 0; width: 100%; display: grid; place-items: center; }
+.lcw .dz-device { position: relative; overflow: hidden; background: #fff; border-radius: 6px; box-shadow: 0 0 0 1px #0002, 0 40px 80px -40px #2a1a4a66; }
+.lcw .dz-device.phone { border-radius: 40px; box-shadow: 0 0 0 10px #0b0b10, 0 40px 80px -30px #2a1a4a88; }
+.lcw .dz-device iframe { display: block; border: 0; transform-origin: 0 0; background: #fff; }
+.lcw .dz-device.slide iframe { animation: dz-slide .35s cubic-bezier(.2, .7, .2, 1); }
+@keyframes dz-slide { from { opacity: 0; translate: 24px 0; } }

@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
-import { designQuery, designsQuery, type Artboard, type DraftBoard } from '@/lib/design'
+import { designQuery, designsQuery, type Artboard, type Design, type DraftBoard } from '@/lib/design'
 import { asPrompt, bake, exportHtml, exportPdf, exportPng, exportZip } from './export'
 import { CSP, prepare } from './frame'
 import './design.css'
@@ -250,6 +250,9 @@ export default function DesignStudio(p: StudioProps) {
     return out
   }, [layout, mine.length])
 
+  // Play: the screens as a real app, tap through them and type in them.
+  const [play, setPlay] = useState<string | null>(null)
+
   // Export and versions.
   const [menu, setMenu] = useState(false)
   const [toast, setToast] = useState('')
@@ -290,7 +293,8 @@ export default function DesignStudio(p: StudioProps) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      if (point) p.onPoint(null)
+      if (play) setPlay(null)
+      else if (point) p.onPoint(null)
       else if (picking) p.onPicking(null)
       else if (menu) setMenu(false)
       else return
@@ -298,7 +302,7 @@ export default function DesignStudio(p: StudioProps) {
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
-  }, [point, picking, menu, p])
+  }, [play, point, picking, menu, p])
 
   const shape = /\b(poster|flyer|story|instagram)\b/i.test(p.typed) ? 'poster' : /\b(app|mobile|phone|ios|android|onboarding)\b/i.test(p.typed) ? 'phone' : 'wide'
   const empty = !layout.length
@@ -341,6 +345,9 @@ export default function DesignStudio(p: StudioProps) {
               <span className="on">v{design.version + 1}</span>
             </div>
           )}
+          <button type="button" className="dz-btn" disabled={busy || !!picking} onClick={() => setPlay(design.picked && design.artboards.some((a) => a.id === design.picked) ? design.picked : design.artboards[0]!.id)} title="Tap through the screens and type in them">
+            <Ic.ChevR s={14} /> Play
+          </button>
           <div className="dz-export">
             <button type="button" className="dz-btn" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)} disabled={busy}>
               <Ic.Download s={14} /> Export
@@ -493,9 +500,109 @@ export default function DesignStudio(p: StudioProps) {
         })}
       </div>
       {toast && <div className="dz-toast">{toast}</div>}
+      {play && design && <Play design={design} pages={pages} start={play} onClose={() => setPlay(null)} />}
     </div>
   )
 }
+
+/** The screens as a working prototype: fields take typing, and anything with
+ * data-go (or a link to "#<screen>", or a form's submit) goes to that screen.
+ * The page still runs no script; the canvas listens from outside. */
+function Play({ design, pages, start, onClose }: { design: Design; pages: Record<string, string>; start: string; onClose: () => void }) {
+  const [trail, setTrail] = useState([start])
+  const stage = useRef<HTMLDivElement>(null)
+  const [z, setZ] = useState(1)
+  const cur = trail[trail.length - 1] ?? start
+  const a = design.artboards.find((b) => b.id === cur) ?? design.artboards[0]
+  const name = (id: string) => design.artboards.find((b) => b.id === id)?.name ?? id
+  useEffect(() => {
+    const fitIt = () => {
+      const r = stage.current?.getBoundingClientRect()
+      if (r && a) setZ(Math.min((r.width - 40) / a.width, (r.height - 20) / a.height, 1))
+    }
+    fitIt()
+    const ro = new ResizeObserver(fitIt)
+    if (stage.current) ro.observe(stage.current)
+    return () => ro.disconnect()
+  }, [a])
+  if (!a) return null
+  const ids = new Set(design.artboards.map((b) => b.id))
+  const go = (to: string | undefined | null) => {
+    const id = to?.replace(/^#/, '')
+    if (id && ids.has(id) && id !== cur) setTrail((t) => [...t, id])
+  }
+  const next = () => a.links?.[0]?.to
+  const wire = (doc: Document | null) => {
+    if (!doc) return
+    doc.addEventListener(
+      'click',
+      (e) => {
+        const t = e.target as Element | null
+        const hit = t?.closest?.('[data-go]') as HTMLElement | null
+        if (hit) {
+          e.preventDefault()
+          return go(hit.dataset.go)
+        }
+        const link = t?.closest?.('a[href]') as HTMLAnchorElement | null
+        if (link) {
+          e.preventDefault()
+          return go(link.getAttribute('href'))
+        }
+        // A button with no target: the screen's main way on.
+        const btn = t?.closest?.('button, [role=button]') as HTMLElement | null
+        if (btn && !btn.closest('form') && (btn.getAttribute('type') ?? 'submit') === 'submit') go(next())
+      },
+      true,
+    )
+    doc.addEventListener(
+      'submit',
+      (e) => {
+        e.preventDefault()
+        const f = e.target as HTMLFormElement
+        go(f.dataset.go ?? (e as SubmitEvent).submitter?.getAttribute('data-go') ?? next())
+      },
+      true,
+    )
+  }
+  const phone = a.device === 'mobile' || a.width <= 480
+  return (
+    <div className="dz-play" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="dz-playbar">
+        <button type="button" className="dz-btn" onClick={onClose}>
+          Back to the canvas
+        </button>
+        <span>
+          {trail.slice(-4).map((id, i, l) => (
+            <span key={i}>
+              {i > 0 && ' › '}
+              {i === l.length - 1 ? <b>{name(id)}</b> : name(id)}
+            </span>
+          ))}
+        </span>
+        <button type="button" className="dz-btn" disabled={trail.length < 2} onClick={() => setTrail((t) => t.slice(0, -1))}>
+          Back
+        </button>
+        <button type="button" className="dz-btn" disabled={trail.length < 2} onClick={() => setTrail([start])}>
+          Start over
+        </button>
+      </div>
+      <div className="dz-stage" ref={stage}>
+        <div key={cur} className={`dz-device slide${phone ? ' phone' : ''}`} style={{ width: a.width * z, height: a.height * z }}>
+          <iframe
+            title={a.name}
+            sandbox="allow-same-origin allow-forms"
+            srcDoc={prepare(pages[a.id] ?? '', design.tweaks)}
+            width={a.width}
+            height={a.height}
+            style={{ transform: `scale(${z})` }}
+            onLoad={(e) => wire(e.currentTarget.contentDocument)}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
 
 const box = (r: DOMRect) => ({ left: r.left, top: r.top, width: r.width, height: r.height })
 

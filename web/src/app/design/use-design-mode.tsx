@@ -27,13 +27,15 @@ interface Pending {
 export function useDesignMode(o: {
   id: string
   busy: boolean
-  /** ?design= on the address: open on that design ('' for the newest). */
+  /** ?design= on the address: open on that design ('new' for the newest). */
   linked?: string
+  /** Design mode opened: kept on the address so a reload keeps it open. */
+  onEnter: (slug: string | null) => void
   onLeave: () => void
   send: (prompt: string, design: DesignRun) => void
 }) {
   const { id, busy } = o
-  const [studio, setStudio] = useState<string | null | undefined>(o.linked === undefined ? undefined : o.linked || null)
+  const [studio, setStudio] = useState<string | null | undefined>(o.linked === undefined ? undefined : o.linked === 'new' || !o.linked ? null : o.linked)
   const open = studio !== undefined
   const { data: list } = useQuery(designsQuery(id, busy && !open))
   const designs = useMemo(() => (list?.designs ?? []).map((d) => ({ slug: d.slug, title: d.title })), [list])
@@ -50,11 +52,17 @@ export function useDesignMode(o: {
   const [result, setResult] = useState<{ text: string; undo?: boolean } | null>(null)
   const pending = useRef<Pending | null>(null)
   const [drawingName, setDrawingName] = useState('')
+  // What the designer is doing before a screen starts to draw.
+  const [stage, setStage] = useState('')
 
-  const enter = useCallback((s: string | null = null) => {
-    preloadStudio()
-    setStudio(s)
-  }, [])
+  const enter = useCallback(
+    (s: string | null = null) => {
+      preloadStudio()
+      setStudio(s)
+      o.onEnter(s)
+    },
+    [o],
+  )
   const leave = useCallback(() => {
     setStudio(undefined)
     setPoint(null)
@@ -68,6 +76,10 @@ export function useDesignMode(o: {
       for (const e of events) {
         const d = e.data
         if (!d) continue
+        if ((e.type === 'tool-call-start' || e.type === 'tool-call-input-available') && typeof d.toolName === 'string') {
+          const t = d.toolName
+          setStage(t === 'design_system' ? 'Reading your design system' : t === 'design_canvas' ? 'Drawing the screens' : /read|list|search|grep|glob/i.test(t) ? 'Looking at your app' : 'Working')
+        }
         if (e.type === 'data-design-draft') {
           if (typeof d.slug === 'string' && d.slug && Number(d.from ?? 0) === 0) setStudio(d.slug)
           if (typeof d.name === 'string') setDrawingName(d.name)
@@ -96,6 +108,7 @@ export function useDesignMode(o: {
     if (wasBusy.current && !busy) {
       setDrafts({})
       setDrawingName('')
+      setStage('')
       void queryClient.invalidateQueries({ queryKey: ['designs', id] })
       void queryClient.invalidateQueries({ queryKey: ['design', id] })
       const p = pending.current
@@ -227,10 +240,12 @@ export function useDesignMode(o: {
                 Drawing <b>{drawingName}</b>
                 {done > 0 && ` · ${done} done`}
               </>
+            ) : stage ? (
+              stage
             ) : slug ? (
               'Working out the change'
             ) : (
-              'Reading your design system and planning the screens'
+              'Planning the screens'
             )}
           </span>
           <button type="button" onClick={stop}>
