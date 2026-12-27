@@ -58,6 +58,10 @@ pub struct RunRequest {
     /// this message alone instead of the whole team.
     #[serde(default)]
     pub agent: Option<String>,
+    /// The composer's Design option: draw options on a canvas, refine
+    /// them, or build the picked one (agent/design.rs).
+    #[serde(default)]
+    pub design: Option<super::design::DesignReq>,
 }
 
 /// One attachment from the chat UI (uploaded via /uploads, stored in S3, etc.).

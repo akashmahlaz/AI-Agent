@@ -869,6 +869,7 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         "web_search" => web_search(ctx, input).await,
         "web_fetch" => web_fetch(ctx, input).await,
         "create_file" => create_file(ws, input).await,
+        "design_system" | "design_canvas" => super::design::dispatch(ws, tool_name, input).await,
         // Persistent memory tools
         "memory_store" => memory_store(ctx, input).await,
         "memory_recall" => memory_recall(ctx, input).await,

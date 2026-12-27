@@ -6,6 +6,8 @@ import * as Ic from '@/components/icons'
 import { githubQuery, type ConversationDetail } from '@/lib/queries'
 import type { ReasoningLevel } from '@/lib/reasoning'
 import { BranchChip, ConnectGitHub, EffortChip, FixedChip, REPO_RE, RepoChip, TeamChip } from './pickers'
+import type { DesignRun } from '@/lib/design'
+import './design/composer.css'
 
 /** Settings > Account > Send with Enter (kept as lc-send-enter). */
 const sendsOnEnter = () => {
@@ -46,8 +48,10 @@ export interface ComposerProps {
   uploading: boolean
   onAttach: (files: FileList | File[]) => void
   onRemoveFile: (key: string) => void
-  onSend: (prompt: string) => void
+  onSend: (prompt: string, design?: DesignRun) => void
   onStop: () => void
+  /** The task's designs, to refine one from the Design option. */
+  designs?: { slug: string; title: string }[]
 }
 
 export function Composer(props: ComposerProps) {
@@ -61,6 +65,8 @@ export function Composer(props: ComposerProps) {
       return ''
     }
   })
+  // The Design option: draw options on the canvas instead of changing code.
+  const [design, setDesign] = useState({ on: false, options: 3, device: 'auto', target: '' })
   const ref = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const c = props.conversation
@@ -79,7 +85,14 @@ export function Composer(props: ComposerProps) {
   const submit = () => {
     const prompt = text.trim()
     if (!prompt || props.busy || props.uploading) return
-    props.onSend(prompt)
+    props.onSend(
+      prompt,
+      design.on
+        ? design.target
+          ? { action: 'refine', slug: design.target }
+          : { action: 'explore', options: design.options, device: design.device }
+        : undefined,
+    )
     setText('')
   }
   // Grow with the content up to a cap.
@@ -93,7 +106,7 @@ export function Composer(props: ComposerProps) {
   const chatBranch = c?.workBranch || c?.branch
   return (
     <form
-      className="composer"
+      className={design.on ? 'composer designing' : 'composer'}
       onSubmit={(e) => {
         e.preventDefault()
         submit()
@@ -136,7 +149,7 @@ export function Composer(props: ComposerProps) {
             submit()
           }
         }}
-        placeholder={props.placeholder}
+        placeholder={design.on ? (design.target ? 'What should change in this design?' : 'Describe a screen, flow or page to design') : props.placeholder}
         aria-label="Message"
       />
       <div className="crow">
@@ -158,6 +171,53 @@ export function Composer(props: ComposerProps) {
           <ConnectGitHub app={!!gh?.app} />
         )}
         <TeamChip />
+        <button
+          type="button"
+          className={design.on ? 'chip design on' : 'chip design'}
+          aria-pressed={design.on}
+          title="Design: draw options side by side on a canvas before any code"
+          onClick={() => {
+            setDesign((d) => ({ ...d, on: !d.on }))
+            ref.current?.focus()
+          }}
+        >
+          <Ic.Palette s={14} />
+          Design
+        </button>
+        {design.on && !!props.designs?.length && (
+          <label className="chip dsel" title="Draw new options, or change a design you have">
+            <select value={design.target} onChange={(e) => setDesign((d) => ({ ...d, target: e.target.value }))} aria-label="Design to work on">
+              <option value="">New options</option>
+              {props.designs.map((d) => (
+                <option key={d.slug} value={d.slug}>
+                  Refine: {d.title || d.slug}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {design.on && !design.target && (
+          <>
+            <label className="chip dsel" title="How many options to draw side by side">
+              <select value={design.options} onChange={(e) => setDesign((d) => ({ ...d, options: Number(e.target.value) }))} aria-label="Options">
+                {[1, 2, 3, 4].map((n) => (
+                  <option key={n} value={n}>
+                    {n} {n === 1 ? 'option' : 'options'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="chip dsel" title="Screen size">
+              <select value={design.device} onChange={(e) => setDesign((d) => ({ ...d, device: e.target.value }))} aria-label="Device">
+                <option value="auto">Any size</option>
+                <option value="desktop">Desktop</option>
+                <option value="tablet">Tablet</option>
+                <option value="mobile">Mobile</option>
+                <option value="poster">Poster</option>
+              </select>
+            </label>
+          </>
+        )}
         <span className="sp" />
         <EffortChip
           models={props.models}

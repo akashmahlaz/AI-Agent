@@ -11,6 +11,7 @@ pub(crate) mod billing;
 pub(crate) mod compliance;
 mod codex;
 mod conversations;
+mod designs;
 mod enterprise;
 pub(crate) mod maintenance;
 mod v1;
@@ -257,6 +258,12 @@ pub fn router(state: AppState) -> Router {
         .route("/agent/conversations/{id}/files", get(files::list_files))
         .route("/agent/conversations/{id}/files/content", get(files::read_file).put(files::save_file))
         .route("/agent/conversations/{id}/changes", get(files::changes))
+        .route("/agent/conversations/{id}/designs", get(designs::list))
+        .route("/agent/conversations/{id}/design-system", post(designs::rescan))
+        .route("/agent/conversations/{id}/designs/{slug}", get(designs::get).patch(designs::patch))
+        .route("/agent/conversations/{id}/designs/{slug}/artboards/{aid}", put(designs::save_artboard))
+        .route("/agent/conversations/{id}/designs/{slug}/comments", post(designs::comment))
+        .route("/agent/conversations/{id}/designs/{slug}/restore", post(designs::restore))
         .route("/agent/conversations/{id}/pull-request", get(pull_request::pull_request_status).post(pull_request::open_pull_request))
         .route("/agent/conversations/{id}/state", get(run_states::get))
         .route("/agent/conversations/{id}/retry", post(run_states::retry))

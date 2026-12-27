@@ -20,6 +20,7 @@ import { TopBar, type ChangeCounts } from './top-bar'
 import { REPO_RE } from './pickers'
 import { findPr } from './reply'
 import { savePref } from '@/lib/prefs'
+import type { DesignRun } from '@/lib/design'
 
 export interface ChatProps {
   /** The open task; absent on the New task page. */
@@ -32,6 +33,12 @@ export interface ChatProps {
   counts?: ChangeCounts | null
   /** The side panels: review and files. */
   panel?: { open: boolean; onReview: (path?: string) => void; onFiles: () => void; onPreload?: () => void }
+  /** A message to send from outside the composer (the design canvas). */
+  outbox?: { prompt: string; design?: DesignRun; n: number }
+  /** The task's designs, for the composer's Design option. */
+  designs?: { slug: string; title: string }[]
+  /** Whether the team is working, for the design canvas. */
+  onBusy?: (busy: boolean) => void
 }
 
 interface TeamView {
@@ -48,7 +55,7 @@ const loadLevel = (): ReasoningLevel => {
   }
 }
 
-export function Chat({ conversation, runId, extra, counts = null, panel }: ChatProps) {
+export function Chat({ conversation, runId, extra, counts = null, panel, outbox, designs, onBusy }: ChatProps) {
   const conversationId = conversation?._id
   const messages = useMemo(() => conversation?.messages ?? [], [conversation])
   const navigate = useNavigate()
@@ -168,7 +175,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel }: ChatP
     }
   }
 
-  async function send(prompt: string) {
+  async function send(prompt: string, design?: DesignRun) {
     setError(null)
     setPending({ prompt })
     setRunStart(Date.now())
@@ -187,6 +194,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel }: ChatP
         channel: 'coding',
         // "@Tester run the suite again" asks that agent alone.
         agent: conversationId ? mentionedAgent(prompt) : undefined,
+        design,
         attachments: attached.length ? attached.map((f) => ({ url: f.url!, mimeType: f.type || undefined, name: f.name })) : undefined,
       })
       setFiles([])
@@ -203,6 +211,16 @@ export function Chat({ conversation, runId, extra, counts = null, panel }: ChatP
 
   useEffect(preloadMarkdown, [])
   const busy = !!pending || !!activeRun
+  useEffect(() => onBusy?.(busy), [busy, onBusy])
+  // The design canvas asks for a refine or a build.
+  const sentOutbox = useRef(0)
+  useEffect(() => {
+    if (!outbox || outbox.n === sentOutbox.current || busy) return
+    sentOutbox.current = outbox.n
+    void send(outbox.prompt, outbox.design)
+    // send reads the current state when called.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outbox, busy])
   const actions = useMemo<ChatActions | undefined>(() => {
     if (!conversationId) return undefined
     const lastPrompt = messages.findLast((m) => m.role === 'user')?.content
@@ -310,8 +328,9 @@ export function Chat({ conversation, runId, extra, counts = null, panel }: ChatP
       uploading={uploading}
       onAttach={attach}
       onRemoveFile={(key) => setFiles((f) => f.filter((x) => x.key !== key))}
-      onSend={send}
+      onSend={(p, d) => void send(p, d)}
       onStop={() => activeRun && void cancelRun(activeRun)}
+      designs={designs}
     />
   )
 

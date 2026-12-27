@@ -459,6 +459,8 @@ pub struct RunnerSpec {
     pub parent_run_id: Option<Uuid>,
     /// Policy limits and the company key relay (team workspaces).
     pub gov: Option<Arc<super::relay::RunGov>>,
+    /// Design mode for this run (agent/design.rs).
+    pub design: Option<super::design::DesignReq>,
 }
 
 impl RunnerSpec {
@@ -543,6 +545,9 @@ fn system_message(spec: &RunnerSpec) -> String {
         text.push_str("\n\n<role>\n");
         text.push_str(&team::role_prompt(agent, spec.team.as_deref(), spec.repo.is_some()));
         text.push_str("\n</role>");
+    }
+    if let Some(design) = &spec.design {
+        text.push_str(&super::design::prompt(design, &spec.workspace, spec.repo.is_some()));
     }
     if !spec.instructions.is_empty() {
         text.push_str(&format!(
@@ -877,6 +882,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
 
         let mut tool_definitions = provider_tool_definitions(&spec.provider, &spec.channel);
         tool_definitions.extend(team::tool_definitions());
+        if spec.design.is_some() {
+            tool_definitions.extend(super::design::tool_definitions());
+        }
         {
             let role = spec.role();
             // Only the lead hands work out, and only when there is a team.
@@ -2071,6 +2079,7 @@ async fn execute_subagent(
         agent: slot.clone(),
         team: parent_spec.team.clone(),
         brief: Some(prompt.to_string()),
+        design: parent_spec.design.clone(),
         parent_run_id: Some(parent_spec.run_id),
         gov: if uses_parent_key { parent_spec.gov.as_ref().map(|g| Arc::new(g.fork())) } else { None },
     };
