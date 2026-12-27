@@ -541,7 +541,7 @@ pub async fn world(State(state): State<AppState>, headers: HeaderMap) -> AppResu
         "select w.id, w.name, w.location, w.plan, w.cost_center, w.email_domain, w.billing_email,
                 (select count(*) from workspace_members x where x.workspace_id = w.id and x.status = 'active') as members,
                 (select coalesce(nullif(u.display_name, ''), u.email) from workspace_members o join users u on u.id = o.user_id where o.workspace_id = w.id and o.role = 'owner') as owner_name,
-                (select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0))) / 3600.0)::float8 from runs r
+                (select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor) / 3600.0)::float8 from runs r
                   where r.workspace_id = w.id and r.created_at >= date_trunc('month', now()) and r.started_at is not null) as hours,
                 (select mm.role from workspace_members mm where mm.workspace_id = w.id and mm.user_id = $2 and mm.status = 'active') as my_role
            from workspaces w where w.enterprise_id = $1 order by w.created_at",

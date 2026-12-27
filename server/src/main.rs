@@ -72,6 +72,9 @@ async fn serve() -> Result<()> {
         mailer: email::Mailer::from_env(),
     };
 
+    // Each task's commands get their own CPU, memory and process caps (set
+    // up before anything else starts a process).
+    agent::limits::init();
     http::spawn_jobs(&state);
     // Tasks a restart cut off pick up where they stopped.
     http::resume_after_restart(state.clone(), interrupted);

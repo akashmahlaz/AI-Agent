@@ -26,7 +26,7 @@ pub async fn live_parts(state: &AppState, ws: Uuid) -> AppResult<Value> {
     // Groups and their run hours this month (a task's group, else its starter's first group).
     let groups = sqlx::query(
         "select g.id, g.name, g.colour,
-                coalesce((select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0))) / 3600.0)::float8
+                coalesce((select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor) / 3600.0)::float8
                             from runs r join conversations c on c.id = r.conversation_id
                            where r.workspace_id = $1 and r.created_at >= date_trunc('month', now()) and r.started_at is not null
                              and coalesce(c.group_id, (select gm.group_id from group_members gm join groups g2 on g2.id = gm.group_id

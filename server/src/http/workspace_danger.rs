@@ -240,7 +240,7 @@ pub async fn usage(State(state): State<AppState>, headers: HeaderMap, Query(q): 
     let (from, to) = (first.and_hms_opt(0, 0, 0).unwrap().and_utc(), next.and_hms_opt(0, 0, 0).unwrap().and_utc());
     let rows = sqlx::query(
         "select (r.started_at at time zone 'utc')::date as day, coalesce(c.repo, '') as repo, coalesce(r.agent_role, 'coder') as agent,
-                sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)))::float8 / 3600 as hours
+                sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor)::float8 / 3600 as hours
            from runs r join conversations c on c.id = r.conversation_id
           where r.workspace_id = $1 and r.created_at >= $2 and r.created_at < $3 and r.started_at is not null
           group by 1, 2, 3",

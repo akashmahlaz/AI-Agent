@@ -329,6 +329,7 @@ pub async fn run(db: &PgPool, input: Input, progress: Option<mpsc::UnboundedSend
         cache: recipe.cache_enabled.then(|| cache_dir.clone()),
         cache_writable: true,
         proxy_socket: Some(proxy.socket.clone()),
+        machine: Some(recipe.machine_size.clone()),
     };
     let deadline = Instant::now() + SETUP_LIMIT;
     let mut failed: Option<(String, Option<String>)> = None;
@@ -539,24 +540,26 @@ pub async fn test(db: PgPool, input: Input, token: String) {
             .execute(&db)
             .await;
         let _ = tokio::fs::remove_dir_all(&root).await;
+        crate::agent::limits::remove(&root);
         return;
     }
     if let Err(e) = run(&db, input, None).await {
         tracing::warn!(%run_id, error = %e, "test run failed to store");
     }
     let _ = tokio::fs::remove_dir_all(&root).await;
+    crate::agent::limits::remove(&root);
 }
 
 /// What the agents' sandboxes get: the "Setup and agents" secrets and the
 /// dependency cache, read-only.
-pub async fn agent_extra(db: &PgPool, workspace_id: Uuid, repo: &str, cache_enabled: bool) -> Result<Extra> {
+pub async fn agent_extra(db: &PgPool, workspace_id: Uuid, repo: &str, cache_enabled: bool, machine: Option<&str>) -> Result<Extra> {
     let env = super::secrets_for(db, workspace_id, repo, Phase::Agents)
         .await?
         .into_iter()
         .filter(|(k, _)| !RESERVED.contains(&k.as_str()))
         .collect();
     let dir = super::cache_dir(workspace_id, repo);
-    Ok(Extra { env, cache: (cache_enabled && dir.is_dir()).then_some(dir), cache_writable: false, proxy_socket: None })
+    Ok(Extra { env, cache: (cache_enabled && dir.is_dir()).then_some(dir), cache_writable: false, proxy_socket: None, machine: machine.map(str::to_owned) })
 }
 
 #[cfg(test)]
@@ -597,7 +600,7 @@ pub async fn before_agents(
     use crate::agent::events;
     let Some(recipe) = super::recipe(db, workspace_id, repo).await?.map(|r| r.within_policy(policy_hosts)) else {
         // No environment: agents still get the secrets meant for them.
-        ws.set_extra(agent_extra(db, workspace_id, &repo.to_ascii_lowercase(), false).await?);
+        ws.set_extra(agent_extra(db, workspace_id, &repo.to_ascii_lowercase(), false, None).await?);
         return Ok(());
     };
     if fresh && recipe.status != "draft" && (!recipe.commands.is_empty() || !recipe.services.is_empty()) {
@@ -627,6 +630,6 @@ pub async fn before_agents(
         }
         handle.emit(&events::progress_done(&format!("Sandbox sealed. Agents started with no network. Setup took {}.", fmt_secs(o.total_secs)))).await?;
     }
-    ws.set_extra(agent_extra(db, workspace_id, &recipe.repo, recipe.cache_enabled).await?);
+    ws.set_extra(agent_extra(db, workspace_id, &recipe.repo, recipe.cache_enabled, Some(&recipe.machine_size)).await?);
     Ok(())
 }

@@ -87,7 +87,7 @@ fn next_month(d: NaiveDate) -> NaiveDate {
 /// Hours this month for one group (tasks of that group).
 pub async fn group_hours(db: &sqlx::PgPool, ws: Uuid, group: Uuid) -> AppResult<f64> {
     let v: Option<f64> = sqlx::query_scalar(
-        "select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0))) / 3600.0)::float8
+        "select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor) / 3600.0)::float8
            from runs r join conversations c on c.id = r.conversation_id
           where r.workspace_id = $1 and r.started_at >= date_trunc('month', now()) and c.group_id = $2",
     )
@@ -119,7 +119,7 @@ pub async fn after_run(state: &AppState, ws: Uuid, group: Uuid) -> AppResult<()>
 /// Hours this month for the whole workspace.
 pub async fn workspace_hours(db: &sqlx::PgPool, ws: Uuid) -> AppResult<f64> {
     let v: Option<f64> = sqlx::query_scalar(
-        "select (sum(extract(epoch from coalesce(completed_at, now()) - started_at - make_interval(secs => paused_ms / 1000.0))) / 3600.0)::float8 from runs where workspace_id = $1 and started_at >= date_trunc('month', now())",
+        "select (sum(extract(epoch from coalesce(completed_at, now()) - started_at - make_interval(secs => paused_ms / 1000.0)) * hours_factor) / 3600.0)::float8 from runs where workspace_id = $1 and started_at >= date_trunc('month', now())",
     )
     .bind(ws)
     .fetch_one(db)
@@ -267,7 +267,7 @@ pub async fn summary(State(state): State<AppState>, headers: HeaderMap, Path(ws)
     let budgets = sqlx::query(
         "select g.id, g.name, g.colour, g.lead_id, coalesce(nullif(u.display_name, ''), u.email) as lead, b.hours, b.alerts, b.at_budget,
                 coalesce((select sum(hours) from budget_grants where group_id = g.id and month = date_trunc('month', now())::date), 0)::int8 as granted,
-                coalesce((select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0))) / 3600.0)::float8
+                coalesce((select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor) / 3600.0)::float8
                             from runs r join conversations c on c.id = r.conversation_id
                            where r.workspace_id = g.workspace_id and r.started_at >= date_trunc('month', now()) and c.group_id = g.id), 0)::float8 as used,
                 exists (select 1 from approvals a where a.group_id = g.id and a.kind = 'budget' and a.state = 'open') as waiting
@@ -294,7 +294,7 @@ pub async fn summary(State(state): State<AppState>, headers: HeaderMap, Path(ws)
         .await?;
     let invoices: Vec<Value> = invoices.iter().map(invoice_json).collect::<AppResult<_>>()?;
     let history = sqlx::query(
-        "select date_trunc('month', started_at)::date as month, (sum(extract(epoch from coalesce(completed_at, now()) - started_at - make_interval(secs => paused_ms / 1000.0))) / 3600.0)::float8 as hours
+        "select date_trunc('month', started_at)::date as month, (sum(extract(epoch from coalesce(completed_at, now()) - started_at - make_interval(secs => paused_ms / 1000.0)) * hours_factor) / 3600.0)::float8 as hours
            from runs where workspace_id = $1 and started_at >= date_trunc('month', now()) - interval '3 months' group by 1 order by 1",
     )
     .bind(ws)
@@ -354,7 +354,7 @@ pub async fn daily(State(state): State<AppState>, headers: HeaderMap, Path(ws): 
     // `key` is one of the three fixed expressions above.
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "select {key} as series, extract(day from r.started_at)::int as day,
-                (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0))) / 3600.0)::float8 as hours,
+                (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor) / 3600.0)::float8 as hours,
                 count(distinct r.conversation_id) as tasks
            from runs r join conversations c on c.id = r.conversation_id join users u on u.id = r.user_id left join groups g on g.id = c.group_id
           where r.workspace_id = $1 and r.started_at >= date_trunc('month', now())
@@ -642,7 +642,7 @@ pub async fn close_month(state: &AppState) -> AppResult<usize> {
         .fetch_one(&state.db)
         .await?;
         let used: Option<f64> = sqlx::query_scalar(
-            "select (sum(extract(epoch from coalesce(completed_at, now()) - started_at - make_interval(secs => paused_ms / 1000.0))) / 3600.0)::float8 from runs where workspace_id = $1 and started_at >= $2::date and started_at < $2::date + interval '1 month'",
+            "select (sum(extract(epoch from coalesce(completed_at, now()) - started_at - make_interval(secs => paused_ms / 1000.0)) * hours_factor) / 3600.0)::float8 from runs where workspace_id = $1 and started_at >= $2::date and started_at < $2::date + interval '1 month'",
         )
         .bind(ws)
         .bind(period)
