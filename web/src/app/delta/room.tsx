@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
 import { api } from '@/lib/api'
+import { listen } from '@/lib/live'
 import { queryClient } from '@/lib/query'
 import { providersQuery, type ConversationDetail, type Message } from '@/lib/queries'
 import { createRun, respondRun } from '@/lib/stream'
@@ -33,6 +34,7 @@ import {
 } from './api'
 import { Chain, LineThread } from './comments'
 import { focusNow, useThread } from './use-thread'
+import { colourLines, langOf, type Span } from './highlight'
 import './room.css'
 
 // ── Colours: one per person, one per agent ─────────────────────────────
@@ -82,6 +84,16 @@ const ROLE_LINE: Record<string, string> = {
   reader: 'Can read',
 }
 
+/** A file an agent is writing now, as it streams in. */
+interface Typing {
+  id: string
+  agent: string
+  tool: 'write_file' | 'apply_patch'
+  path: string | null
+  text: string
+  at: number
+}
+
 // ── The room ───────────────────────────────────────────────────────────
 
 export function Room({ conversation, onBack }: { conversation: ConversationDetail; onBack: () => void }) {
@@ -110,6 +122,42 @@ export function Room({ conversation, onBack }: { conversation: ConversationDetai
   }, [teamAt, th?.running, id])
 
   const steps = useQuery(threadStepsQuery(id))
+
+  // The agent's caret: what it writes arrives as it writes it.
+  const [typing, setTyping] = useState<Typing | null>(null)
+  const ws = th?.workspaceId
+  useEffect(() => {
+    if (!ws) return
+    return listen(ws, (e) => {
+      const d = e.data as Record<string, unknown> | undefined
+      if (!d || d.task !== id) return
+      if (e.type === 'thread.typing') {
+        const call = String(d.id)
+        const from = Number(d.from ?? 0)
+        const chunk = String(d.chunk ?? '')
+        setTyping((t) => {
+          const base = t && t.id === call ? t.text : ''
+          if (from > base.length) return t
+          return {
+            id: call,
+            agent: typeof d.agent === 'string' ? d.agent : 'C',
+            tool: d.tool === 'apply_patch' ? 'apply_patch' : 'write_file',
+            path: typeof d.path === 'string' ? d.path : (t?.id === call ? t.path : null),
+            text: base.slice(0, from) + chunk,
+            at: Date.now(),
+          }
+        })
+      }
+      // The step landed: the file shows what was saved.
+      if (e.type === 'thread.step') setTyping(null)
+    })
+  }, [ws, id])
+  useEffect(() => {
+    if (!typing) return
+    const t = setTimeout(() => setTyping(null), 30_000)
+    return () => clearTimeout(t)
+  }, [typing])
+
   const busyAgent = useMemo(() => {
     if (!th?.running) return null
     return conversation.messages.findLast((m) => m.role === 'assistant' && m.agentKey)?.agentKey ?? 'C'
@@ -179,6 +227,7 @@ export function Room({ conversation, onBack }: { conversation: ConversationDetai
           live={live}
           upto={upto}
           busyAgent={busyAgent}
+          typing={th.running ? typing : null}
           onReplay={(k) => {
             setLive(false)
             setUpto(k)
@@ -665,20 +714,25 @@ function Editor(props: {
   live: boolean
   upto: number | null
   busyAgent: string | null
+  typing: Typing | null
   onReplay: (k: number) => void
   onLive: () => void
   onJump: (stepId: string) => void
   onToast: (t: string) => void
 }) {
-  const { id, th, colour, steps, live, upto, busyAgent, onReplay, onLive, onJump, onToast } = props
-  // Files the agents changed, the latest first.
+  const { id, th, colour, steps, live, upto, busyAgent, typing, onReplay, onLive, onJump, onToast } = props
+  // Files the agents changed, the latest first; the one being written leads.
   const files = useMemo(() => {
-    const seen: string[] = []
+    const seen: string[] = typing?.path ? [typing.path] : []
     for (const s of [...steps].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))) for (const f of s.files) if (!seen.includes(f)) seen.push(f)
     return seen
-  }, [steps])
+  }, [steps, typing?.path])
+  // A tab the reader picked stays; otherwise the view follows the agent.
   const [path, setPath] = useState<string | null>(null)
-  const current = path && files.includes(path) ? path : (files[0] ?? null)
+  const current = path && files.includes(path) ? path : live && typing?.path ? typing.path : (files[0] ?? null)
+  const streaming = live && typing && typing.path === current ? typing : null
+  const lastReal = useRef(0)
+  if (streaming) lastReal.current = Date.now()
   const blame = useQuery({ ...blameQuery(id, current ?? '', live ? null : upto), enabled: !!current, placeholderData: (prev) => prev })
   const comments = useQuery(threadCommentsQuery(id))
   const code = useRef<HTMLDivElement>(null)
@@ -691,7 +745,17 @@ function Editor(props: {
   }, [current, pin?.line])
 
   // The agent's caret: lines its newest step just wrote type themselves in.
-  const lines = blame.data?.lines ?? []
+  const saved = blame.data?.lines ?? []
+  // While write_file streams, the file shows the new text as it comes; each
+  // line the agent kept keeps its author, the rest are the agent's.
+  const lines = useMemo<BlameLine[]>(() => {
+    if (!streaming || streaming.tool !== 'write_file') return saved
+    const now = streaming.text.split('\n')
+    return now.map((t, i) => (saved[i]?.t === t ? saved[i]! : { t, step: 0 }))
+  }, [streaming, saved])
+  const later = streaming?.tool === 'write_file' ? saved.slice(lines.length) : []
+  const lang = current ? langOf(current) : 'plaintext'
+  const coloured = useMemo<Span[][]>(() => colourLines(lines.map((l) => l.t).join('\n'), lang), [lines, lang])
   const fileSteps = blame.data?.steps ?? []
   const newest = Math.max(0, ...lines.map((l) => l.step ?? 0))
   const seenNewest = useRef<{ path: string | null; step: number }>({ path: null, step: 0 })
@@ -699,7 +763,7 @@ function Editor(props: {
   useEffect(() => {
     const was = seenNewest.current
     seenNewest.current = { path: current, step: newest }
-    if (!live || was.path !== current || newest <= was.step || was.step === 0) return
+    if (!live || was.path !== current || newest <= was.step || was.step === 0 || Date.now() - lastReal.current < 60_000) return
     const total = lines.filter((l) => l.step === newest).reduce((n, l) => n + l.t.length, 0)
     let chars = 0
     setTyped({ step: newest, chars: 0 })
@@ -732,6 +796,7 @@ function Editor(props: {
 
   const byStep = (k: number) => fileSteps.find((s) => s.index === k)
   const lineColour = (l: BlameLine) => {
+    if (l.step === 0) return TONE[agentOfKey(streaming?.agent ?? busyAgent ?? 'C').tone] ?? '#3b6cff'
     if (l.step) {
       const s = byStep(l.step)
       if (s?.asked?.length) return colour(s.asked[0]!.userId)
@@ -792,6 +857,29 @@ function Editor(props: {
           <span style={{ color: 'var(--soft)' }}>Hover a line to see why</span>
         </div>
       </div>
+      {streaming?.tool === 'apply_patch' && (
+        <div className="dr-patch" aria-live="polite">
+          <div className="h">
+            <AgentAv agentKey={streaming.agent} size={18} />
+            <b>{agentOfKey(streaming.agent).name}</b> is changing {current}
+          </div>
+          <pre>
+            {streaming.text
+              .split('\n')
+              .slice(-14)
+              .map((l, k, all) => (
+                <div key={k} className={l.startsWith('+') && !l.startsWith('+++') ? 'p' : l.startsWith('-') && !l.startsWith('---') ? 'm' : ''}>
+                  {l || ' '}
+                  {k === all.length - 1 && (
+                    <span className="dr-caret" style={{ background: TONE[agentOfKey(streaming.agent).tone] }}>
+                      <b style={{ background: TONE[agentOfKey(streaming.agent).tone] }}>{agentOfKey(streaming.agent).name}</b>
+                    </span>
+                  )}
+                </div>
+              ))}
+          </pre>
+        </div>
+      )}
       <div
         className="dr-code"
         ref={code}
@@ -799,7 +887,7 @@ function Editor(props: {
           const ln = (e.target as HTMLElement).closest<HTMLElement>('[data-i]')
           if (!ln || !code.current || (e.target as HTMLElement).closest('.dr-pop')) return
           const i = Number(ln.dataset.i)
-          if (!lines[i]?.t.trim()) return setWhy(null)
+          if (!lines[i]?.t.trim() || lines[i]?.step === 0) return setWhy(null)
           if (why?.i === i) return
           const box = code.current.getBoundingClientRect()
           const r = ln.getBoundingClientRect()
@@ -825,7 +913,7 @@ function Editor(props: {
                 </div>
               ))}
               {!hidden && (
-                <div className={'dr-ln' + (typed && l.step === typed.step ? ' new' : '')} data-i={i}>
+                <div className={'dr-ln' + ((typed && l.step === typed.step) || l.step === 0 ? ' new' : '')} data-i={i}>
                   <span className="gut">
                     <i style={{ background: lineColour(l) }} />
                   </span>
@@ -838,7 +926,12 @@ function Editor(props: {
                     {n}
                   </button>
                   <span className="tx">
-                    {part || ' '}
+                    {shown?.has(i) ? part || ' ' : (coloured[i] ?? []).length ? coloured[i]!.map((sp, k) => (sp.c ? <span key={k} className={sp.c}>{sp.v}</span> : sp.v)) : ' '}
+                    {streaming?.tool === 'write_file' && i === lines.length - 1 && (
+                      <span className="dr-caret" style={{ background: TONE[agentOfKey(streaming.agent).tone] }}>
+                        <b style={{ background: TONE[agentOfKey(streaming.agent).tone] }}>{agentOfKey(streaming.agent).name}</b>
+                      </span>
+                    )}
                     {caretAt === i && busyAgent && (
                       <span className="dr-caret" style={{ background: TONE[agentOfKey(busyAgent).tone] }}>
                         <b style={{ background: TONE[agentOfKey(busyAgent).tone] }}>{agentOfKey(busyAgent).name}</b>
@@ -863,6 +956,13 @@ function Editor(props: {
             </div>
           )
         })}
+        {later.map((l, k) => (
+          <div key={'later' + k} className="dr-ln later">
+            <span className="gut" />
+            <span className="num" />
+            <span className="tx">{l.t || ' '}</span>
+          </div>
+        ))}
         {why && whyLine && (
           <div className="dr-why dr-pop" style={{ left: why.x, top: why.y }} onMouseLeave={() => setWhy(null)}>
             <div className="h">

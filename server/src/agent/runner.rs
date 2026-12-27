@@ -1049,6 +1049,11 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                         }
                         continue;
                     }
+                    // Shared thread: everyone watching sees the file being written.
+                    if let Some((_, tool)) = streamed_tool_info.iter().find(|(i, _)| i == &id) {
+                        let key = spec.agent_key();
+                        crate::delta::typing(&spec.db, spec.workspace_id, spec.conversation_id, key.as_deref(), &id, tool, &arguments).await;
+                    }
                     let parsed = normalize_tool_arguments(&arguments);
                     handle
                         .emit(&events::tool_call_input_streaming(&id, &parsed))
