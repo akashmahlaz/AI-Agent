@@ -157,8 +157,8 @@ export function ChatList(props: {
       else {
         userAt = Date.parse(m.createdAt)
         // What teammates sent through the shared thread, signed.
-        const shared = m.parts?.[0]?.type === 'thread' ? m.parts[0] : undefined
-        r.push({ key: m._id, kind: 'user', text: shared ? threadRowText(shared) : m.content })
+        const first = m.parts?.[0]
+        r.push({ key: m._id, kind: 'user', text: first && first.type === 'thread' ? threadRowText(first) : m.content })
       }
     }
     // A run joined on load is still writing the last exchange; after a new

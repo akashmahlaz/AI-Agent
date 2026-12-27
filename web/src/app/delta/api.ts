@@ -146,7 +146,7 @@ export const thread = {
 }
 
 /** How a transcript row the thread saved reads: who wrote what to the agent. */
-export function threadRowText(part: { items?: unknown; comments?: unknown }): string {
+export function threadRowText(part: Record<string, unknown>): string {
   const items = Array.isArray(part.items) ? (part.items as { from?: string; as?: string; text?: string }[]) : []
   const comments = Array.isArray(part.comments) ? part.comments.length : 0
   const lines = items.map((i) => `${i.from ?? 'Someone'}${i.as === 'suggestion' ? ' (suggestion)' : ''}: ${i.text ?? ''}`)
