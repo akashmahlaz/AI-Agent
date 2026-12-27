@@ -278,6 +278,7 @@ pub fn router(state: AppState) -> Router {
         .route("/integrations/github/profile", get(repo_profile::profile))
         .route("/integrations/github/connect", get(github_app::connect_url))
         .route("/integrations/github/disconnect", post(integrations::github_disconnect))
+        .route("/integrations/github/repos/{owner}/{name}", delete(integrations::github_remove_repo))
         .route("/integrations/whatsapp/onboarding", get(integrations::whatsapp_onboarding))
         .route("/integrations/whatsapp", post(integrations::whatsapp_action))
         .route("/logs", get(logs::list_logs).post(logs::append_log))

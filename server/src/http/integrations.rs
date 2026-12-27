@@ -1,4 +1,4 @@
-use axum::{Json, extract::State, http::HeaderMap};
+use axum::{Json, extract::{Path, State}, http::HeaderMap};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -122,6 +122,23 @@ pub async fn github_branches(
     let member = super::perm::current(&state, &auth).await?;
     super::perm::repo_allowed(&state, &member, repo).await?;
     Ok(Json(super::github_app::branches(&state, user_id, repo).await?))
+}
+
+/// DELETE /integrations/github/repos/{owner}/{name}: the agents lose the
+/// repository (it leaves the GitHub App's installation).
+pub async fn github_remove_repo(State(state): State<AppState>, headers: HeaderMap, Path((owner, name)): Path<(String, String)>) -> AppResult<Json<serde_json::Value>> {
+    let auth = super::perm::authed(&state, &headers).await?;
+    let member = super::perm::current(&state, &auth).await?;
+    if member.kind != super::perm::Kind::Personal {
+        member.require(super::perm::Perm::RepoConnect)?;
+    }
+    let repo = format!("{owner}/{name}");
+    if !super::agent::valid_repo(&repo) {
+        return Err(AppError::BadRequest("that isn't a repository".into()));
+    }
+    super::github_app::remove_repo(&state, auth.user_id, &repo).await?;
+    super::audit::write(&state.db, super::audit::Audit::person(auth.user_id, "integration.github_repo_removed").workspace(member.workspace_id).target_named("repo", &repo).req(&headers)).await?;
+    Ok(Json(json!({ "ok": true, "repo": repo })))
 }
 
 pub async fn github_disconnect(

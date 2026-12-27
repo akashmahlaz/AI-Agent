@@ -454,6 +454,8 @@ pub async fn callback(
     #[derive(Deserialize)]
     struct Exchanged {
         access_token: Option<String>,
+        refresh_token: Option<String>,
+        expires_in: Option<i64>,
     }
     let exchanged: Exchanged = http()
         .post("https://github.com/login/oauth/access_token")
@@ -465,7 +467,7 @@ pub async fn callback(
         .json()
         .await
         .map_err(|e| AppError::ServiceUnavailable(format!("github oauth: {e}")))?;
-    let Some(user_token) = exchanged.access_token else { return done("error") };
+    let Some(user_token) = exchanged.access_token.clone() else { return done("error") };
 
     // Signing in with GitHub: find or make the account first, then link the
     // app's installation to it if there is one.
@@ -552,8 +554,8 @@ pub async fn callback(
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "insert into oauth_accounts (id, user_id, provider, provider_account_id, scopes)
-             values ($1, $2, 'github_app', $3, $4)",
+        "insert into oauth_accounts (id, user_id, provider, provider_account_id, scopes, access_token_ciphertext, refresh_token_ciphertext, expires_at)
+             values ($1, $2, 'github_app', $3, $4, $5, $6, $7)",
     )
     .bind(Uuid::now_v7())
     .bind(user_id)
@@ -561,6 +563,11 @@ pub async fn callback(
     // overwrite each other.
     .bind(format!("{installation}:{user_id}"))
     .bind(vec![login.clone()])
+    // The person's own GitHub token, sealed: it lets them take a
+    // repository away from the app from Settings.
+    .bind(crate::tools::encrypt_token(&user_token).ok())
+    .bind(exchanged.refresh_token.as_deref().and_then(|t| crate::tools::encrypt_token(t).ok()))
+    .bind(exchanged.expires_in.map(|s| Utc::now() + chrono::Duration::seconds(s)))
     .execute(&mut *tx)
     .await?;
     super::audit::write(&mut *tx, super::audit::Audit::person(user_id, "integration.github_connected").target_named("integration", "github").after(json!({ "installation": installation, "login": login })).req(&headers)).await?;
@@ -573,6 +580,90 @@ pub async fn callback(
             Ok((h, Redirect::temporary(&url)))
         }
         None => done("connected"),
+    }
+}
+
+/// The person's own GitHub token for the linked installation, refreshed
+/// when it has expired: (installation, token). None: they linked before
+/// tokens were kept, or the refresh was refused; they connect again.
+async fn user_token(state: &AppState, user_id: Uuid) -> AppResult<Option<(i64, String)>> {
+    let Some(cfg) = app_config() else { return Ok(None) };
+    let row = sqlx::query("select id, provider_account_id, access_token_ciphertext, refresh_token_ciphertext, expires_at from oauth_accounts where user_id = $1 and provider = 'github_app' order by updated_at desc limit 1")
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await?;
+    let Some(r) = row else { return Ok(None) };
+    let installation: i64 = r.try_get::<String, _>("provider_account_id")?.split(':').next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let open = |v: Option<String>| v.and_then(|t| crate::tools::decrypt_token(&t).ok());
+    let token = open(r.try_get("access_token_ciphertext")?);
+    let expires: Option<chrono::DateTime<Utc>> = r.try_get("expires_at")?;
+    if let Some(t) = token.as_ref().filter(|_| expires.is_none_or(|e| e - Utc::now() > chrono::Duration::minutes(2))) {
+        return Ok(Some((installation, t.clone())));
+    }
+    let Some(refresh) = open(r.try_get("refresh_token_ciphertext")?) else { return Ok(None) };
+    #[derive(Deserialize)]
+    struct Refreshed {
+        access_token: Option<String>,
+        refresh_token: Option<String>,
+        expires_in: Option<i64>,
+    }
+    let got: Refreshed = http()
+        .post("https://github.com/login/oauth/access_token")
+        .header(header::ACCEPT, "application/json")
+        .form(&[("client_id", cfg.client_id.as_str()), ("client_secret", cfg.client_secret.as_str()), ("grant_type", "refresh_token"), ("refresh_token", refresh.as_str())])
+        .send()
+        .await
+        .map_err(|e| AppError::ServiceUnavailable(format!("github oauth: {e}")))?
+        .json()
+        .await
+        .map_err(|e| AppError::ServiceUnavailable(format!("github oauth: {e}")))?;
+    let Some(fresh) = got.access_token else { return Ok(None) };
+    sqlx::query("update oauth_accounts set access_token_ciphertext = $2, refresh_token_ciphertext = coalesce($3, refresh_token_ciphertext), expires_at = $4, updated_at = now() where id = $1")
+        .bind(r.try_get::<Uuid, _>("id")?)
+        .bind(crate::tools::encrypt_token(&fresh).ok())
+        .bind(got.refresh_token.as_deref().and_then(|t| crate::tools::encrypt_token(t).ok()))
+        .bind(got.expires_in.map(|s| Utc::now() + chrono::Duration::seconds(s)))
+        .execute(&state.db)
+        .await?;
+    Ok(Some((installation, fresh)))
+}
+
+/// Takes one repository (owner/name) away from the person's installation:
+/// GitHub's "remove a repository from an app installation", which needs
+/// their own token and an installation set to selected repositories.
+pub async fn remove_repo(state: &AppState, user_id: Uuid, repo: &str) -> AppResult<()> {
+    let Some(cfg) = app_config() else { return Err(AppError::BadRequest("The GitHub App isn't set up on this server yet.".into())) };
+    let Some((installation, token)) = user_token(state, user_id).await? else {
+        return Err(AppError::Conflict("Connect GitHub again so we can change the app's repositories for you.".into()));
+    };
+    // The repository's id, read through the app.
+    let app = installation_token(cfg, installation).await?;
+    let info: Value = http()
+        .get(format!("{API}/repos/{repo}"))
+        .header(header::ACCEPT, "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .bearer_auth(&app)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| AppError::NotFound(format!("the app can't see {repo}: {e}")))?
+        .json()
+        .await
+        .map_err(|e| AppError::ServiceUnavailable(format!("github: {e}")))?;
+    let id = info["id"].as_i64().ok_or_else(|| AppError::NotFound(format!("the app can't see {repo}")))?;
+    let resp = http()
+        .delete(format!("{API}/user/installations/{installation}/repositories/{id}"))
+        .header(header::ACCEPT, "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .bearer_auth(&token)
+        .send()
+        .await
+        .map_err(|e| AppError::ServiceUnavailable(format!("github: {e}")))?;
+    match resp.status().as_u16() {
+        204 => Ok(()),
+        422 => Err(AppError::BadRequest("GitHub only removes repositories when the app is set to Only selected, and keeps at least one. Change it on GitHub.".into())),
+        403 | 404 => Err(AppError::Forbidden("GitHub didn't let your account change this installation. An owner of the organisation can.".into())),
+        s => Err(AppError::ServiceUnavailable(format!("GitHub answered {s}"))),
     }
 }
 
