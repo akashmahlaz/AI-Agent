@@ -124,7 +124,7 @@ pub async fn save_file(
     headers: HeaderMap,
     Json(body): Json<SaveFile>,
 ) -> AppResult<Json<Value>> {
-    let (ws, task) = workspace_for(&state, &headers, id, TaskAccess::Write).await?;
+    let (ws, task) = workspace_for(&state, &headers, id, TaskAccess::Edit).await?;
     if body.content.len() > MAX_EDIT_BYTES {
         return Err(bad("file is too large"));
     }
@@ -139,6 +139,9 @@ pub async fn save_file(
     // can't send the write outside the workspace.
     let path = ws.resolve(&body.path).map_err(bad)?;
     tokio::fs::write(&path, body.content.as_bytes()).await.map_err(bad)?;
+    // A person's edit wins over the agent's: a running agent must read the
+    // file again before it writes it, and the thread hears of the edit.
+    crate::delta::human_saved(&state, id, task.workspace_id, task.member.user_id, &body.path).await;
     audit::write(&state.db, Audit::person(task.member.user_id, "task.file_saved").workspace(task.workspace_id).target("task", id, Some(&body.path)).after(json!({ "bytes": body.content.len() })).req(&headers)).await?;
     Ok(Json(json!({ "path": body.path, "bytes": body.content.len() })))
 }

@@ -21,6 +21,9 @@ import { REPO_RE } from './pickers'
 import { findPr } from './reply'
 import { savePref } from '@/lib/prefs'
 import type { DesignRun } from '@/lib/design'
+import { ThreadDock, submitDrafts } from './delta/dock'
+import { SelectionComment } from './delta/comments'
+import { useThread } from './delta/use-thread'
 
 export interface ChatProps {
   /** The open task; absent on the New task page. */
@@ -81,6 +84,10 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
   // Prefer the saved default, but only if its provider is connected.
   const fallback = providers?.defaultModel && models.includes(providers.defaultModel) ? providers.defaultModel : models[0]
   const chosenModel = model || fallback || ''
+  // The task's shared thread: only its owner runs the agent from the
+  // composer; teammates write to it through the thread.
+  const shared = useThread(conversationId)
+  const isOwner = !conversationId || !shared.data || shared.data.me.role === 'owner'
 
   // Tokens arrive far faster than the screen repaints, and every update
   // re-parses the reply's Markdown. Events collect in a buffer and are drawn
@@ -183,6 +190,8 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
     try {
       const chosenRepo = conversationId ? undefined : newRepo.trim() || undefined
       if (chosenRepo && !REPO_RE.test(chosenRepo)) throw new Error('Pick a repository as owner/name')
+      // Teammates' waiting drafts go to the agent with this message.
+      if (conversationId) await submitDrafts(conversationId)
       const run = await createRun({
         prompt,
         conversation_id: conversationId,
@@ -379,9 +388,11 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
               onReview={conversation?.repo ? panel?.onReview : undefined}
             />
             {conversationId && <RunStateCard conversationId={conversationId} busy={busy} wait={stream?.wait} onRun={setActiveRun} />}
+            {conversationId && <SelectionComment id={conversationId} scroller={scroller} />}
           </div>
           <div className="dock">
-            {composer}
+            {conversationId && <ThreadDock id={conversationId} busy={busy || !!shared.data?.running} />}
+            {isOwner && composer}
             <p className="hint">
               Agents work in a private cloud workspace for each task. Nothing reaches your repository until you open the pull request.
             </p>

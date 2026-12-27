@@ -853,6 +853,9 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
              Use the GitHub tools and workspace file tools instead."
         );
     }
+    // Shared thread: a file a person changed since the agent last read it
+    // can't be overwritten until the agent reads it again.
+    crate::delta::guard(ctx.conversation_id, tool_name, input)?;
     match tool_name {
         // Workspace-bounded tools
         "read_file" => read_file(ws, input).await,

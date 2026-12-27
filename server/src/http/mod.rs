@@ -18,7 +18,7 @@ mod v1;
 mod overview;
 mod sso_enforce;
 mod environments;
-mod error;
+pub(crate) mod error;
 pub(crate) mod repos;
 mod notices;
 pub(crate) mod hub;
@@ -36,7 +36,7 @@ mod logs;
 mod meta;
 pub(crate) mod pull_request;
 mod repo_profile;
-mod perm;
+pub(crate) mod perm;
 pub(crate) mod plans;
 pub(crate) mod org_providers;
 pub(crate) mod policy;
@@ -269,6 +269,23 @@ pub fn router(state: AppState) -> Router {
         .route("/agent/conversations/{id}/retry", post(run_states::retry))
         .route("/agent/conversations/{id}/conflicts", get(run_states::conflicts))
         .route("/agent/conversations/{id}/rebase", post(run_states::rebase))
+        // Shared threads (Delta-style): members, drafts, steering, comments, verdicts, undo.
+        .route("/agent/conversations/{id}/thread", get(crate::delta::http::get).patch(crate::delta::http::settings))
+        .route("/agent/conversations/{id}/thread/people", get(crate::delta::http::people))
+        .route("/agent/conversations/{id}/thread/members", post(crate::delta::http::add_member))
+        .route("/agent/conversations/{id}/thread/members/{uid}", patch(crate::delta::http::set_role).delete(crate::delta::http::remove_member))
+        .route("/agent/conversations/{id}/thread/join", post(crate::delta::http::join))
+        .route("/agent/conversations/{id}/thread/events", get(crate::delta::http::events))
+        .route("/agent/conversations/{id}/thread/draft", put(crate::delta::http::draft))
+        .route("/agent/conversations/{id}/thread/send", post(crate::delta::http::send))
+        .route("/agent/conversations/{id}/thread/queue/{seq}", delete(crate::delta::http::withdraw))
+        .route("/agent/conversations/{id}/thread/presence", post(crate::delta::http::presence))
+        .route("/agent/conversations/{id}/thread/comments", get(crate::delta::http::comments).post(crate::delta::http::add_comment))
+        .route("/agent/conversations/{id}/thread/comments/{cid}", patch(crate::delta::http::patch_comment))
+        .route("/agent/conversations/{id}/thread/verdict", post(crate::delta::http::verdict))
+        .route("/agent/conversations/{id}/thread/steps", get(crate::delta::http::steps))
+        .route("/agent/conversations/{id}/thread/steps/{sid}/undo", post(crate::delta::http::undo))
+        .route("/agent/conversations/{id}/thread/credits", get(crate::delta::http::credits))
         .route("/agent-skills", get(agent_skills::list_agent_skills))
         .route("/skills", get(agent_skills::list).post(agent_skills::create))
         .route("/skills/{id}", patch(agent_skills::set_enabled))

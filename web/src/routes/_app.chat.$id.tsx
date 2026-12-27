@@ -9,6 +9,7 @@ import { conversationQuery } from '@/lib/queries'
 import { apiFetch } from '@/lib/api'
 import { queryClient } from '@/lib/query'
 import { splitDiff } from '@/lib/diff'
+import { ThreadBar } from '@/app/delta/people'
 
 export const Route = createFileRoute('/_app/chat/$id')({
   validateSearch: (s: Record<string, unknown>): { run?: string; design?: string } => ({
@@ -100,6 +101,13 @@ function TaskPage() {
 
   const extra = (
     <>
+      <ThreadBar
+        id={id}
+        onFollow={(path) => {
+          setFocus((f) => ({ path, n: (f?.n ?? 0) + 1 }))
+          setPanel('review')
+        }}
+      />
       {designs.length > 0 && (
         <button type="button" className="iconbtn" aria-label="Open the design canvas" title="Design canvas" onClick={() => setStudio(null)}>
           <Palette />
