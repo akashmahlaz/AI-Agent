@@ -766,7 +766,7 @@ pub fn prompt(req: &DesignReq, ws: &Workspace, has_repo: bool) -> String {
                  Give each element meaningful class names. Device: {device}.\n\
                  The person watches the canvas while you draw, so call `design_canvas` once per artboard, in the order a person meets the screens, with mode merge and the same slug every time. \
                  Put each artboard in a `group` (a canvas row such as \"Flow\" or \"Options for Pay\"), and set `links` to the screens it leads to so the canvas draws the flow. \
-                 On every element that leads to another screen (a button, a card, a tab), add `data-go=\"<artboard id>\"` so the person can tap through it in Prototype. \
+                 On every element that leads to another screen (a button, a card, a tab), add `data-go=\"<artboard id>\"` so the person can tap through it when they press Play. Use real <input> and <button> elements so fields take typing, and put `data-go` on a form too when submitting it moves on. \
                  Keep each artboard compact, under about 12,000 characters of HTML, so one call always fits in a reply: one short <style> block, no repeated inline styles, no long SVG paths. If a call is cut off or fails, draw that artboard again, shorter, and go on with the rest. \
                  {kind}\n"
             ));
