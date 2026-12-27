@@ -448,7 +448,7 @@ fn all_tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "publish_changes",
-            "Commit every change in the checked-out repository and push it to this task's own branch on GitHub. It never opens a pull request: the person opens it from the review page when they are ready. It refuses the repository's default branch, the branch the task started from, and any branch that was on GitHub before this task pushed it. Only available when the conversation has a repository.",
+            "Commit every change in the checked-out repository on this task's own branch, in the workspace. Nothing reaches GitHub from here: the person reviews the change and opens the pull request from the review page, which pushes the branch then. Call it when the work is done and checked. Only available when the conversation has a repository.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -1505,10 +1505,6 @@ async fn publish_changes(ctx: &AgentContext, input: &Value) -> Result<Value> {
     let conversation_id = ctx
         .conversation_id
         .ok_or_else(|| anyhow!("this run isn't tied to a task, so it has no branch to push"))?;
-    let token = ctx
-        .github_token
-        .as_deref()
-        .ok_or_else(|| anyhow!("GitHub is not connected; ask the user to connect GitHub"))?;
     let title = args.title.trim();
     if title.is_empty() || title.len() > 200 {
         bail!("title must be 1 to 200 characters");
@@ -1518,43 +1514,20 @@ async fn publish_changes(ctx: &AgentContext, input: &Value) -> Result<Value> {
         .ok_or_else(|| anyhow!("this task has no repository"))?;
     if let Some(asked) = args.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
         if asked != task.work {
-            bail!(
-                "this task pushes only to its own branch `{}`; leave `branch` out",
-                task.work
-            );
+            bail!("this task commits only to its own branch `{}`; leave `branch` out", task.work);
         }
     }
-    let pushed = super::publish::push(
-        &ctx.db,
-        &ctx.http,
-        token,
-        ctx.workspace.root(),
-        conversation_id,
-        ctx.user_id,
-        title,
-    )
-    .await?;
-    let ws: Option<Uuid> = sqlx::query_scalar("select workspace_id from conversations where id = $1")
-        .bind(conversation_id)
-        .fetch_optional(&ctx.db)
-        .await
-        .ok()
-        .flatten()
-        .flatten();
-    crate::http::audit::write_logged(
-        &ctx.db,
-        crate::http::audit::Audit::agent(ctx.user_id, "agent.pushed")
-            .workspace_opt(ws)
-            .target("task", conversation_id, Some(&pushed.repo))
-            .after(json!({ "branch": pushed.branch, "base": pushed.started_from })),
-    )
-    .await;
+    // Nothing reaches GitHub until the person opens the pull request from
+    // the review page; that push makes the same branch checks.
+    let commits = super::git::commit_local(ctx.workspace.root(), &task.work, title).await?;
+    if commits == 0 {
+        bail!("nothing to commit: there are no changes on top of the base branch");
+    }
     Ok(json!({
-        "pushed": true,
-        "repo": pushed.repo,
-        "branch": pushed.branch,
-        "base": pushed.started_from,
-        "pull_request": "not opened: the person opens it from the review page",
+        "committed": true,
+        "branch": task.work,
+        "commits": commits,
+        "github": "not pushed: the person reviews the change and opens the pull request from the review page, which pushes the branch",
     }))
 }
 

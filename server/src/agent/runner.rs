@@ -86,8 +86,8 @@ fn tool_messages(name: &str, args: &Value) -> (String, String) {
         ),
         "exec" => (format!("Running{}", target_md), format!("Ran{}", target_md)),
         "publish_changes" => (
-            "Pushing to this task's branch".to_owned(),
-            "Pushed to this task's branch".to_owned(),
+            "Committing on this task's branch".to_owned(),
+            "Committed on this task's branch".to_owned(),
         ),
         "github_get_status" => (
             "Checking GitHub connection".to_owned(),
@@ -580,13 +580,13 @@ fn system_message(spec: &RunnerSpec) -> String {
         let publish = match spec.role() {
             "solo" | "reviewer" => format!(
                 " When the change is done, call `publish_changes` once with a \
-                 short commit message; it commits and pushes this task's own branch `{work}`. It never opens a pull \
-                 request and you can't open one: the person opens it from the review page. Then reply with what \
-                 changed, how you tested it, and that the work is on `{work}`, ready for review."
+                 short commit message; it commits on this task's own branch `{work}` in the workspace. Nothing goes to \
+                 GitHub until the person reviews it and opens the pull request from the review page. Then reply with \
+                 what changed, how you tested it, and that it is ready for review."
             ),
-            "coder" if coder_pushes => format!(" When the change is done, call `publish_changes` once with a short commit message; it pushes this task's own branch `{work}` and never opens a pull request (the person opens it from the review page)."),
-            _ if spec.team.as_deref().is_some_and(TeamConfig::coder_publishes) => format!(" The Coder pushes the task's own branch `{work}` when the change is done; the person opens the pull request."),
-            _ => format!(" The Reviewer pushes the task's own branch `{work}` when it approves; the person opens the pull request."),
+            "coder" if coder_pushes => format!(" When the change is done, call `publish_changes` once with a short commit message; it commits on this task's own branch `{work}` (the person pushes it by opening the pull request from the review page)."),
+            _ if spec.team.as_deref().is_some_and(TeamConfig::coder_publishes) => format!(" The Coder commits on the task's own branch `{work}` when the change is done; the person opens the pull request."),
+            _ => format!(" The Reviewer commits on the task's own branch `{work}` when it approves; the person opens the pull request."),
         };
         text.push_str(&format!(
             "\n\n<repository>\nThe GitHub repository {repo} is checked out at the workspace root. \

@@ -115,6 +115,7 @@ pub struct Pushed {
     pub branch: String,
     pub default_branch: String,
     /// The branch the task started from (the clone's branch).
+    #[allow(dead_code)]
     pub started_from: String,
 }
 

@@ -117,6 +117,37 @@ pub async fn ensure_checkout(root: &Path, repo: &str, branch: Option<&str>, toke
 /// Commit the workspace's changes on `branch` and push it. Returns the
 /// branch the clone started from. Never opens a pull request, and pushes
 /// only `branch` (no other ref, never with force).
+/// Commits everything in the checkout onto the task's branch, inside the
+/// sandbox, without pushing (the agent's `publish_changes`). Returns how many
+/// commits the branch has on top of its base.
+pub async fn commit_local(root: &Path, branch: &str, message: &str) -> Result<u64> {
+    if !sandbox::available() {
+        bail!("committing needs the sandbox, which is not available on this server");
+    }
+    if !root.join(".git").exists() {
+        bail!("this conversation has no repository checked out");
+    }
+    let q = |s: &str| shell_words::quote(s).into_owned();
+    let script = format!(
+        "set -e\n\
+         base=$(git config operon.base)\n\
+         git checkout -q -B {br}\n\
+         git add -A\n\
+         git -c core.hooksPath=/dev/null commit -q -m {msg} || true\n\
+         git rev-list --count \"origin/$base..HEAD\"",
+        br = q(branch),
+        msg = q(message),
+    );
+    let out = timeout(Duration::from_secs(120), sandbox::shell(&script, root, root).output())
+        .await
+        .map_err(|_| anyhow!("committing timed out"))?
+        .context("running the commit step")?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().parse().unwrap_or(0))
+}
+
 pub async fn publish(root: &Path, repo: &str, token: &str, branch: &str, message: &str) -> Result<String> {
     if !sandbox::available() {
         bail!("publishing needs the sandbox, which is not available on this server");
