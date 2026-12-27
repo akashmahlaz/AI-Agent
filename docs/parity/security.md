@@ -64,7 +64,7 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 | security-056 | 06 GitHub | Show CI results next to the task | Checks permission "Show your CI results next to the task" | missing | GET /agent/conversations/{id}/checks reading check runs for the task branch |
 | security-057 | 06 GitHub | Start a task from an issue | Issues permission "Lets you start a task from an issue" | missing | Issue picker in the composer + GET /integrations/github/issues |
 | security-058 | 07 Models | Copy and four specs | Never train; you pick where it goes; minimal context; visible in thread | real (content) | nothing |
-| security-059 | 07 Models | Restrict providers per organization | "You can restrict which providers an organization may use." | missing (built drops the sentence) | Org policy table + enforcement in run creation (shared with org-providers.html) |
+| security-059 | 07 Models | Restrict providers per organization | "You can restrict which providers an organization may use." | real (content) | nothing (the sentence is back: the workspace policy's providers are checked when a task starts and by the model-call gateway on every call) |
 | security-060 | 07 Models | Every model call listed in the task, with its files | Model-call list per task | missing | Store each model request (provider, model, files included, tokens) per run and show it in the thread |
 | security-061 | 08 People | "Only with your permission" | Support sees a task only when you share it from the app, for a time you choose | missing (built: "only when you ask us to") | "Share with support" action: POST /agent/conversations/{id}/support-access {until} + staff read path gated by it |
 | security-062 | 08 People | Least privilege, strong sign-in, recorded access | Per-session prod access, hardware keys + SSO, access logged and reviewed weekly | missing (built marks the last two "Planned") | BLOCKED: operational practice for the team (bastion/just-in-time access, audit log of production access) |
@@ -99,4 +99,4 @@ The built page rewrote much of the copy to describe what is true today (a bubble
 - Business/BLOCKED: SOC 2, pen test, counsel-reviewed DPA, written policy PDFs, staffed security inbox, operational access controls
 
 ## Counts
-real: 18 · real (client only): 19 · sample: 0 · simulated: 1 · missing: 17 · differs: 23 · total: 78
+real: 19 · real (client only): 19 · sample: 0 · simulated: 1 · missing: 16 · differs: 23 · total: 78
