@@ -15,7 +15,7 @@ import { ago } from '@/lib/time'
 import { findPr, type PrInfo } from './reply'
 import { changesQuery, type Changes } from './review-panel'
 import { ORG_ROLE } from './org/api'
-import { TeamNav, WorkspaceSwitcher } from './org/team-sidebar'
+import { ProjectsNav, TeamNav, WorkspaceSwitcher } from './org/team-sidebar'
 import { useWorkspace } from './org/workspace'
 import { usePalette } from './palette/host'
 import { useTheme } from '@/lib/theme'
@@ -147,7 +147,7 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
       </Link>
       <button
         type="button"
-        className={'search' + (team ? ' tight' : '')}
+        className={'search tight'}
         style={{ width: '100%', textAlign: 'left' }}
         onClick={() => {
           onClose()
@@ -158,6 +158,7 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
         Search
         <kbd style={{ marginLeft: 'auto', font: '11px var(--mono)' }}>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
       </button>
+      <ProjectsNav />
       {team && <TeamNav />}
       <nav className="tasks" aria-label="Tasks">
         {isLoading && <p className="tnote">Loading tasks…</p>}

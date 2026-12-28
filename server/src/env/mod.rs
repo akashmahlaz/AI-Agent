@@ -138,11 +138,36 @@ pub async fn secrets_for(db: &sqlx::PgPool, workspace_id: Uuid, repo: &str, phas
     .bind(if phase == Phase::Setup { "setup" } else { "agents" })
     .fetch_all(db)
     .await?;
-    let mut out = Vec::with_capacity(rows.len());
+    let mut out = opened(rows)?;
+    // The project's own test values win over the shared ones.
+    let own = sqlx::query("select s.name, s.ciphertext from project_secrets s join projects p on p.id = s.project_id where p.workspace_id = $1 and p.repo = lower($2) and s.env = 'test'")
+        .bind(workspace_id)
+        .bind(repo)
+        .fetch_all(db)
+        .await?;
+    out.extend(opened(own)?);
+    Ok(out.into_iter().collect())
+}
+
+/// The test values of a project that is one task without a repository.
+pub async fn secrets_for_task(db: &sqlx::PgPool, workspace_id: Uuid, conversation: Uuid) -> Result<Vec<(String, String)>> {
+    if let Err(e) = crate::http::kms::unlock(db, workspace_id).await {
+        tracing::warn!(workspace = %workspace_id, "the workspace's encryption key didn't answer: {e}");
+    }
+    let rows = sqlx::query("select s.name, s.ciphertext from project_secrets s join projects p on p.id = s.project_id where p.workspace_id = $1 and p.conversation_id = $2 and s.env = 'test'")
+        .bind(workspace_id)
+        .bind(conversation)
+        .fetch_all(db)
+        .await?;
+    Ok(opened(rows)?.into_iter().collect())
+}
+
+fn opened(rows: Vec<sqlx::postgres::PgRow>) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut out = std::collections::BTreeMap::new();
     for r in rows {
         let name: String = r.try_get("name")?;
         match crate::tools::crypto::decrypt_token(&r.try_get::<String, _>("ciphertext")?) {
-            Ok(v) => out.push((name, v)),
+            Ok(v) => drop(out.insert(name, v)),
             Err(e) => tracing::warn!(secret = %name, error = %e, "secret could not be decrypted; left out"),
         }
     }

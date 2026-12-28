@@ -48,7 +48,7 @@ async fn me(state: &AppState, headers: &HeaderMap) -> AppResult<(perm::Authed, M
 }
 
 /// The repositories the workspace works in (lower-case owner/name).
-async fn connected(state: &AppState, m: &Member) -> AppResult<Vec<String>> {
+pub(super) async fn connected(state: &AppState, m: &Member) -> AppResult<Vec<String>> {
     Ok(sqlx::query_scalar(
         "select repo from (select lower(repo) as repo from workspace_repos where workspace_id = $1
            union select lower(gr.repo) from group_repos gr join groups g on g.id = gr.group_id where g.workspace_id = $1

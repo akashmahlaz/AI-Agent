@@ -32,6 +32,8 @@ import { useThread } from './delta/use-thread'
 export interface ChatProps {
   /** The open task; absent on the New task page. */
   conversation?: ConversationDetail
+  /** The repository a new task starts with (owner/name). */
+  startRepo?: string
   /** A run to attach to on mount (set right after a new task starts). */
   runId?: string
   /** More controls for the top bar (compaction). */
@@ -83,7 +85,7 @@ const loadLevel = (): ReasoningLevel => {
   }
 }
 
-export function Chat({ conversation, runId, extra, counts = null, panel, outbox, designs, onBusy, onEvents, fileOutbox, designing, onDesignMode, canvas, designAbove, afterThread, designSide }: ChatProps) {
+export function Chat({ conversation, startRepo = '', runId, extra, counts = null, panel, outbox, designs, onBusy, onEvents, fileOutbox, designing, onDesignMode, canvas, designAbove, afterThread, designSide }: ChatProps) {
   const conversationId = conversation?._id
   const stored = useMemo(() => conversation?.messages ?? [], [conversation])
   const navigate = useNavigate()
@@ -123,7 +125,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
   const [model, setModel] = useState('')
   const [level, setLevel] = useState<ReasoningLevel>(loadLevel)
   // The repository and branches are chosen when a task starts and stay with it.
-  const [newRepo, setNewRepo] = useState('')
+  const [newRepo, setNewRepo] = useState(startRepo)
   const [base, setBase] = useState('')
   const [workBranch, setWorkBranch] = useState('')
   // Prefer the saved default, but only if its provider is connected.

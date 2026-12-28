@@ -1,12 +1,16 @@
 // The bar over the thread: the task's title and state, Review +N −M and the one
 // button that takes the work out (GitHub, or the code itself).
 import type { ReactNode } from 'react'
+import { Link } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
 import type { ConversationDetail } from '@/lib/queries'
 import { useSidebar } from '@/lib/sidebar'
 import { ago } from '@/lib/time'
 import { Elapsed } from './elapsed'
 import type { PrInfo } from './reply'
+import { useWorkspaceId } from './org/workspace'
+import { projectsQuery } from './projects/data'
 import { SaveCode } from './save-code'
 import { Ship } from './ship'
 
@@ -95,6 +99,10 @@ function ReviewButton({ task }: { task: TaskBar }) {
 function SubLine({ task }: { task: TaskBar }) {
   const { conversation: c, busy, runStart, pr, counts } = task
   const branch = c.workBranch || c.branch
+  const ws = useWorkspaceId() ?? ''
+  // Asked again when a run ends: the task may have become a project.
+  const { data: projects } = useQuery({ ...projectsQuery(ws), queryKey: [...projectsQuery(ws).queryKey, busy], enabled: !!ws, staleTime: 60_000 })
+  const project = projects?.find((p) => (c.repo ? p.repo === c.repo.toLowerCase() : p.task === c._id))
   const updated = ago(c.updatedAt)
   const state = busy ? (
     <>
@@ -111,14 +119,20 @@ function SubLine({ task }: { task: TaskBar }) {
   )
   return (
     <small>
-      {c.repo && <span title={c.repo}>{c.repo.split('/')[1]}</span>}
+      {project ? (
+        <Link to="/projects/$id" params={{ id: project.id }} title="Open the project">
+          {project.name}
+        </Link>
+      ) : (
+        c.repo && <span title={c.repo}>{c.repo.split('/')[1]}</span>
+      )}
       {c.repo && branch && (
         <>
           <span className="sep2">·</span>
           <span className="mono br">{branch}</span>
         </>
       )}
-      {c.repo && <span>·</span>}
+      {(c.repo || project) && <span>·</span>}
       <span className="live">{state}</span>
     </small>
   )

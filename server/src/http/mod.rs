@@ -21,6 +21,7 @@ mod sso_enforce;
 mod environments;
 pub(crate) mod error;
 pub(crate) mod repos;
+mod projects;
 mod repository;
 mod ship;
 mod notices;
@@ -362,6 +363,7 @@ pub fn router(state: AppState) -> Router {
         .merge(automations::routes())
         .merge(hub::routes())
         .merge(repos::routes())
+        .merge(projects::routes())
         .merge(notices::routes())
         .merge(status::routes())
         .merge(subscribe::routes())

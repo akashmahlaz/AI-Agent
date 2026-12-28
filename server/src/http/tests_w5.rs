@@ -1002,3 +1002,90 @@ async fn only_the_starter_pushes_to_the_base_branch() {
     say(p.id, "user", "good, push to main").await.unwrap();
     assert!(person_asked_for_push(&st.db, id, p.id, None, "main").await);
 }
+
+/// Every repository and every task with code is a project; its secrets are
+/// write-only, the agents get test values only, and moving to GitHub keeps
+/// the name and secrets.
+#[tokio::test]
+async fn projects_hold_tasks_and_secrets() {
+    use super::projects;
+    let st = st!();
+    let p = person(&st, "Ravi").await;
+    let other = person(&st, "Simran").await;
+    let task = |title: &'static str, repo: Option<&'static str>| {
+        let (st, user) = (st.clone(), p.id);
+        async move {
+            let id = Uuid::now_v7();
+            sqlx::query("insert into conversations (id, user_id, title, channel, repo) values ($1, $2, $3, 'coding', $4)").bind(id).bind(user).bind(title).bind(repo).execute(&st.db).await.unwrap();
+            id
+        }
+    };
+    let file = |id: Uuid, path: &'static str| {
+        let st = st.clone();
+        async move { drop(sqlx::query("insert into task_files (conversation_id, path, hash, data) values ($1, $2, 'h', 'd')").bind(id).bind(path).execute(&st.db).await.unwrap()) }
+    };
+    let shop = task("Chai shop", None).await;
+    file(shop, "index.html").await;
+    let drawing = task("Just a drawing", None).await;
+    file(drawing, ".lovecode/designs/a/index.html").await;
+    task("Only a question", None).await;
+    task("Fix the menu", Some("Ravi/Bakery")).await;
+    task("Add photos", Some("ravi/bakery")).await;
+
+    let list = |t: &str| projects::list(State(st.clone()), h(t));
+    let l = list(&p.token).await.unwrap().0["projects"].as_array().unwrap().clone();
+    let mut names: Vec<&str> = l.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["Chai shop", "bakery"]);
+    assert_eq!(list(&p.token).await.unwrap().0["projects"].as_array().unwrap().len(), 2, "listing again makes no more");
+    assert!(list(&other.token).await.unwrap().0["projects"].as_array().unwrap().is_empty());
+    let id = |n: &str| l.iter().find(|x| x["name"] == n).unwrap()["id"].as_str().unwrap().parse::<Uuid>().unwrap();
+    let (chai, bakery) = (id("Chai shop"), id("bakery"));
+    let home = |t: &str, id: Uuid| projects::home(State(st.clone()), h(t), Path(id));
+    let b = home(&p.token, bakery).await.unwrap().0;
+    assert_eq!((b["tasks"].as_array().unwrap().len(), &b["canStart"], &b["canSecrets"]), (2, &json!(true), &json!(true)));
+    assert_eq!(status(&home(&other.token, chai).await.unwrap_err()), StatusCode::NOT_FOUND);
+
+    let set = |t: &str, id: Uuid, n: &str, v: Value| projects::set_secret(State(st.clone()), h(t), Path((id, n.to_owned())), body(v));
+    assert_eq!(status(&set(&p.token, chai, "bad-name", json!({ "test": "x" })).await.unwrap_err()), StatusCode::BAD_REQUEST);
+    assert_eq!(status(&set(&p.token, chai, "KEY", json!({ "test": "" })).await.unwrap_err()), StatusCode::BAD_REQUEST);
+    assert_eq!(status(&set(&other.token, chai, "KEY", json!({ "test": "x" })).await.unwrap_err()), StatusCode::NOT_FOUND);
+    set(&p.token, chai, "STRIPE_KEY", json!({ "test": "test-value-1", "live": "live-value-1" })).await.unwrap();
+    set(&p.token, chai, "ONLY_LIVE", json!({ "live": "live-value-2" })).await.unwrap();
+    set(&p.token, bakery, "STRIPE_KEY", json!({ "test": "test-bakery" })).await.unwrap();
+    set(&p.token, chai, "STRIPE_KEY", json!({ "test": "test-value-3" })).await.unwrap();
+    let c = home(&p.token, chai).await.unwrap().0;
+    assert_eq!(c["secrets"].as_array().unwrap().iter().map(|s| (s["name"].as_str().unwrap(), s["test"] == true, s["live"] == true)).collect::<Vec<_>>(), [("ONLY_LIVE", false, true), ("STRIPE_KEY", true, true)]);
+    assert!(!c.to_string().contains("-value-"));
+    let stored: Vec<String> = sqlx::query_scalar("select ciphertext from project_secrets where project_id = $1").bind(chai).fetch_all(&st.db).await.unwrap();
+    assert!(stored.len() == 3 && stored.iter().all(|s| !s.contains("-value-")));
+
+    // The agents: test values, each project its own, over the shared ones.
+    let ws: Uuid = sqlx::query_scalar("select workspace_id from projects where id = $1").bind(chai).fetch_one(&st.db).await.unwrap();
+    let one = |v: &str| vec![("STRIPE_KEY".to_owned(), v.to_owned())];
+    assert_eq!(crate::env::secrets_for_task(&st.db, ws, shop).await.unwrap(), one("test-value-3"));
+    environments::add_secret(State(st.clone()), h(&p.token), body(json!({ "name": "STRIPE_KEY", "value": "shared", "exposure": "agents", "scope": "all" }))).await.unwrap();
+    assert_eq!(crate::env::secrets_for(&st.db, ws, "Ravi/Bakery", crate::env::Phase::Agents).await.unwrap(), one("test-bakery"));
+    projects::delete_secret(State(st.clone()), h(&p.token), Path((bakery, "STRIPE_KEY".into()))).await.unwrap();
+    assert_eq!(crate::env::secrets_for(&st.db, ws, "Ravi/Bakery", crate::env::Phase::Agents).await.unwrap(), one("shared"));
+    assert_eq!(home(&p.token, bakery).await.unwrap().0["shared"], json!(["STRIPE_KEY"]));
+
+    projects::rename(State(st.clone()), h(&p.token), Path(chai), body(json!({ "name": "Ravi's chai" }))).await.unwrap();
+    let d = projects::deploys(State(st.clone()), h(&p.token), Path(chai)).await.unwrap().0;
+    assert_eq!((&d["why"], d["deploys"].as_array().unwrap().len()), (&json!("no_repo"), 0));
+
+    // The code goes to a repository that was already listed.
+    sqlx::query("insert into projects (id, workspace_id, name, repo) values ($1, $2, 'chai', 'ravi/chai')").bind(Uuid::now_v7()).bind(ws).execute(&st.db).await.unwrap();
+    sqlx::query("update conversations set repo = 'Ravi/Chai' where id = $1").bind(shop).execute(&st.db).await.unwrap();
+    projects::moved_to_repo(&st.db, shop, "Ravi/Chai").await.unwrap();
+    let c = home(&p.token, chai).await.unwrap().0;
+    assert_eq!((&c["name"], &c["repo"], c["secrets"].as_array().unwrap().len(), c["tasks"].as_array().unwrap().len()), (&json!("Ravi's chai"), &json!("ravi/chai"), 2, 1));
+    assert_eq!(list(&p.token).await.unwrap().0["projects"].as_array().unwrap().len(), 2);
+
+    // Deleting the only task of a project without a repository deletes it.
+    sqlx::query("update conversations set repo = null where id = $1").bind(drawing).execute(&st.db).await.unwrap();
+    file(drawing, "app.js").await;
+    assert_eq!(list(&p.token).await.unwrap().0["projects"].as_array().unwrap().len(), 3);
+    sqlx::query("delete from conversations where id = $1").bind(drawing).execute(&st.db).await.unwrap();
+    assert_eq!(list(&p.token).await.unwrap().0["projects"].as_array().unwrap().len(), 2);
+}

@@ -192,11 +192,15 @@ async fn save_test(state: &AppState, ws: Uuid, outcome: &Result<[i64; 3], (usize
     Ok(())
 }
 
+/// Every store of the workspace's secrets: table, sealed column, key.
+const SEALED_IN: [(&str, &str, &str); 4] =
+    [("company_provider_keys", "secret_sealed", "id"), ("secrets", "ciphertext", "id"), ("project_secrets", "ciphertext", "id"), ("workspace_integrations", "token_ciphertext", "provider")];
+
 /// Seals every secret of the workspace again: with its data key when it
 /// has one in memory, else with the server's. Returns how many.
 async fn reseal(db: &PgPool, ws: Uuid) -> anyhow::Result<u64> {
     let mut n = 0u64;
-    for (table, col, key) in [("company_provider_keys", "secret_sealed", "id"), ("secrets", "ciphertext", "id"), ("workspace_integrations", "token_ciphertext", "provider")] {
+    for (table, col, key) in SEALED_IN {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!("select {key}::text as k, {col} as v from {table} where workspace_id = $1 and {col} is not null"))).bind(ws).fetch_all(db).await?;
         for r in rows {
             let (k, v): (String, String) = (r.try_get("k")?, r.try_get("v")?);
@@ -374,7 +378,7 @@ pub async fn rotate(State(state): State<AppState>, headers: HeaderMap, Path(ws):
     // Open with the old data key, seal with the new.
     let old: Vec<(String, String, String, String)> = {
         let mut out = vec![];
-        for (table, col, key) in [("company_provider_keys", "secret_sealed", "id"), ("secrets", "ciphertext", "id"), ("workspace_integrations", "token_ciphertext", "provider")] {
+        for (table, col, key) in SEALED_IN {
             let rows = sqlx::query(sqlx::AssertSqlSafe(format!("select {key}::text as k, {col} as v from {table} where workspace_id = $1 and {col} is not null"))).bind(ws).fetch_all(&state.db).await?;
             for r in rows {
                 let v: String = r.try_get("v")?;
@@ -419,7 +423,7 @@ pub async fn disconnect(State(state): State<AppState>, headers: HeaderMap, Path(
     unlock(&state.db, ws).await.map_err(|e| AppError::ServiceUnavailable(format!("Your key has to answer once more so we can re-lock everything with ours: {e}")))?;
     // Open with the workspace's data key, then seal with the server's.
     let mut opened = vec![];
-    for (table, col, key) in [("company_provider_keys", "secret_sealed", "id"), ("secrets", "ciphertext", "id"), ("workspace_integrations", "token_ciphertext", "provider")] {
+    for (table, col, key) in SEALED_IN {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!("select {key}::text as k, {col} as v from {table} where workspace_id = $1 and {col} like 'v2:%'"))).bind(ws).fetch_all(&state.db).await?;
         for r in rows {
             let v: String = r.try_get("v")?;

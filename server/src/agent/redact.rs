@@ -33,7 +33,6 @@ pub fn register(run: Uuid, secrets: impl IntoIterator<Item = String>) {
 }
 
 /// Adds secrets to a live run (an environment's, once loaded).
-#[allow(dead_code)]
 pub fn add(run: Uuid, secrets: impl IntoIterator<Item = String>) {
     register(run, secrets);
 }

@@ -1,0 +1,412 @@
+import { Link, useNavigate } from '@tanstack/react-router'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState, type ReactNode } from 'react'
+import * as Ic from '@/components/icons'
+import { Dialog } from '@/app/ui-kit/dialog'
+import { useToast } from '@/app/ui-kit/toast'
+import { connectGitHub } from '@/lib/github'
+import { ago } from '@/lib/time'
+import { bare, deploysQuery, projectQuery, projectsApi, said, type Deploy, type Project, type ProjectSecret, type ProjectTask } from './data'
+import { Failed, Mark, ProjectsFrame } from './frame'
+
+// /projects/$id: one app. What is live, the tasks that change it, its
+// deploys, its secrets, and what it is connected to.
+
+export function ProjectHome({ id }: { id: string }) {
+  const q = useQuery({ ...projectQuery(id), refetchInterval: (s) => (s.state.data?.tasks.some((t) => t.state === 'running') ? 5000 : false) })
+  const p = q.data
+  return (
+    <ProjectsFrame title={<Link to="/projects">Projects</Link>} sub={p?.name}>
+      {p ? <Body p={p} /> : q.isError ? <Failed error={q.error} retry={() => void q.refetch()} /> : <div className="sk pcard0" aria-busy="true" aria-label="Loading the project" />}
+    </ProjectsFrame>
+  )
+}
+
+function Body({ p }: { p: Project }) {
+  const qc = useQueryClient()
+  const [toastNode, toast] = useToast()
+  const [naming, setNaming] = useState(false)
+  const [secret, setSecret] = useState<ProjectSecret | 'new' | null>(null)
+  const d = useQuery({ ...deploysQuery(p.id), enabled: !!p.repo, refetchInterval: (s) => (s.state.data?.deploys.some((x) => x.state === 'pending' && Date.now() - Date.parse(x.at) < 30 * 60_000) ? 8000 : false) })
+  const site = d.data?.site ?? p.site
+  // "Not live" only when GitHub was asked and said so.
+  const asked = !p.repo || (!!d.data && !d.data.why)
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['project', p.id] })
+    void qc.invalidateQueries({ queryKey: ['projects'] })
+  }
+  const rename = useMutation({
+    mutationFn: (name: string) => projectsApi.rename(p.id, name),
+    onSuccess: () => {
+      setNaming(false)
+      refresh()
+    },
+  })
+  return (
+    <>
+      <div className="phero">
+        <Mark name={p.name} big />
+        <div className="tx">
+          <h1>
+            {p.name}
+            {p.canRename && (
+              <button type="button" className="iconbtn" aria-label="Rename the project" onClick={() => setNaming(true)}>
+                <Ic.Pencil />
+              </button>
+            )}
+          </h1>
+          <p>
+            {site ? <span className="tag ok">Live</span> : asked && <span className="tag">Not live yet</span>}
+            {site?.url ? (
+              <a href={site.url} target="_blank" rel="noreferrer">
+                {bare(site.url)}
+              </a>
+            ) : (
+              <span>{p.repo ?? 'The code is kept in your account'}</span>
+            )}
+          </p>
+        </div>
+        <div className="acts">
+          {site?.url && (
+            <a className="btn" href={site.url} target="_blank" rel="noreferrer">
+              Open site
+            </a>
+          )}
+          {p.canStart && <StartTask p={p} />}
+        </div>
+      </div>
+
+      <div className="pcols">
+        <div className="pcol">
+          <Block title="Tasks">
+            {p.tasks.length ? p.tasks.slice(0, 12).map((t) => <TaskLine key={t.id} t={t} />) : <div className="empty">No tasks yet.</div>}
+          </Block>
+          <Block title="Deploys">
+            <DeployList p={p} data={d.data} failed={d.isError} />
+          </Block>
+        </div>
+        <div className="pcol">
+          <Block
+            title="Secrets"
+            action={
+              p.canSecrets && (
+                <button type="button" className="btn sm" onClick={() => setSecret('new')}>
+                  Add
+                </button>
+              )
+            }
+          >
+            {p.secrets.map((s) => (
+              <div className="prow" key={s.name}>
+                <span className="rl">
+                  <code>{s.name}</code>
+                  <small>
+                    Test {s.test ? 'set' : 'missing'} · Live {s.live ? 'set' : 'missing'}
+                  </small>
+                </span>
+                {p.canSecrets && (
+                  <button type="button" className="btn sm ghost" aria-label={`Change ${s.name}`} onClick={() => setSecret(s)}>
+                    Change
+                  </button>
+                )}
+              </div>
+            ))}
+            {!p.secrets.length && <div className="empty">Keys and passwords the app needs, like a payment or database key. The agent uses the test values; live values are never given to it.</div>}
+            {p.shared.length > 0 && (
+              <div className="cfoot">
+                <small>
+                  Also from your workspace: <span className="mono">{p.shared.join(', ')}</span>
+                </small>
+                <Link className="btn sm ghost" to="/environments">
+                  Manage
+                </Link>
+              </div>
+            )}
+          </Block>
+          <Block title="Connected">
+            <Connected p={p} site={site} asked={asked} loading={!!p.repo && d.isPending} />
+          </Block>
+        </div>
+      </div>
+
+      <Dialog
+        open={naming}
+        title="Rename the project"
+        onClose={() => setNaming(false)}
+        onSubmit={(v, e) => {
+          if (v !== 'save') return
+          rename.mutate(String(new FormData(e.currentTarget).get('name') ?? ''))
+          return false
+        }}
+        actions={
+          <>
+            <button className="btn" value="cancel" formNoValidate>
+              Cancel
+            </button>
+            <button className="btn pri" value="save" disabled={rename.isPending}>
+              Rename
+            </button>
+          </>
+        }
+      >
+        <div className="fld">
+          <label htmlFor="pname">Name</label>
+          <input id="pname" name="name" className="inp" defaultValue={p.name} maxLength={80} required autoFocus />
+          {rename.error && <span className="err">{rename.error.message}</span>}
+        </div>
+      </Dialog>
+      {secret && (
+        <SecretDialog
+          key={secret === 'new' ? 'new' : secret.name}
+          p={p}
+          secret={secret === 'new' ? null : secret}
+          onClose={() => setSecret(null)}
+          onDone={(msg) => {
+            setSecret(null)
+            refresh()
+            toast(msg)
+          }}
+        />
+      )}
+      {toastNode}
+    </>
+  )
+}
+
+function Block({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="blk" aria-label={title}>
+      <h2>
+        {title}
+        <span className="sp" />
+        {action}
+      </h2>
+      <div className="card">{children}</div>
+    </section>
+  )
+}
+
+/** A repository takes many tasks; code without one lives in its own task. */
+function StartTask({ p }: { p: Project }) {
+  return p.repo ? (
+    <Link className="btn pri" to="/chat" search={{ repo: p.repo }}>
+      New task
+    </Link>
+  ) : (
+    <Link className="btn pri" to="/chat/$id" params={{ id: p.task! }}>
+      Continue building
+    </Link>
+  )
+}
+
+const STATE: Record<string, [string, string]> = {
+  needs_you: ['Needs you', 'tag warn'],
+  ready_for_review: ['Ready for review', 'tag blue'],
+  merged: ['Merged', 'tag ok'],
+  closed: ['Closed', 'tag'],
+}
+
+function TaskLine({ t }: { t: ProjectTask }) {
+  const s = t.state === 'pr_open' ? ([t.pr ? `PR #${t.pr}` : 'PR open', 'tag blue'] as const) : (STATE[t.state] ?? (t.pushed ? (['Pushed', 'tag ok'] as const) : null))
+  return (
+    <Link className="prow" to="/chat/$id" params={{ id: t.id }}>
+      <span className="rl">
+        <b>{t.title}</b>
+        <small>
+          {!t.mine && `${t.who} · `}
+          {said(ago(t.at))}
+          {t.added + t.removed > 0 && ` · +${t.added} −${t.removed}`}
+        </small>
+      </span>
+      {t.state === 'running' ? (
+        <span className="tag">
+          <span className="spin" /> Working
+        </span>
+      ) : (
+        s && <span className={s[1]}>{s[0]}</span>
+      )}
+    </Link>
+  )
+}
+
+const DEPLOY: Record<Deploy['state'], [string, string]> = {
+  live: ['Live', 'tag ok'],
+  replaced: ['Replaced', 'tag'],
+  failed: ['Failed', 'tag red'],
+  pending: ['Deploying', 'tag'],
+}
+
+function DeployList({ p, data, failed }: { p: Project; data?: { deploys: Deploy[]; why: string | null }; failed: boolean }) {
+  const navigate = useNavigate()
+  if (!p.repo) return <div className="empty">Not on the web yet. Put the code on GitHub from its task and connect that repository to a host like Vercel, and its deploys show here.</div>
+  if (failed || data?.why === 'github') return <div className="empty">GitHub didn’t answer. Open the page again in a moment.</div>
+  if (!data) return <div className="sk pwait" aria-busy="true" aria-label="Loading deploys" />
+  if (data.why === 'connect_github')
+    return (
+      <div className="empty">
+        <p>Connect GitHub to see this repository’s deploys.</p>
+        <button type="button" className="btn sm" onClick={() => void connectGitHub()}>
+          Connect GitHub
+        </button>
+      </div>
+    )
+  if (!data.deploys.length) return <div className="empty">No deploys yet. Connect this repository on Vercel, Netlify, Cloudflare or another host, and each push shows here on its own.</div>
+  // Only the newest of its kind is worth fixing: an older failure is history.
+  const newest = (d: Deploy) => data.deploys.find((x) => x.production === d.production) === d
+  const fix = (d: Deploy) => {
+    const text = `The ${d.host} deploy of commit ${d.sha.slice(0, 7)} ("${d.title}") failed${d.log ? `, log: ${d.log}` : ''}. Run the same build here, find the cause and fix it.`
+    try {
+      sessionStorage.setItem('operon:draft', text)
+    } catch {
+      // The new task opens without the text.
+    }
+    void navigate({ to: '/chat', search: { repo: p.repo! } })
+  }
+  return data.deploys.slice(0, 8).map((d) => (
+    <div className="prow" key={d.sha + d.at + d.production}>
+      <span className="rl">
+        <b>{d.title}</b>
+        <small>
+          <a href={d.commit} target="_blank" rel="noreferrer" className="mono">
+            {d.sha.slice(0, 7)}
+          </a>{' '}
+          · {d.host}
+          {!d.production && ' preview'} · {said(ago(d.at))}
+        </small>
+      </span>
+      {d.state === 'pending' ? (
+        <span className="tag">
+          <span className="spin" /> Deploying
+        </span>
+      ) : (
+        <span className={DEPLOY[d.state][1]}>{!d.production && d.state === 'live' ? 'Preview' : DEPLOY[d.state][0]}</span>
+      )}
+      {d.state === 'failed' && p.canStart && newest(d) ? (
+        <button type="button" className="btn sm" onClick={() => fix(d)}>
+          Fix it
+        </button>
+      ) : (
+        (d.url ?? d.log) && (
+          <a className="btn sm ghost" href={(d.state === 'failed' ? (d.log ?? d.url) : (d.url ?? d.log))!} target="_blank" rel="noreferrer">
+            {d.state === 'failed' || !d.url ? 'Log' : 'Visit'}
+          </a>
+        )
+      )}
+    </div>
+  ))
+}
+
+const RUNNER: Record<string, string> = { cloud: 'lovecode’s cloud', only: 'Your company’s runners only', first: 'Your company’s runners first' }
+const SETUP: Record<string, string> = { ok: 'Works', fail: 'Setup is failing', draft: 'Not finished', none: 'Standard, nothing to set up' }
+
+function Connected({ p, site, asked, loading }: { p: Project; site: Project['site']; asked: boolean; loading: boolean }) {
+  return (
+    <>
+      <div className="prow">
+        <span className="rl">
+          <b>Code</b>
+          <small>{p.repo ? `GitHub · ${p.repo}` : 'Kept in your account'}</small>
+        </span>
+        {p.repo ? (
+          <a className="btn sm ghost" href={`https://github.com/${p.repo}`} target="_blank" rel="noreferrer">
+            Open
+          </a>
+        ) : (
+          <Link className="btn sm ghost" to="/chat/$id" params={{ id: p.task! }}>
+            Get the code
+          </Link>
+        )}
+      </div>
+      <div className="prow">
+        <span className="rl">
+          <b>Host</b>
+          <small>{site?.host ? `${site.host} · found through GitHub` : loading ? 'Looking…' : !asked ? 'Not known: GitHub couldn’t be asked' : p.repo ? 'None found on GitHub' : 'None yet'}</small>
+        </span>
+      </div>
+      <div className="prow">
+        <span className="rl">
+          <b>Tasks run on</b>
+          <small>{RUNNER[p.runner] ?? p.runner}</small>
+        </span>
+      </div>
+      {p.repo && (
+        <div className="prow">
+          <span className="rl">
+            <b>Setup before a task</b>
+            <small>{SETUP[p.environment] ?? p.environment}</small>
+          </span>
+          <Link className="btn sm ghost" to="/environments">
+            Open
+          </Link>
+        </div>
+      )}
+    </>
+  )
+}
+
+function SecretDialog({ p, secret, onClose, onDone }: { p: Project; secret: ProjectSecret | null; onClose: () => void; onDone: (msg: string) => void }) {
+  const [name, setName] = useState(secret?.name ?? '')
+  const [test, setTest] = useState('')
+  const [live, setLive] = useState('')
+  const [sure, setSure] = useState(false)
+  const save = useMutation({
+    mutationFn: () => projectsApi.setSecret(p.id, name, { test: test || undefined, live: live || undefined }),
+    onSuccess: () => onDone(`${name} saved`),
+  })
+  const remove = useMutation({ mutationFn: () => projectsApi.deleteSecret(p.id, name), onSuccess: () => onDone(`${name} deleted`) })
+  const taken = !secret && p.secrets.some((s) => s.name === name)
+  const error = taken ? `${name} is already here. Close this and press Change next to it.` : (save.error ?? remove.error)?.message
+  const busy = save.isPending || remove.isPending
+  return (
+    <Dialog
+      open
+      title={secret ? `Change ${secret.name}` : 'Add a secret'}
+      sub="Encrypted when you save it. Nobody can read it here again, you included."
+      onClose={onClose}
+      onSubmit={(v) => {
+        if (v === 'save' && !busy && !taken) save.mutate()
+        if (v === 'delete' && !busy) sure ? remove.mutate() : setSure(true)
+        return v === 'cancel' ? undefined : false
+      }}
+      left={
+        secret && (
+          <button className="btn red sm" value="delete" formNoValidate disabled={busy}>
+            {sure ? 'Delete both values?' : 'Delete'}
+          </button>
+        )
+      }
+      actions={
+        <>
+          <button className="btn" value="cancel" formNoValidate>
+            Cancel
+          </button>
+          <button className="btn pri" value="save" disabled={busy || !name || !(test || live)}>
+            Save
+          </button>
+        </>
+      }
+    >
+      {!secret && (
+        <div className="fld">
+          <label htmlFor="sname">Name</label>
+          <input id="sname" className="inp mono" value={name} placeholder="STRIPE_KEY" autoComplete="off" spellCheck={false} maxLength={80} autoFocus onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '_'))} />
+        </div>
+      )}
+      <div className="fld">
+        <label htmlFor="stest">Test value</label>
+        <input id="stest" className="inp mono" type="password" autoComplete="new-password" value={test} placeholder={secret?.test ? 'Set. Paste a new one to replace it' : ''} onChange={(e) => setTest(e.target.value)} />
+        <span className="hint">The agent’s commands use this one while it builds and tests.</span>
+      </div>
+      <div className="fld">
+        <label htmlFor="slive">Live value</label>
+        <input id="slive" className="inp mono" type="password" autoComplete="new-password" value={live} placeholder={secret?.live ? 'Set. Paste a new one to replace it' : ''} onChange={(e) => setLive(e.target.value)} />
+        <span className="hint">Never given to the agent. Kept for publishing from here; it isn’t sent to your host yet.</span>
+      </div>
+      {error && (
+        <span className="err" role="alert" style={{ color: 'var(--del)', fontSize: 13 }}>
+          {error}
+        </span>
+      )}
+    </Dialog>
+  )
+}
