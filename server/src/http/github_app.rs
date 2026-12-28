@@ -352,7 +352,7 @@ struct LinkState {
     nonce: String,
 }
 
-fn sign(secret: &str, payload: &[u8]) -> AppResult<String> {
+pub(super) fn sign(secret: &str, payload: &[u8]) -> AppResult<String> {
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).map_err(|_| AppError::Internal("internal error".into()))?;
     mac.update(payload);
     Ok(Base64UrlUnpadded::encode_string(&mac.finalize().into_bytes()))

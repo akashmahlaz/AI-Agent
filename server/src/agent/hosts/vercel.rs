@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{Fail, Going, Site, ask, base, http, pack, sha1, slug};
 
-fn call(key: &Value, method: Method, path: &str) -> reqwest::RequestBuilder {
+pub(super) fn call(key: &Value, method: Method, path: &str) -> reqwest::RequestBuilder {
     let r = http().request(method, format!("{}{path}", base("vercel"))).bearer_auth(key["token"].as_str().unwrap_or_default());
     match key["team"].as_str().filter(|t| !t.is_empty()) {
         Some(t) => r.query(&[("teamId", t)]),
@@ -27,6 +27,23 @@ pub async fn check(token: &str) -> Result<(Value, String), Fail> {
     key["team"] = team.map(|t| t["id"].clone()).unwrap_or(Value::Null);
     let name = team.and_then(|t| t["name"].as_str()).or(user["username"].as_str()).unwrap_or("Vercel account").to_owned();
     Ok((key, name))
+}
+
+/// The person agreed on Vercel: its one-time code becomes a key. What it may
+/// do is set on the integration there.
+pub async fn exchange(id: &str, secret: &str, code: &str, back: &str) -> Result<(Value, String), Fail> {
+    let form = [("client_id", id), ("client_secret", secret), ("code", code), ("redirect_uri", back)];
+    let v = ask(http().post(format!("{}/v2/oauth/access_token", base("vercel"))).form(&form), "Vercel").await?;
+    let Some(token) = v["access_token"].as_str() else { return Err("Vercel gave no key.".into()) };
+    if v["expires_in"].is_number() {
+        return Err("The Vercel integration gives keys that expire within an hour. Turn that off in its settings on Vercel.".into());
+    }
+    let key = json!({ "token": token, "team": v["team_id"], "installation": v["installation_id"] });
+    let name = match v["team_id"].as_str() {
+        Some(t) => ask(call(&key, Method::GET, &format!("/v2/teams/{}", urlencoding::encode(t))), "Vercel").await.ok().and_then(|t| t["name"].as_str().map(str::to_owned)),
+        None => ask(call(&key, Method::GET, "/v2/user"), "Vercel").await.ok().and_then(|u| u["user"]["username"].as_str().map(str::to_owned)),
+    };
+    Ok((key, name.unwrap_or_else(|| "Vercel account".into())))
 }
 
 /// The project on Vercel: the one from last time, or a new one. A name

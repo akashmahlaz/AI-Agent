@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useWorkspaces } from '@/app/org/workspace'
 import { groupsQuery } from '@/app/org/api'
 import { githubReposQuery } from '@/lib/queries'
-import { hostsQuery, type HostId } from '@/app/hosts/data'
+import { cameBack, hostsQuery, type HostId } from '@/app/hosts/data'
 import { listen } from '@/lib/live'
 import { getUser } from '@/lib/api'
 import { connectGitHub } from '@/lib/github'
@@ -120,6 +120,17 @@ export function IntegrationsPage() {
   const lq = useQuery({ ...gateQuery(ws), enabled: !!ws })
   const hq = useQuery({ ...hostsQuery(ws), enabled: !!ws })
   const [hostId, setHostId] = useState<HostId | null>(null)
+  // Back from Vercel's page.
+  const [back, setBack] = useState(false)
+  useEffect(() => {
+    if (cameBack()) setBack(true)
+  }, [])
+  const vercelOn = hq.data?.hosts.find((h) => h.id === 'vercel')?.connected
+  useEffect(() => {
+    if (!back || vercelOn === undefined) return
+    setBack(false)
+    toast(vercelOn ? 'Vercel is connected' : 'Vercel was not connected. Try once more.')
+  }, [back, vercelOn, toast])
   const gq = useQuery({ ...groupsQuery(ws), enabled: !!ws && wsNow?.kind === 'team' })
   const rq = useQuery({ ...githubReposQuery, enabled: !!ws && wsNow?.kind === 'personal' })
   const live = !!iq.data

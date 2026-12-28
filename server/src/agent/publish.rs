@@ -257,25 +257,36 @@ pub fn asks_for_workflow(text: &str) -> bool {
 }
 
 /// The newest words this run got from the person who started the task: the
-/// task's last message, or one sent while the agent worked.
+/// task's last message, one sent while the agent worked, or their answer to
+/// its question.
 pub async fn person_asked_for_push(db: &PgPool, conversation: Uuid, user: Uuid, run: Option<Uuid>, base: &str) -> bool {
     person_said(db, conversation, user, run, |t| asks_for_push(t, base)).await
 }
 
 /// Whether those words ask for something, as `asks` reads them.
 pub async fn person_said(db: &PgPool, conversation: Uuid, user: Uuid, run: Option<Uuid>, asks: impl Fn(&str) -> bool) -> bool {
+    // A run that goes on after a restart starts with our words in the
+    // person's name; what they asked for is the message before.
     let said: Vec<String> = sqlx::query_scalar(
-        "(select content from messages where conversation_id = $1 and user_id = $2 and role = 'user' order by created_at desc limit 1)
+        "with these as (select id from runs where id = $3 union select resumes_run_id from runs where id = $3 and resumes_run_id is not null)
+         (select content from messages where conversation_id = $1 and user_id = $2 and role = 'user' and not starts_with(content, $4) order by created_at desc limit 1)
          union all
          (select body->>'text' from thread_events
-           where conversation_id = $1 and user_id = $2 and kind = 'message' and handed_run_id = $3 and body->>'text' is not null order by seq desc limit 5)",
+           where conversation_id = $1 and user_id = $2 and kind = 'message' and handed_run_id in (select id from these) and body->>'text' is not null order by seq desc limit 5)
+         union all
+         (select answer from run_questions
+           where conversation_id = $1 and answered_by = $2 and run_id in (select id from these) and answer is not null order by answered_at desc limit 1)",
     )
     .bind(conversation)
     .bind(user)
     .bind(run)
+    .bind(super::recovery::RESUME_PROMPT)
     .fetch_all(db)
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "what the person asked for couldn't be read");
+        Vec::new()
+    });
     said.iter().any(|t| asks(t))
 }
 

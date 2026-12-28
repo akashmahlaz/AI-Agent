@@ -12,9 +12,15 @@ use crate::agent::cloud;
 
 const BRANCH: &str = "main";
 
-fn call(key: &Value, method: Method, path: &str, body: Option<Value>) -> Result<reqwest::RequestBuilder, Fail> {
+/// The key is an access key, or a role in their account that ours may take
+/// on: then nothing secret of theirs is kept here.
+async fn call(key: &Value, method: Method, path: &str, body: Option<Value>) -> Result<reqwest::RequestBuilder, Fail> {
     let text = |k: &str| key[k].as_str().unwrap_or_default().to_owned();
-    let (region, creds) = (text("region"), cloud::Creds { access_key: text("accessKeyId"), secret_key: text("secretAccessKey"), token: None, expires: None });
+    let region = text("region");
+    let creds = match key["role"].as_str() {
+        Some(role) => cloud::assume_role(role, &region, &text("external")).await.map_err(|e| Fail { why: e.to_string(), status: Some(403), ..Fail::default() })?,
+        None => cloud::Creds { access_key: text("accessKeyId"), secret_key: text("secretAccessKey"), token: None, expires: None },
+    };
     let url = format!("{}{path}", base("aws").replace("{region}", &region));
     let body = body.map(|b| b.to_string().into_bytes()).unwrap_or_default();
     let extra: &[(&str, &str)] = if body.is_empty() { &[] } else { &[("content-type", "application/json")] };
@@ -29,15 +35,32 @@ pub fn valid_region(r: &str) -> bool {
 
 pub async fn check(id: &str, secret: &str, region: &str) -> Result<(Value, String), Fail> {
     let key = json!({ "accessKeyId": id, "secretAccessKey": secret, "region": region });
-    ask(call(&key, Method::GET, "/apps?maxResults=1", None)?, "AWS").await?;
+    ask(call(&key, Method::GET, "/apps?maxResults=1", None).await?, "AWS").await?;
     // The id's last letters tell keys apart; the rest isn't shown.
     let name = format!("…{} in {region}", &id[id.len().saturating_sub(4)..]);
     Ok((key, name))
 }
 
+/// The link that makes the role in their account, on AWS's own page: they
+/// look at it and press Create. None: this server has no AWS account to
+/// name in it, or no public copy of aws/lovecode-deploy.yaml.
+pub fn role_link(external: &str) -> Option<String> {
+    let template = std::env::var("OPERON_AWS_TEMPLATE_URL").ok().filter(|t| t.starts_with("https://"))?;
+    let account = cloud::server_account()?;
+    cloud::server_creds().ok()?;
+    let e = |s: &str| urlencoding::encode(s).into_owned();
+    Some(format!("https://us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1#/stacks/create/review?templateURL={}&stackName=lovecode-deploy&param_LovecodeAccount={account}&param_ExternalId={}", e(&template), e(external)))
+}
+
+pub async fn check_role(account: &str, region: &str, external: &str) -> Result<(Value, String), Fail> {
+    let key = json!({ "role": format!("arn:aws:iam::{account}:role/lovecode-deploy"), "external": external, "region": region });
+    ask(call(&key, Method::GET, "/apps?maxResults=1", None).await?, "AWS").await?;
+    Ok((key, format!("account {account} in {region}")))
+}
+
 async fn project(key: &Value, site: &Site) -> Result<Value, Fail> {
     if let Some(id) = site.remote["appId"].as_str().filter(|_| site.remote["region"] == key["region"]) {
-        match ask(call(key, Method::GET, &format!("/apps/{id}"), None)?, "AWS").await {
+        match ask(call(key, Method::GET, &format!("/apps/{id}"), None).await?, "AWS").await {
             Ok(_) => return Ok(site.remote.clone()),
             Err(f) if f.missing() => {}
             Err(f) => return Err(f),
@@ -47,9 +70,9 @@ async fn project(key: &Value, site: &Site) -> Result<Value, Fail> {
     if site.app.single_page {
         body["customRules"] = json!([{ "source": "/<*>", "target": "/index.html", "status": "404-200" }]);
     }
-    let v = ask(call(key, Method::POST, "/apps", Some(body))?, "AWS").await?;
+    let v = ask(call(key, Method::POST, "/apps", Some(body)).await?, "AWS").await?;
     let Some(id) = v["app"]["appId"].as_str() else { return Err("AWS didn’t say which app it made.".into()) };
-    ask(call(key, Method::POST, &format!("/apps/{id}/branches"), Some(json!({ "branchName": BRANCH, "stage": "PRODUCTION" })))?, "AWS").await?;
+    ask(call(key, Method::POST, &format!("/apps/{id}/branches"), Some(json!({ "branchName": BRANCH, "stage": "PRODUCTION" }))).await?, "AWS").await?;
     site.remember(json!({ "appId": id, "name": v["app"]["name"], "domain": v["app"]["defaultDomain"], "region": key["region"] })).await
 }
 
@@ -68,10 +91,10 @@ pub async fn send(key: &Value, site: &Site) -> Result<Going, Fail> {
     let project = project(key, site).await?;
     let id = project["appId"].as_str().unwrap_or_default().to_owned();
     let at = format!("/apps/{id}/branches/{BRANCH}/deployments");
-    let d = ask(call(key, Method::POST, &at, Some(json!({})))?, "AWS").await?;
+    let d = ask(call(key, Method::POST, &at, Some(json!({}))).await?, "AWS").await?;
     let (Some(job), Some(to)) = (d["jobId"].as_str(), d["zipUploadUrl"].as_str()) else { return Err("AWS didn’t say where to send the site.".into()) };
     ask(http().put(to).header("content-type", "application/zip").body(zipped), "AWS").await?;
-    ask(call(key, Method::POST, &format!("{at}/start"), Some(json!({ "jobId": job })))?, "AWS").await?;
+    ask(call(key, Method::POST, &format!("{at}/start"), Some(json!({ "jobId": job }))).await?, "AWS").await?;
     let region = key["region"].as_str().unwrap_or_default();
     Ok(Going {
         deploy: json!({ "id": job, "appId": id, "url": format!("https://{BRANCH}.{}", project["domain"].as_str().unwrap_or_default()) }),
@@ -82,7 +105,7 @@ pub async fn send(key: &Value, site: &Site) -> Result<Going, Fail> {
 
 pub async fn look(key: &Value, deploy: &Value) -> Result<Option<String>, Fail> {
     let (app, job) = (deploy["appId"].as_str().unwrap_or_default(), deploy["id"].as_str().unwrap_or_default());
-    let v = ask(call(key, Method::GET, &format!("/apps/{app}/branches/{BRANCH}/jobs/{job}"), None)?, "AWS").await?;
+    let v = ask(call(key, Method::GET, &format!("/apps/{app}/branches/{BRANCH}/jobs/{job}"), None).await?, "AWS").await?;
     match v["job"]["summary"]["status"].as_str().unwrap_or_default() {
         "SUCCEED" => Ok(deploy["url"].as_str().map(str::to_owned)),
         s @ ("FAILED" | "CANCELLED") => {

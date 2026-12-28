@@ -294,6 +294,29 @@ pub async fn workflow_runs(client: &Client, token: &str, owner: &str, repo: &str
     Ok(json!({ "runs": runs }))
 }
 
+/// The machines of the person's own that run this repository's jobs. GitHub
+/// shows them to the repository's admins only.
+pub async fn runners(client: &Client, token: &str, owner: &str, repo: &str) -> Result<Value> {
+    let v = get_json(client, token, &format!("{API_BASE}/repos/{owner}/{repo}/actions/runners?per_page=50")).await.map_err(|e| {
+        let t = e.to_string();
+        if t.contains("not accessible by integration") || t.contains("403") || t.contains("404") {
+            anyhow!("GitHub shows a repository's own runners only to its admins, and the app needs the Administration permission (read) there.")
+        } else {
+            e
+        }
+    })?;
+    let list: Vec<Value> = v["runners"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            let labels: Vec<&Value> = r["labels"].as_array().into_iter().flatten().map(|l| &l["name"]).collect();
+            json!({ "name": r["name"], "os": r["os"], "online": r["status"] == "online", "busy": r["busy"], "labels": labels })
+        })
+        .collect();
+    Ok(json!({ "runners": list }))
+}
+
 /// A run's jobs, and the end of the log of those that failed.
 pub async fn workflow_failures(client: &Client, token: &str, owner: &str, repo: &str, run: u64) -> Result<Value> {
     let at = format!("{API_BASE}/repos/{owner}/{repo}/actions");

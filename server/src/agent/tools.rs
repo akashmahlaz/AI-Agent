@@ -344,6 +344,7 @@ const CORE_TOOLS: &[&str] = &[
 pub fn follow_ups(name: &str) -> &'static [&'static str] {
     match name {
         "spawn_background_task" => &["list_background_tasks", "get_background_task_output", "kill_background_task"],
+        "deploy_app" => &["site_domain"],
         _ => &[],
     }
 }
@@ -377,6 +378,7 @@ pub fn tool_definitions(_channel: &str) -> Vec<Value> {
     if super::sandbox::available() {
         defs.push(super::preview::tool_definition());
         defs.push(super::hosts::tool_definition());
+        defs.push(super::hosts::domains::tool_definition());
     }
     if !shell_available() {
         defs.retain(|def| {
@@ -655,6 +657,16 @@ fn all_tool_definitions() -> Vec<Value> {
                     "repo":   { "type": "string" },
                     "branch": { "type": "string" }
                 }
+            }),
+        ),
+        tool_def(
+            "github_list_runners",
+            "List a repository's self-hosted GitHub Actions runners: which are online, busy, and their labels. An empty list means its jobs run on GitHub's own machines (runs-on: ubuntu-latest and the like).",
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["owner", "repo"],
+                "properties": { "owner": { "type": "string" }, "repo": { "type": "string" } }
             }),
         ),
         tool_def(
@@ -1025,6 +1037,7 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         "kill_background_task" => kill_background_task(ctx, input).await,
         "show_preview" => super::preview::tool(ctx, input).await,
         "deploy_app" => super::hosts::tool(ctx, input).await,
+        "site_domain" => super::hosts::domains::tool(ctx, input).await,
         // Networking tools
         "http_request" => http_request(ctx, input).await,
         "web_scrape" => web_scrape(ctx, input).await,
@@ -1354,6 +1367,10 @@ async fn dispatch_github(client: &Client, token: &str, tool: &str, input: &Value
         "github_list_workflow_runs" => {
             let a: RepoArgs = serde_json::from_value(input.clone())?;
             github::workflow_runs(client, token, &a.owner, &a.repo, input["branch"].as_str()).await
+        }
+        "github_list_runners" => {
+            let a: RepoArgs = serde_json::from_value(input.clone())?;
+            github::runners(client, token, &a.owner, &a.repo).await
         }
         "github_get_workflow_failures" => {
             let a: RepoArgs = serde_json::from_value(input.clone())?;

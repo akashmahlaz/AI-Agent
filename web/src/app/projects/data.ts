@@ -1,6 +1,6 @@
 // Projects: one app's tasks, deploys, secrets and connections. The server
 // makes them (every repository, and every task with code of its own).
-import type { HostId } from '@/app/hosts/data'
+import type { Target } from '@/app/hosts/data'
 import { api } from '@/lib/api'
 
 export interface Site {
@@ -52,7 +52,7 @@ export interface Project {
   environment: string
   runner: string
   /** Connected hosts it can be published to. */
-  hosts: (HostId | 'hook')[]
+  hosts: Target[]
   canStart: boolean
   canRename: boolean
   canSecrets: boolean
@@ -84,12 +84,23 @@ export const projectsQuery = (ws: string) => ({
 export const projectQuery = (id: string) => ({ queryKey: ['project', id] as const, queryFn: () => api<Project>(`/projects/${id}`) })
 export const deploysQuery = (id: string) => ({ queryKey: ['project-deploys', id] as const, queryFn: () => api<Deploys>(`/projects/${id}/deploys`), staleTime: 15_000 })
 
+export interface Actions {
+  runs: { id: number; workflow: string; title: string; branch: string; state: 'passed' | 'failed' | 'stopped' | 'running'; at: string; url: string }[]
+  runners: { name: string; os: string; online: boolean; busy: boolean; labels: string[] }[]
+  /** 'no_repo', 'connect_github', 'github', or what GitHub said. */
+  why: string | null
+  runnersWhy: string | null
+  canRun: boolean
+}
+export const actionsQuery = (id: string) => ({ queryKey: ['project-actions', id] as const, queryFn: () => api<Actions>(`/projects/${id}/actions`), staleTime: 15_000 })
+
 export const projectsApi = {
+  runAgain: (id: string, run: number) => api(`/projects/${id}/actions/${run}/again`, { method: 'POST' }),
   rename: (id: string, name: string) => api(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   setSecret: (id: string, name: string, v: { test?: string; live?: string }) => api(`/projects/${id}/secrets/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(v) }),
   deleteSecret: (id: string, name: string) => api(`/projects/${id}/secrets/${encodeURIComponent(name)}`, { method: 'DELETE' }),
 }
 
-export const bare = (url: string) => url.replace(/^https:\/\//, '').replace(/\/$/, '')
+export const bare = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 /** "Just now", "5m ago", "Dec 22". */
 export const said = (t: string) => (t === 'now' ? 'just now' : /\d[mhd]$/.test(t) ? `${t} ago` : t)

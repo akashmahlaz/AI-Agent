@@ -229,7 +229,8 @@ pub async fn assume_role(role: &str, region: &str, external_id: &str) -> Result<
         return Ok(c.clone());
     }
     let me = server_creds()?;
-    let url = format!("https://sts.{region}.amazonaws.com/");
+    let stand_in = super::hosts::sts();
+    let url = stand_in.clone().unwrap_or_else(|| format!("https://sts.{region}.amazonaws.com/"));
     let form = format!(
         "Action=AssumeRole&DurationSeconds=3600&ExternalId={}&RoleArn={}&RoleSessionName=lovecode&Version=2011-06-15",
         uri_encode(external_id, true),
@@ -239,7 +240,7 @@ pub async fn assume_role(role: &str, region: &str, external_id: &str) -> Result<
     let headers = sign(&me, region, "sts", "POST", &url, &[("content-type", ct)], form.as_bytes(), SystemTime::now())?;
     let resp = headers
         .into_iter()
-        .fold(crate::agent::net_guard::client().post(&url), |r, (k, v)| r.header(k, v))
+        .fold(if stand_in.is_some() { reqwest::Client::new().post(&url) } else { crate::agent::net_guard::client().post(&url) }, |r, (k, v)| r.header(k, v))
         .header("content-type", ct)
         .body(form)
         .send()

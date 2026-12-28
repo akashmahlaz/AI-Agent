@@ -11,7 +11,7 @@
   --line: var(--border); --line2: var(--input); --sel: var(--accent); --chip: var(--muted); --code: var(--code-bg);
   --user: var(--user-bubble); --addbg: var(--add-bg); --delbg: var(--del-bg); --blue: #3b6cff;
   --sans: var(--font-sans); --mono: var(--font-mono);
-  display: grid; grid-template-columns: 264px 1fr; height: 100vh; height: 100dvh;
+  display: grid; grid-template-columns: var(--w-tasks, 264px) 1fr; height: 100vh; height: 100dvh;
   background: var(--bg); color: var(--ink); font: 14px/1.55 var(--sans); -webkit-font-smoothing: antialiased; overflow: hidden;
 }
 .lcw.collapsed { grid-template-columns: 0 1fr; }
@@ -341,9 +341,9 @@
 .lcw .ideas button:hover:not(:where(.kit *)) { color: var(--ink); border-color: var(--faint); }
 
 /* side panels: the files panel, and the review panel that slides open */
-.lcw .panel:not(:where(.kit *)) { width: min(520px, 42vw); border-left: 1px solid var(--line); background: var(--card); display: flex; flex-direction: column; flex: none; }
+.lcw .panel:not(:where(.kit *)) { position: relative; width: min(var(--w-files, min(520px, 42vw)), 100% - 340px); border-left: 1px solid var(--line); background: var(--card); display: flex; flex-direction: column; flex: none; }
 .lcw .panel.rv:not(:where(.kit *)) { width: 0; overflow: hidden; border-left-color: transparent; transition: width .3s cubic-bezier(.2,.7,.2,1); }
-.lcw .panel.rv.open:not(:where(.kit *)) { width: min(520px, 42vw); border-left-color: var(--line); }
+.lcw .panel.rv.open:not(:where(.kit *)) { width: min(var(--w-review, min(520px, 42vw)), 100% - 340px); border-left-color: var(--line); }
 .lcw .panel .ph:not(:where(.kit *)) { display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 14px 0 18px; border-bottom: 1px solid var(--line); flex: none; min-width: 360px; }
 .lcw .panel .ph b:not(:where(.kit *)) { font-weight: 500; }
 .lcw .panel .ph .iconbtn:not(:where(.kit *)) { margin-left: auto; }
@@ -373,12 +373,29 @@
 @container (max-width: 860px) { .lcw .top .review .lbl:not(:where(.kit *)), .lcw .top .code .lbl:not(:where(.kit *)) { display: none; } }
 @container (max-width: 760px) { .lcw .chip.effort .ef:not(:where(.kit *)) { display: none; } }
 @container (max-width: 520px) { .lcw .top:not(:where(.kit *)) { gap: 7px; } .lcw .top .title:not(:where(.kit *)) { min-width: 84px; } .lcw .top .spare:not(:where(.kit *)) { display: none; } .lcw .chip.effort:not(:where(.kit *)) { display: none; } .lcw .review .lbl:not(:where(.kit *)), .lcw .save .lbl:not(:where(.kit *)) { display: none; } }
+/* The edge that is dragged (components/grip.tsx). */
+.lcw .side:not(:where(.kit *)) { position: relative; }
+/* The handle lies over the edge, a little outside. */
+.lcw:not(.collapsed) > .side:not(:where(.kit *)) { overflow: clip; overflow-clip-margin: 6px; }
+.lcw .grip:not(:where(.kit *)) { position: absolute; z-index: 5; left: 0; top: 0; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; }
+.lcw .grip.end:not(:where(.kit *)) { left: auto; right: -5px; }
+.lcw .grip:not(:where(.kit *))::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--blue); opacity: 0; transition: opacity .15s .1s; }
+.lcw .grip.end:not(:where(.kit *))::after { left: auto; right: 4px; }
+.lcw .grip:hover:not(:where(.kit *))::after, .lcw .grip:focus-visible:not(:where(.kit *))::after, .gripping .lcw .grip:active:not(:where(.kit *))::after { opacity: 1; }
+.lcw .grip:focus-visible:not(:where(.kit *)) { outline: 0; }
+.gripping, .gripping * { cursor: col-resize !important; user-select: none; }
+.gripping .lcw, .gripping .lcw .panel:not(:where(.kit *)) { transition: none; }
+.gripping iframe { pointer-events: none; }
+.lcw.focused .side > .grip:not(:where(.kit *)) { display: none; }
+
 @media (max-width: 1100px) {
+  .lcw .panel > .grip:not(:where(.kit *)) { display: none; }
   .lcw .panel:not(:where(.kit *)) { position: fixed; right: 0; top: 0; bottom: 0; z-index: 40; width: min(520px, 100vw); box-shadow: -30px 0 60px -30px #0005; }
   .lcw .panel.rv:not(:where(.kit *)) { width: 0; box-shadow: none; }
   .lcw .panel.rv.open:not(:where(.kit *)) { width: min(520px, 100vw); box-shadow: -30px 0 60px -30px #0005; }
 }
 @media (max-width: 820px) {
+  .lcw .grip:not(:where(.kit *)) { display: none; }
   .lcw, .lcw.collapsed, .lcw.focused { grid-template-columns: 1fr; }
   .lcw .rail:not(:where(.kit *)) { display: none; }
   .lcw.railed .top .menu:not(:where(.kit *)) { display: grid; }

@@ -1,3 +1,4 @@
+mod actions;
 mod account;
 mod admin;
 pub(crate) mod agent;
@@ -25,6 +26,7 @@ pub mod preview;
 pub(crate) mod projects;
 pub(crate) mod repository;
 mod ship;
+mod sites;
 mod notices;
 mod hosts;
 pub(crate) mod hub;
@@ -182,6 +184,8 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/methods", get(auth::methods))
         .route("/auth/oauth/github", get(auth::github_oauth_start))
         .route("/auth/oauth/github/callback", get(github_app::callback))
+        .route("/auth/oauth/vercel/callback", get(hosts::vercel_back))
+        .route("/sites/tls", get(sites::tls))
         .route("/auth/oauth/github/login", get(github_app::login))
         .route("/auth/internal/exchange", post(auth::internal_exchange))
         .route("/auth/sessions", get(session::list))
@@ -365,6 +369,7 @@ pub fn router(state: AppState) -> Router {
         .merge(automations::routes())
         .merge(hub::routes())
         .merge(hosts::routes())
+        .merge(actions::routes())
         .merge(repos::routes())
         .merge(projects::routes())
         .merge(preview::routes())
@@ -423,6 +428,7 @@ pub fn router(state: AppState) -> Router {
     // Browsers keep to HTTPS for a year once they've seen the site over it.
     let https = state.config.web_origin.starts_with("https://");
     let previews = preview::Site::new(&state.config);
+    let sites = state.clone();
     let router = router.layer(cors(state));
     let router = if https {
         router.layer(tower_http::set_header::SetResponseHeaderLayer::if_not_present(
@@ -432,7 +438,9 @@ pub fn router(state: AppState) -> Router {
     } else {
         router
     };
-    // Before everything else: a preview's address never reaches this app.
+    // Before everything else: a site's or a preview's address never reaches
+    // this app.
+    let router = router.layer(axum::middleware::from_fn_with_state(sites, sites::by_host));
     router.layer(axum::middleware::from_fn_with_state(previews, preview::by_host))
 }
 

@@ -36,6 +36,21 @@ pub struct App {
     pub single_page: bool,
 }
 
+impl App {
+    /// Whether a host that only serves files can have it.
+    pub fn is_files(&self, root: &Path) -> bool {
+        let Kind::Node { framework } = &self.kind else { return self.kind == Kind::Plain };
+        let at = root.join(&self.dir);
+        let exports = || ["next.config.js", "next.config.mjs", "next.config.ts"].iter().filter_map(|f| std::fs::read_to_string(at.join(f)).ok()).any(|c| c.contains("output") && c.contains("export'") | c.contains("export\""));
+        json_at(&at.join("package.json")).is_some_and(|p| p["scripts"]["build"].is_string())
+            && match framework {
+                Some("nextjs") => exports(),
+                Some("nuxtjs" | "tanstack-start" | "sveltekit-1" | "react-router" | "remix" | "solidstart-1" | "nitro" | "nestjs" | "hono" | "fastify" | "express") => false,
+                _ => true,
+            }
+    }
+}
+
 fn json_at(path: &Path) -> Option<Value> {
     if std::fs::metadata(path).ok()?.len() > 1 << 20 {
         return None;
@@ -74,6 +89,12 @@ pub fn app(root: &Path) -> Option<App> {
             ("express", "express"),
         ];
         let framework = KNOWN.iter().find(|(dep, _)| has(dep)).map(|(_, f)| *f);
+        // A page with a package.json only to look at it while working.
+        let shows = |s: &str| s.contains("http.server") || s.split_whitespace().any(|w| matches!(w.split('@').next(), Some("serve" | "http-server" | "live-server")));
+        let scripts = &pkg["scripts"];
+        if framework.is_none() && !scripts["build"].is_string() && at.join("index.html").is_file() && ["start", "dev"].iter().filter_map(|k| scripts[*k].as_str()).all(shows) {
+            return Some(App { kind: Kind::Plain, dir: l.dir, single_page: false });
+        }
         let single_page = matches!(framework, Some("vite" | "create-react-app" | "angular")) || (framework.is_none() && at.join("index.html").is_file() && pkg["scripts"]["build"].is_string());
         return Some(App { kind: Kind::Node { framework }, dir: l.dir, single_page });
     }
@@ -286,6 +307,26 @@ mod tests {
     }
     fn names(f: &[File]) -> Vec<&str> {
         f.iter().map(|f| f.path.as_str()).collect()
+    }
+
+    #[test]
+    fn which_apps_are_only_files() {
+        let dir = std::env::temp_dir().join(format!("pk-{}", Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |pkg: &str| {
+            std::fs::write(dir.join("index.html"), "<p>").unwrap();
+            std::fs::write(dir.join("package.json"), pkg).unwrap();
+            let a = app(&dir).unwrap();
+            (a.is_files(&dir), a.kind == Kind::Plain)
+        };
+        assert_eq!(at(r#"{"scripts":{"start":"npx serve ."}}"#), (true, true));
+        assert_eq!(at(r#"{"scripts":{"start":"node server.js"}}"#), (false, false));
+        assert_eq!(at(r#"{"scripts":{"dev":"vite","build":"vite build"},"devDependencies":{"vite":"8"}}"#), (true, false));
+        let next = r#"{"scripts":{"dev":"next dev","build":"next build"},"dependencies":{"next":"16"}}"#;
+        assert_eq!(at(next), (false, false));
+        std::fs::write(dir.join("next.config.ts"), "export default { output: 'export' }").unwrap();
+        assert_eq!(at(next), (true, false));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

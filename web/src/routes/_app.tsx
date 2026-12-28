@@ -4,6 +4,7 @@ import { getToken } from '@/lib/api'
 import { conversationsQuery } from '@/lib/queries'
 import { SidebarContext, type Folded } from '@/lib/sidebar'
 import { Menu } from '@/components/icons'
+import { Grip } from '@/components/grip'
 import { Rail } from '@/app/rail'
 import { Sidebar } from '@/app/sidebar'
 import { PaletteHost } from '@/app/palette/host'
@@ -79,6 +80,7 @@ function AppLayout() {
       <div className={'lcw' + (folded ? ' focused' + (rail ? ' railed' : '') : collapsed ? ' collapsed' : '')}>
         <aside className={'side' + (drawer ? ' open' : '')} aria-label="Workspace and tasks">
           <Sidebar onClose={() => setDrawer(false)} />
+          <Grip of="tasks" label="Width of the sidebar" />
         </aside>
         <div className={'scrim' + (drawer ? ' open' : '')} onClick={() => setDrawer(false)} aria-hidden />
         {rail && <Rail onShow={sidebar.show} />}

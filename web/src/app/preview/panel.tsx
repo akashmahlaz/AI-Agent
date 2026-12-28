@@ -2,6 +2,7 @@ import './preview.css'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
+import { Grip } from '@/components/grip'
 import { previewQuery, startPreview, stopPreview, working, type Preview } from './data'
 
 // The running app beside the chat. It loads in a frame from its own address,
@@ -58,6 +59,7 @@ export function PreviewPanel({ id, busy, changed, onAsk, onClose }: { id: string
 
   return (
     <aside aria-label="Preview" className="panel pv">
+      <Grip of="preview" label="Width of the preview" />
       <div className="pvbar">
         <b>Preview</b>
         <span className="pvst" role="status">
