@@ -95,7 +95,7 @@ pub async fn by_host(State(site): State<Site>, req: Request, next: Next) -> Resp
 }
 
 /// A small page of our own, on the preview's address.
-fn note(status: StatusCode, title: &str, text: &str) -> Response {
+pub(super) fn note(status: StatusCode, title: &str, text: &str) -> Response {
     let html = format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><meta name=color-scheme content='light dark'><title>{title}</title>\
          <body style='font:15px/1.5 system-ui;display:grid;place-content:center;min-height:90vh;text-align:center;margin:0'><b>{title}</b><span>{text}</span>"

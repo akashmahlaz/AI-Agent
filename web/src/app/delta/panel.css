@@ -1,6 +1,6 @@
 /* The shared thread beside the chat. Classes are dr- so nothing collides with
    the main window's rules; the colours come from the app's tokens. */
-.lcw .panel.sh { width: clamp(420px, 44vw, 900px); }
+.lcw .panel.sh { width: min(var(--w-thread, clamp(420px, 44vw, 900px)), 100% - 340px); }
 .lcw .dr-bar { display: flex; align-items: center; gap: 6px; height: 56px; padding: 0 10px 0 12px; border-bottom: 1px solid var(--line); flex: none; }
 .lcw .dr-bar .dl-tabs { flex: 1; padding: 0; border: 0; }
 .lcw .dr-bar .dl-tabs button { flex: none; padding: 0 11px; white-space: nowrap; }

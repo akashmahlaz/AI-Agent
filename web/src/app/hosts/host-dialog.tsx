@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { KitLayer } from '@/app/ui-kit/layer'
-import { HOST_ABOUT, HOST_NAME, hostsApi, type Host, type HostId } from './data'
+import { HOST_ABOUT, HOST_NAME, connectVercel, hostsApi, type Host, type HostId } from './data'
 
 // Connecting a host, from wherever it is needed: the task's Publish button,
 // a project, or Integrations. Picks one, asks for its key with the way to
@@ -17,21 +17,38 @@ const Out = ({ href, children }: { href: string; children: string }) => (
   </a>
 )
 
+const Region = ({ value, onChange }: { value: string; onChange: (r: string) => void }) => (
+  <div className="fld">
+    <label htmlFor="hreg">Region</label>
+    <select id="hreg" className="sel" value={value} onChange={(e) => onChange(e.target.value)}>
+      {REGIONS.map((r) => (
+        <option key={r}>{r}</option>
+      ))}
+    </select>
+  </div>
+)
+
 export default function HostDialog({ host, hosts, onClose, onDone }: { host?: HostId; hosts: Host[]; onClose: () => void; onDone: (message: string) => void }) {
   const qc = useQueryClient()
   const [picked, setPicked] = useState<HostId>(host ?? 'vercel')
   const [asking, setAsking] = useState(!!host)
   const [token, setToken] = useState('')
   const [aws, setAws] = useState({ accessKeyId: '', secretAccessKey: '', region: 'us-east-1' })
+  const [account, setAccount] = useState('')
+  // A key by hand, though the host has a shorter way.
+  const [byHand, setByHand] = useState(false)
   const [sure, setSure] = useState(false)
   const [copied, setCopied] = useState(false)
   const now = hosts.find((h) => h.id === picked && h.connected)
   const name = HOST_NAME[picked]
+  const it = hosts.find((h) => h.id === picked)
+  const oauth = !byHand && !!it?.oauth
+  const role = byHand ? null : it?.roleLink
   const refresh = () => {
     for (const key of ['hosts', 'publish', 'project']) void qc.invalidateQueries({ queryKey: [key] })
   }
   const connect = useMutation({
-    mutationFn: () => hostsApi.connect(picked, picked === 'aws' ? aws : { token }),
+    mutationFn: () => hostsApi.connect(picked, picked !== 'aws' ? { token } : role ? { account, region: aws.region } : aws),
     onSuccess: (r) => {
       refresh()
       onDone(`${name} is connected (${r.account})`)
@@ -44,9 +61,11 @@ export default function HostDialog({ host, hosts, onClose, onDone }: { host?: Ho
       onDone(`${name} is disconnected`)
     },
   })
-  const busy = connect.isPending || drop.isPending
-  const error = connect.error ?? drop.error
-  const ready = picked === 'aws' ? aws.accessKeyId && aws.secretAccessKey && aws.region : token
+  const go = useMutation({ mutationFn: connectVercel })
+  // Leaving for Vercel's page: busy until this one is gone.
+  const busy = connect.isPending || drop.isPending || go.isPending || go.isSuccess
+  const error = connect.error ?? drop.error ?? go.error
+  const ready = oauth || (role ? account.replace(/\D/g, '').length === 12 : picked === 'aws' ? aws.accessKeyId && aws.secretAccessKey && aws.region : token)
 
   return (
     <KitLayer>
@@ -60,7 +79,7 @@ export default function HostDialog({ host, hosts, onClose, onDone }: { host?: Ho
           if (v === 'cancel') return
           if (v === 'pick') setAsking(true)
           if (v === 'back') setAsking(false)
-          if (v === 'save' && !busy && ready) connect.mutate()
+          if (v === 'save' && !busy && ready) oauth ? go.mutate() : connect.mutate()
           if (v === 'drop' && !busy) sure ? drop.mutate() : setSure(true)
           return false
         }}
@@ -83,7 +102,7 @@ export default function HostDialog({ host, hosts, onClose, onDone }: { host?: Ho
               </button>
             )}
             <button className="btn pri" value={asking ? 'save' : 'pick'} disabled={asking && (busy || !ready)}>
-              {!asking ? 'Continue' : connect.isPending ? `Checking with ${name}…` : now ? 'Replace the key' : 'Connect'}
+              {!asking ? 'Continue' : connect.isPending ? `Checking with ${name}…` : oauth ? (busy ? 'Opening Vercel…' : 'Continue on Vercel') : now ? 'Replace the key' : 'Connect'}
             </button>
           </>
         }
@@ -103,7 +122,21 @@ export default function HostDialog({ host, hosts, onClose, onDone }: { host?: Ho
         ) : (
           <>
             {now?.attention && <div className="errbox">{now.attention}</div>}
-            {picked === 'aws' ? (
+            {oauth ? (
+              <p className="muted">Vercel asks which account and projects lovecode may use, then brings you back here. There is no key to copy.</p>
+            ) : role ? (
+              <>
+                <p className="muted">
+                  1. <Out href={role}>Open AWS</Out>, tick the box about IAM at the bottom and press <b>Create stack</b>. It makes a role that can only publish sites. Delete the stack any time to take that back.
+                </p>
+                <p className="muted">2. When AWS says it is complete, put your account number here. It is in the menu at the top right there.</p>
+                <div className="fld">
+                  <label htmlFor="hacc">AWS account number</label>
+                  <input id="hacc" className="inp mono" inputMode="numeric" autoComplete="off" placeholder="1234 5678 9012" maxLength={16} value={account} onChange={(e) => setAccount(e.target.value)} />
+                </div>
+                <Region value={aws.region} onChange={(region) => setAws({ ...aws, region })} />
+              </>
+            ) : picked === 'aws' ? (
               <>
                 <p className="muted">
                   In AWS, make a <Out href="https://console.aws.amazon.com/iam/home#/users">new IAM user</Out> that can only use Amplify, with this policy, and create an access key for it.
@@ -128,14 +161,7 @@ export default function HostDialog({ host, hosts, onClose, onDone }: { host?: Ho
                   <label htmlFor="hsec">Secret access key</label>
                   <input id="hsec" className="inp mono" type="password" autoComplete="new-password" value={aws.secretAccessKey} onChange={(e) => setAws({ ...aws, secretAccessKey: e.target.value.trim() })} />
                 </div>
-                <div className="fld">
-                  <label htmlFor="hreg">Region</label>
-                  <select id="hreg" className="sel" value={aws.region} onChange={(e) => setAws({ ...aws, region: e.target.value })}>
-                    {REGIONS.map((r) => (
-                      <option key={r}>{r}</option>
-                    ))}
-                  </select>
-                </div>
+                <Region value={aws.region} onChange={(region) => setAws({ ...aws, region })} />
               </>
             ) : (
               <>
@@ -156,9 +182,16 @@ export default function HostDialog({ host, hosts, onClose, onDone }: { host?: Ho
                 </div>
               </>
             )}
-            <p className="muted" style={{ fontSize: 12.5 }}>
-              Checked with {name}, then encrypted. Nobody can read it here again, and the agent never sees it.
-            </p>
+            {(it?.oauth || it?.roleLink) && (
+              <button type="button" className="btn sm ghost" style={{ justifySelf: 'start', alignSelf: 'flex-start' }} disabled={busy} onClick={() => setByHand(!byHand)}>
+                {byHand ? 'Connect without a key' : picked === 'aws' ? 'Use an access key instead' : 'Paste a token instead'}
+              </button>
+            )}
+            {!oauth && !role && (
+              <p className="muted" style={{ fontSize: 12.5 }}>
+                Checked with {name}, then encrypted. Nobody can read it here again, and the agent never sees it.
+              </p>
+            )}
             {error && (
               <span role="alert" style={{ color: 'var(--del)', fontSize: 13 }}>
                 {error.message}

@@ -7,12 +7,21 @@
 //!   POST   /agent/conversations/{id}/publish    {host}
 //!   PUT    /projects/{id}/hook                  {url}: a deploy hook of any other host
 //!   DELETE /projects/{id}/hook
+//!   POST   /hosts/vercel/start                  {back}: Vercel's own page to agree on; it comes back to
+//!   GET    /auth/oauth/vercel/callback          which hands the answer to our page, and that to
+//!   POST   /hosts/vercel/finish                 {code, state}: connects it, without a key to copy
+//!   GET    /projects/{id}/domains               its own domains and the records each needs
+//!   POST   /projects/{id}/domains               {name}
+//!   DELETE /projects/{id}/domains/{name}
+//!   PUT    /projects/{id}/address               {address}: on lovecode's hosting
+//!   DELETE /projects/{id}/site                  takes it off lovecode's hosting
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
-    routing::{get, put},
+    response::Redirect,
+    routing::{delete, get, post, put},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -22,7 +31,7 @@ use uuid::Uuid;
 use super::{
     audit::{self, Audit},
     error::{AppError, AppResult},
-    kms,
+    github_app, kms,
     perm::{self, Perm, TaskAccess},
     projects,
 };
@@ -37,6 +46,12 @@ pub fn routes() -> Router<AppState> {
         .route("/hosts/{host}", put(connect).delete(disconnect))
         .route("/agent/conversations/{id}/publish", get(show).post(publish))
         .route("/projects/{id}/hook", put(set_hook).delete(delete_hook))
+        .route("/hosts/vercel/start", post(vercel_start))
+        .route("/hosts/vercel/finish", post(vercel_finish))
+        .route("/projects/{id}/domains", get(domains).post(add_domain))
+        .route("/projects/{id}/domains/{name}", delete(remove_domain))
+        .route("/projects/{id}/address", put(set_address))
+        .route("/projects/{id}/site", delete(take_down))
 }
 
 fn internal(e: impl std::fmt::Display) -> AppError {
@@ -61,6 +76,10 @@ async fn all(state: &AppState, workspace: Uuid) -> AppResult<Vec<Value>> {
         .map(|h| {
             let r = rows.iter().find(|r| r.get::<String, _>("provider") == *h);
             json!({
+                // Connecting without a key to copy: Vercel's page, or the link
+                // that makes a role in their AWS account.
+                "oauth": *h == "vercel" && vercel_app().is_some(),
+                "roleLink": if *h == "aws" { hosts::role_link(&workspace.to_string()) } else { None },
                 "id": h, "name": hosts::label(h), "connected": r.is_some(),
                 "account": r.and_then(|r| r.get::<Option<String>, _>("name")),
                 "by": r.and_then(|r| r.get::<Option<String>, _>("by")),
@@ -85,24 +104,190 @@ pub async fn connect(State(state): State<AppState>, headers: HeaderMap, Path(hos
     let m = perm::current(&state, &auth).await?;
     m.require_admin()?;
     known(&host)?;
-    let (key, name) = hosts::check(&host, &given).await.map_err(|f| {
+    let (key, name) = hosts::check(&host, &given, m.workspace_id).await.map_err(|f| {
         AppError::BadRequest(if f.key_refused() { format!("{} didn’t accept this key. Check that you copied all of it and that it hasn’t expired. ({})", hosts::label(&host), f.why) } else { f.why })
     })?;
-    let sealed = kms::seal(&state.db, m.workspace_id, &key.to_string()).await.map_err(internal)?;
+    save(&state, m.workspace_id, auth.user_id, &host, &key, &name).await?;
+    audit::write(&state.db, Audit::person(auth.user_id, "integration.connected").workspace(m.workspace_id).target_named("integration", &host).after(json!({ "account": name })).req(&headers)).await?;
+    Ok(Json(json!({ "ok": true, "account": name })))
+}
+
+async fn save(state: &AppState, workspace: Uuid, user: Uuid, host: &str, key: &Value, name: &str) -> AppResult<()> {
+    let sealed = kms::seal(&state.db, workspace, &key.to_string()).await.map_err(internal)?;
     sqlx::query(
         "insert into workspace_integrations (workspace_id, provider, config, token_ciphertext, connected_by) values ($1, $2, $3, $4, $5)
          on conflict (workspace_id, provider) do update set config = excluded.config, token_ciphertext = excluded.token_ciphertext, connected_by = excluded.connected_by,
            status = 'connected', attention_reason = null, connected_at = now(), updated_at = now()",
     )
-    .bind(m.workspace_id)
-    .bind(&host)
+    .bind(workspace)
+    .bind(host)
     .bind(json!({ "name": name }))
     .bind(sealed)
-    .bind(auth.user_id)
+    .bind(user)
     .execute(&state.db)
     .await?;
-    audit::write(&state.db, Audit::person(auth.user_id, "integration.connected").workspace(m.workspace_id).target_named("integration", &host).after(json!({ "account": name })).req(&headers)).await?;
-    Ok(Json(json!({ "ok": true, "account": name })))
+    Ok(())
+}
+
+// ---------- Vercel, without a key to copy ----------
+
+struct VercelApp {
+    slug: String,
+    id: String,
+    secret: String,
+}
+
+/// Our integration on Vercel, when this server has one.
+fn vercel_app() -> Option<VercelApp> {
+    let var = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    Some(VercelApp { slug: var("VERCEL_INTEGRATION_SLUG")?, id: var("VERCEL_CLIENT_ID")?, secret: var("VERCEL_CLIENT_SECRET")? })
+}
+
+/// Who started, for which workspace, and the page to come back to.
+#[derive(serde::Serialize, Deserialize)]
+struct Began {
+    user: Uuid,
+    workspace: Uuid,
+    back: String,
+    exp: i64,
+    nonce: Uuid,
+}
+
+fn seal_state(secret: &str, b: &Began) -> AppResult<String> {
+    use base64ct::{Base64UrlUnpadded, Encoding};
+    let body = Base64UrlUnpadded::encode_string(&serde_json::to_vec(b).map_err(internal)?);
+    // Its own purpose, so no other signed state passes for it.
+    Ok(format!("{body}.{}", github_app::sign(secret, format!("vercel:{body}").as_bytes())?))
+}
+
+fn open_state(secret: &str, raw: &str) -> Option<Began> {
+    use base64ct::{Base64UrlUnpadded, Encoding};
+    let (body, sig) = raw.split_once('.')?;
+    let ours = github_app::sign(secret, format!("vercel:{body}").as_bytes()).ok()?;
+    if aws_lc_rs::constant_time::verify_slices_are_equal(ours.as_bytes(), sig.as_bytes()).is_err() {
+        return None;
+    }
+    let b: Began = serde_json::from_slice(&Base64UrlUnpadded::decode_vec(body).ok()?).ok()?;
+    (b.exp >= chrono::Utc::now().timestamp()).then_some(b)
+}
+
+#[derive(Deserialize)]
+pub struct Back {
+    pub back: String,
+}
+
+pub async fn vercel_start(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<Back>) -> AppResult<Json<Value>> {
+    let auth = perm::authed(&state, &headers).await?;
+    let m = perm::current(&state, &auth).await?;
+    m.require_admin()?;
+    let app = vercel_app().ok_or_else(|| AppError::BadRequest("This server has no Vercel integration. Paste a token instead.".into()))?;
+    // Only a page of ours.
+    let back = if b.back.starts_with('/') && !b.back.starts_with("//") && !b.back.contains('\\') && b.back.len() < 500 { b.back } else { "/integrations".into() };
+    let sealed = seal_state(&state.config.jwt_secret, &Began { user: auth.user_id, workspace: m.workspace_id, back, exp: chrono::Utc::now().timestamp() + 30 * 60, nonce: Uuid::new_v4() })?;
+    Ok(Json(json!({ "url": format!("https://vercel.com/integrations/{}/new?state={}", urlencoding::encode(&app.slug), urlencoding::encode(&sealed)) })))
+}
+
+#[derive(Deserialize)]
+pub struct Returned {
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    state: String,
+}
+
+/// Vercel sent the person back. Nothing is connected here: this request
+/// doesn't say who they are. Our page takes the answer on, signed in.
+pub async fn vercel_back(State(state): State<AppState>, Query(q): Query<Returned>) -> Redirect {
+    let e = |s: &str| urlencoding::encode(s).into_owned();
+    Redirect::to(&format!("{}/connected/vercel#code={}&state={}", state.config.web_origin.trim_end_matches('/'), e(&q.code), e(&q.state)))
+}
+
+/// Only the person who started it can finish it, so nobody can be led into
+/// giving their Vercel account to someone else's workspace.
+pub async fn vercel_finish(State(state): State<AppState>, headers: HeaderMap, Json(q): Json<Returned>) -> AppResult<Json<Value>> {
+    let auth = perm::authed(&state, &headers).await?;
+    let b = open_state(&state.config.jwt_secret, &q.state)
+        .filter(|b| b.user == auth.user_id)
+        .ok_or_else(|| AppError::BadRequest("This connection wasn't started here, or it took too long. Start it once more.".into()))?;
+    let app = vercel_app().ok_or_else(|| AppError::BadRequest("This server has no Vercel integration.".into()))?;
+    if q.code.is_empty() {
+        return Err(AppError::BadRequest("Vercel wasn't connected. Start it once more.".into()));
+    }
+    perm::member(&state.db, b.workspace, b.user).await?.require_admin()?;
+    let redirect = format!("{}/auth/oauth/vercel/callback", state.config.oauth_redirect_base.trim_end_matches('/'));
+    let (key, name) = hosts::vercel_exchange(&app.id, &app.secret, &q.code, &redirect).await.map_err(|f| AppError::BadRequest(f.why))?;
+    save(&state, b.workspace, b.user, "vercel", &key, &name).await?;
+    audit::write(&state.db, Audit::person(b.user, "integration.connected").workspace(b.workspace).target_named("integration", "vercel").after(json!({ "account": name })).req(&headers)).await?;
+    Ok(Json(json!({ "back": b.back })))
+}
+
+// ---------- domains and the site's own address ----------
+
+fn said(e: impl std::fmt::Display) -> AppError {
+    AppError::BadRequest(e.to_string())
+}
+
+async fn its_ref(state: &AppState, m: &perm::Member, id: Uuid) -> AppResult<projects::Ref> {
+    let r = sqlx::query("select name, repo from projects where id = $1 and workspace_id = $2").bind(id).bind(m.workspace_id).fetch_one(&state.db).await?;
+    Ok(projects::Ref { id, workspace: m.workspace_id, name: r.get("name"), repo: r.get("repo"), team: false })
+}
+
+async fn all_domains(state: &AppState, id: Uuid, can_edit: bool) -> AppResult<Json<Value>> {
+    let db = &state.db;
+    let address: Option<(String, bool)> = sqlx::query_as("select address, deploy_id is not null from sites where project_id = $1").bind(id).fetch_optional(db).await?;
+    let ours = hosts::ours::place().zip(address.as_ref()).map(|(p, (a, on))| json!({ "address": a, "domain": p.domain, "url": p.url(a), "online": on }));
+    Ok(Json(json!({
+        "domains": hosts::domains::list(db, id).await.map_err(internal)?,
+        "host": hosts::domains::host_of(db, id).await?.map(|h| hosts::label(&h)),
+        "whyNot": hosts::domains::why_not(db, id).await.map_err(internal)?,
+        "ours": ours,
+        "canEdit": can_edit,
+    })))
+}
+
+pub async fn domains(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    let can = projects::reader(&state, &headers, id).await?;
+    all_domains(&state, id, can).await
+}
+
+#[derive(Deserialize)]
+pub struct NewDomain {
+    pub name: String,
+}
+
+pub async fn add_domain(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Json(b): Json<NewDomain>) -> AppResult<Json<Value>> {
+    let (auth, m) = projects::secret_editor(&state, &headers, id).await?;
+    let project = its_ref(&state, &m, id).await?;
+    let d = hosts::domains::add(&state.db, &project, auth.user_id, &b.name).await.map_err(said)?;
+    audit::write(&state.db, Audit::person(auth.user_id, "project.domain_added").workspace(m.workspace_id).target("project", id, Some(&project.name)).after(json!({ "domain": d["name"] })).req(&headers)).await?;
+    all_domains(&state, id, true).await
+}
+
+pub async fn remove_domain(State(state): State<AppState>, headers: HeaderMap, Path((id, name)): Path<(Uuid, String)>) -> AppResult<Json<Value>> {
+    let (auth, m) = projects::secret_editor(&state, &headers, id).await?;
+    let project = its_ref(&state, &m, id).await?;
+    hosts::domains::remove(&state.db, &project, &name).await.map_err(said)?;
+    audit::write(&state.db, Audit::person(auth.user_id, "project.domain_removed").workspace(m.workspace_id).target("project", id, Some(&project.name)).before(json!({ "domain": name })).req(&headers)).await?;
+    all_domains(&state, id, true).await
+}
+
+#[derive(Deserialize)]
+pub struct Address {
+    pub address: String,
+}
+
+pub async fn set_address(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Json(b): Json<Address>) -> AppResult<Json<Value>> {
+    let (auth, m) = projects::secret_editor(&state, &headers, id).await?;
+    let url = hosts::ours::rename(&state.db, id, &b.address).await.map_err(said)?;
+    audit::write(&state.db, Audit::person(auth.user_id, "project.address_set").workspace(m.workspace_id).target("project", id, None).after(json!({ "url": url })).req(&headers)).await?;
+    all_domains(&state, id, true).await
+}
+
+pub async fn take_down(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    let (auth, m) = projects::secret_editor(&state, &headers, id).await?;
+    hosts::ours::take_down(&state.db, id).await?;
+    audit::write(&state.db, Audit::person(auth.user_id, "project.taken_down").workspace(m.workspace_id).target("project", id, None).req(&headers)).await?;
+    all_domains(&state, id, true).await
 }
 
 pub async fn disconnect(State(state): State<AppState>, headers: HeaderMap, Path(host): Path<String>) -> AppResult<Json<Value>> {
@@ -119,12 +304,20 @@ pub async fn show(State(state): State<AppState>, headers: HeaderMap, Path(id): P
     let auth = perm::authed(&state, &headers).await?;
     let task = perm::task(&state, &auth, id, TaskAccess::Read).await?;
     let root = super::agent::workspace_path_for(&state, &task.owner_id, &id, None)?;
-    let app = tokio::task::spawn_blocking(move || hosts::pack::app(&root)).await.map_err(internal)?;
+    let (app, files) = tokio::task::spawn_blocking(move || {
+        let app = hosts::pack::app(&root);
+        let files = app.as_ref().is_none_or(|a| a.is_files(&root));
+        (app, files)
+    })
+    .await
+    .map_err(internal)?;
     let Some(p) = projects::of_task(&state.db, id).await? else { return Ok(Json(json!({ "project": null }))) };
     let deploys = hosts::recent(&state.db, p.id, 1).await.map_err(internal)?;
     let live: Vec<String> = sqlx::query_scalar("select name from project_secrets where project_id = $1 and env = 'live' order by name").bind(p.id).fetch_all(&state.db).await?;
     let missing: Vec<String> = sqlx::query_scalar("select name from project_secrets where project_id = $1 group by name having not bool_or(env = 'live') order by name").bind(p.id).fetch_all(&state.db).await?;
     let choices = hosts::choices(&state.db, p.workspace, Some(p.id)).await.map_err(internal)?;
+    // An app with its own server can't go where only files are served.
+    let (choices, never): (Vec<String>, Vec<String>) = choices.into_iter().partition(|h| files || matches!(h.as_str(), "vercel" | "hook"));
     let used: Vec<String> = sqlx::query_scalar("select distinct host from deploys where project_id = $1").bind(p.id).fetch_all(&state.db).await?;
     Ok(Json(json!({
         "project": { "id": p.id, "name": p.name },
@@ -134,6 +327,7 @@ pub async fn show(State(state): State<AppState>, headers: HeaderMap, Path(id): P
         "builds": app.as_ref().is_some_and(|a| a.kind != hosts::pack::Kind::Plain),
         "hosts": all(&state, p.workspace).await?,
         "choices": choices,
+        "needsServer": !files && !never.is_empty(),
         "used": used,
         "site": projects::site(&state.db, p.id).await?,
         "last": deploys.first(),

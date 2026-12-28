@@ -45,6 +45,10 @@ The API listens on `127.0.0.1:8080` by default. In development, if that port is 
 | `OPERON_SANDBOX` | on | Agent shell commands (`exec`, background tasks) run in a bubblewrap sandbox: only the conversation's workspace is writable, no network, no server files or environment. Needs `/usr/bin/bwrap`; `GET /readyz` reports `"sandbox": true` when it works. `off` turns it off. |
 | `OPERON_SANDBOX_NET` | off | macOS only: `on` lets sandboxed commands reach the internet and open ports of their own, so agents can install packages. This server's port and its database stay closed to them. |
 | `OPERON_PREVIEW_DOMAIN` | `localhost` when `OPERON_WEB_ORIGIN` is local, else no previews | The domain running apps are shown on, each at `p-<token>.<domain>`. Needs a wildcard DNS record and certificate that lead to this server. Use a different domain from the site's: these apps run code people and agents wrote. |
+| `OPERON_SITES_DOMAIN` | `localhost` when `OPERON_WEB_ORIGIN` is local, else no hosting | The domain published sites live on, each at `<address>.<domain>`. Needs a wildcard DNS record and certificate that lead to this server, and must not be the app's own domain or a parent of it. |
+| `OPERON_SITES_IP` | unset | This server's public IPv4 address, for people's own domains without a subdomain (`chai.com` can't have a CNAME record). |
+| `VERCEL_INTEGRATION_SLUG`, `VERCEL_CLIENT_ID`, `VERCEL_CLIENT_SECRET` | unset | A Vercel integration, so people connect Vercel with one press instead of a token. Its redirect URL is `<OPERON_OAUTH_REDIRECT_BASE>/auth/oauth/vercel/callback`; it needs read and write on deployments, projects, all project environment variables and domains, and read on team and user, with long-lived keys. |
+| `OPERON_AWS_TEMPLATE_URL` | unset | The public S3 address of `aws/lovecode-deploy.yaml`. With `OPERON_AWS_ACCOUNT_ID` and the server's own AWS credentials, people connect AWS by making a role instead of pasting a key. |
 | `OPERON_PREVIEW_MAX` | 20 | Apps shown at once on this server. One person has at most 3; an unused one stops after 30 minutes. |
 | `OPERON_HOST_EXEC` | off | `1` runs shell commands directly on the host when there is no sandbox. Keep it off on any shared server. Child processes always start with an empty environment. |
 | `OPERON_GIT_REMOTE_BASE` | `https://github.com` | Where coding chats clone from and push to. Only for tests with a local remote. |
@@ -121,3 +125,26 @@ characters), added to every run's system prompt. `GET /memory` and
 `memory_store`. `POST /agent/conversations/{id}/compact?mode=llm` replaces
 all but the last 8 messages with a summary the agent sees as context; it
 is refused while a run is live.
+
+## People's own domains
+
+Sites on this server's hosting can have domains of their own, and each needs a
+certificate. Put a proxy in front that makes them when first asked for, and let
+it ask this server whether a name is really one of its sites. With Caddy:
+
+```
+{
+  on_demand_tls {
+    ask http://127.0.0.1:8080/sites/tls
+  }
+}
+https:// {
+  tls {
+    on_demand
+  }
+  reverse_proxy 127.0.0.1:8080
+}
+```
+
+A domain goes live once its records are seen: one that leads here, and a TXT
+record that proves whose it is.

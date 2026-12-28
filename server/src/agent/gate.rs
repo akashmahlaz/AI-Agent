@@ -93,6 +93,7 @@ fn github_request(ctx: &AgentContext, tool: &str, input: &Value) -> (&'static st
         "publish_changes" if input["to_base"] == true => ("push", "out", "Push straight to the branch the work started from".into(), ctx.repo.clone()),
         "publish_changes" => ("push", "out", format!("Push to {}", ctx.work_branch.as_deref().unwrap_or("the task's branch")), ctx.repo.clone()),
         "github_create_repo" => ("create_repo", "out", "Create a repository".into(), None),
+        "github_list_runners" => ("ci", "in", format!("Read the self-hosted runners{on}"), repo),
         "github_list_workflow_runs" | "github_get_workflow_failures" => ("ci", "in", format!("Read GitHub Actions runs{on}"), repo),
         "github_rerun_workflow" => ("actions", "out", format!("Run a GitHub Actions run again{on}"), repo),
         "github_run_workflow" => ("actions", "out", format!("Start the workflow {}{on}", input["workflow"].as_str().unwrap_or("")), repo),

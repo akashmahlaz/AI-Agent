@@ -258,7 +258,8 @@ pub async fn deploys(State(state): State<AppState>, headers: HeaderMap, Path(id)
     let went_live = |list: &[Value]| list.iter().filter(|d| d["production"] == true && d["state"] == "live").filter_map(when).max();
     // The site is where it went live last.
     if let Some(d) = ours.iter().find(|d| d["state"] == "live").filter(|_| went_live(&ours) > went_live(&theirs)) {
-        out["site"] = json!({ "url": d["url"], "host": d["host"] });
+        let url = hosts::domains::front(&state.db, id, d["hostId"].as_str().unwrap_or_default(), d["url"].as_str().unwrap_or_default()).await?;
+        out["site"] = json!({ "url": url, "host": d["host"] });
     }
     if out["site"] != p.site && !out["site"].is_null() {
         sqlx::query("update projects set site_url = $2, site_host = $3 where id = $1").bind(id).bind(out["site"]["url"].as_str()).bind(out["site"]["host"].as_str()).execute(&state.db).await?;
@@ -337,6 +338,19 @@ pub(super) async fn secret_editor(state: &AppState, headers: &HeaderMap, id: Uui
         m.require(Perm::RepoSecrets)?;
     }
     Ok((auth, m))
+}
+
+/// A project's repository, for someone who may see it.
+pub(super) async fn repo_of(state: &AppState, headers: &HeaderMap, id: Uuid) -> AppResult<(perm::Authed, Member, Option<String>)> {
+    let (auth, m) = me(state, headers).await?;
+    let repo = find(state, &auth, &m, id).await?.repo;
+    Ok((auth, m, repo))
+}
+
+/// Someone who may see the project; says whether they may change it.
+pub(super) async fn reader(state: &AppState, headers: &HeaderMap, id: Uuid) -> AppResult<bool> {
+    let (auth, m) = me(state, headers).await?;
+    Ok(find(state, &auth, &m, id).await?.can_edit(&m, Perm::RepoSecrets))
 }
 
 /// A value left out stays as it is.

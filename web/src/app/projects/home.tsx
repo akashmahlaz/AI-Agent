@@ -6,12 +6,13 @@ import { Dialog } from '@/app/ui-kit/dialog'
 import { useToast } from '@/app/ui-kit/toast'
 import { connectGitHub } from '@/lib/github'
 import { ago } from '@/lib/time'
-import { bare, deploysQuery, projectQuery, projectsApi, said, type Deploy, type Project, type ProjectSecret, type ProjectTask } from './data'
-import { HOST_NAME, fixPrompt, hostsApi, hostsQuery } from '@/app/hosts/data'
+import { actionsQuery, bare, deploysQuery, projectQuery, projectsApi, said, type Deploy, type Project, type ProjectSecret, type ProjectTask } from './data'
+import { HOST_NAME, domainsQuery, fixPrompt, hostsApi, hostsQuery } from '@/app/hosts/data'
 import { useWorkspaceId } from '@/app/org/workspace'
 import { Failed, Mark, ProjectsFrame } from './frame'
 
 const HostDialog = lazy(() => import('@/app/hosts/host-dialog'))
+const DomainDialog = lazy(() => import('@/app/hosts/domain-dialog'))
 
 // /projects/$id: one app. What is live, the tasks that change it, its
 // deploys, its secrets, and what it is connected to.
@@ -88,6 +89,7 @@ function Body({ p }: { p: Project }) {
           <Block title="Deploys">
             <DeployList p={p} data={d.data} failed={d.isError} />
           </Block>
+          {p.repo && <Checks p={p} />}
         </div>
         <div className="pcol">
           <Block
@@ -306,13 +308,117 @@ function DeployList({ p, data, failed }: { p: Project; data?: { deploys: Deploy[
   ))
 }
 
+const RUN: Record<string, [string, string]> = { passed: ['Passed', 'tag ok'], failed: ['Failed', 'tag red'], stopped: ['Stopped', 'tag'] }
+
+/** GitHub Actions: how the last runs went, and the machines that run them. */
+function Checks({ p }: { p: Project }) {
+  const navigate = useNavigate()
+  const qc = useQueryClient()
+  const q = useQuery({ ...actionsQuery(p.id), refetchInterval: (s) => (s.state.data?.runs.some((r) => r.state === 'running') ? 10_000 : false) })
+  const again = useMutation({
+    mutationFn: (run: number) => projectsApi.runAgain(p.id, run),
+    // GitHub shows it as running a moment later.
+    onSuccess: () => setTimeout(() => void qc.invalidateQueries({ queryKey: actionsQuery(p.id).queryKey }), 2500),
+  })
+  const a = q.data
+  const ask = (text: string) => {
+    try {
+      sessionStorage.setItem('operon:draft', text)
+    } catch {
+      // The new task opens without the text.
+    }
+    void navigate({ to: '/chat', search: { repo: p.repo! } })
+  }
+  const own = a?.runners ?? []
+  return (
+    <Block title="Automatic checks">
+      {q.isError || a?.why === 'github' ? (
+        <div className="empty">GitHub didn’t answer. Open the page again in a moment.</div>
+      ) : !a ? (
+        <div className="sk pwait" aria-busy="true" aria-label="Loading the checks" />
+      ) : a.why === 'connect_github' ? (
+        <div className="empty">
+          <p>Connect GitHub to see this repository’s checks.</p>
+          <button type="button" className="btn sm" onClick={() => void connectGitHub()}>
+            Connect GitHub
+          </button>
+        </div>
+      ) : a.why ? (
+        <div className="empty">{a.why}</div>
+      ) : !a.runs.length ? (
+        <div className="empty">
+          <p>GitHub can build and test every change by itself.</p>
+          {p.canStart && (
+            <button type="button" className="btn sm" onClick={() => ask('Set up GitHub Actions for this repository: a workflow that installs, builds and runs the tests on every push and pull request. Run the same commands here first so it passes.')}>
+              Let the agent set it up
+            </button>
+          )}
+        </div>
+      ) : (
+        a.runs.map((r, i) => (
+          <div className="prow" key={r.id}>
+            <span className="rl">
+              <b>{r.title}</b>
+              <small>
+                {r.workflow} · {r.branch} · {said(ago(r.at))}
+              </small>
+            </span>
+            {r.state === 'running' ? (
+              <span className="tag">
+                <span className="spin" /> Running
+              </span>
+            ) : (
+              <span className={RUN[r.state]![1]}>{RUN[r.state]![0]}</span>
+            )}
+            {/* Only a workflow's newest run is worth acting on. */}
+            {r.state === 'failed' && a.canRun && a.runs.findIndex((x) => x.workflow === r.workflow && x.branch === r.branch) === i ? (
+              <>
+                <button type="button" className="btn sm ghost" disabled={again.isPending} onClick={() => again.mutate(r.id)}>
+                  Run again
+                </button>
+                <button type="button" className="btn sm" onClick={() => ask(`The GitHub Actions run ${r.id} ("${r.workflow}" on ${r.branch}) failed. Read why, fix it, and check with the same command here.`)}>
+                  Fix it
+                </button>
+              </>
+            ) : (
+              <a className="btn sm ghost" href={r.url} target="_blank" rel="noreferrer">
+                Open
+              </a>
+            )}
+          </div>
+        ))
+      )}
+      {again.error && (
+        <div className="empty" role="alert">
+          {again.error.message}
+        </div>
+      )}
+      {own.map((r) => (
+        <div className="prow" key={r.name}>
+          <span className="rl">
+            <b>{r.name}</b>
+            <small>Your own runner · {r.labels.join(', ')}</small>
+          </span>
+          <span className={r.online ? 'tag ok' : 'tag'}>{!r.online ? 'Offline' : r.busy ? 'Working' : 'Ready'}</span>
+        </div>
+      ))}
+      {!!a?.runs.length && !own.length && (
+        <div className="cfoot">
+          <small>{a.runnersWhy ?? 'They run on GitHub’s own machines.'}</small>
+        </div>
+      )}
+    </Block>
+  )
+}
+
 const RUNNER: Record<string, string> = { cloud: 'lovecode’s cloud', only: 'Your company’s runners only', first: 'Your company’s runners first' }
 const SETUP: Record<string, string> = { ok: 'Works', fail: 'Setup is failing', draft: 'Not finished', none: 'Standard, nothing to set up' }
 
 function Connected({ p, site, asked, loading }: { p: Project; site: Project['site']; asked: boolean; loading: boolean }) {
   const ws = useWorkspaceId() ?? ''
   const { data: h } = useQuery({ ...hostsQuery(ws), enabled: !!ws })
-  const [open, setOpen] = useState<'host' | 'hook' | null>(null)
+  const [open, setOpen] = useState<'host' | 'hook' | 'domain' | null>(null)
+  const dom = useQuery(domainsQuery(p.id)).data
   const to = p.hosts.filter((x) => x !== 'hook').map((x) => HOST_NAME[x])
   const hooked = p.hosts.includes('hook')
   return (
@@ -340,6 +446,17 @@ function Connected({ p, site, asked, loading }: { p: Project; site: Project['sit
       </div>
       <div className="prow">
         <span className="rl">
+          <b>Domain</b>
+          <small>{dom?.domains.length ? dom.domains.map((x) => (x.state === 'live' ? x.name : `${x.name} (waiting for its records)`)).join(', ') : dom?.whyNot ? 'Your own domain, once it is published' : 'Only the free address'}</small>
+        </span>
+        {dom?.canEdit && (!dom.whyNot || dom.domains.length > 0 || dom.ours?.online) && (
+          <button type="button" className="btn sm ghost" onClick={() => setOpen('domain')}>
+            {dom.domains.length ? 'Open' : 'Connect'}
+          </button>
+        )}
+      </div>
+      <div className="prow">
+        <span className="rl">
           <b>Can be published to</b>
           <small>{[...to, ...(hooked ? ['a deploy hook'] : [])].join(', ') || 'No host connected'}</small>
         </span>
@@ -350,13 +467,18 @@ function Connected({ p, site, asked, loading }: { p: Project; site: Project['sit
         )}
         {h?.canEdit && (
           <button type="button" className="btn sm ghost" onClick={() => setOpen('host')}>
-            {to.length ? 'Change' : 'Connect'}
+            {p.hosts.some((x) => x !== 'hook' && x !== 'lovecode') ? 'Change' : 'Connect a host'}
           </button>
         )}
       </div>
       {open === 'host' && h && (
         <Suspense fallback={null}>
           <HostDialog hosts={h.hosts} onClose={() => setOpen(null)} onDone={() => setOpen(null)} />
+        </Suspense>
+      )}
+      {open === 'domain' && (
+        <Suspense fallback={null}>
+          <DomainDialog project={p.id} onClose={() => setOpen(null)} />
         </Suspense>
       )}
       {open === 'hook' && <HookDialog id={p.id} hooked={hooked} onClose={() => setOpen(null)} />}

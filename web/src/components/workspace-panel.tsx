@@ -1,5 +1,6 @@
 // The chat's files: a list of the workspace, an editor for one file and the
 // changes since the repo was cloned. Loaded only when the panel is opened.
+import { Grip } from '@/components/grip'
 import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, FileDiff, FileText, FolderTree, LoaderCircle, RefreshCw, Save, X } from 'lucide-react'
@@ -38,6 +39,7 @@ export default function WorkspacePanel({
   const [open, setOpen] = useState<string | null>(null)
   return (
     <aside aria-label="Chat files" className="panel">
+      <Grip of="files" label="Width of the files" />
       <div className="flex h-14 shrink-0 items-center gap-1 border-b px-2">
         {open ? (
           <Button variant="ghost" size="icon-sm" aria-label="Back to files" onClick={() => setOpen(null)}>

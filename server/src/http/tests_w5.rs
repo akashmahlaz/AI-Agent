@@ -1001,6 +1001,10 @@ async fn only_the_starter_pushes_to_the_base_branch() {
     assert!(!person_asked_for_push(&st.db, id, p.id, None, "main").await, "not the agent's words, nor someone else's");
     say(p.id, "user", "good, push to main").await.unwrap();
     assert!(person_asked_for_push(&st.db, id, p.id, None, "main").await);
+    // Going on after a restart, our words don't hide theirs.
+    let again = format!("{} Continue from where you stopped.", crate::agent::recovery::RESUME_PROMPT);
+    sqlx::query("insert into messages (id, conversation_id, user_id, role, content, created_at) values ($1, $2, $3, 'user', $4, now() + interval '1 minute')").bind(Uuid::now_v7()).bind(id).bind(p.id).bind(&again).execute(&st.db).await.unwrap();
+    assert!(person_asked_for_push(&st.db, id, p.id, None, "main").await);
 }
 
 /// Every repository and every task with code is a project; its secrets are
@@ -1127,6 +1131,22 @@ async fn stand_in_hosts() -> std::sync::Arc<std::sync::Mutex<Vec<(String, Value)
                 "POST /netlify/api/v1/sites/site_1/deploys" => ok(json!({ "id": "d1", "required": [v["files"]["/index.html"]], "admin_url": "https://app.netlify.com/sites/chai" })),
                 "PUT /netlify/api/v1/deploys/d1/files/index.html" => ok(json!({})),
                 "GET /netlify/api/v1/deploys/d1" => ok(json!({ "state": "ready", "ssl_url": "https://chai.netlify.app" })),
+                // An own domain on Vercel: its record is there the second time.
+                "POST /vercel/v10/projects/prj_1/domains" => ok(json!({ "name": v["name"], "verified": false })),
+                "POST /vercel/v9/projects/prj_1/domains/shop.chai.com/verify" | "DELETE /vercel/v9/projects/prj_1/domains/shop.chai.com" => ok(json!({})),
+                "GET /vercel/v9/projects/prj_1/domains/shop.chai.com" if asked == 0 => ok(json!({ "verified": false, "verification": [{ "type": "TXT", "domain": "_vercel.chai.com", "value": "vc-1" }] })),
+                "GET /vercel/v9/projects/prj_1/domains/shop.chai.com" => ok(json!({ "verified": true })),
+                "GET /vercel/v6/domains/shop.chai.com/config" => ok(json!({ "misconfigured": asked == 0, "recommendedCNAME": [{ "rank": 2, "value": "b.vercel-dns.com" }, { "rank": 1, "value": "a.vercel-dns.com" }] })),
+                "POST /vercel/v2/oauth/access_token" if v.as_str().is_some_and(|f| f.contains("code=good")) => ok(json!({ "access_token": "vcp_from_oauth_1", "team_id": "team_1", "installation_id": "icfg_1" })),
+                "GET /vercel/v2/teams/team_1" => ok(json!({ "name": "Dev's projects" })),
+                "GET /dns" => {
+                    let q: std::collections::HashMap<String, String> = url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes()).into_owned().collect();
+                    let (n, t) = (q["name"].as_str(), q["type"].as_str());
+                    let set = log.lock().unwrap().iter().rev().find(|(w, _)| w == "records").map(|(_, v)| v.clone()).unwrap_or(Value::Null);
+                    let hit = if t == "A" && n.ends_with(".localhost") { json!("203.0.113.7") } else { set[format!("{t} {n}")].clone() };
+                    ok(if hit.is_null() { json!({ "Status": 3 }) } else { json!({ "Answer": [{ "type": 5, "data": "x." }, { "type": if t == "A" { 1 } else { 16 }, "data": if t == "A" { hit } else { json!(format!("\"{}\"", hit.as_str().unwrap())) } }] }) })
+                }
+                "POST /sts" | "POST /sts/" => "<R><AccessKeyId>ASIA1</AccessKeyId><SecretAccessKey>short</SecretAccessKey><SessionToken>tok</SessionToken><Expiration>2999-01-01T00:00:00Z</Expiration></R>".into_response(),
                 "GET /aws/apps" => ok(json!({ "apps": [] })),
                 "POST /aws/apps" => ok(json!({ "app": { "appId": "d123", "name": v["name"], "defaultDomain": "d123.amplifyapp.com" } })),
                 "POST /aws/apps/d123/branches" | "PUT /aws/upload" | "POST /aws/apps/d123/branches/main/deployments/start" => ok(json!({})),
@@ -1167,7 +1187,7 @@ async fn projects_go_live_on_a_connected_host() {
     let connect = |t: &str, host: &str, v: Value| hosts::connect(State(st.clone()), h(t), Path(host.into()), Json(v));
 
     let Json(v) = show().await.unwrap();
-    assert_eq!((&v["app"], &v["choices"], &v["canPublish"], &v["last"]), (&json!(true), &json!([]), &json!(true), &json!(null)));
+    assert_eq!((&v["app"], &v["choices"], &v["canPublish"], &v["last"]), (&json!(true), &json!(["lovecode"]), &json!(true), &json!(null)));
     assert!(publish(&p.token, "vercel").await.unwrap_err().to_string().contains("Connect this host first"));
     assert!(connect(&p.token, "vercel", json!({ "token": "wrong-token-1" })).await.unwrap_err().to_string().contains("didn’t accept this key"));
     let Json(c) = connect(&p.token, "vercel", json!({ "token": "vcp_the_token_1" })).await.unwrap();
@@ -1216,7 +1236,7 @@ async fn projects_go_live_on_a_connected_host() {
         c
     };
     let tool = async |v: Value| crate::agent::hosts::tool(&ctx, &v).await;
-    assert_eq!(tool(json!({ "status_only": true })).await.unwrap()["connected"], json!(["vercel"]));
+    assert_eq!(tool(json!({ "status_only": true })).await.unwrap()["connected"], json!(["vercel", "lovecode"]));
     assert!(tool(json!({})).await.unwrap_err().to_string().contains("hasn't asked"));
     sqlx::query("insert into messages (id, conversation_id, user_id, role, content) values ($1, $2, $3, 'user', 'theek hai, live kar do')").bind(Uuid::now_v7()).bind(id).bind(p.id).execute(&st.db).await.unwrap();
     assert!(tool(json!({ "host": "aws" })).await.unwrap_err().to_string().contains("AWS isn't connected"));
@@ -1239,6 +1259,75 @@ async fn projects_go_live_on_a_connected_host() {
     let states: Vec<&str> = all["deploys"].as_array().unwrap().iter().map(|d| d["state"].as_str().unwrap()).collect();
     assert_eq!((states, &all["site"]["host"]), (vec!["live", "live", "failed", "live"], &json!("AWS")));
 
+    // On our own hosting: online at once, on an address of its own.
+    // Names an earlier run on this database took.
+    sqlx::query("delete from project_domains where name in ('chai.com', 'shop.chai.com')").execute(&st.db).await.unwrap();
+    sqlx::query("delete from sites where address in ('chai-shop', 'best-chai')").execute(&st.db).await.unwrap();
+    std::fs::write(root.join("menu.html"), "<p>0123456789</p>").unwrap();
+    publish(&p.token, "lovecode").await.unwrap();
+    let d = ended().await;
+    assert_eq!((&d["state"], &d["host"], &d["url"]), (&json!("live"), &json!("lovecode"), &json!("http://chai-shop.localhost:8080")), "{d}");
+    let app = axum::Router::new().route("/", axum::routing::get(async || "the app")).layer(axum::middleware::from_fn_with_state(st.clone(), super::sites::by_host));
+    let get = async |host: &str, path: &str, more: &[(&str, &str)]| {
+        use tower::ServiceExt;
+        let mut r = axum::http::Request::builder().uri(path).header("host", host);
+        for (k, v) in more {
+            r = r.header(*k, *v);
+        }
+        let r = app.clone().oneshot(r.body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        let (h, b) = r.into_parts();
+        (h.status.as_u16(), h.headers, String::from_utf8(axum::body::to_bytes(b, 1 << 20).await.unwrap().to_vec()).unwrap())
+    };
+    let (code, head, text) = get("chai-shop.localhost:8080", "/", &[]).await;
+    assert_eq!((code, text.as_str(), head["content-type"].to_str().unwrap()), (200, "<h1>Chai</h1>", "text/html; charset=utf-8"));
+    let tag = head["etag"].to_str().unwrap().to_owned();
+    assert_eq!(get("chai-shop.localhost", "/", &[("if-none-match", &tag)]).await.0, 304);
+    let (code, _, text) = get("chai-shop.localhost", "/menu", &[("range", "bytes=3-6")]).await;
+    assert_eq!((code, text.as_str()), (206, "0123"));
+    for (path, want) in [("/nothing", 404), ("/.env", 404), ("/../.env", 404)] {
+        assert_eq!(get("chai-shop.localhost", path, &[]).await.0, want, "{path}");
+    }
+    assert_eq!(get("nobody.localhost", "/", &[]).await.0, 404);
+    assert_eq!(get("localhost:8080", "/", &[]).await.2, "the app");
+
+    // The person's own domain, once both records are there.
+    let add = |t: &str, n: &str| hosts::add_domain(State(st.clone()), h(t), Path(project), body(json!({ "name": n })));
+    let look = async || {
+        sqlx::query("update project_domains set checked_at = null where project_id = $1").bind(project).execute(&st.db).await.unwrap();
+        hosts::domains(State(st.clone()), h(&p.token), Path(project)).await.unwrap().0
+    };
+    assert!(add(&other.token, "chai.com").await.is_err());
+    let Json(v) = add(&p.token, "https://Chai.com/").await.unwrap();
+    let rec = v["domains"][0]["records"].clone();
+    assert_eq!((&v["domains"][0]["state"], &rec[0]["value"], &rec[1]["name"]), (&json!("waiting"), &json!("chai-shop.localhost"), &json!("_lovecode.chai.com")), "{v}");
+    assert_eq!(get("chai.com", "/", &[]).await.2, "the app", "not theirs until it is proven");
+    let set = |v: Value| seen.lock().unwrap().push(("records".into(), v));
+    set(json!({ "A chai.com": "203.0.113.7" }));
+    assert!(look().await["domains"][0]["problem"].as_str().unwrap().contains("TXT"), "leading here proves nothing");
+    set(json!({ "A chai.com": "203.0.113.7", "TXT _lovecode.chai.com": rec[1]["value"] }));
+    assert_eq!(look().await["domains"][0]["state"], "live");
+    assert_eq!(get("chai.com", "/", &[]).await.2, "<h1>Chai</h1>");
+    assert_eq!(super::sites::tls(State(st.clone()), axum::extract::Query(serde_json::from_value(json!({ "domain": "chai.com" })).unwrap())).await, StatusCode::OK);
+    assert_eq!(super::sites::tls(State(st.clone()), axum::extract::Query(serde_json::from_value(json!({ "domain": "evil.com" })).unwrap())).await, StatusCode::NOT_FOUND);
+    assert_eq!(projects::site(&st.db, project).await.unwrap()["url"], "https://chai.com");
+    // The agent takes only a domain the person wrote.
+    let dom = async |v: Value| crate::agent::hosts::domains::tool(&ctx, &v).await;
+    assert!(dom(json!({ "action": "remove", "domain": "chai.com" })).await.unwrap_err().to_string().contains("hasn't named"));
+    // Another address; then off the web.
+    let Json(v) = hosts::set_address(State(st.clone()), h(&p.token), Path(project), body(json!({ "address": "best-chai" }))).await.unwrap();
+    assert_eq!(v["ours"]["url"], "http://best-chai.localhost:8080");
+    assert_eq!((get("best-chai.localhost", "/", &[]).await.0, get("chai-shop.localhost", "/", &[]).await.0), (200, 404));
+    hosts::take_down(State(st.clone()), h(&p.token), Path(project)).await.unwrap();
+    assert_eq!(get("best-chai.localhost", "/", &[]).await.0, 404);
+    hosts::remove_domain(State(st.clone()), h(&p.token), Path((project, "chai.com".into()))).await.unwrap();
+    assert_eq!(get("chai.com", "/", &[]).await.2, "the app");
+
+    // On Vercel the records are Vercel's.
+    sqlx::query("update deploys set created_at = now() where project_id = $1 and host = 'vercel' and state = 'live'").bind(project).execute(&st.db).await.unwrap();
+    let Json(v) = add(&p.token, "shop.chai.com").await.unwrap();
+    assert_eq!((&v["domains"][0]["records"][0]["value"], &v["domains"][0]["host"]), (&json!("a.vercel-dns.com"), &json!("Vercel")), "{v}");
+    assert_eq!(look().await["domains"][0]["state"], "live");
+
     // A deploy whose server went away before it reached the host is over.
     sqlx::query("insert into deploys (id, workspace_id, project_id, host, updated_at) select $1, workspace_id, id, 'vercel', now() - interval '5 minutes' from projects where id = $2").bind(Uuid::now_v7()).bind(project).execute(&st.db).await.unwrap();
     assert!(show().await.unwrap().0["last"]["error"].as_str().unwrap().contains("interrupted"));
@@ -1248,7 +1337,28 @@ async fn projects_go_live_on_a_connected_host() {
     hook("https://api.render.com/deploy/srv-1?key=abc").await.unwrap();
     assert!(publish(&p.token, "hook").await.unwrap_err().to_string().contains("Put the code on GitHub first"));
 
+    // AWS with a role instead of a key: nothing secret is kept.
+    // Needs keys of our own in the environment (made-up ones do: ut2.sh).
+    if crate::agent::cloud::server_creds().is_ok() {
+        let Json(c) = connect(&p.token, "aws", json!({ "account": "1234-5678-9012", "region": "ap-south-1" })).await.unwrap();
+        assert_eq!(c["account"], "account 123456789012 in ap-south-1");
+    }
+    assert!(connect(&p.token, "aws", json!({ "account": "12", "region": "ap-south-1" })).await.unwrap_err().to_string().contains("12 digits"));
+
     hosts::disconnect(State(st.clone()), h(&p.token), Path("vercel".into())).await.unwrap();
+    let finish = |t: &str, c: &str, s: &str| hosts::vercel_finish(State(st.clone()), h(t), Json(serde_json::from_value(json!({ "code": c, "state": s })).unwrap()));
+    let connected = async || hosts::list(State(st.clone()), h(&p.token)).await.unwrap().0["hosts"][0]["connected"] == true;
+    assert!(finish(&p.token, "good", "x.y").await.is_err());
+    if std::env::var("VERCEL_CLIENT_ID").is_ok() {
+        let Json(v) = hosts::vercel_start(State(st.clone()), h(&p.token), body(json!({ "back": "//evil.com" }))).await.unwrap();
+        let sealed = v["url"].as_str().unwrap().strip_prefix("https://vercel.com/integrations/lovecode-test/new?state=").unwrap().to_owned();
+        assert!(finish(&other.token, "good", &sealed).await.is_err(), "someone else can't be led into finishing it");
+        assert!(finish(&p.token, "bad", &sealed).await.is_err());
+        assert!(!connected().await);
+        assert_eq!(finish(&p.token, "good", &sealed).await.unwrap().0["back"], "/integrations");
+        assert!(connected().await);
+        hosts::disconnect(State(st.clone()), h(&p.token), Path("vercel".into())).await.unwrap();
+    }
     assert!(!show().await.unwrap().0["choices"].as_array().unwrap().contains(&json!("vercel")));
     std::fs::remove_dir_all(root).ok();
 }

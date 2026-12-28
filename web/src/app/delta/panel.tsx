@@ -3,6 +3,7 @@
 // teammates' cursors, a replay over the steps), the people and what each may
 // do, comments, the steps to undo or bring back, and the log. The
 // conversation itself is never repeated here: it is right next to it.
+import { Grip } from '@/components/grip'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
@@ -158,6 +159,7 @@ export function ThreadPanel({ conversation, tab, onTab, onClose }: { conversatio
   ]
   return (
     <aside aria-label="Shared thread" className="panel sh">
+      <Grip of="thread" label="Width of the shared thread" />
       <header className="dr-bar">
         <div className="dl-tabs" role="tablist" aria-label="Shared thread">
           {tabs.map(([t, label]) => (

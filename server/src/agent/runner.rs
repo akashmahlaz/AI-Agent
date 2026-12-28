@@ -82,6 +82,12 @@ fn tool_messages(name: &str, args: &Value) -> (String, String) {
         "spawn_background_task" => (format!("Starting{target_md}"), format!("Started{target_md}")),
         "deploy_app" if args["status_only"] == true => ("Checking the site".to_owned(), "Checked the site".to_owned()),
         "deploy_app" => ("Publishing the app".to_owned(), "Published the app".to_owned()),
+        "site_domain" => match args["action"].as_str() {
+            Some("connect") => ("Connecting the domain".to_owned(), "Asked for the domain".to_owned()),
+            Some("remove") => ("Removing the domain".to_owned(), "Removed the domain".to_owned()),
+            _ => ("Checking the domains".to_owned(), "Checked the domains".to_owned()),
+        },
+        "github_list_runners" => ("Checking the runners".to_owned(), "Checked the runners".to_owned()),
         "github_create_repo" => ("Putting the code on GitHub".to_owned(), "Put the code on GitHub".to_owned()),
         "github_list_workflow_runs" => ("Checking GitHub Actions".to_owned(), "Checked GitHub Actions".to_owned()),
         "github_get_workflow_failures" => ("Reading why the run failed".to_owned(), "Read why the run failed".to_owned()),
@@ -698,8 +704,8 @@ fn system_message(spec: &RunnerSpec) -> String {
         if spec.plan_only {
             text.push_str(team::PLAN_ONLY);
         } else if spec.design.is_none() && !spec.baseline && spec.channel == "coding" && super::sandbox::available() {
-            text.push_str("\n\nWhen you build or change something with a web page, open it with `show_preview` before you finish: the person sees it running beside the chat. Fix what it reports.");
-            text.push_str(" When they ask to put it live, use `deploy_app`. Look for tools to make a GitHub repository or to read and run GitHub Actions when they ask for that.");
+            text.push_str("\n\nWhen you build or change something with a web page, open it with `show_preview` before you finish: the person sees it running beside the chat. Fix what it reports. A browser that is already here can check more; don't download one only for that, it takes minutes.");
+            text.push_str(" When they ask to put it live, use `deploy_app`. Look for tools to connect their own domain, to make a GitHub repository, or to read and run GitHub Actions and its runners when they ask for that.");
         }
     }
     if let Some(design) = &spec.design {
@@ -1132,7 +1138,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 (spec.repo.is_some() || name != "publish_changes")
                     && (name != "hand_off" || can_hand_off)
                     // The task's own copy is what people see, not a try's.
-                    && (!matches!(name, "show_preview" | "deploy_app") || (spec.is_lead() && !spec.baseline))
+                    && (!matches!(name, "show_preview" | "deploy_app" | "site_domain") || (spec.is_lead() && !spec.baseline))
                     && (name != "spawn_subagent" || (role == "main" && spec.is_lead()))
                     && (name != "try_in_parallel" || (role == "main" && spec.is_lead() && spec.design.is_none() && !spec.baseline && tools::shell_available()))
                     && team::allowed(role, name)

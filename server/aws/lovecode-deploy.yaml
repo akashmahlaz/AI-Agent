@@ -1,0 +1,42 @@
+# The role lovecode publishes with in a customer's AWS account. Put this file
+# in a public S3 bucket and give its https address to the server as
+# OPERON_AWS_TEMPLATE_URL. The customer opens it from the "Connect AWS" link,
+# reads it and presses Create; deleting the stack takes the access away.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Lets lovecode publish sites with Amplify Hosting in this account. It can do nothing else here.
+Parameters:
+  LovecodeAccount:
+    Type: String
+    AllowedPattern: "[0-9]{12}"
+    Description: lovecode's AWS account. Leave it as it is.
+  ExternalId:
+    Type: String
+    MinLength: 8
+    Description: Ties the role to your workspace. Leave it as it is.
+Resources:
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: lovecode-deploy
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub "arn:aws:iam::${LovecodeAccount}:root"
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      Policies:
+        - PolicyName: publish-sites
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "amplify:*"
+                Resource: "*"
+Outputs:
+  AccountNumber:
+    Description: Paste this number in lovecode.
+    Value: !Ref AWS::AccountId

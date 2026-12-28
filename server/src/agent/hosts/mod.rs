@@ -1,6 +1,7 @@
 //! Publishing a project from here: its files go to the host the person
 //! connected, and the deploy is followed until it is live.
 //!
+//! - lovecode itself hosts sites that are files (ours.rs), for everyone.
 //! - Vercel builds the source itself, servers included.
 //! - Netlify and AWS (Amplify Hosting) serve files, so the site is built in
 //!   the sandbox first.
@@ -13,9 +14,14 @@
 //! or asked for it in their own words.
 
 mod aws;
+pub mod domains;
 mod netlify;
+pub mod ours;
 pub mod pack;
 mod vercel;
+
+pub use aws::role_link;
+pub use vercel::exchange as vercel_exchange;
 
 use std::path::PathBuf;
 use std::sync::LazyLock;
@@ -37,6 +43,7 @@ const QUIET: i32 = 90;
 
 pub fn label(host: &str) -> &'static str {
     match host {
+        "lovecode" => "lovecode",
         "vercel" => "Vercel",
         "netlify" => "Netlify",
         "aws" => "AWS",
@@ -112,9 +119,16 @@ fn base(host: &str) -> String {
     match host {
         "vercel" => "https://api.vercel.com",
         "netlify" => "https://api.netlify.com",
+        "dns" => "https://cloudflare-dns.com/dns-query",
         _ => "https://amplify.{region}.amazonaws.com",
     }
     .into()
+}
+
+/// Where AWS gives short-lived keys for a role; None: AWS itself.
+pub fn sts() -> Option<String> {
+    let at = base("sts");
+    at.starts_with("http://").then_some(at)
 }
 
 /// One request to a host: its JSON answer, or what it said was wrong.
@@ -136,7 +150,7 @@ async fn ask(req: reqwest::RequestBuilder, who: &str) -> Result<Value, Fail> {
                 if status.is_success() {
                     return Ok(v);
                 }
-                let said = ["/error/message", "/message", "/Message"].iter().find_map(|p| v.pointer(p)?.as_str()).unwrap_or_default().chars().take(400).collect::<String>();
+                let said = ["/error/message", "/error_description", "/message", "/Message"].iter().find_map(|p| v.pointer(p)?.as_str()).unwrap_or_default().chars().take(400).collect::<String>();
                 let why = match status.as_u16() {
                     401 | 403 => format!("{who} refused the key{}", if said.is_empty() { ".".into() } else { format!(": {said}") }),
                     429 => format!("{who} says there were too many requests. Try again in a few minutes."),
@@ -213,7 +227,7 @@ impl Site {
     async fn built(&self) -> Result<Vec<pack::File>, Fail> {
         step(&self.db, self.deploy, "Building the site").await;
         let files = pack::site(&self.root, &self.app, &self.live, &self.installs, self.deploy).await?;
-        step(&self.db, self.deploy, &format!("Sending it to {}", label(&self.host))).await;
+        step(&self.db, self.deploy, &if self.host == "lovecode" { "Putting it online".to_owned() } else { format!("Sending it to {}", label(&self.host)) }).await;
         Ok(files)
     }
 }
@@ -228,6 +242,7 @@ struct Going {
 
 async fn send(key: &Value, site: &Site) -> Result<Going, Fail> {
     match site.host.as_str() {
+        "lovecode" => ours::send(site).await,
         "vercel" => vercel::send(key, site).await,
         "netlify" => netlify::send(key, site).await,
         _ => aws::send(key, site).await,
@@ -236,6 +251,7 @@ async fn send(key: &Value, site: &Site) -> Result<Going, Fail> {
 
 async fn look(host: &str, key: &Value, deploy: &Value) -> Result<Option<String>, Fail> {
     match host {
+        "lovecode" => Ok(deploy["url"].as_str().map(str::to_owned)),
         "vercel" => vercel::look(key, deploy).await,
         "netlify" => netlify::look(key, deploy).await,
         _ => aws::look(key, deploy).await,
@@ -245,10 +261,22 @@ async fn look(host: &str, key: &Value, deploy: &Value) -> Result<Option<String>,
 // ---------- connecting ----------
 
 /// Asks the host whose key this is. Gives what to seal and the account's name.
-pub async fn check(host: &str, given: &Value) -> Result<(Value, String), Fail> {
+/// `workspace` is what an AWS role asks for (its external id), so a role made
+/// for one workspace can't be used from another.
+pub async fn check(host: &str, given: &Value, workspace: Uuid) -> Result<(Value, String), Fail> {
     let text = |k: &str| given[k].as_str().map(str::trim).unwrap_or_default();
     let bad = |s: &str| s.len() < 8 || s.len() > 500 || s.chars().any(|c| c.is_whitespace() || !c.is_ascii());
     match host {
+        "aws" if given["account"].is_string() => {
+            let account: String = text("account").chars().filter(char::is_ascii_digit).collect();
+            if account.len() != 12 {
+                return Err("The AWS account number has 12 digits. It is in the menu at the top right of the AWS console.".into());
+            }
+            if !aws::valid_region(text("region")) {
+                return Err("Pick the AWS region, like ap-south-1.".into());
+            }
+            aws::check_role(&account, text("region"), &workspace.to_string()).await
+        }
         "aws" => {
             let (id, secret, region) = (text("accessKeyId"), text("secretAccessKey"), text("region"));
             if bad(id) || bad(secret) {
@@ -266,13 +294,17 @@ pub async fn check(host: &str, given: &Value) -> Result<(Value, String), Fail> {
 }
 
 async fn key(db: &PgPool, workspace: Uuid, host: &str) -> Result<Value, Fail> {
+    if host == "lovecode" {
+        return Ok(Value::Null);
+    }
     let sealed: Option<String> = sqlx::query_scalar("select token_ciphertext from workspace_integrations where workspace_id = $1 and provider = $2").bind(workspace).bind(host).fetch_optional(db).await?.flatten();
     let sealed = sealed.ok_or_else(|| format!("Connect {} first.", label(host)))?;
     let plain = kms::open(db, &sealed).await.map_err(|_| Fail::from(format!("The key for {} couldn’t be opened. Connect it again.", label(host))))?;
     serde_json::from_str(&plain).map_err(|_| format!("Connect {} again.", label(host)).into())
 }
 
-/// The connected hosts of a workspace, the project's own first.
+/// Where a project can go: the hosts it used first, then the connected ones,
+/// then lovecode's own hosting.
 pub async fn choices(db: &PgPool, workspace: Uuid, project: Option<Uuid>) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
         "select host from (
@@ -280,12 +312,15 @@ pub async fn choices(db: &PgPool, workspace: Uuid, project: Option<Uuid>) -> Res
              from workspace_integrations i where i.workspace_id = $1 and i.provider = any($3) and i.token_ciphertext is not null
            union all
            select 'hook', coalesce((select max(d.created_at) from deploys d where d.project_id = $2 and d.host = 'hook'), h.updated_at)
-             from project_hosts h where h.project_id = $2 and h.hook_ciphertext is not null) x
-          order by used desc nulls last, host desc",
+             from project_hosts h where h.project_id = $2 and h.hook_ciphertext is not null
+           union all
+           select 'lovecode', (select max(d.created_at) from deploys d where d.project_id = $2 and d.host = 'lovecode') where $4) x
+          order by used desc nulls last, host = 'lovecode', host desc",
     )
     .bind(workspace)
     .bind(project)
     .bind(HOSTS.map(str::to_owned).to_vec())
+    .bind(ours::place().is_some())
     .fetch_all(db)
     .await?)
 }
@@ -459,6 +494,7 @@ async fn finish(db: &PgPool, id: Uuid, workspace: Uuid, host: &str, done: Result
         .await;
     match saved {
         Ok(project) if url.is_some() => {
+            let url = domains::front(db, project, host, url.as_deref().unwrap_or_default()).await.ok();
             let _ = sqlx::query("update projects set site_url = $2, site_host = $3 where id = $1").bind(project).bind(&url).bind(label(host)).execute(db).await;
         }
         Ok(_) => {}
@@ -575,11 +611,11 @@ pub fn asks_for_deploy(text: &str) -> bool {
 pub fn tool_definition() -> Value {
     json!({ "type": "function", "function": {
         "name": "deploy_app",
-        "description": "Put this task's web app live on the host the person connected (Vercel, Netlify, AWS or their own host's deploy hook), with the project's live secrets, and wait for the result. Only when the person asked in this conversation to deploy or publish it. Check that the app builds first. If it fails you get the build's log: fix the cause and call it again. With status_only it changes nothing and tells which hosts are connected, where the project is live and how its last deploys went.",
+        "description": "Put this task's web app live: on lovecode's own hosting (nothing to connect, for sites without their own server), or on a host the person connected (Vercel, Netlify, AWS or their own host's deploy hook), with the project's live secrets, and wait for the result. Only when the person asked in this conversation to deploy or publish it. Check that the app builds first. If it fails you get the build's log: fix the cause and call it again. With status_only it changes nothing and tells which hosts are connected, where the project is live and how its last deploys went.",
         "parameters": {
             "type": "object",
             "properties": {
-                "host": { "type": "string", "enum": ["vercel", "netlify", "aws", "hook"], "description": "Only if the person named one. Default: where this project was published last, or the one that is connected." },
+                "host": { "type": "string", "enum": ["lovecode", "vercel", "netlify", "aws", "hook"], "description": "Only if the person named one. Default: where this project was published last, or the one that is connected, or lovecode." },
                 "status_only": { "type": "boolean" }
             }
         }
@@ -602,6 +638,7 @@ pub async fn tool(ctx: &AgentContext, input: &Value) -> Result<Value> {
     }
     let host = match input["host"].as_str() {
         Some(h) if hosts.iter().any(|x| x == h) => h.to_owned(),
+        Some("lovecode") => bail!("This server doesn't host sites itself. Tell the person to connect Vercel, Netlify or AWS with the Publish button."),
         Some(h) if HOSTS.contains(&h) || h == "hook" => bail!("{} isn't connected. Tell the person to press Publish at the top of the task and connect it there; you can't do that for them.", label(h)),
         Some(h) => bail!("Unknown host `{h}`."),
         None => {
@@ -610,7 +647,14 @@ pub async fn tool(ctx: &AgentContext, input: &Value) -> Result<Value> {
             if let Some(h) = projects::site(&ctx.db, project.id).await?["host"].as_str().filter(|_| !used) {
                 bail!("This project is live on {h}, which deploys what is pushed to its branch on GitHub. If the person asked to push, use publish_changes with to_base; else name a host here.");
             }
-            match hosts.as_slice() {
+            // Not asked for by name, ours is where it goes when nothing else is
+            // connected; an app with a server can't go to a host of files.
+            let root = ctx.workspace.root().to_path_buf();
+            let files = tokio::task::spawn_blocking(move || pack::app(&root).is_none_or(|a| a.is_files(&root))).await?;
+            let fits: Vec<String> = hosts.iter().filter(|h| files || matches!(h.as_str(), "vercel" | "hook")).cloned().collect();
+            let theirs: Vec<String> = fits.iter().filter(|h| used || *h != "lovecode").cloned().collect();
+            match if theirs.is_empty() { fits.as_slice() } else { theirs.as_slice() } {
+                [] if !files => bail!("This app has its own server, so it needs a host that runs one. Tell the person to press Publish at the top of the task and connect Vercel there; you can't do that for them."),
                 [] => bail!("No host is connected. Tell the person to press Publish at the top of the task and connect Vercel, Netlify or AWS there; you can't do that for them."),
                 [one] => one.clone(),
                 [first, ..] if used => first.clone(),

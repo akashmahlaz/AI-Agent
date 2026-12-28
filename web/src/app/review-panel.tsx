@@ -1,6 +1,7 @@
 // The review side panel: the task's changed files, the selected file's diff
 // with line numbers and the reviewer's note, the last test run and the way
 // on to the pull request.
+import { Grip } from '@/components/grip'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
@@ -86,6 +87,7 @@ export function ReviewPanel(props: {
 
   return (
     <aside className={'panel rv' + (open ? ' open' : '')} aria-label="Review changes" aria-hidden={!open} inert={!open}>
+      <Grip of="review" label="Width of the review" />
       <div className="ph">
         <b>Review changes</b>
         {files.length > 0 && (

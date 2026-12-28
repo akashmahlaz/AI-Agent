@@ -8,18 +8,24 @@ import * as Ic from '@/components/icons'
 import { bare, said } from '@/app/projects/data'
 import { useMenu } from '@/app/use-menu'
 import { ago } from '@/lib/time'
-import { HOST_NAME, fixPrompt, hostsApi, publishQuery, type Publishing } from './data'
+import { HOST_NAME, cameBack, fixPrompt, hostsApi, publishQuery, type Publishing } from './data'
 
 const HostDialog = lazy(() => import('./host-dialog'))
+const DomainDialog = lazy(() => import('./domain-dialog'))
 
 export function Publish({ id, busy, onAsk }: { id: string; busy: boolean; onAsk: (prompt: string) => void }) {
   const menu = useMenu()
-  const [connecting, setConnecting] = useState(false)
+  const [open, setOpen] = useState<'host' | 'domain' | null>(null)
   const { data: d, refetch } = useQuery({ ...publishQuery(id), refetchInterval: (q) => (q.state.data?.last?.state === 'building' ? 2500 : busy ? 10_000 : false) })
   // A run that ended may have made the app, or published it.
   useEffect(() => {
     if (!busy) void refetch()
   }, [busy, refetch])
+  // Back from Vercel's page: go on where they left.
+  const { setOpen: setMenu } = menu
+  useEffect(() => {
+    if (cameBack()) setMenu(true)
+  }, [setMenu])
   if (!d?.project || !d.app) return null
   if (d.repo && d.site && !d.used.length) return null
   const s = d.last?.state
@@ -40,17 +46,26 @@ export function Publish({ id, busy, onAsk }: { id: string; busy: boolean; onAsk:
           }}
           onConnect={() => {
             menu.setOpen(false)
-            setConnecting(true)
+            setOpen('host')
+          }}
+          onDomain={() => {
+            menu.setOpen(false)
+            setOpen('domain')
           }}
         />
       )}
-      {connecting && (
+      {open === 'domain' && (
+        <Suspense fallback={null}>
+          <DomainDialog project={d.project.id} onClose={() => setOpen(null)} />
+        </Suspense>
+      )}
+      {open === 'host' && (
         <Suspense fallback={null}>
           <HostDialog
             hosts={d.hosts}
-            onClose={() => setConnecting(false)}
+            onClose={() => setOpen(null)}
             onDone={() => {
-              setConnecting(false)
+              setOpen(null)
               menu.setOpen(true)
             }}
           />
@@ -60,7 +75,7 @@ export function Publish({ id, busy, onAsk }: { id: string; busy: boolean; onAsk:
   )
 }
 
-function Panel({ id, d, busy, onAsk, onConnect }: { id: string; d: Publishing; busy: boolean; onAsk: (t: string) => void; onConnect: () => void }) {
+function Panel({ id, d, busy, onAsk, onConnect, onDomain }: { id: string; d: Publishing; busy: boolean; onAsk: (t: string) => void; onConnect: () => void; onDomain: () => void }) {
   const qc = useQueryClient()
   const [picked, setPicked] = useState<string | null>(null)
   const host = d.choices.find((h) => h === picked) ?? d.choices[0]
@@ -97,11 +112,18 @@ function Panel({ id, d, busy, onAsk, onConnect }: { id: string; d: Publishing; b
           </a>
         </div>
       )}
+      {l?.state === 'live' && (l.hostId === 'lovecode' || l.hostId === 'vercel') && d.canPublish && (
+        <div className="gh">
+          <button type="button" className="btn wide" onClick={onDomain}>
+            {l.url && d.site?.url && bare(l.url) !== bare(d.site.url) ? 'Domains' : 'Connect your own domain'}
+          </button>
+        </div>
+      )}
       {!d.canPublish ? (
         !l && <p className="say">Only the person who started this task can publish it.</p>
       ) : building ? null : !host ? (
         <div className="gh">
-          <p className="say">{d.canConnect ? 'Put this app on the web, in your own Vercel, Netlify or AWS account. You connect it once.' : 'No host is connected yet. A workspace admin connects one under Integrations.'}</p>
+          <p className="say">{d.needsServer ? `This app has its own server, so it needs a host that runs one, like Vercel.${d.canConnect ? '' : ' A workspace admin connects it under Integrations.'}` : d.canConnect ? 'Put this app on the web, in your own Vercel, Netlify or AWS account. You connect it once.' : 'No host is connected yet. A workspace admin connects one under Integrations.'}</p>
           {d.canConnect && (
             <button type="button" className="btn ink wide" onClick={onConnect}>
               Connect a host
@@ -139,10 +161,10 @@ function Panel({ id, d, busy, onAsk, onConnect }: { id: string; d: Publishing; b
             {l?.state === 'live' ? `Publish the latest to ${HOST_NAME[host]}` : l?.state === 'failed' ? 'Publish again' : `Publish to ${HOST_NAME[host]}`}
           </button>
           {publish.error && <p className="say bad">{publish.error.message}</p>}
-          <p className="say">{busy ? 'Ready as soon as the agent finishes.' : host === 'hook' ? 'Your host builds what is on GitHub, so push first.' : l ? 'You can also just ask the agent to publish it.' : 'Anyone with the link can open it.'}</p>
+          <p className="say">{busy ? 'Ready as soon as the agent finishes.' : host === 'lovecode' && !l ? 'Free, on an address of its own. Anyone with the link can open it.' : host === 'hook' ? 'Your host builds what is on GitHub, so push first.' : l ? 'You can also just ask the agent to publish it.' : 'Anyone with the link can open it.'}</p>
           {d.canConnect && (
             <button type="button" className="btn wide" onClick={onConnect}>
-              Another host
+              {d.hosts.some((h) => h.connected) ? 'Another host' : 'Use Vercel, Netlify or AWS'}
             </button>
           )}
         </div>
