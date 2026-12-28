@@ -830,6 +830,13 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         }
     }
 
+    // Auto-scan the repository's design system before building the system prompt
+    // so tokens, fonts, and component names are guaranteed to be available on turn 1.
+    if spec.design.is_some() && spec.repo.is_some() {
+        let ws = spec.workspace.clone();
+        let _ = tokio::task::spawn_blocking(move || super::design::ensure_system_scanned(&ws)).await;
+    }
+
     let mut system_text = system_message(&spec);
     let has_skills = match super::skills::catalog(&spec.db, spec.workspace_id).await {
         Some(block) if !spec.baseline => {

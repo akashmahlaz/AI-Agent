@@ -574,6 +574,23 @@ pub fn tool_definitions() -> Vec<Value> {
     ]
 }
 
+/// Ensures `.lovecode/design-system.json` exists for a repository workspace
+/// before the first design turn so tokens and fonts are always grounded.
+pub fn ensure_system_scanned(ws: &Workspace) -> Result<Value> {
+    if let Ok(saved) = ws.resolve(SYSTEM_FILE).and_then(|p| Ok(std::fs::read(p)?)) {
+        if let Ok(v) = serde_json::from_slice::<Value>(&saved) {
+            return Ok(v);
+        }
+    }
+    let v = scan(ws.root());
+    let path = ws.resolve(SYSTEM_FILE)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, serde_json::to_vec_pretty(&v)?)?;
+    Ok(v)
+}
+
 pub async fn dispatch(ws: &Workspace, name: &str, input: &Value) -> Result<Value> {
     let ws = ws.clone();
     let input = input.clone();
@@ -582,11 +599,7 @@ pub async fn dispatch(ws: &Workspace, name: &str, input: &Value) -> Result<Value
         "design_system" => {
             let refresh = input.get("refresh").and_then(Value::as_bool).unwrap_or(false);
             if !refresh {
-                if let Ok(saved) = ws.resolve(SYSTEM_FILE).and_then(|p| Ok(std::fs::read(p)?)) {
-                    if let Ok(v) = serde_json::from_slice::<Value>(&saved) {
-                        return Ok(v);
-                    }
-                }
+                return ensure_system_scanned(&ws);
             }
             let v = scan(ws.root());
             let path = ws.resolve(SYSTEM_FILE)?;
@@ -859,11 +872,22 @@ pub fn audit(ws: &Workspace, slug: &str, min_screens: usize, pending_plan_steps:
         }
     }
 
+    // Optional headless DOM geometry audit (overflow, overlapping text).
+    // Runs only when Node + Playwright are available on the host; degrades cleanly otherwise.
+    let dom_audit = if errors.is_empty() && !m.artboards.is_empty() {
+        browser_dom_audit(&d, &m.artboards)
+    } else {
+        DomAuditOutcome::default()
+    };
+    errors.extend(dom_audit.errors);
+    warnings.extend(dom_audit.warnings);
+
     let ok = errors.is_empty();
     Ok(json!({
         "ok": ok,
         "slug": slug,
         "artboards": m.artboards.len(),
+        "domChecked": dom_audit.checked,
         "errors": errors,
         "warnings": warnings,
         "note": if ok {
@@ -872,6 +896,149 @@ pub fn audit(ws: &Workspace, slug: &str, min_screens: usize, pending_plan_steps:
             "Design verification failed. Fix every item in `errors` using `design_canvas` / `update_plan`, then call `finish_design` again."
         }
     }))
+}
+
+#[derive(Default)]
+struct DomAuditOutcome {
+    checked: bool,
+    errors: Vec<String>,
+    warnings: Vec<String>,
+}
+
+/// Baseline-free headless browser DOM geometry check: catches horizontal
+/// overflow and overlapping visible text rects. Skips silently if Node or
+/// Playwright is not installed on the server.
+fn browser_dom_audit(canvas_dir: &Path, artboards: &[Artboard]) -> DomAuditOutcome {
+    const SCRIPT: &str = r#"
+const fs = require('fs');
+const path = require('path');
+const { pathToFileURL } = require('url');
+(async () => {
+  let pw;
+  try { pw = require('playwright'); } catch {
+    try { pw = require('playwright-core'); } catch {
+      console.log(JSON.stringify({ checked: false, errors: [], warnings: [] }));
+      return;
+    }
+  }
+  const dir = process.argv[1];
+  const boards = JSON.parse(process.argv[2] || '[]');
+  const chromePaths = [
+    process.env.CHROME_BIN,
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/google-chrome',
+  ].filter((p) => p && fs.existsSync(p));
+  let browser;
+  try {
+    browser = await pw.chromium.launch({
+      headless: true,
+      ...(chromePaths[0] ? { executablePath: chromePaths[0] } : {}),
+      args: ['--no-sandbox', '--disable-setuid-sandbox'],
+    });
+  } catch {
+    console.log(JSON.stringify({ checked: false, errors: [], warnings: [] }));
+    return;
+  }
+  const errors = [];
+  const warnings = [];
+  try {
+    for (const b of boards) {
+      const file = path.join(dir, `${b.id}.html`);
+      if (!fs.existsSync(file)) continue;
+      const page = await browser.newPage({ viewport: { width: b.width || 1280, height: b.height || 800 } });
+      try {
+        await page.goto(pathToFileURL(file).href, { waitUntil: 'load', timeout: 4000 });
+        await page.evaluate(() => document.fonts ? document.fonts.ready : Promise.resolve());
+        const res = await page.evaluate((vw) => {
+          const ovf = Math.round(document.documentElement.scrollWidth - vw);
+          const textEls = [];
+          const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+          let node;
+          const seen = new Set();
+          while ((node = walker.nextNode())) {
+            if (!node.nodeValue || !node.nodeValue.trim()) continue;
+            const el = node.parentElement;
+            if (!el || seen.has(el)) continue;
+            seen.add(el);
+            const st = getComputedStyle(el);
+            if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) < 0.05) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < 2 || r.height < 2) continue;
+            textEls.push({ el, r, text: (el.innerText || '').trim().slice(0, 32), tag: el.tagName.toLowerCase() });
+          }
+          const overlaps = [];
+          for (let i = 0; i < textEls.length && overlaps.length < 3; i++) {
+            for (let j = i + 1; j < textEls.length && overlaps.length < 3; j++) {
+              const a = textEls[i], c = textEls[j];
+              if (a.el.contains(c.el) || c.el.contains(a.el)) continue;
+              const ox = Math.min(a.r.right, c.r.right) - Math.max(a.r.left, c.r.left);
+              const oy = Math.min(a.r.bottom, c.r.bottom) - Math.max(a.r.top, c.r.top);
+              if (ox > 8 && oy > 6) {
+                overlaps.push(`"${a.text}" (${a.tag}) overlaps "${c.text}" (${c.tag})`);
+              }
+            }
+          }
+          return { ovf, overlaps };
+        }, b.width || 1280);
+        if (res.ovf > 12) {
+          errors.push(`Artboard \`${b.id}\` overflows horizontally by ${res.ovf}px at ${b.width}px viewport. Fix layout/widths so scrollWidth fits within ${b.width}px.`);
+        } else if (res.ovf > 3) {
+          warnings.push(`Artboard \`${b.id}\` has minor horizontal overflow (${res.ovf}px).`);
+        }
+        for (const msg of res.overlaps) {
+          errors.push(`Artboard \`${b.id}\` has overlapping text: ${msg}. Fix spacing/positioning so elements do not collide.`);
+        }
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+  console.log(JSON.stringify({ checked: true, errors, warnings }));
+})().catch(() => {
+  console.log(JSON.stringify({ checked: false, errors: [], warnings: [] }));
+});
+"#;
+
+    let payload = serde_json::to_string(
+        &artboards
+            .iter()
+            .map(|a| json!({ "id": a.id, "width": a.width, "height": a.height }))
+            .collect::<Vec<_>>(),
+    )
+    .unwrap_or_else(|_| "[]".to_owned());
+
+    let output = std::process::Command::new("node")
+        .arg("-e")
+        .arg(SCRIPT)
+        .arg(canvas_dir)
+        .arg(payload)
+        .output();
+
+    let Ok(out) = output else {
+        return DomAuditOutcome::default();
+    };
+    if !out.status.success() {
+        return DomAuditOutcome::default();
+    }
+    let Ok(parsed) = serde_json::from_slice::<Value>(&out.stdout) else {
+        return DomAuditOutcome::default();
+    };
+    let checked = parsed.get("checked").and_then(Value::as_bool).unwrap_or(false);
+    let errors = parsed
+        .get("errors")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    let warnings = parsed
+        .get("warnings")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    DomAuditOutcome { checked, errors, warnings }
 }
 
 /// Comments the person left on the canvas that no run has handled, marked
