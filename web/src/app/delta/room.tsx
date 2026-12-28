@@ -178,7 +178,7 @@ export function Room({ conversation, onBack }: { conversation: ConversationDetai
           <small>
             {conversation.repo && <span>{conversation.repo}</span>}
             {conversation.workBranch && <span className="mono">{conversation.workBranch}</span>}
-            <span>· {state}</span>
+            <span>{conversation.repo || conversation.workBranch ? '· ' : ''}{state}</span>
           </small>
         </div>
         <span className="dr-sp" />

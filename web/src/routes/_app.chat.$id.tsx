@@ -3,7 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { Chat } from '@/app/chat'
 import { ReviewPanel, changesQuery } from '@/app/review-panel'
-import { Close, Fold, Palette } from '@/components/icons'
+import { Close, Fold } from '@/components/icons'
 import type { DesignRun } from '@/lib/design'
 import { useDesignMode } from '@/app/design/use-design-mode'
 import { conversationQuery } from '@/lib/queries'
@@ -120,18 +120,12 @@ function Task({ id }: { id: string }) {
           setPanel('review')
         }}
       />
-      {dm.open ? (
+      {dm.open && (
         <button type="button" className="dzmode" onClick={dm.toggle} title="Leave Design mode: the chat gets its full width back">
           <i />
           Design mode
           <Close s={11} />
         </button>
-      ) : (
-        dm.designs.length > 0 && (
-          <button type="button" className="iconbtn" aria-label="Open Design mode" title="Design mode" onClick={dm.toggle}>
-            <Palette />
-          </button>
-        )
       )}
       {compact.error && (
         <span className="toperr" role="alert">

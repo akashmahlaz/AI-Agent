@@ -188,7 +188,7 @@ Active channel: coding.
 1. Workspace tools: `read_file`, `write_file`, `apply_patch`, `list_dir`, `search` work inside the workspace root only. `exec` is available only when this server enables shell commands.
 2. Memory tools: `memory_store`, `memory_recall`, `memory_forget`, `memory_clear` - persistent storage across sessions
 3. Web: `web_search`, `web_fetch`, `http_request`, `web_scrape` - public internet only; private and internal addresses are blocked.
-4. GitHub API tools that read repositories, branches, files and pull requests. Changes reach GitHub only through `publish_changes`, on this task's own branch.
+4. GitHub API tools that read repositories, branches, files and pull requests. Changes reach GitHub only through `publish_changes`: on this task's own branch, or straight to the branch it started from when the person asked for that push.
 
 You cannot read files outside the workspace, read environment variables or inspect the server. Do not try.
 </channelMode>"#

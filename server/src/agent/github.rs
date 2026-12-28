@@ -96,6 +96,19 @@ pub async fn create_repo(
     send_json(client, token, reqwest::Method::POST, &format!("{API_BASE}/user/repos"), &body).await
 }
 
+/// Makes an empty repository in an account. Through the GitHub App only an
+/// organization takes one (`/orgs`); an older token makes its own.
+pub async fn create_repo_in(client: &Client, token: &str, owner: &str, app: bool, name: &str, private: bool) -> Result<Value> {
+    if !app {
+        let me = get_status(client, Some(token)).await.ok().and_then(|v| v["login"].as_str().map(str::to_owned));
+        if me.is_some_and(|m| m.eq_ignore_ascii_case(owner)) {
+            return create_repo(client, token, name, private, None, false, None, None).await;
+        }
+    }
+    let body = json!({ "name": name, "private": private, "auto_init": false });
+    send_json(client, token, reqwest::Method::POST, &format!("{API_BASE}/orgs/{owner}/repos"), &body).await
+}
+
 pub async fn create_pull_request(
     client: &Client,
     token: &str,
@@ -227,6 +240,25 @@ pub async fn list_repos(
         })
         .collect();
     Ok(json!({ "repos": trimmed }))
+}
+
+/// The repository's newest deployments (Vercel, Netlify, Cloudflare and
+/// others report theirs to GitHub), and where one of them stands.
+pub async fn deployments(client: &Client, token: &str, repo: &str) -> Result<Value> {
+    get_json(client, token, &format!("{API_BASE}/repos/{repo}/deployments?per_page=30")).await
+}
+
+pub async fn deployment_status(client: &Client, token: &str, repo: &str, id: u64) -> Result<Value> {
+    get_json(client, token, &format!("{API_BASE}/repos/{repo}/deployments/{id}/statuses?per_page=1")).await
+}
+
+/// A commit's checks (GitHub Actions and apps), and the older statuses.
+pub async fn check_runs(client: &Client, token: &str, repo: &str, sha: &str) -> Result<Value> {
+    get_json(client, token, &format!("{API_BASE}/repos/{repo}/commits/{sha}/check-runs?per_page=100")).await
+}
+
+pub async fn commit_status(client: &Client, token: &str, repo: &str, sha: &str) -> Result<Value> {
+    get_json(client, token, &format!("{API_BASE}/repos/{repo}/commits/{sha}/status")).await
 }
 
 pub async fn get_repo(client: &Client, token: &str, owner: &str, repo: &str) -> Result<Value> {

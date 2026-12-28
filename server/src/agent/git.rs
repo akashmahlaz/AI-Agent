@@ -133,7 +133,7 @@ pub async fn commit_local(root: &Path, branch: &str, message: &str) -> Result<u6
          base=$(git config operon.base)\n\
          git checkout -q -B {br}\n\
          git add -A\n\
-         git -c core.hooksPath=/dev/null commit -q -m {msg} || true\n\
+         git -c core.hooksPath=/dev/null commit -q -m {msg} >/dev/null || true\n\
          git rev-list --count \"origin/$base..HEAD\"",
         br = q(branch),
         msg = q(message),
@@ -148,7 +148,26 @@ pub async fn commit_local(root: &Path, branch: &str, message: &str) -> Result<u6
     Ok(String::from_utf8_lossy(&out.stdout).trim().parse().unwrap_or(0))
 }
 
-pub async fn publish(root: &Path, repo: &str, token: &str, branch: &str, message: &str) -> Result<String> {
+/// Returns the branch the work started from and the commit that was pushed.
+pub async fn publish(root: &Path, repo: &str, token: &str, branch: &str, message: &str) -> Result<(String, String)> {
+    commit_and_push(root, repo, token, branch, None, message).await
+}
+
+/// Commits the work and pushes it straight to `base`, the branch the task
+/// started from. Never with force: GitHub refuses it when `base` has moved.
+/// Afterwards the checkout counts from the new `base`.
+pub async fn publish_to_base(root: &Path, repo: &str, token: &str, branch: &str, base: &str, message: &str) -> Result<String> {
+    let (_, sha) = commit_and_push(root, repo, token, branch, Some(base), message).await?;
+    let q = shell_words::quote(base).into_owned();
+    let script = format!("git update-ref refs/remotes/origin/{q} {sha} && git update-ref refs/heads/{q} {sha}");
+    let out = timeout(Duration::from_secs(30), sandbox::shell(&script, root, root).output()).await;
+    if !matches!(&out, Ok(Ok(o)) if o.status.success()) {
+        tracing::warn!("the checkout could not be moved to the pushed commit");
+    }
+    Ok(sha)
+}
+
+async fn commit_and_push(root: &Path, repo: &str, token: &str, branch: &str, to_base: Option<&str>, message: &str) -> Result<(String, String)> {
     if !sandbox::available() {
         bail!("publishing needs the sandbox, which is not available on this server");
     }
@@ -164,7 +183,7 @@ pub async fn publish(root: &Path, repo: &str, token: &str, branch: &str, message
          base=$(git config operon.base)\n\
          git checkout -q -B {br}\n\
          git add -A\n\
-         git -c core.hooksPath=/dev/null commit -q -m {msg} || true\n\
+         git -c core.hooksPath=/dev/null commit -q -m {msg} >/dev/null || true\n\
          n=$(git rev-list --count \"origin/$base..HEAD\")\n\
          if [ \"$n\" = 0 ]; then echo 'nothing to publish: there are no changes on top of the base branch' >&2; exit 3; fi\n\
          rm -f {bundle}\n\
@@ -185,6 +204,10 @@ pub async fn publish(root: &Path, repo: &str, token: &str, branch: &str, message
     if base.is_empty() || !base.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/')) {
         bail!("could not tell which branch the work started from");
     }
+    if to_base.is_some_and(|b| b != base) {
+        std::fs::remove_file(root.join(BUNDLE)).ok();
+        bail!("the work started from `{base}`, so it can't go straight to another branch");
+    }
 
     // 2. Copy the bundle out. It must be a plain file: the agent could have
     //    swapped in a link to some other file on the server.
@@ -194,13 +217,81 @@ pub async fn publish(root: &Path, repo: &str, token: &str, branch: &str, message
         bail!("the bundle is not a regular file of a reasonable size");
     }
     let work = scratch_dir("publish")?;
-    let result = push_bundle(&work, &bundle_path, repo, token, branch).await;
+    let result = push_bundle(&work, &bundle_path, repo, token, branch, to_base.unwrap_or(branch)).await;
     std::fs::remove_dir_all(&work).ok();
     std::fs::remove_file(&bundle_path).ok();
-    result.map(|()| base)
+    result.map(|sha| (base, sha))
 }
 
-async fn push_bundle(work: &Path, bundle_src: &Path, repo: &str, token: &str, branch: &str) -> Result<()> {
+/// The branch a new repository starts on.
+pub const FIRST_BRANCH: &str = "main";
+
+/// The first push of a task that started without a repository: everything it
+/// made becomes the first commit on `main` of an empty repository, and the
+/// workspace becomes an ordinary checkout of it. Secrets files (`.env`) and
+/// installed packages stay out.
+pub async fn publish_new(root: &Path, repo: &str, token: &str) -> Result<String> {
+    if !sandbox::available() {
+        bail!("putting code on GitHub needs the sandbox, which is not available on this server");
+    }
+    // A scaffolding tool often leaves its own `.git` in the app's folder;
+    // git would then store a dead link instead of the files. Those are moved
+    // aside (kept under .git/inner), never deleted.
+    let script = format!(
+        "set -e\n\
+         [ -n \"$(find . -type f -not -path './.git/*' -not -path '*/node_modules/*' | head -n 1)\" ] || {{ echo 'this task has no files yet' >&2; exit 3; }}\n\
+         [ -d .git ] || git init -q\n\
+         mkdir -p .git/info .git/inner\n\
+         n=0\n\
+         find . -mindepth 2 -name .git -not -path './.git/*' -not -path '*/node_modules/*' -prune > .git/inner/list\n\
+         while IFS= read -r g; do n=$((n+1)); mv \"$g\" \".git/inner/$n-$$\"; done < .git/inner/list\n\
+         [ -f .gitignore ] || printf 'node_modules/\\n.env\\n.env.*\\n!.env.example\\n' > .gitignore\n\
+         printf 'node_modules/\\n.env\\n.env.*\\n!.env.example\\n.lovecode/designs/*/versions/\\n' >> .git/info/exclude\n\
+         git config user.name 'Operon Agent'\n\
+         git config user.email 'operon-agent@users.noreply.github.com'\n\
+         git checkout -q -B {b}\n\
+         git add -A\n\
+         git -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m 'First version' >/dev/null || true\n\
+         if git log --format= --name-only HEAD | grep -E '(^|/)[.]env([.].*)?$' | grep -qvE '[.]env[.]example$'; then \
+           echo 'a .env file is saved in this project, and it can hold passwords. Ask the agent to take it out of git, then try again' >&2; exit 4; fi\n\
+         rm -f {bundle}\n\
+         git bundle create -q {bundle} {b}",
+        b = FIRST_BRANCH,
+        bundle = BUNDLE,
+    );
+    let out = timeout(Duration::from_secs(120), sandbox::shell(&script, root, root).output())
+        .await
+        .map_err(|_| anyhow!("committing timed out"))?
+        .context("running the commit step")?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    let bundle_path = root.join(BUNDLE);
+    let meta = std::fs::symlink_metadata(&bundle_path).context("reading the bundle")?;
+    if !meta.file_type().is_file() || meta.len() > MAX_BUNDLE_BYTES {
+        bail!("the project is too large to put on GitHub from here");
+    }
+    let work = scratch_dir("publish")?;
+    let pushed = push_bundle(&work, &bundle_path, repo, token, FIRST_BRANCH, FIRST_BRANCH).await;
+    std::fs::remove_dir_all(&work).ok();
+    std::fs::remove_file(&bundle_path).ok();
+    let sha = pushed?;
+    // Only now is it a checkout of that repository.
+    let link = format!(
+        "set -e; git config operon.base {b}; git update-ref refs/remotes/origin/{b} refs/heads/{b}; \
+         git remote get-url origin >/dev/null 2>&1 && git remote set-url origin {u} || git remote add origin {u}",
+        b = FIRST_BRANCH,
+        u = shell_words::quote(&remote_url(repo)),
+    );
+    let out = timeout(Duration::from_secs(30), sandbox::shell(&link, root, root).output()).await.map_err(|_| anyhow!("linking the repository timed out"))??;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(sha)
+}
+
+/// Pushes the bundle's `branch` to `dest` on GitHub; gives the commit.
+async fn push_bundle(work: &Path, bundle_src: &Path, repo: &str, token: &str, branch: &str, dest: &str) -> Result<String> {
     let bundle = work.join("changes.bundle");
     std::fs::copy(bundle_src, &bundle).context("copying the bundle")?;
     let bare = work.join("repo.git");
@@ -233,9 +324,11 @@ async fn push_bundle(work: &Path, bundle_src: &Path, repo: &str, token: &str, br
     push.arg("-C")
         .arg(&bare)
         .args(["push", "--quiet", &remote_url(repo)])
-        .arg(format!("refs/heads/{branch}:refs/heads/{branch}"));
+        .arg(format!("refs/heads/{branch}:refs/heads/{dest}"));
     run(push, "git push", 300).await?;
-    Ok(())
+    let mut sha = host_git(work, None);
+    sha.arg("-C").arg(&bare).args(["rev-parse", &format!("refs/heads/{branch}")]);
+    Ok(run(sha, "git rev-parse", 30).await?.trim().to_owned())
 }
 
 /// The base branch as it is on GitHub now, as a bundle of the commits since
@@ -353,7 +446,7 @@ mod tests {
         std::fs::write(ws.join("b.txt"), "new\n").unwrap();
 
         let started = publish(&ws, "o/r", "token", "operon/abc12345", "Add b").await.unwrap();
-        assert_eq!(started, "main");
+        assert_eq!(started.0, "main");
         let heads = git(&bare, &["for-each-ref", "--format=%(refname)", "refs/heads"]);
         assert_eq!(heads.lines().collect::<Vec<_>>(), vec!["refs/heads/main", "refs/heads/operon/abc12345"]);
         assert_eq!(git(&bare, &["rev-parse", "refs/heads/main"]), main_before);
@@ -365,6 +458,68 @@ mod tests {
         std::fs::create_dir_all(&ws).unwrap();
         ensure_checkout(&ws, "o/r", None, "token").await.unwrap();
         assert!(publish(&ws, "o/r", "token", "operon/other", "Nothing").await.is_err());
+        REMOTE.with(|r| *r.borrow_mut() = None);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A task without a repository: its files (an app scaffolded with its own
+    /// `.git` included) become `main` of an empty repository, without the
+    /// secrets, and its next change goes to a branch like any other task's.
+    #[tokio::test]
+    async fn a_new_repository_gets_the_whole_project() {
+        if !sandbox::available() {
+            eprintln!("sandbox not available; skipping");
+            return;
+        }
+        let dir = scratch_dir("test-new").unwrap();
+        let remotes = dir.join("remotes");
+        std::fs::create_dir_all(remotes.join("o")).unwrap();
+        git(&remotes.join("o"), &["init", "-q", "--bare", "r.git"]);
+        let bare = remotes.join("o/r.git");
+        REMOTE.with(|r| *r.borrow_mut() = Some(format!("file://{}", remotes.display())));
+        let ws = dir.join("ws");
+        std::fs::create_dir_all(ws.join("app/node_modules/x")).unwrap();
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(publish_new(&empty, "o/r", "token").await.unwrap_err().to_string().contains("no files yet"));
+        std::fs::write(ws.join("app/index.html"), "hi\n").unwrap();
+        std::fs::write(ws.join("app/node_modules/x/i.js"), "x\n").unwrap();
+        std::fs::write(ws.join("app/.env"), "KEY=1\n").unwrap();
+        std::fs::write(ws.join("app/.env.example"), "KEY=\n").unwrap();
+        git(&ws.join("app"), &["init", "-q"]);
+
+        publish_new(&ws, "o/r", "token").await.unwrap();
+        let files = git(&bare, &["ls-tree", "-r", "--name-only", "refs/heads/main"]);
+        assert_eq!(files.lines().collect::<Vec<_>>(), [".gitignore", "app/.env.example", "app/index.html"]);
+        assert!(ws.join("app/.env").exists(), "the workspace keeps its own secrets");
+
+        std::fs::write(ws.join("app/index.html"), "hello\n").unwrap();
+        assert_eq!(publish(&ws, "o/r", "token", "operon/next1234", "Say hello").await.unwrap().0, "main");
+        assert_eq!(git(&bare, &["show", "operon/next1234:app/index.html"]), "hello");
+        assert_eq!(git(&bare, &["show", "main:app/index.html"]), "hi");
+
+        // Straight to main, then once more: only the new change is counted.
+        let sha = publish_to_base(&ws, "o/r", "token", "operon/next1234", "main", "Say hello").await.unwrap();
+        assert_eq!(git(&bare, &["rev-parse", "refs/heads/main"]), sha);
+        assert_eq!(git(&ws, &["diff", "--name-only", "main"]), "");
+        assert!(publish_to_base(&ws, "o/r", "token", "operon/next1234", "main", "Again").await.unwrap_err().to_string().contains("nothing to publish"));
+        std::fs::write(ws.join("app/index.html"), "bye\n").unwrap();
+        assert!(publish_to_base(&ws, "o/r", "token", "operon/next1234", "other", "Bye").await.is_err(), "only the branch it started from");
+        // Someone else pushed in between: nothing is overwritten.
+        let seed = dir.join("seed");
+        git(&dir, &["clone", "-q", bare.to_str().unwrap(), "seed"]);
+        std::fs::write(seed.join("other.txt"), "theirs\n").unwrap();
+        git(&seed, &["add", "-A"]);
+        git(&seed, &["commit", "-q", "-m", "theirs"]);
+        git(&seed, &["push", "-q", "origin", "HEAD:main"]);
+        assert!(publish_to_base(&ws, "o/r", "token", "operon/next1234", "main", "Bye").await.is_err());
+        // With the new main put under the work, both are there.
+        fetch_base_bundle(&ws, "o/r", "token", "main", &sha).await.unwrap();
+        let out = sandbox::shell(crate::agent::states::REBASE_SCRIPT, &ws, &ws).output().await.unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).starts_with("clean"));
+        publish_to_base(&ws, "o/r", "token", "operon/next1234", "main", "Bye").await.unwrap();
+        assert_eq!(git(&bare, &["show", "main:app/index.html"]), "bye");
+        assert_eq!(git(&bare, &["show", "main:other.txt"]), "theirs");
         REMOTE.with(|r| *r.borrow_mut() = None);
         std::fs::remove_dir_all(dir).ok();
     }

@@ -88,6 +88,7 @@ fn github_request(ctx: &AgentContext, tool: &str, input: &Value) -> (&'static st
     };
     let on = repo.as_deref().map(|r| format!(" in {r}")).unwrap_or_default();
     match tool {
+        "publish_changes" if input["to_base"] == true => ("push", "out", "Push straight to the branch the work started from".into(), ctx.repo.clone()),
         "publish_changes" => ("push", "out", format!("Push to {}", ctx.work_branch.as_deref().unwrap_or("the task's branch")), ctx.repo.clone()),
         "github_create_repo" => ("settings", "out", "Create a repository".into(), None),
         "github_list_pull_requests" => ("review", "in", format!("Read pull requests and their reviews{on}"), repo),
