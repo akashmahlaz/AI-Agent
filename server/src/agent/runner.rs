@@ -80,6 +80,7 @@ fn tool_messages(name: &str, args: &Value) -> (String, String) {
         "tool_search" => ("Looking for a tool".to_owned(), "Looked for a tool".to_owned()),
         "web_search" => (format!("Searching the web for{target_md}"), format!("Searched the web for{target_md}")),
         "spawn_background_task" => (format!("Starting{target_md}"), format!("Started{target_md}")),
+        "show_preview" => ("Opening the preview".to_owned(), "Checked the preview".to_owned()),
         "list_dir" => (
             format!("Listing{}", target_md),
             format!("Listed{}", target_md),
@@ -689,6 +690,8 @@ fn system_message(spec: &RunnerSpec) -> String {
         }
         if spec.plan_only {
             text.push_str(team::PLAN_ONLY);
+        } else if spec.design.is_none() && !spec.baseline && spec.channel == "coding" && super::sandbox::available() {
+            text.push_str("\n\nWhen you build or change something with a web page, open it with `show_preview` before you finish: the person sees it running beside the chat. Fix what it reports.");
         }
     }
     if let Some(design) = &spec.design {
@@ -874,6 +877,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     agent_ctx.workspace_id = spec.workspace_id;
     agent_ctx.run_id = Some(spec.run_id);
     agent_ctx.agent_key = spec.agent_key().map(str::to_owned);
+    agent_ctx.install_hosts = spec.gov.as_ref().and_then(|g| g.install_hosts.clone());
 
     // A coding conversation on a repo starts from a fresh clone of it.
     if let Some(repo) = spec.repo.as_deref() {
@@ -1119,6 +1123,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 let name = t.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
                 (spec.repo.is_some() || name != "publish_changes")
                     && (name != "hand_off" || can_hand_off)
+                    // The task's own copy is what people see, not a try's.
+                    && (name != "show_preview" || (spec.is_lead() && !spec.baseline))
                     && (name != "spawn_subagent" || (role == "main" && spec.is_lead()))
                     && (name != "try_in_parallel" || (role == "main" && spec.is_lead() && spec.design.is_none() && !spec.baseline && tools::shell_available()))
                     && team::allowed(role, name)

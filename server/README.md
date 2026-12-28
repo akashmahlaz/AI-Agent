@@ -44,6 +44,8 @@ The API listens on `127.0.0.1:8080` by default. In development, if that port is 
 | `OPERON_WEB_DIR` | unset | Folder with the built web app (`web/dist/client`). When set, the API also serves the SPA from the same port, so no Node server and no CORS. |
 | `OPERON_SANDBOX` | on | Agent shell commands (`exec`, background tasks) run in a bubblewrap sandbox: only the conversation's workspace is writable, no network, no server files or environment. Needs `/usr/bin/bwrap`; `GET /readyz` reports `"sandbox": true` when it works. `off` turns it off. |
 | `OPERON_SANDBOX_NET` | off | macOS only: `on` lets sandboxed commands reach the internet and open ports of their own, so agents can install packages. This server's port and its database stay closed to them. |
+| `OPERON_PREVIEW_DOMAIN` | `localhost` when `OPERON_WEB_ORIGIN` is local, else no previews | The domain running apps are shown on, each at `p-<token>.<domain>`. Needs a wildcard DNS record and certificate that lead to this server. Use a different domain from the site's: these apps run code people and agents wrote. |
+| `OPERON_PREVIEW_MAX` | 20 | Apps shown at once on this server. One person has at most 3; an unused one stops after 30 minutes. |
 | `OPERON_HOST_EXEC` | off | `1` runs shell commands directly on the host when there is no sandbox. Keep it off on any shared server. Child processes always start with an empty environment. |
 | `OPERON_GIT_REMOTE_BASE` | `https://github.com` | Where coding chats clone from and push to. Only for tests with a local remote. |
 | `OPERON_MIGRATE` | off | `1` applies `migrations/` at startup. Off by default so a database set up by hand isn't touched. |

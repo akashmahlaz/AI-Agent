@@ -42,6 +42,9 @@ url = "2.5.4"
 urlencoding = "2.1"
 regex = "1"
 html-escape = "0.2"
+# The preview passes requests to the app it runs, live connections included.
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 libc = "0.2"
 
 # Small, fast release binary: whole-program optimisation, one codegen unit

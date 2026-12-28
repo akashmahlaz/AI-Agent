@@ -159,7 +159,6 @@ async fn serve(mut conn: UnixStream, list: &[String], t: &Mutex<Traffic>, refusa
 /// program, and exits with its exit code. Plain threads: it holds a few
 /// connections for one command and must start instantly.
 pub fn relay_main(args: &[String]) -> ! {
-    use std::io::{Read, Write};
     let (Some(sock), Some(program)) = (args.first(), args.get(1)) else {
         eprintln!("relay: missing arguments");
         std::process::exit(2);
@@ -177,36 +176,92 @@ pub fn relay_main(args: &[String]) -> ! {
             let sock = sock.clone();
             std::thread::spawn(move || {
                 let Ok(up) = std::os::unix::net::UnixStream::connect(&sock) else { return };
-                let (mut a, mut b) = (conn, up);
-                let (Ok(mut a2), Ok(mut b2)) = (a.try_clone(), b.try_clone()) else { return };
-                let t = std::thread::spawn(move || {
-                    let mut buf = [0u8; 16384];
-                    while let Ok(n) = a2.read(&mut buf) {
-                        if n == 0 || b2.write_all(&buf[..n]).is_err() {
-                            break;
-                        }
-                    }
-                    let _ = b2.shutdown(std::net::Shutdown::Write);
-                });
-                let mut buf = [0u8; 16384];
-                while let Ok(n) = b.read(&mut buf) {
-                    if n == 0 || a.write_all(&buf[..n]).is_err() {
-                        break;
-                    }
-                }
-                let _ = a.shutdown(std::net::Shutdown::Write);
-                let _ = t.join();
+                pipe(conn, up);
             });
         }
     });
-    let status = std::process::Command::new(program).args(&args[2..]).status();
-    std::process::exit(match status {
+    become_of(program, &args[2..])
+}
+
+/// Runs the program and exits as it does.
+fn become_of(program: &str, args: &[String]) -> ! {
+    std::process::exit(match std::process::Command::new(program).args(args).status() {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             eprintln!("relay: {e}");
             127
         }
     })
+}
+
+/// Both ends of a connection the relays carry.
+trait End: std::io::Read + std::io::Write + Send + Sized + 'static {
+    fn twin(&self) -> std::io::Result<Self>;
+    fn done(&self);
+}
+impl End for std::net::TcpStream {
+    fn twin(&self) -> std::io::Result<Self> {
+        self.try_clone()
+    }
+    fn done(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Write);
+    }
+}
+impl End for std::os::unix::net::UnixStream {
+    fn twin(&self) -> std::io::Result<Self> {
+        self.try_clone()
+    }
+    fn done(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Write);
+    }
+}
+
+fn pipe(mut a: impl End, mut b: impl End) {
+    fn copy(from: &mut impl End, to: &mut impl End) {
+        let mut buf = [0u8; 16384];
+        while let Ok(n) = from.read(&mut buf) {
+            if n == 0 || to.write_all(&buf[..n]).is_err() {
+                break;
+            }
+        }
+        to.done();
+    }
+    let (Ok(mut a2), Ok(mut b2)) = (a.twin(), b.twin()) else { return };
+    let t = std::thread::spawn(move || copy(&mut a2, &mut b2));
+    copy(&mut b, &mut a);
+    let _ = t.join();
+}
+
+/// The hidden first argument that starts the preview's relay.
+pub const SERVE_ARG: &str = "__serve-relay";
+
+/// The preview's relay, inside the sandbox: `__serve-relay <fd> <port>
+/// <program> <args…>`. The other way round from setup's: the server opened a
+/// socket and handed it in as `fd`; each connection to it goes to the app's
+/// port on this sandbox's own loopback.
+pub fn serve_main(args: &[String]) -> ! {
+    use std::os::fd::FromRawFd;
+    let (Some(fd), Some(port), Some(program)) = (args.first().and_then(|a| a.parse::<i32>().ok()), args.get(1).and_then(|a| a.parse::<u16>().ok()), args.get(2)) else {
+        eprintln!("relay: missing arguments");
+        std::process::exit(2);
+    };
+    // SAFETY: the server handed this descriptor over for exactly this. The
+    // app doesn't get it.
+    let listener = unsafe {
+        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        std::os::unix::net::UnixListener::from_raw_fd(fd)
+    };
+    std::thread::spawn(move || {
+        for conn in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let up = std::net::TcpStream::connect(("127.0.0.1", port)).or_else(|_| std::net::TcpStream::connect(("::1", port)));
+                let Ok(up) = up else { return };
+                let _ = up.set_nodelay(true);
+                pipe(conn, up);
+            });
+        }
+    });
+    become_of(program, &args[3..])
 }
 
 /// A socket path short enough for sun_path (108 bytes).
@@ -217,6 +272,41 @@ pub fn socket_path(dir: &Path, id: uuid::Uuid) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The preview's way in: connections to the server's socket reach the
+    /// app's port through the relay.
+    #[tokio::test]
+    async fn the_preview_relay_reaches_the_apps_port() {
+        let relay = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("server");
+        if !relay.exists() {
+            eprintln!("the server binary is missing; skipping");
+            return;
+        }
+        let path = socket_path(&std::env::temp_dir(), uuid::Uuid::now_v7());
+        let listener = Arc::new(std::os::unix::net::UnixListener::bind(&path).unwrap());
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut cmd = tokio::process::Command::new(relay);
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&*listener);
+        cmd.args([SERVE_ARG, &fd.to_string(), &port.to_string(), "python3", "-m", "http.server", &port.to_string(), "--bind", "127.0.0.1"]).kill_on_drop(true);
+        cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).process_group(0);
+        crate::agent::sandbox::hand_over(&mut cmd, listener);
+        let mut child = cmd.spawn().unwrap();
+        drop(cmd);
+        let _group = crate::agent::tools::Group(child.id());
+        let mut got = String::new();
+        for _ in 0..100 {
+            let mut c = UnixStream::connect(&path).await.unwrap();
+            let _ = c.write_all(b"GET / HTTP/1.0\r\n\r\n").await;
+            got.clear();
+            if c.read_to_string(&mut got).await.is_ok() && !got.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(got.starts_with("HTTP/1.0 200"), "{got}");
+        child.kill().await.ok();
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn allowlist_matches_exact_hosts_and_wildcard_subdomains() {

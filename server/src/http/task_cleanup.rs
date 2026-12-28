@@ -82,6 +82,7 @@ pub(super) async fn clean(state: &AppState) -> sqlx::Result<usize> {
             let dir = state.config.workspace_root.join(user.to_string()).join(id.to_string());
             remove(dir).await;
         }
+        crate::agent::preview::stop(id);
         cleaned += 1;
     }
     Ok(cleaned)
@@ -150,6 +151,7 @@ async fn orphans(db: &sqlx::PgPool, root: &Path) -> sqlx::Result<usize> {
         let live: Vec<Uuid> = sqlx::query_scalar("select id from conversations where id = any($1)").bind(&ids).fetch_all(db).await?;
         for (id, dir) in chunk {
             if !live.contains(id) {
+                crate::agent::preview::stop(*id);
                 remove(dir.clone()).await;
                 removed += 1;
             }

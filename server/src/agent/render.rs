@@ -109,6 +109,19 @@ fn plain(tool: &str, r: &Value) -> Option<String> {
         }
         "write_file" => format!("Wrote {} ({} bytes)", s("path")?, n("bytes").unwrap_or(0)),
         "get_background_task_output" => r.get("output")?.as_array()?.iter().filter_map(Value::as_str).collect::<String>(),
+        "show_preview" => {
+            let mut out = match (s("state")?, n("status")) {
+                ("running", Some(code)) => format!("Running (`{}`). {} answered {code}{}", s("command")?, s("path").unwrap_or("/"), s("title").map(|t| format!(", titled \"{t}\"")).unwrap_or_default()),
+                ("running", None) => format!("Running (`{}`), but {}", s("command")?, s("problem").unwrap_or("its page couldn't be read")),
+                _ => format!("Not running (`{}`). {}", s("command")?, s("problem").unwrap_or("")),
+            };
+            for (k, name) in [("body", "The page"), ("output", "Output")] {
+                if let Some(t) = s(k).filter(|t| !t.is_empty()) {
+                    let _ = write!(out, "\n\n{name}:\n{t}");
+                }
+            }
+            out
+        }
         "web_fetch" => format!("{}\n\n{}", s("url")?, s("content")?),
         _ => return None,
     })
