@@ -1,5 +1,6 @@
 // Projects: one app's tasks, deploys, secrets and connections. The server
 // makes them (every repository, and every task with code of its own).
+import type { HostId } from '@/app/hosts/data'
 import { api } from '@/lib/api'
 
 export interface Site {
@@ -50,21 +51,25 @@ export interface Project {
   shared: string[]
   environment: string
   runner: string
+  /** Connected hosts it can be published to. */
+  hosts: (HostId | 'hook')[]
   canStart: boolean
   canRename: boolean
   canSecrets: boolean
 }
+/** One reported by GitHub (with its commit), or made here (with its id). */
 export interface Deploy {
-  sha: string
+  id?: string
+  sha?: string
   title: string
-  state: 'live' | 'replaced' | 'failed' | 'pending'
+  state: 'live' | 'replaced' | 'failed' | 'pending' | 'sent'
   production: boolean
   host: string
   url: string | null
   log: string | null
   at: string
   task: string | null
-  commit: string
+  commit?: string
 }
 export interface Deploys {
   deploys: Deploy[]

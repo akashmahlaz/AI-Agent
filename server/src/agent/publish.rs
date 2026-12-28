@@ -234,9 +234,36 @@ pub fn asks_for_push(text: &str, base: &str) -> bool {
         && !has(&["don't", "don’t", "dont", "not", "never", "without", "mat", "nahi", "nhi", "na"])
 }
 
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase().split(|c: char| !(c.is_alphanumeric() || matches!(c, '\'' | '’'))).filter(|w| !w.is_empty()).map(str::to_owned).collect()
+}
+
+const NOT: &[&str] = &["don't", "don’t", "dont", "not", "never", "without", "mat", "nahi", "nhi", "na", "how", "why", "kaise", "kese", "kyu", "kyun"];
+
+/// Whether the person's own words ask to put the code in a new repository.
+pub fn asks_for_repo(text: &str) -> bool {
+    let words = words(text);
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
+    has(&["repo", "repository", "github"])
+        && has(&["create", "make", "new", "push", "put", "upload", "save", "publish", "add", "bana", "banao", "bna", "bnao", "bnado", "banado", "daal", "dal", "daldo", "rakh", "rakho"])
+        && !has(NOT)
+}
+
+/// Whether the person's own words ask to start a workflow.
+pub fn asks_for_workflow(text: &str) -> bool {
+    let words = words(text);
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
+    has(&["workflow", "workflows", "action", "actions", "pipeline", "ci", "deploy", "release"]) && has(&["run", "rerun", "start", "trigger", "dispatch", "deploy", "release", "chala", "chalao", "chlao", "chalado", "chlado"]) && !has(NOT)
+}
+
 /// The newest words this run got from the person who started the task: the
 /// task's last message, or one sent while the agent worked.
 pub async fn person_asked_for_push(db: &PgPool, conversation: Uuid, user: Uuid, run: Option<Uuid>, base: &str) -> bool {
+    person_said(db, conversation, user, run, |t| asks_for_push(t, base)).await
+}
+
+/// Whether those words ask for something, as `asks` reads them.
+pub async fn person_said(db: &PgPool, conversation: Uuid, user: Uuid, run: Option<Uuid>, asks: impl Fn(&str) -> bool) -> bool {
     let said: Vec<String> = sqlx::query_scalar(
         "(select content from messages where conversation_id = $1 and user_id = $2 and role = 'user' order by created_at desc limit 1)
          union all
@@ -249,12 +276,24 @@ pub async fn person_asked_for_push(db: &PgPool, conversation: Uuid, user: Uuid, 
     .fetch_all(db)
     .await
     .unwrap_or_default();
-    said.iter().any(|t| asks_for_push(t, base))
+    said.iter().any(|t| asks(t))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_or_a_workflow_needs_the_persons_words() {
+        for yes in ["create a repo for this", "isko github pe daal do", "push it to a new GitHub repository"] {
+            assert!(asks_for_repo(yes), "{yes}");
+        }
+        for no in ["fix the login page", "don't make a repo yet", "how do I add this to github?", "github pe mat daalo abhi push nahi"] {
+            assert!(!asks_for_repo(no), "{no}");
+        }
+        assert!(asks_for_workflow("run the release workflow") && asks_for_workflow("deploy.yml action chalao"));
+        assert!(!asks_for_workflow("the workflow is broken") && !asks_for_workflow("don't run the workflow"));
+    }
 
     #[test]
     fn a_direct_push_needs_the_persons_words() {

@@ -336,7 +336,7 @@ impl AgentContext {
 /// finds one, which saves their tokens on every step of every task.
 const CORE_TOOLS: &[&str] = &[
     "read_file", "edit_file", "write_file", "apply_patch", "list_dir", "search", "tool_search", "exec",
-    "publish_changes", "spawn_subagent", "try_in_parallel", "web_search", "web_fetch", "spawn_background_task", "show_preview",
+    "publish_changes", "spawn_subagent", "try_in_parallel", "web_search", "web_fetch", "spawn_background_task", "show_preview", "deploy_app",
 ];
 
 /// Tools that go with one just used: a background task brings the tools
@@ -376,6 +376,7 @@ pub fn tool_definitions(_channel: &str) -> Vec<Value> {
     let mut defs = all_tool_definitions();
     if super::sandbox::available() {
         defs.push(super::preview::tool_definition());
+        defs.push(super::hosts::tool_definition());
     }
     if !shell_available() {
         defs.retain(|def| {
@@ -631,18 +632,73 @@ fn all_tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "github_create_repo",
-            "Create a new GitHub repository under the connected operator account. Use this — NOT a shell `gh repo create` or `git init` — when the user asks to create a repo. Set `auto_init: true` to seed with README so the repo is immediately usable.",
+            "Make a new, empty GitHub repository and put this task's code in it as the first version. Only for a task without a repository, and only when the person asked for it. Use this, not `gh` or git commands.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["name"],
                 "properties": {
-                    "name":               { "type": "string" },
-                    "private":            { "type": "boolean", "default": true },
-                    "description":        { "type": "string" },
-                    "auto_init":          { "type": "boolean", "default": true },
-                    "gitignore_template": { "type": "string", "description": "e.g. 'Rust', 'Node', 'Python'." },
-                    "license_template":   { "type": "string", "description": "e.g. 'mit', 'apache-2.0'." }
+                    "name":    { "type": "string", "description": "`name`, or `owner/name` for an organization." },
+                    "private": { "type": "boolean", "default": true }
+                }
+            }),
+        ),
+        tool_def(
+            "github_list_workflow_runs",
+            "List a repository's newest GitHub Actions (CI, workflow) runs and how they went.",
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["owner", "repo"],
+                "properties": {
+                    "owner":  { "type": "string" },
+                    "repo":   { "type": "string" },
+                    "branch": { "type": "string" }
+                }
+            }),
+        ),
+        tool_def(
+            "github_get_workflow_failures",
+            "Why a GitHub Actions run failed: its jobs, the steps that failed, and the end of their logs. To fix it, run the same command here, change the code or the file in .github/workflows, then commit with publish_changes.",
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["owner", "repo", "run_id"],
+                "properties": {
+                    "owner":  { "type": "string" },
+                    "repo":   { "type": "string" },
+                    "run_id": { "type": "integer" }
+                }
+            }),
+        ),
+        tool_def(
+            "github_rerun_workflow",
+            "Run a GitHub Actions run's failed jobs again, when the failure wasn't the code's fault (a network error, a flaky test).",
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["owner", "repo", "run_id"],
+                "properties": {
+                    "owner":    { "type": "string" },
+                    "repo":     { "type": "string" },
+                    "run_id":   { "type": "integer" },
+                    "all_jobs": { "type": "boolean", "default": false }
+                }
+            }),
+        ),
+        tool_def(
+            "github_run_workflow",
+            "Start a GitHub Actions workflow that has `workflow_dispatch`, like a release or a deploy. Only when the person asked for it.",
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["owner", "repo", "workflow", "ref"],
+                "properties": {
+                    "owner":    { "type": "string" },
+                    "repo":     { "type": "string" },
+                    "workflow": { "type": "string", "description": "Its file name, like deploy.yml." },
+                    "ref":      { "type": "string", "description": "The branch or tag to run it on." },
+                    "inputs":   { "type": "object" }
                 }
             }),
         ),
@@ -968,6 +1024,7 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         "get_background_task_output" => get_background_task_output(ctx, input).await,
         "kill_background_task" => kill_background_task(ctx, input).await,
         "show_preview" => super::preview::tool(ctx, input).await,
+        "deploy_app" => super::hosts::tool(ctx, input).await,
         // Networking tools
         "http_request" => http_request(ctx, input).await,
         "web_scrape" => web_scrape(ctx, input).await,
@@ -977,11 +1034,23 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
             // Every request to a connected tool passes the gate first.
             super::gate::check(ctx, name, input).await?;
             let token = ctx.github_token.as_deref().ok_or_else(|| {
-                anyhow!("GitHub is not connected for this user. Ask the user to connect GitHub from Dashboard > Settings > Providers.")
+                anyhow!("GitHub is not connected for this user. Tell them to press Get the code at the top of the task and connect it there (or on the Integrations page); you can't do that for them.")
             })?;
             if let Some(allowed) = &ctx.allowed_repos {
                 if let Some(answer) = team_repo_guard(allowed, name, input)? {
                     return Ok(answer);
+                }
+            }
+            if name == "github_create_repo" {
+                return create_repo(ctx, input).await;
+            }
+            if name == "github_run_workflow" {
+                let asked = match ctx.conversation_id {
+                    Some(c) => super::publish::person_said(&ctx.db, c, ctx.user_id, ctx.run_id, super::publish::asks_for_workflow).await,
+                    None => false,
+                };
+                if !asked {
+                    bail!("The person hasn't asked to run a workflow. Tell them which one is ready to run and let them say so.");
                 }
             }
             dispatch_github(&ctx.http, token, name, input).await
@@ -1122,6 +1191,35 @@ fn search_score(name: &str, description: &str, query: &str) -> i32 {
     score
 }
 
+/// The task's code becomes a new repository, as the person's own button does
+/// it. Their words are checked here, not taken from the model.
+async fn create_repo(ctx: &AgentContext, input: &Value) -> Result<Value> {
+    use crate::http::{audit::{self, Audit}, error::AppError, repository::Place};
+    let task = ctx.conversation_id.context("There is no task whose code could go there.")?;
+    let repo: Option<String> = sqlx::query_scalar("select repo from conversations where id = $1").bind(task).fetch_one(&ctx.db).await?;
+    if let Some(r) = repo.filter(|r| !r.is_empty()) {
+        bail!("This task already works on {r}; commit there with publish_changes. A new repository needs a new task without one.");
+    }
+    if !super::publish::person_said(&ctx.db, task, ctx.user_id, ctx.run_id, super::publish::asks_for_repo).await {
+        bail!("The person hasn't asked for a repository. Tell them the button at the top of the task puts the code on GitHub.");
+    }
+    let private = input["private"].as_bool().unwrap_or(true);
+    let done = async {
+        let place = Place::find(&ctx.db, ctx.user_id, input["name"].as_str().unwrap_or_default()).await?;
+        place.fill(&ctx.db, task, ctx.workspace.root().to_path_buf(), private, false).await
+    };
+    match done.await {
+        Ok((full, private)) => {
+            let entry = Audit::person(ctx.user_id, "task.repository_created").workspace_opt(ctx.workspace_id).target("task", task, Some(&full));
+            audit::write_logged(&ctx.db, entry.after(json!({ "repo": full, "private": private, "by": "agent, asked by the person" }))).await;
+            Ok(json!({ "repo": full, "url": format!("https://github.com/{full}"), "private": private, "branch": super::git::FIRST_BRANCH, "note": "The code is there. From the person's next message on, this is a repository task." }))
+        }
+        // Only the person can make one in a personal account.
+        Err(AppError::Detail(_, "create_on_github", why, more)) => Ok(json!({ "created": false, "why": why, "url": more["url"], "next": "Give the person this link. Once they made it, the button at the top of the task puts the code there." })),
+        Err(e) => Err(anyhow!("{e}")),
+    }
+}
+
 /// In a team workspace the agent works only in the repositories of the
 /// starter's groups. Refuses a call on any other, and answers the repo list
 /// itself. `Ok(Some(v))` is the answer to give instead of calling GitHub.
@@ -1253,36 +1351,22 @@ async fn dispatch_github(client: &Client, token: &str, tool: &str, input: &Value
             let a: StateArgs = serde_json::from_value(input.clone())?;
             github::list_pull_requests(client, token, &a.owner, &a.repo, a.state.as_deref()).await
         }
-        "github_create_repo" => {
-            #[derive(Deserialize)]
-            struct A {
-                name: String,
-                #[serde(default = "default_true")]
-                private: bool,
-                #[serde(default)]
-                description: Option<String>,
-                #[serde(default = "default_true")]
-                auto_init: bool,
-                #[serde(default)]
-                gitignore_template: Option<String>,
-                #[serde(default)]
-                license_template: Option<String>,
-            }
-            fn default_true() -> bool {
-                true
-            }
-            let a: A = serde_json::from_value(input.clone())?;
-            github::create_repo(
-                client,
-                token,
-                &a.name,
-                a.private,
-                a.description.as_deref(),
-                a.auto_init,
-                a.gitignore_template.as_deref(),
-                a.license_template.as_deref(),
-            )
-            .await
+        "github_list_workflow_runs" => {
+            let a: RepoArgs = serde_json::from_value(input.clone())?;
+            github::workflow_runs(client, token, &a.owner, &a.repo, input["branch"].as_str()).await
+        }
+        "github_get_workflow_failures" => {
+            let a: RepoArgs = serde_json::from_value(input.clone())?;
+            github::workflow_failures(client, token, &a.owner, &a.repo, input["run_id"].as_u64().context("run_id is a number")?).await
+        }
+        "github_rerun_workflow" => {
+            let a: RepoArgs = serde_json::from_value(input.clone())?;
+            github::rerun_workflow(client, token, &a.owner, &a.repo, input["run_id"].as_u64().context("run_id is a number")?, input["all_jobs"] == true).await
+        }
+        "github_run_workflow" => {
+            let a: RepoArgs = serde_json::from_value(input.clone())?;
+            let text = |k: &str| input[k].as_str().filter(|s| !s.is_empty()).with_context(|| format!("{k} is missing"));
+            github::run_workflow(client, token, &a.owner, &a.repo, text("workflow")?, text("ref")?, &input["inputs"]).await
         }
         other => Err(anyhow!("unknown github tool: {other}")),
     }

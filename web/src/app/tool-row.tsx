@@ -75,6 +75,19 @@ function labelOf(b: ToolBlock): ReactNode {
         </>
       )
     }
+    case 'github_create_repo':
+      if (b.state !== 'error') break
+      return 'Could not put the code on GitHub'
+    case 'deploy_app': {
+      if (b.state === 'error') return 'Could not publish the app'
+      const url = s((b.result as { url?: unknown } | null)?.url)
+      if (!url) break
+      return (
+        <>
+          Published to <b>{url.replace(/^https:\/\//, '')}</b>
+        </>
+      )
+    }
     case 'read_diff':
       return run ? 'Reading the change' : 'Read the change'
     case 'add_review_note':

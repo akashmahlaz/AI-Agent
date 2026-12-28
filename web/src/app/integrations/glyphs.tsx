@@ -16,6 +16,9 @@ const PATHS: Record<GlyphId, { sw?: number; cap?: boolean; join?: boolean; body:
   ok2: { sw: 2.6, body: <circle cx="8" cy="8" r="4.6" /> },
   gw: { body: <><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2" /><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2" /><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2" /><circle cx="11.25" cy="11.25" r="2.25" /></> },
   en: { join: true, body: <><path d="M8 1.8l6 6.2-6 6.2L2 8z" /><path d="M8 5.2L10.8 8 8 10.8 5.2 8z" /></> },
+  ve: { join: true, body: <path d="M8 3l6 10H2z" /> },
+  ne: { join: true, body: <><path d="M8 2l6 6-6 6-6-6z" /><path d="M5 8h6M8 5v6" /></> },
+  aw: { cap: true, join: true, body: <><path d="M4.8 10.5a2.6 2.6 0 01.3-5.2 3.4 3.4 0 016.5.8 2.2 2.2 0 01-.2 4.4z" /><path d="M5 13h6" /></> },
   wh: { cap: true, body: <><path d="M6.8 9.2a2.6 2.6 0 003.7 0l2.1-2.1a2.6 2.6 0 00-3.7-3.7L8 4.3" /><path d="M9.2 6.8a2.6 2.6 0 00-3.7 0L3.4 8.9a2.6 2.6 0 003.7 3.7l.9-.9" /></> },
 }
 

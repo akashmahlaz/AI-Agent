@@ -1,8 +1,9 @@
 //! Minimal GitHub REST client for the agent and the server.
 //!
-//! The agent's own GitHub tools only read. Writing happens in two places:
-//! the server pushes a task's own branch (`publish`), and opens a pull
-//! request only when the person presses the button on the review page.
+//! The agent's own GitHub tools read, and run GitHub Actions. Code is
+//! written in two places: the server pushes a task's own branch
+//! (`publish`), and opens a pull request only when the person presses the
+//! button on the review page.
 
 use anyhow::{Result, anyhow};
 use reqwest::{Client, header};
@@ -266,6 +267,95 @@ pub async fn commit_status(client: &Client, token: &str, repo: &str, sha: &str) 
     get_json(client, token, &format!("{API_BASE}/repos/{repo}/commits/{sha}/status")).await
 }
 
+/// GitHub's words when the app wasn't given the Actions permission.
+fn actions_error(e: anyhow::Error) -> anyhow::Error {
+    if e.to_string().contains("not accessible by integration") {
+        anyhow!("GitHub doesn't let the app do this in the repository. The person has to give it the Actions permission on GitHub (Settings > Applications > the app).")
+    } else {
+        e
+    }
+}
+
+/// The newest GitHub Actions runs.
+pub async fn workflow_runs(client: &Client, token: &str, owner: &str, repo: &str, branch: Option<&str>) -> Result<Value> {
+    let branch = branch.map(|b| format!("&branch={}", urlencoding::encode(b))).unwrap_or_default();
+    let v = get_json(client, token, &format!("{API_BASE}/repos/{owner}/{repo}/actions/runs?per_page=15&exclude_pull_requests=true{branch}")).await.map_err(actions_error)?;
+    let runs: Vec<Value> = v["workflow_runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            json!({
+                "id": r["id"], "workflow": r["name"], "file": r["path"], "title": r["display_title"], "branch": r["head_branch"], "commit": r["head_sha"].as_str().map(|s| s.chars().take(7).collect::<String>()),
+                "event": r["event"], "status": r["status"], "conclusion": r["conclusion"], "at": r["created_at"], "url": r["html_url"],
+            })
+        })
+        .collect();
+    Ok(json!({ "runs": runs }))
+}
+
+/// A run's jobs, and the end of the log of those that failed.
+pub async fn workflow_failures(client: &Client, token: &str, owner: &str, repo: &str, run: u64) -> Result<Value> {
+    let at = format!("{API_BASE}/repos/{owner}/{repo}/actions");
+    let v = get_json(client, token, &format!("{at}/runs/{run}/jobs?per_page=100")).await.map_err(actions_error)?;
+    let mut out = Vec::new();
+    let mut logs = 0;
+    for j in v["jobs"].as_array().into_iter().flatten() {
+        let failed = matches!(j["conclusion"].as_str(), Some("failure" | "timed_out" | "startup_failure"));
+        let steps: Vec<&Value> = j["steps"].as_array().into_iter().flatten().filter(|s| s["conclusion"] == "failure").map(|s| &s["name"]).collect();
+        let mut job = json!({ "name": j["name"], "status": j["status"], "conclusion": j["conclusion"], "failed_steps": steps });
+        if failed && logs < 3 {
+            logs += 1;
+            job["log"] = json!(job_log(client, token, &at, j["id"].as_u64().unwrap_or(0)).await.unwrap_or_else(|e| format!("The log couldn't be read: {e}")));
+        }
+        out.push(job);
+    }
+    Ok(json!({ "jobs": out }))
+}
+
+/// GitHub sends the log from another address; the last part of it is kept.
+async fn job_log(client: &Client, token: &str, at: &str, job: u64) -> Result<String> {
+    const KEEP: usize = 512 * 1024;
+    let mut r = client.get(format!("{at}/jobs/{job}/logs")).headers(auth_headers(token)?).send().await?;
+    if !r.status().is_success() {
+        return Err(anyhow!("GitHub answered {}", r.status()));
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(c) = r.chunk().await? {
+        buf.extend_from_slice(&c);
+        if buf.len() > 2 * KEEP {
+            buf.drain(..buf.len() - KEEP);
+        }
+    }
+    Ok(around_the_error(&String::from_utf8_lossy(&buf)))
+}
+
+/// The lines up to the last error, without the time each starts with; what
+/// follows is only the cleaning up.
+fn around_the_error(log: &str) -> String {
+    let lines: Vec<&str> = log.lines().map(|l| l.split_once("Z ").filter(|(t, _)| t.len() > 18 && t.starts_with("20")).map_or(l, |(_, rest)| rest)).collect();
+    let end = lines.iter().rposition(|l| l.starts_with("##[error]")).map_or(lines.len(), |i| i + 1);
+    lines[end.saturating_sub(150)..end].iter().map(|l| l.chars().take(500).collect::<String>()).collect::<Vec<_>>().join("\n")
+}
+
+/// Runs a run's failed jobs again, or all of them.
+pub async fn rerun_workflow(client: &Client, token: &str, owner: &str, repo: &str, run: u64, all: bool) -> Result<Value> {
+    let what = if all { "rerun" } else { "rerun-failed-jobs" };
+    send_json(client, token, reqwest::Method::POST, &format!("{API_BASE}/repos/{owner}/{repo}/actions/runs/{run}/{what}"), &json!({})).await.map_err(actions_error)?;
+    Ok(json!({ "started": true, "run_id": run }))
+}
+
+/// Starts a workflow that can be started by hand (`workflow_dispatch`).
+pub async fn run_workflow(client: &Client, token: &str, owner: &str, repo: &str, workflow: &str, git_ref: &str, inputs: &Value) -> Result<Value> {
+    let file = workflow.rsplit('/').next().unwrap_or(workflow);
+    let mut body = json!({ "ref": git_ref });
+    if inputs.as_object().is_some_and(|o| !o.is_empty()) {
+        body["inputs"] = inputs.clone();
+    }
+    send_json(client, token, reqwest::Method::POST, &format!("{API_BASE}/repos/{owner}/{repo}/actions/workflows/{}/dispatches", urlencoding::encode(file)), &body).await.map_err(actions_error)?;
+    Ok(json!({ "started": true, "workflow": file, "ref": git_ref, "note": "It shows in github_list_workflow_runs in a few seconds." }))
+}
+
 pub async fn get_repo(client: &Client, token: &str, owner: &str, repo: &str) -> Result<Value> {
     get_json(client, token, &format!("{API_BASE}/repos/{owner}/{repo}")).await
 }
@@ -453,4 +543,14 @@ pub async fn commit_pulls(client: &Client, token: &str, owner: &str, repo: &str,
 /// `GET /repos/{owner}/{repo}/pulls/{number}`.
 pub async fn get_pull(client: &Client, token: &str, owner: &str, repo: &str, number: i64) -> Result<Value> {
     get_json(client, token, &format!("{API_BASE}/repos/{owner}/{repo}/pulls/{number}")).await
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_log_ends_at_its_error() {
+        let log = "2026-12-28T10:00:00.1234567Z npm test\n2026-12-28T10:00:01.1234567Z 1 failed\n2026-12-28T10:00:02.1234567Z ##[error]Process completed with exit code 1.\n2026-12-28T10:00:03.1234567Z Post job cleanup.";
+        assert_eq!(super::around_the_error(log), "npm test\n1 failed\n##[error]Process completed with exit code 1.");
+        assert_eq!(super::around_the_error("Zoo Z a"), "Zoo Z a");
+    }
 }

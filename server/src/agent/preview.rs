@@ -105,7 +105,7 @@ fn script(dir: &Path) -> Option<String> {
 }
 
 /// The command that installs a folder's packages, when they are missing.
-fn install(dir: &Path) -> Option<&'static str> {
+pub(super) fn install(dir: &Path) -> Option<&'static str> {
     let pkg: Value = serde_json::from_slice(&std::fs::read(dir.join("package.json")).ok()?).ok()?;
     let any = ["dependencies", "devDependencies"].iter().any(|k| pkg[*k].as_object().is_some_and(|o| !o.is_empty()));
     if !any || dir.join("node_modules").exists() {
@@ -293,6 +293,17 @@ impl Preview {
 
     /// Asks for one page: its status and the start of its body.
     pub async fn page(&self, path: &str) -> Result<(u16, String)> {
+        match self.ask_page(path).await {
+            // A server that has only just started can drop its first connection.
+            Err(e) if e.downcast_ref::<std::io::Error>().is_some() => {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                self.ask_page(path).await
+            }
+            r => r,
+        }
+    }
+
+    async fn ask_page(&self, path: &str) -> Result<(u16, String)> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let ask = async {
             let mut s = self.connect().await?;

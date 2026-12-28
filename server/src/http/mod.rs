@@ -22,10 +22,11 @@ mod environments;
 pub(crate) mod error;
 pub(crate) mod repos;
 pub mod preview;
-mod projects;
-mod repository;
+pub(crate) mod projects;
+pub(crate) mod repository;
 mod ship;
 mod notices;
+mod hosts;
 pub(crate) mod hub;
 pub(crate) mod hooks;
 mod run_states;
@@ -363,6 +364,7 @@ pub fn router(state: AppState) -> Router {
         .merge(hooks::routes())
         .merge(automations::routes())
         .merge(hub::routes())
+        .merge(hosts::routes())
         .merge(repos::routes())
         .merge(projects::routes())
         .merge(preview::routes())

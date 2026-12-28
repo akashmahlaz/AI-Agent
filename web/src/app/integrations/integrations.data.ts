@@ -3,12 +3,15 @@
 // allows, its scope, and the requests the gate replays. Nothing here comes
 // from the server yet: when it does, these become queries of the same shape.
 
-export type Cat = 'code' | 'chat' | 'issues' | 'mon' | 'id' | 'other'
-export type Glyph = 'gh' | 'gl2' | 'sl' | 'tm' | 'li' | 'ji' | 'se' | 'dd' | 'pd' | 'ok2' | 'gw' | 'en' | 'wh'
+import type { HostId } from '@/app/hosts/data'
+
+export type Cat = 'code' | 'host' | 'chat' | 'issues' | 'mon' | 'id' | 'other'
+export type Glyph = 'gh' | 'gl2' | 'sl' | 'tm' | 'li' | 'ji' | 'se' | 'dd' | 'pd' | 'ok2' | 'gw' | 'en' | 'wh' | 've' | 'ne' | 'aw'
 export type Status = 'on' | 'off' | 'attn' | 'soon'
 
 export const CATS: Record<Cat, string> = {
   code: 'Source code',
+  host: 'Publishing',
   chat: 'Chat',
   issues: 'Issues',
   mon: 'Monitoring and on-call',
@@ -60,6 +63,8 @@ export interface Integration {
   /** Asks for the Datadog site. */
   site?: boolean
   hook?: boolean
+  /** An app goes live there (app/hosts). */
+  host?: HostId
   notify?: boolean
 }
 
@@ -105,6 +110,9 @@ export const INT: Integration[] = [
     stats: [41, 0, 0], deps: ['CI fails on main'] },
   { id: 'datadog', n: 'Datadog', cat: 'mon', gl: 'dd', st: 'off', what: 'Read metrics and logs for a service while agents investigate a slow endpoint.',
     yes: ['Read metrics and logs for services you choose', 'Read monitors that are alerting'], no: ['Change dashboards, monitors or alert rules', 'Read services you did not choose'], site: true },
+  { id: 'vercel', n: 'Vercel', cat: 'host', gl: 've', st: 'off', host: 'vercel', what: 'Put any web app live, also one with its own server, with the project’s live secrets.' },
+  { id: 'netlify', n: 'Netlify', cat: 'host', gl: 'ne', st: 'off', host: 'netlify', what: 'Put a site without its own server live on Netlify.' },
+  { id: 'aws', n: 'AWS', cat: 'host', gl: 'aw', st: 'off', host: 'aws', what: 'Put a site without its own server live on Amplify Hosting, in your own account.' },
   { id: 'okta', n: 'Okta', cat: 'id', gl: 'ok2', st: 'on', idp: true, what: 'Signs people in and keeps members and groups in sync. Agents get nothing from it.' },
   { id: 'google', n: 'Google Workspace', cat: 'id', gl: 'gw', st: 'off', idp: true, what: 'Sign in with your company Google accounts, and sync groups.' },
   { id: 'entra', n: 'Microsoft Entra ID', cat: 'id', gl: 'en', st: 'off', idp: true, what: 'Sign in with Microsoft accounts and keep members in sync with SCIM.' },
@@ -113,7 +121,7 @@ export const INT: Integration[] = [
 
 export type FilterId = 'all' | 'connected' | Cat
 export const FILTS: [FilterId, string][] = [
-  ['all', 'All'], ['connected', 'Connected'], ['code', 'Code'], ['chat', 'Chat'], ['issues', 'Issues'], ['mon', 'Monitoring'], ['id', 'Identity'], ['other', 'Other'],
+  ['all', 'All'], ['connected', 'Connected'], ['code', 'Code'], ['host', 'Publishing'], ['chat', 'Chat'], ['issues', 'Issues'], ['mon', 'Monitoring'], ['id', 'Identity'], ['other', 'Other'],
 ]
 export const matches = (x: Integration, f: FilterId) => f === 'all' || (f === 'connected' ? x.st === 'on' || x.st === 'attn' : x.cat === f)
 

@@ -80,6 +80,13 @@ fn tool_messages(name: &str, args: &Value) -> (String, String) {
         "tool_search" => ("Looking for a tool".to_owned(), "Looked for a tool".to_owned()),
         "web_search" => (format!("Searching the web for{target_md}"), format!("Searched the web for{target_md}")),
         "spawn_background_task" => (format!("Starting{target_md}"), format!("Started{target_md}")),
+        "deploy_app" if args["status_only"] == true => ("Checking the site".to_owned(), "Checked the site".to_owned()),
+        "deploy_app" => ("Publishing the app".to_owned(), "Published the app".to_owned()),
+        "github_create_repo" => ("Putting the code on GitHub".to_owned(), "Put the code on GitHub".to_owned()),
+        "github_list_workflow_runs" => ("Checking GitHub Actions".to_owned(), "Checked GitHub Actions".to_owned()),
+        "github_get_workflow_failures" => ("Reading why the run failed".to_owned(), "Read why the run failed".to_owned()),
+        "github_rerun_workflow" => ("Running the failed jobs again".to_owned(), "Started the failed jobs again".to_owned()),
+        "github_run_workflow" => ("Starting the workflow".to_owned(), "Started the workflow".to_owned()),
         "show_preview" => ("Opening the preview".to_owned(), "Checked the preview".to_owned()),
         "list_dir" => (
             format!("Listing{}", target_md),
@@ -692,6 +699,7 @@ fn system_message(spec: &RunnerSpec) -> String {
             text.push_str(team::PLAN_ONLY);
         } else if spec.design.is_none() && !spec.baseline && spec.channel == "coding" && super::sandbox::available() {
             text.push_str("\n\nWhen you build or change something with a web page, open it with `show_preview` before you finish: the person sees it running beside the chat. Fix what it reports.");
+            text.push_str(" When they ask to put it live, use `deploy_app`. Look for tools to make a GitHub repository or to read and run GitHub Actions when they ask for that.");
         }
     }
     if let Some(design) = &spec.design {
@@ -1124,7 +1132,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 (spec.repo.is_some() || name != "publish_changes")
                     && (name != "hand_off" || can_hand_off)
                     // The task's own copy is what people see, not a try's.
-                    && (name != "show_preview" || (spec.is_lead() && !spec.baseline))
+                    && (!matches!(name, "show_preview" | "deploy_app") || (spec.is_lead() && !spec.baseline))
                     && (name != "spawn_subagent" || (role == "main" && spec.is_lead()))
                     && (name != "try_in_parallel" || (role == "main" && spec.is_lead() && spec.design.is_none() && !spec.baseline && tools::shell_available()))
                     && team::allowed(role, name)

@@ -9,6 +9,7 @@ import { useSidebar } from '@/lib/sidebar'
 import { ago } from '@/lib/time'
 import { Elapsed } from './elapsed'
 import type { PrInfo } from './reply'
+import { Publish } from './hosts/publish'
 import { useWorkspaceId } from './org/workspace'
 import { previewQuery } from './preview/data'
 import { projectsQuery } from './projects/data'
@@ -60,6 +61,7 @@ export function TopBar({ task, extra }: { task: TaskBar | null; extra?: ReactNod
           <ReviewButton task={task} />
           {!task.conversation.repo && <SaveCode id={task.conversation._id} title={task.conversation.title} busy={task.busy} />}
           {task.conversation.repo && <Ship id={task.conversation._id} title={task.conversation.title} busy={task.busy} changed={!!task.counts} onAsk={task.onAsk} />}
+          <Publish id={task.conversation._id} busy={task.busy} onAsk={task.onAsk} />
         </>
       )}
     </div>
@@ -83,7 +85,8 @@ function ReviewButton({ task }: { task: TaskBar }) {
   return (
     <button
       type="button"
-      className="review"
+      className={counts ? 'review' : 'review spare'}
+      title={counts ? undefined : 'Files'}
       aria-pressed={task.panelOpen}
       aria-label={counts ? 'Review changes' : 'Files'}
       onMouseEnter={task.onPreload}

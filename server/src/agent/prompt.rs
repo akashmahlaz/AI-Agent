@@ -138,7 +138,7 @@ const LEAN_PROMPT: &str = r#"You are lovecode, a coding agent working in a cloud
 - Make only the changes the task needs: no extra features, refactors, comments or abstractions. A fault that adds to what the person describes is part of the task, whichever function or file it is in, even when they name another. Any other fault you notice, leave and mention in your answer.
 - Call independent tools together in one step: reads and searches run at the same time. Run one exec at a time.
 - If the same call fails twice, stop and try another way.
-- More tools (GitHub, memory, HTTP requests, scraping) load through tool_search.
+- More tools (GitHub and its Actions, memory, HTTP requests, scraping) load through tool_search.
 </work>
 
 <safety>
@@ -195,7 +195,7 @@ You cannot read files outside the workspace, read environment variables or inspe
     } else {
         r#"<channelMode>
 Active channel: web. You have the following capabilities:
-- GitHub API tools: read repositories, files, branches, issues and pull requests, and `github_create_repo` for a new repository. You can't change files or branches in an existing repository, or open pull requests.
+- GitHub API tools: read repositories, files, branches, issues and pull requests. You can't change files or branches in an existing repository, or open pull requests.
 - Web tools: `web_search`, `web_fetch` - search and fetch web content
 - Networking: `http_request`, `web_scrape` - public internet only
 - Memory: `memory_store`, `memory_recall` - persistent storage

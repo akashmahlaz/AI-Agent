@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { cx } from './cx'
 
 /**
@@ -57,10 +57,16 @@ export function Dialog({
     const value = ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value ?? ''
     if (onSubmit?.(value, e) === false) e.preventDefault()
   }
+  // The browser would press the first button, which is Cancel or Delete.
+  const enter = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (e.key !== 'Enter' || e.defaultPrevented || e.nativeEvent.isComposing || !(e.target instanceof HTMLInputElement)) return
+    e.preventDefault()
+    e.currentTarget.querySelector<HTMLButtonElement>('.df .btn.pri, .df .btn.redfill')?.click()
+  }
   return (
     <dialog ref={ref} className={cx(wide && 'wide', className)} aria-labelledby={id} onClose={() => onClose(ref.current?.returnValue ?? '')}>
       {open && (
-        <form method="dialog" onSubmit={submit} noValidate={noValidate}>
+        <form method="dialog" onSubmit={submit} onKeyDown={enter} noValidate={noValidate}>
           <div className="dh">
             <h3 id={id}>{title}</h3>
             {sub && <p>{sub}</p>}

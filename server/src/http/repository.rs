@@ -15,6 +15,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
@@ -54,78 +55,106 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Path(id):
     if task.repo.as_deref().is_some_and(|r| !r.is_empty()) {
         return Err(AppError::Conflict("This task already has a repository.".into()));
     }
-    let user = auth.user_id;
-    let name = body.name.trim();
-    let (owner, name) = match name.split_once('/') {
-        Some((o, n)) => (Some(o.to_owned()), n.to_owned()),
-        None => (None, name.to_owned()),
-    };
-    if !valid_name(&name) || owner.as_deref().is_some_and(|o| !valid_name(o)) {
-        return Err(AppError::BadRequest("A repository name has only letters, numbers, dashes, dots and underscores.".into()));
-    }
     let live: bool = sqlx::query_scalar("select exists(select 1 from runs where conversation_id = $1 and status in ('queued', 'running'))").bind(id).fetch_one(&state.db).await?;
     if live {
         return Err(AppError::Conflict("The agent is still working on this task. Put it on GitHub once it has finished.".into()));
     }
-    let Some(token) = github_app::token_for_user(&state, user).await? else {
-        return Err(AppError::Detail(StatusCode::CONFLICT, "connect_github", "Connect GitHub first, then put this code there.".into(), json!({})));
-    };
-    let status = github_app::status(&state, user).await?;
-    let http = net_guard::client();
-    let owner = match owner.or_else(|| status["login"].as_str().map(str::to_owned)) {
-        Some(o) => o,
-        None => github::get_status(http, Some(&token)).await.ok().and_then(|v| v["login"].as_str().map(str::to_owned)).ok_or_else(|| AppError::BadRequest("Name it as owner/name.".into()))?,
-    };
-    let full = format!("{owner}/{name}");
-    perm::repo_allowed(&state, &task.member, &full).await?;
-
-    if !body.existing {
-        if let Err(err) = github::create_repo_in(http, &token, &owner, status["app"] == true, &name, body.private).await {
-            tracing::info!(error = %err, "GitHub didn't let the server make a repository");
-            if err.to_string().contains("already exists") {
-                return Err(AppError::Conflict(format!("{full} already exists on GitHub. Pick another name.")));
-            }
-            let url = format!("https://github.com/new?owner={owner}&name={name}&visibility={}", if body.private { "private" } else { "public" });
-            return Err(AppError::Detail(
-                StatusCode::CONFLICT,
-                "create_on_github",
-                "GitHub lets only you make a repository in your account. Make it on GitHub (leave it empty), then come back here.".into(),
-                json!({ "url": url, "repo": full, "manageUrl": status["manageUrl"] }),
-            ));
-        }
-    }
-
-    // It must be there, reachable, and empty.
-    let info = github::get_repo(http, &token, &owner, &name).await.map_err(|_| {
-        AppError::Detail(
-            StatusCode::CONFLICT,
-            "no_access",
-            format!("{full} isn't there yet, or lovecode can't open it. Check that it exists and that the GitHub app may use it."),
-            json!({ "manageUrl": status["manageUrl"] }),
-        )
-    })?;
-    let full = info["full_name"].as_str().unwrap_or(&full).to_owned();
-    let branches = github::list_branches(http, &token, &owner, &name).await.map_err(|e| AppError::ServiceUnavailable(format!("reading the repository: {e}")))?;
-    if branches.as_array().is_none_or(|b| !b.is_empty()) {
-        return Err(AppError::Conflict(format!("{full} already has code in it. Use an empty repository, so nothing there is overwritten.")));
-    }
-
+    let place = Place::find(&state.db, auth.user_id, &body.name).await?;
+    perm::repo_allowed(&state, &task.member, &place.full()).await?;
     let root = super::agent::workspace_path_for(&state, &task.owner_id, &id, None)?;
-    crate::agent::task_files::ensure(&state.db, id, &root).await.map_err(|e| AppError::Internal(e.to_string()))?;
-    let ws = Workspace::new(root).map_err(|e| AppError::Internal(e.to_string()))?;
-    let push = github_app::token_for_repo(&state, user, &full).await?.unwrap_or(token);
-    let sha = git::publish_new(ws.root(), &full, &push).await.map_err(|e| AppError::BadRequest(e.to_string()))?;
-
-    sqlx::query("update conversations set repo = $2, branch = $3, updated_at = now() where id = $1 and coalesce(repo, '') = ''")
-        .bind(id)
-        .bind(&full)
-        .bind(git::FIRST_BRANCH)
-        .execute(&state.db)
-        .await?;
-    super::projects::moved_to_repo(&state.db, id, &full).await?;
-    crate::agent::publish::shipped(&state.db, id, git::FIRST_BRANCH, &sha).await.map_err(|e| AppError::Internal(e.to_string()))?;
-    audit::write(&state.db, Audit::person(user, "task.repository_created").workspace(task.workspace_id).target("task", id, Some(&full)).after(json!({ "repo": full, "private": info["private"] })).req(&headers)).await?;
+    let (full, private) = place.fill(&state.db, id, root, body.private, body.existing).await?;
+    audit::write(&state.db, Audit::person(auth.user_id, "task.repository_created").workspace(task.workspace_id).target("task", id, Some(&full)).after(json!({ "repo": full, "private": private })).req(&headers)).await?;
     Ok(Json(json!({ "repo": full, "url": format!("https://github.com/{full}"), "branch": git::FIRST_BRANCH })))
+}
+
+/// Where a new repository goes: whose account, and with which key.
+pub struct Place {
+    user: Uuid,
+    token: String,
+    /// GitHub as the person linked it (github_app::status).
+    status: Value,
+    owner: String,
+    name: String,
+}
+
+impl Place {
+    /// `name`, or `owner/name`.
+    pub async fn find(db: &PgPool, user: Uuid, name: &str) -> AppResult<Place> {
+        let name = name.trim();
+        let (owner, name) = match name.split_once('/') {
+            Some((o, n)) => (Some(o.to_owned()), n.to_owned()),
+            None => (None, name.to_owned()),
+        };
+        if !valid_name(&name) || owner.as_deref().is_some_and(|o| !valid_name(o)) {
+            return Err(AppError::BadRequest("A repository name has only letters, numbers, dashes, dots and underscores.".into()));
+        }
+        let Some(token) = github_app::token_for_user_in(db, user).await? else {
+            return Err(AppError::Detail(StatusCode::CONFLICT, "connect_github", "Connect GitHub first, then put this code there.".into(), json!({})));
+        };
+        let status = github_app::status_in(db, user).await?;
+        let owner = match owner.or_else(|| status["login"].as_str().map(str::to_owned)) {
+            Some(o) => o,
+            None => github::get_status(net_guard::client(), Some(&token)).await.ok().and_then(|v| v["login"].as_str().map(str::to_owned)).ok_or_else(|| AppError::BadRequest("Name it as owner/name.".into()))?,
+        };
+        Ok(Place { user, token, status, owner, name })
+    }
+
+    pub fn full(&self) -> String {
+        format!("{}/{}", self.owner, self.name)
+    }
+
+    /// Makes the repository (unless the person did) and puts the task's code
+    /// in it. Gives its full name and whether it is private.
+    pub async fn fill(self, db: &PgPool, task: Uuid, root: std::path::PathBuf, private: bool, existing: bool) -> AppResult<(String, bool)> {
+        let full = self.full();
+        let Place { user, token, status, owner, name } = self;
+        let http = net_guard::client();
+        if !existing {
+            if let Err(err) = github::create_repo_in(http, &token, &owner, status["app"] == true, &name, private).await {
+                tracing::info!(error = %err, "GitHub didn't let the server make a repository");
+                if err.to_string().contains("already exists") {
+                    return Err(AppError::Conflict(format!("{full} already exists on GitHub. Pick another name.")));
+                }
+                let url = format!("https://github.com/new?owner={owner}&name={name}&visibility={}", if private { "private" } else { "public" });
+                return Err(AppError::Detail(
+                    StatusCode::CONFLICT,
+                    "create_on_github",
+                    "GitHub lets only you make a repository in your account. Make it on GitHub (leave it empty), then come back here.".into(),
+                    json!({ "url": url, "repo": full, "manageUrl": status["manageUrl"] }),
+                ));
+            }
+        }
+
+        // It must be there, reachable, and empty.
+        let info = github::get_repo(http, &token, &owner, &name).await.map_err(|_| {
+            AppError::Detail(
+                StatusCode::CONFLICT,
+                "no_access",
+                format!("{full} isn't there yet, or lovecode can't open it. Check that it exists and that the GitHub app may use it."),
+                json!({ "manageUrl": status["manageUrl"] }),
+            )
+        })?;
+        let full = info["full_name"].as_str().unwrap_or(&full).to_owned();
+        let branches = github::list_branches(http, &token, &owner, &name).await.map_err(|e| AppError::ServiceUnavailable(format!("reading the repository: {e}")))?;
+        if branches.as_array().is_none_or(|b| !b.is_empty()) {
+            return Err(AppError::Conflict(format!("{full} already has code in it. Use an empty repository, so nothing there is overwritten.")));
+        }
+
+        crate::agent::task_files::ensure(db, task, &root).await.map_err(|e| AppError::Internal(e.to_string()))?;
+        let ws = Workspace::new(root).map_err(|e| AppError::Internal(e.to_string()))?;
+        let push = github_app::token_for_repo_in(db, user, &full).await?.unwrap_or(token);
+        let sha = git::publish_new(ws.root(), &full, &push).await.map_err(|e| AppError::BadRequest(e.to_string()))?;
+
+        sqlx::query("update conversations set repo = $2, branch = $3, updated_at = now() where id = $1 and coalesce(repo, '') = ''")
+            .bind(task)
+            .bind(&full)
+            .bind(git::FIRST_BRANCH)
+            .execute(db)
+            .await?;
+        super::projects::moved_to_repo(db, task, &full).await?;
+        crate::agent::publish::shipped(db, task, git::FIRST_BRANCH, &sha).await.map_err(|e| AppError::Internal(e.to_string()))?;
+        Ok((full, info["private"] == true))
+    }
 }
 
 #[cfg(test)]

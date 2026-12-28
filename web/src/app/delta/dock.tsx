@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react'
 import * as Ic from '@/components/icons'
 import { queryClient } from '@/lib/query'
-import { thread } from './api'
+import { thread, type Queued } from './api'
 import { useThread } from './use-thread'
 import './delta.css'
 
@@ -48,7 +48,7 @@ export function ThreadDock({ id, busy }: { id: string; busy: boolean }) {
   // The owner writes to a working agent in the message box itself.
   const showBox = me.canSend && !owner
   const others = data.people.length > 1
-  if (!showBox && !drafts.length && !data.queued.length && owner && !others) return null
+  if (!showBox && !drafts.length && !data.queued.length && !data.suggestions.length && owner && !others) return null
 
   const send = () => {
     const body = text.trim()
@@ -68,6 +68,9 @@ export function ThreadDock({ id, busy }: { id: string; busy: boolean }) {
 
   return (
     <div className="dl-dock">
+      {data.suggestions.map((m) => (
+        <Suggestion key={m.seq} id={id} m={m} owner={owner} />
+      ))}
       {data.queued.length > 0 && (
         <ul className="dl-queue" aria-label="Waiting for the agent">
           {data.queued.map((m) => (
@@ -129,6 +132,59 @@ export function ThreadDock({ id, busy }: { id: string; busy: boolean }) {
         </p>
       ) : null}
       {err && <p className="dl-err">{err}</p>}
+    </div>
+  )
+}
+
+/** A teammate's suggestion: it reaches the agent once the owner lets it. */
+function Suggestion({ id, m, owner }: { id: string; m: Queued; owner: boolean }) {
+  const [editing, setEditing] = useState(false)
+  const [text, setText] = useState(m.text)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const name = m.name ?? 'Someone'
+  const act = (action: 'steer' | 'dismiss', t?: string) => {
+    setBusy(true)
+    setErr(null)
+    thread
+      .suggestion(id, m.seq, action, t)
+      .then(() => {
+        void queryClient.invalidateQueries({ queryKey: ['thread', id] })
+        void queryClient.invalidateQueries({ queryKey: ['thread-events', id] })
+      })
+      .catch((e: unknown) => setErr(e instanceof Error ? e.message : 'That didn’t work'))
+      .finally(() => setBusy(false))
+  }
+  return (
+    <div className="dl-sugg">
+      <p>
+        <b>{name}</b> suggests: {!editing && m.text}
+      </p>
+      {editing && <textarea value={text} rows={3} aria-label="The suggestion" onChange={(e) => setText(e.target.value)} />}
+      {err && <p className="dl-err">{err}</p>}
+      {owner ? (
+        <div className="dl-row">
+          {editing ? (
+            <button type="button" className="dl-btn" onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+          ) : (
+            <>
+              <button type="button" className="dl-btn" disabled={busy} onClick={() => act('dismiss')}>
+                Dismiss
+              </button>
+              <button type="button" className="dl-btn" disabled={busy} onClick={() => setEditing(true)}>
+                Edit
+              </button>
+            </>
+          )}
+          <button type="button" className="dl-btn primary" disabled={busy || !text.trim()} onClick={() => act('steer', editing ? text : undefined)}>
+            Send to the agent
+          </button>
+        </div>
+      ) : (
+        <p className="dl-fine">Waits for the owner.</p>
+      )}
     </div>
   )
 }
