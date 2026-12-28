@@ -252,6 +252,11 @@ pub async fn deployment_status(client: &Client, token: &str, repo: &str, id: u64
     get_json(client, token, &format!("{API_BASE}/repos/{repo}/deployments/{id}/statuses?per_page=1")).await
 }
 
+/// The newest commits on the default branch.
+pub async fn commits(client: &Client, token: &str, repo: &str) -> Result<Value> {
+    get_json(client, token, &format!("{API_BASE}/repos/{repo}/commits?per_page=50")).await
+}
+
 /// A commit's checks (GitHub Actions and apps), and the older statuses.
 pub async fn check_runs(client: &Client, token: &str, repo: &str, sha: &str) -> Result<Value> {
     get_json(client, token, &format!("{API_BASE}/repos/{repo}/commits/{sha}/check-runs?per_page=100")).await

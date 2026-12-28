@@ -33,7 +33,7 @@ use crate::{
 };
 
 /// The host's name from the account that reported the deploy.
-fn host_of(d: &Value) -> String {
+pub(super) fn host_of(d: &Value) -> String {
     let who = d.pointer("/creator/login").and_then(Value::as_str).unwrap_or_default().trim_end_matches("[bot]");
     let low = who.to_ascii_lowercase();
     for (key, name) in [("vercel", "Vercel"), ("netlify", "Netlify"), ("cloudflare", "Cloudflare"), ("render", "Render"), ("railway", "Railway"), ("fly", "Fly.io"), ("aws", "AWS"), ("heroku", "Heroku"), ("github-pages", "GitHub Pages")] {
@@ -44,16 +44,16 @@ fn host_of(d: &Value) -> String {
     if d["environment"] == "github-pages" { "GitHub Pages".into() } else { "GitHub Actions".into() }
 }
 
-fn web(v: &Value) -> Option<&str> {
+pub(super) fn web(v: &Value) -> Option<&str> {
     v.as_str().filter(|u| u.starts_with("https://"))
 }
 
-fn is_production(d: &Value) -> bool {
+pub(super) fn is_production(d: &Value) -> bool {
     d["production_environment"] == true || d["environment"].as_str().is_some_and(|e| e.to_ascii_lowercase().starts_with("production") || e == "github-pages")
 }
 
 /// A deploy in the words the button uses.
-fn deploy_state(s: &str) -> &'static str {
+pub(super) fn deploy_state(s: &str) -> &'static str {
     match s {
         "success" | "inactive" => "live",
         "failure" | "error" => "failed",

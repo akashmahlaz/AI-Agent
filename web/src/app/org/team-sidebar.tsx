@@ -211,6 +211,24 @@ function useInboxCount() {
   return data?.open ?? 0
 }
 
+/** Every app in one place; in every workspace, a personal one too. */
+export function ProjectsNav() {
+  return (
+    <nav className="nav" aria-label="Projects">
+      <Link className="nv" to="/projects" activeProps={{ className: 'on', 'aria-current': 'page' }}>
+        <svg {...svg(1.5)}>
+          <rect x="2" y="2.5" width="5" height="5" rx="1.4" />
+          <rect x="9" y="2.5" width="5" height="5" rx="1.4" />
+          <rect x="2" y="9.5" width="5" height="5" rx="1.4" />
+          <rect x="9" y="9.5" width="5" height="5" rx="1.4" />
+        </svg>
+        <span>Projects</span>
+        <span />
+      </Link>
+    </nav>
+  )
+}
+
 export function TeamNav() {
   const inbox = useInboxCount()
   return (

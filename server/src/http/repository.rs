@@ -122,6 +122,7 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Path(id):
         .bind(git::FIRST_BRANCH)
         .execute(&state.db)
         .await?;
+    super::projects::moved_to_repo(&state.db, id, &full).await?;
     crate::agent::publish::shipped(&state.db, id, git::FIRST_BRANCH, &sha).await.map_err(|e| AppError::Internal(e.to_string()))?;
     audit::write(&state.db, Audit::person(user, "task.repository_created").workspace(task.workspace_id).target("task", id, Some(&full)).after(json!({ "repo": full, "private": info["private"] })).req(&headers)).await?;
     Ok(Json(json!({ "repo": full, "url": format!("https://github.com/{full}"), "branch": git::FIRST_BRANCH })))

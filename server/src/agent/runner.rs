@@ -664,6 +664,14 @@ fn tail_of(text: &str, most: usize) -> &str {
     tail.split_once('\n').map_or(tail, |(_, rest)| rest).trim()
 }
 
+/// Which secrets the commands have, by name.
+fn secrets_note<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    format!(
+        "\n\n<secrets>\nSet as environment variables in every command you run, with their test values: {}. Read them in code by name (process.env.NAME and the like). Never print them, write their values into a file, or make up a value. If the code needs one that isn't listed, say which name to add on the project's page.\n</secrets>",
+        names.collect::<Vec<_>>().join(", ")
+    )
+}
+
 fn system_message(spec: &RunnerSpec) -> String {
     let is_design_solo = spec.design.as_ref().is_some_and(|d| d.solo()) && !spec.baseline;
     let mut text = if is_design_solo {
@@ -884,7 +892,12 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             let policy_hosts = spec.gov.as_ref().and_then(|g| g.install_hosts.as_deref());
             crate::env::setup::before_agents(&spec.db, &handle, &spec.workspace, ws, repo, spec.conversation_id, spec.user_id, fresh, policy_hosts).await?;
         }
+    } else if let (true, Some(ws)) = (spec.is_lead(), spec.workspace_id) {
+        spec.workspace.set_extra(crate::env::setup::task_extra(&spec.db, ws, spec.conversation_id).await?);
     }
+    // What the environment holds never shows in the trace or reaches the model.
+    let env = spec.workspace.extra();
+    super::redact::add(spec.run_id, env.env.iter().map(|(_, v)| v.clone()));
 
     // Auto-scan the repository's design system before building the system prompt
     // so tokens, fonts, and component names are guaranteed to be available on turn 1.
@@ -894,6 +907,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     }
 
     let mut system_text = system_message(&spec);
+    if !env.env.is_empty() && !spec.baseline {
+        system_text.push_str(&secrets_note(env.env.iter().map(|(k, _)| k.as_str())));
+    }
     let has_skills = match super::skills::catalog(&spec.db, spec.workspace_id).await {
         Some(block) if !spec.baseline => {
             system_text.push_str(&block);

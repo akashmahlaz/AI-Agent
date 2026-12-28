@@ -1,0 +1,90 @@
+// Projects: one app's tasks, deploys, secrets and connections. The server
+// makes them (every repository, and every task with code of its own).
+import { api } from '@/lib/api'
+
+export interface Site {
+  url: string | null
+  host: string | null
+}
+export interface ProjectRow {
+  id: string
+  name: string
+  /** owner/name; null while the code is only in the person's account. */
+  repo: string | null
+  /** The one task that holds the code of a project without a repository. */
+  task: string | null
+  tasks: number
+  busy: number
+  ready: number
+  last: string | null
+  at: string
+  site: Site | null
+}
+export interface ProjectTask {
+  id: string
+  title: string
+  state: string
+  who: string
+  mine: boolean
+  added: number
+  removed: number
+  at: string
+  pr: number | null
+  pushed: boolean
+}
+export interface ProjectSecret {
+  name: string
+  test: boolean
+  live: boolean
+  at: string
+}
+export interface Project {
+  id: string
+  name: string
+  repo: string | null
+  task: string | null
+  site: Site | null
+  tasks: ProjectTask[]
+  secrets: ProjectSecret[]
+  /** Names of the workspace's shared secrets its agents get too. */
+  shared: string[]
+  environment: string
+  runner: string
+  canStart: boolean
+  canRename: boolean
+  canSecrets: boolean
+}
+export interface Deploy {
+  sha: string
+  title: string
+  state: 'live' | 'replaced' | 'failed' | 'pending'
+  production: boolean
+  host: string
+  url: string | null
+  log: string | null
+  at: string
+  task: string | null
+  commit: string
+}
+export interface Deploys {
+  deploys: Deploy[]
+  site: Site | null
+  why: 'no_repo' | 'connect_github' | 'github' | null
+}
+
+export const projectsQuery = (ws: string) => ({
+  queryKey: ['projects', ws] as const,
+  queryFn: () => api<{ projects: ProjectRow[] }>('/projects').then((r) => r.projects),
+})
+export const projectQuery = (id: string) => ({ queryKey: ['project', id] as const, queryFn: () => api<Project>(`/projects/${id}`) })
+export const deploysQuery = (id: string) => ({ queryKey: ['project-deploys', id] as const, queryFn: () => api<Deploys>(`/projects/${id}/deploys`), staleTime: 15_000 })
+
+export const projectsApi = {
+  rename: (id: string, name: string) => api(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
+  setSecret: (id: string, name: string, v: { test?: string; live?: string }) => api(`/projects/${id}/secrets/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(v) }),
+  deleteSecret: (id: string, name: string) => api(`/projects/${id}/secrets/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+}
+
+export const bare = (url: string) => url.replace(/^https:\/\//, '').replace(/\/$/, '')
+/** "Just now", "5m ago", "Dec 22". */
+export const said = (t: string) => (t === 'now' ? 'just now' : /\d[mhd]$/.test(t) ? `${t} ago` : t)

@@ -562,6 +562,12 @@ pub async fn agent_extra(db: &PgPool, workspace_id: Uuid, repo: &str, cache_enab
     Ok(Extra { env, cache: (cache_enabled && dir.is_dir()).then_some(dir), cache_writable: false, proxy_socket: None, machine: machine.map(str::to_owned) })
 }
 
+/// The same for a task without a repository: its project's test values.
+pub async fn task_extra(db: &PgPool, workspace_id: Uuid, conversation: Uuid) -> Result<Extra> {
+    let env = super::secrets_for_task(db, workspace_id, conversation).await?.into_iter().filter(|(k, _)| !RESERVED.contains(&k.as_str())).collect();
+    Ok(Extra { env, ..Extra::default() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
