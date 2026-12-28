@@ -57,9 +57,13 @@ export function useDesignMode(o: {
   const { id, busy } = o
   const [studio, setStudio] = useState<string | null | undefined>(() => (o.linked === undefined ? (wasOpen(id) ? null : undefined) : o.linked === 'new' || !o.linked ? null : o.linked))
   const open = studio !== undefined
-  const { data: list } = useQuery(designsQuery(id))
+  const { data: list } = useQuery({
+    ...designsQuery(id),
+    // Safety net: even if an SSE event is dropped mid-run, keep the canvas synced.
+    refetchInterval: open && busy ? 5_000 : false,
+  })
   const designs = useMemo(() => (list?.designs ?? []).map((d) => ({ slug: d.slug, title: d.title })), [list])
-  const slug = open ? (studio ?? list?.designs[0]?.slug ?? null) : null
+  const slug = open ? (studio && designs.some((d) => d.slug === studio) ? studio : list?.designs[0]?.slug ?? studio ?? null) : null
   const known = !!slug && designs.some((d) => d.slug === slug)
   const { data: full } = useQuery({
     ...designQuery(id, slug ?? ''),

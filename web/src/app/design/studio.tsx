@@ -165,7 +165,12 @@ export default function DesignStudio(p: StudioProps) {
   const { conversationId, busy, drafts, point, picking } = p
   const list = useQuery(designsQuery(conversationId))
   const drawing = useMemo(() => Object.values(drafts).sort((a, b) => a.i - b.i), [drafts])
-  const slug = p.slug ?? list.data?.designs[0]?.slug ?? drawing[0]?.slug ?? null
+  const slug =
+    (p.slug && (list.data?.designs.some((d) => d.slug === p.slug) || drawing.some((d) => d.slug === p.slug)) ? p.slug : null) ??
+    list.data?.designs[0]?.slug ??
+    drawing[0]?.slug ??
+    p.slug ??
+    null
   // A design drawn for the first time isn't saved until its first screen is.
   const known = !!slug && !!list.data?.designs.some((d) => d.slug === slug)
   const full = useQuery({
