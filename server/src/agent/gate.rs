@@ -34,6 +34,8 @@ const GITHUB_PERMS: &[PermDef] = &[
             p("review", "in", "Read review comments", "So agents can answer reviewers", true, None),
             p("push", "out", "Push to lc/ branches", "Never to main or protected branches", true, Some("Always on")),
             p("open_pr", "out", "Open a pull request", "Only when a person presses Open pull request", true, Some("Person only")),
+            p("actions", "out", "Run GitHub Actions", "Failed ones again; a new one only when a person asks", true, None),
+            p("create_repo", "out", "Create a repository", "Only when a person asks, for a task without one", true, None),
             p("comment", "out", "Comment on issues and pull requests", "Progress notes and answers to reviewers", true, None),
         ];
 const SLACK_PERMS: &[PermDef] = &[
@@ -90,7 +92,10 @@ fn github_request(ctx: &AgentContext, tool: &str, input: &Value) -> (&'static st
     match tool {
         "publish_changes" if input["to_base"] == true => ("push", "out", "Push straight to the branch the work started from".into(), ctx.repo.clone()),
         "publish_changes" => ("push", "out", format!("Push to {}", ctx.work_branch.as_deref().unwrap_or("the task's branch")), ctx.repo.clone()),
-        "github_create_repo" => ("settings", "out", "Create a repository".into(), None),
+        "github_create_repo" => ("create_repo", "out", "Create a repository".into(), None),
+        "github_list_workflow_runs" | "github_get_workflow_failures" => ("ci", "in", format!("Read GitHub Actions runs{on}"), repo),
+        "github_rerun_workflow" => ("actions", "out", format!("Run a GitHub Actions run again{on}"), repo),
+        "github_run_workflow" => ("actions", "out", format!("Start the workflow {}{on}", input["workflow"].as_str().unwrap_or("")), repo),
         "github_list_pull_requests" => ("review", "in", format!("Read pull requests and their reviews{on}"), repo),
         "github_read_file" => ("read", "in", format!("Read {}{on}", input.get("path").and_then(Value::as_str).unwrap_or("a file")), repo),
         "github_list_issues" => ("read", "in", format!("Read issues{on}"), repo),

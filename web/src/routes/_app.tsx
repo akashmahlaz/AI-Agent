@@ -2,8 +2,9 @@ import { createFileRoute, Outlet, redirect, useLocation } from '@tanstack/react-
 import { useEffect, useMemo, useState } from 'react'
 import { getToken } from '@/lib/api'
 import { conversationsQuery } from '@/lib/queries'
-import { SidebarContext } from '@/lib/sidebar'
+import { SidebarContext, type Folded } from '@/lib/sidebar'
 import { Menu } from '@/components/icons'
+import { Rail } from '@/app/rail'
 import { Sidebar } from '@/app/sidebar'
 import { PaletteHost } from '@/app/palette/host'
 
@@ -30,8 +31,9 @@ function AppLayout() {
   // is a drawer that slides over the page.
   const [collapsed, setCollapsed] = useState(false)
   const [drawer, setDrawer] = useState(false)
-  // Design mode takes the whole width: the sidebar opens over it instead.
-  const [focused, setFocused] = useState(false)
+  // Design mode takes the whole width, a side panel all but a rail: the
+  // sidebar opens over the page instead.
+  const [folded, setFolded] = useState<Folded | null>(null)
   const { pathname } = useLocation()
   useEffect(() => setDrawer(false), [pathname])
   // Cmd/Ctrl+B shows or hides the sidebar, from anywhere, the message box
@@ -41,37 +43,45 @@ function AppLayout() {
       if (e.key === 'Escape') return setDrawer(false)
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
       const k = e.key.toLowerCase()
-      if (k === 'b') phone() || focused ? setDrawer((o) => !o) : setCollapsed((c) => !c)
+      if (k === 'b') phone() || folded ? setDrawer((o) => !o) : setCollapsed((c) => !c)
       else return
       e.preventDefault()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [focused])
+  }, [folded])
   const sidebar = useMemo(
     () => ({
       show: () => {
-        setCollapsed(false)
         setDrawer(true)
+        // Over the page while it is folded; for good otherwise.
+        setFolded((f) => {
+          if (!f) setCollapsed(false)
+          return f
+        })
       },
-      focus: (on: boolean) => {
+      fold: (to: Folded) => {
         setDrawer(false)
-        setFocused(on)
+        setFolded(to)
       },
+      // Only what is folded for this reason: another page may have taken over.
+      unfold: (from: Folded) => setFolded((f) => (f === from ? null : f)),
     }),
     [],
   )
+  const rail = folded === 'rail' && !collapsed
   // These pages draw the menu button in their own top bar (the admin console
   // in its admin top bar); every other page gets the floating one.
   const ownMenu = OWN_MENU.some((p) => pathname === p || pathname.startsWith(p + '/'))
   return (
     <SidebarContext.Provider value={sidebar}>
       <PaletteHost>
-      <div className={'lcw' + (focused ? ' focused' : collapsed ? ' collapsed' : '')}>
+      <div className={'lcw' + (folded ? ' focused' + (rail ? ' railed' : '') : collapsed ? ' collapsed' : '')}>
         <aside className={'side' + (drawer ? ' open' : '')} aria-label="Workspace and tasks">
           <Sidebar onClose={() => setDrawer(false)} />
         </aside>
         <div className={'scrim' + (drawer ? ' open' : '')} onClick={() => setDrawer(false)} aria-hidden />
+        {rail && <Rail onShow={sidebar.show} />}
         <main className="main">
           {!ownMenu && (
             <button type="button" className="iconbtn floatmenu" aria-label="Open sidebar" onClick={sidebar.show}>

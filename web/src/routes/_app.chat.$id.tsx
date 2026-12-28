@@ -11,13 +11,15 @@ import { conversationQuery, type MessagePart } from '@/lib/queries'
 import { apiFetch } from '@/lib/api'
 import { queryClient } from '@/lib/query'
 import { splitDiff } from '@/lib/diff'
-import { ThreadBar } from '@/app/delta/people'
+import { ThreadBar } from '@/app/delta/bar'
+import type { ThreadTab } from '@/app/delta/panel'
+import { useFullWidth } from '@/lib/sidebar'
 
 export const Route = createFileRoute('/_app/chat/$id')({
   validateSearch: (s: Record<string, unknown>): { run?: string; design?: string; view?: 'room' } => ({
     run: typeof s.run === 'string' ? s.run : undefined,
     design: typeof s.design === 'string' ? s.design : undefined,
-    // The shared thread room (people, the file live, replay).
+    // Opens the shared thread beside the chat (the link people are sent).
     view: s.view === 'room' ? 'room' : undefined,
   }),
   loader: ({ context, params }) => context.queryClient.ensureQueryData(conversationQuery(params.id)),
@@ -28,8 +30,7 @@ export const Route = createFileRoute('/_app/chat/$id')({
 const WorkspacePanel = lazy(() => import('@/components/workspace-panel'))
 const PreviewPanel = lazy(() => import('@/app/preview/panel').then((m) => ({ default: m.PreviewPanel })))
 const preload = () => void import('@/components/workspace-panel')
-// The shared thread room is its own chunk.
-const Room = lazy(() => import('@/app/delta/room').then((m) => ({ default: m.Room })))
+const ThreadPanel = lazy(() => import('@/app/delta/panel').then((m) => ({ default: m.ThreadPanel })))
 // Steps that can change the app's files.
 const EDITS = new Set(['write_file', 'edit_file', 'apply_patch', 'create_file', 'exec'])
 /** Each task has its own page state: the canvas of one never shows in another. */
@@ -44,7 +45,8 @@ function Task({ id }: { id: string }) {
   // Shown at once from the cache, and always checked: the task may have gone
   // on while another page was open.
   const { data } = useSuspenseQuery({ ...conversationQuery(id), staleTime: 0 })
-  const [panel, setPanel] = useState<'review' | 'files' | 'preview' | null>(null)
+  const [panel, setPanel] = useState<'review' | 'files' | 'preview' | 'thread' | null>(view === 'room' ? 'thread' : null)
+  const [threadTab, setThreadTab] = useState<ThreadTab>('code')
   const [focus, setFocus] = useState<{ path?: string; n: number }>()
   const [compact, setCompact] = useState<{ busy: boolean; error?: string }>({ busy: false })
 
@@ -86,6 +88,8 @@ function Task({ id }: { id: string }) {
       if (e.type === 'tool-call-output-available' && name && EDITS.has(name)) setEdits((n) => n + 1)
     }
   }
+  // The panel gets the sidebar's space; the tasks stay in a slim rail.
+  useFullWidth(!!panel, 'rail')
   // Design mode takes the whole task: no side panel beside the canvas.
   useEffect(() => {
     if (dm.open) setPanel(null)
@@ -138,10 +142,10 @@ function Task({ id }: { id: string }) {
     <>
       <ThreadBar
         id={id}
-        onRoom={() => void navigate({ search: (s) => ({ ...s, view: 'room' }) })}
-        onFollow={(path) => {
-          setFocus((f) => ({ path, n: (f?.n ?? 0) + 1 }))
-          setPanel('review')
+        open={panel === 'thread'}
+        onOpen={(alone) => {
+          setThreadTab(alone ? 'people' : 'code')
+          setPanel((p) => (p === 'thread' ? null : 'thread'))
         }}
       />
       {dm.open && (
@@ -159,7 +163,7 @@ function Task({ id }: { id: string }) {
       {data.messages.length > 12 && (
         <button
           type="button"
-          className="iconbtn"
+          className="iconbtn spare"
           aria-label="Compact chat"
           title="Summarize earlier messages to keep the agent fast"
           disabled={compact.busy}
@@ -170,16 +174,6 @@ function Task({ id }: { id: string }) {
       )}
     </>
   )
-
-  if (view === 'room') {
-    return (
-      <div className="page">
-        <Suspense fallback={null}>
-          <Room key={id} conversation={data} onBack={() => void navigate({ search: (s) => ({ ...s, view: undefined }) })} />
-        </Suspense>
-      </div>
-    )
-  }
 
   // Keyed by id so switching tasks resets the composer and stream state.
   return (
@@ -228,6 +222,11 @@ function Task({ id }: { id: string }) {
       {panel === 'preview' && (
         <Suspense fallback={null}>
           <PreviewPanel key={id} id={id} busy={busy} changed={edits} onAsk={(prompt) => setOutbox((o) => ({ prompt, n: (o?.n ?? 0) + 1 }))} onClose={() => setPanel(null)} />
+        </Suspense>
+      )}
+      {panel === 'thread' && (
+        <Suspense fallback={null}>
+          <ThreadPanel key={id} conversation={data} tab={threadTab} onTab={setThreadTab} onClose={() => setPanel(null)} />
         </Suspense>
       )}
       {panel === 'files' && (

@@ -1,13 +1,17 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import { Suspense, lazy, useState, type ReactNode } from 'react'
 import * as Ic from '@/components/icons'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { useToast } from '@/app/ui-kit/toast'
 import { connectGitHub } from '@/lib/github'
 import { ago } from '@/lib/time'
 import { bare, deploysQuery, projectQuery, projectsApi, said, type Deploy, type Project, type ProjectSecret, type ProjectTask } from './data'
+import { HOST_NAME, fixPrompt, hostsApi, hostsQuery } from '@/app/hosts/data'
+import { useWorkspaceId } from '@/app/org/workspace'
 import { Failed, Mark, ProjectsFrame } from './frame'
+
+const HostDialog = lazy(() => import('@/app/hosts/host-dialog'))
 
 // /projects/$id: one app. What is live, the tasks that change it, its
 // deploys, its secrets, and what it is connected to.
@@ -27,10 +31,10 @@ function Body({ p }: { p: Project }) {
   const [toastNode, toast] = useToast()
   const [naming, setNaming] = useState(false)
   const [secret, setSecret] = useState<ProjectSecret | 'new' | null>(null)
-  const d = useQuery({ ...deploysQuery(p.id), enabled: !!p.repo, refetchInterval: (s) => (s.state.data?.deploys.some((x) => x.state === 'pending' && Date.now() - Date.parse(x.at) < 30 * 60_000) ? 8000 : false) })
+  const d = useQuery({ ...deploysQuery(p.id), refetchInterval: (s) => (s.state.data?.deploys.some((x) => x.state === 'pending' && Date.now() - Date.parse(x.at) < 30 * 60_000) ? 8000 : false) })
   const site = d.data?.site ?? p.site
   // "Not live" only when GitHub was asked and said so.
-  const asked = !p.repo || (!!d.data && !d.data.why)
+  const asked = !p.repo || p.hosts.length > 0 || (!!d.data && !d.data.why)
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['project', p.id] })
     void qc.invalidateQueries({ queryKey: ['projects'] })
@@ -232,16 +236,17 @@ function TaskLine({ t }: { t: ProjectTask }) {
 const DEPLOY: Record<Deploy['state'], [string, string]> = {
   live: ['Live', 'tag ok'],
   replaced: ['Replaced', 'tag'],
+  sent: ['Sent', 'tag'],
   failed: ['Failed', 'tag red'],
   pending: ['Deploying', 'tag'],
 }
 
 function DeployList({ p, data, failed }: { p: Project; data?: { deploys: Deploy[]; why: string | null }; failed: boolean }) {
   const navigate = useNavigate()
-  if (!p.repo) return <div className="empty">Not on the web yet. Put the code on GitHub from its task and connect that repository to a host like Vercel, and its deploys show here.</div>
-  if (failed || data?.why === 'github') return <div className="empty">GitHub didn’t answer. Open the page again in a moment.</div>
+  if (failed) return <div className="empty">The deploys couldn’t be read. Open the page again in a moment.</div>
   if (!data) return <div className="sk pwait" aria-busy="true" aria-label="Loading deploys" />
-  if (data.why === 'connect_github')
+  if (!data.deploys.length && data.why === 'github') return <div className="empty">GitHub didn’t answer. Open the page again in a moment.</div>
+  if (!data.deploys.length && data.why === 'connect_github')
     return (
       <div className="empty">
         <p>Connect GitHub to see this repository’s deploys.</p>
@@ -250,27 +255,32 @@ function DeployList({ p, data, failed }: { p: Project; data?: { deploys: Deploy[
         </button>
       </div>
     )
-  if (!data.deploys.length) return <div className="empty">No deploys yet. Connect this repository on Vercel, Netlify, Cloudflare or another host, and each push shows here on its own.</div>
+  if (!data.deploys.length) return <div className="empty">Not on the web yet. Open {p.repo ? 'a task' : 'its task'} and press Publish, or ask the agent to publish it.{p.repo && ' Deploys that a host makes from this repository show here too.'}</div>
   // Only the newest of its kind is worth fixing: an older failure is history.
   const newest = (d: Deploy) => data.deploys.find((x) => x.production === d.production) === d
   const fix = (d: Deploy) => {
-    const text = `The ${d.host} deploy of commit ${d.sha.slice(0, 7)} ("${d.title}") failed${d.log ? `, log: ${d.log}` : ''}. Run the same build here, find the cause and fix it.`
+    const text = d.id ? fixPrompt(d.host, true) : `The ${d.host} deploy of commit ${d.sha!.slice(0, 7)} ("${d.title}") failed${d.log ? `, log: ${d.log}` : ''}. Run the same build here, find the cause and fix it.`
     try {
       sessionStorage.setItem('operon:draft', text)
     } catch {
       // The new task opens without the text.
     }
-    void navigate({ to: '/chat', search: { repo: p.repo! } })
+    void (p.repo ? navigate({ to: '/chat', search: { repo: p.repo } }) : navigate({ to: '/chat/$id', params: { id: p.task! } }))
   }
   return data.deploys.slice(0, 8).map((d) => (
-    <div className="prow" key={d.sha + d.at + d.production}>
+    <div className="prow" key={d.id ?? `${d.sha}${d.at}${d.production}`}>
       <span className="rl">
         <b>{d.title}</b>
         <small>
-          <a href={d.commit} target="_blank" rel="noreferrer" className="mono">
-            {d.sha.slice(0, 7)}
-          </a>{' '}
-          · {d.host}
+          {d.sha && (
+            <>
+              <a href={d.commit} target="_blank" rel="noreferrer" className="mono">
+                {d.sha.slice(0, 7)}
+              </a>{' '}
+              ·{' '}
+            </>
+          )}
+          {d.host}
           {!d.production && ' preview'} · {said(ago(d.at))}
         </small>
       </span>
@@ -300,6 +310,11 @@ const RUNNER: Record<string, string> = { cloud: 'lovecode’s cloud', only: 'You
 const SETUP: Record<string, string> = { ok: 'Works', fail: 'Setup is failing', draft: 'Not finished', none: 'Standard, nothing to set up' }
 
 function Connected({ p, site, asked, loading }: { p: Project; site: Project['site']; asked: boolean; loading: boolean }) {
+  const ws = useWorkspaceId() ?? ''
+  const { data: h } = useQuery({ ...hostsQuery(ws), enabled: !!ws })
+  const [open, setOpen] = useState<'host' | 'hook' | null>(null)
+  const to = p.hosts.filter((x) => x !== 'hook').map((x) => HOST_NAME[x])
+  const hooked = p.hosts.includes('hook')
   return (
     <>
       <div className="prow">
@@ -320,9 +335,31 @@ function Connected({ p, site, asked, loading }: { p: Project; site: Project['sit
       <div className="prow">
         <span className="rl">
           <b>Host</b>
-          <small>{site?.host ? `${site.host} · found through GitHub` : loading ? 'Looking…' : !asked ? 'Not known: GitHub couldn’t be asked' : p.repo ? 'None found on GitHub' : 'None yet'}</small>
+          <small>{site?.host ? `${site.host} · ${site.url ? 'live there' : 'found through GitHub'}` : loading ? 'Looking…' : !asked ? 'Not known: GitHub couldn’t be asked' : p.repo ? 'None found on GitHub' : 'None yet'}</small>
         </span>
       </div>
+      <div className="prow">
+        <span className="rl">
+          <b>Can be published to</b>
+          <small>{[...to, ...(hooked ? ['a deploy hook'] : [])].join(', ') || 'No host connected'}</small>
+        </span>
+        {p.repo && p.canSecrets && (
+          <button type="button" className="btn sm ghost" onClick={() => setOpen('hook')}>
+            {hooked ? 'Hook' : 'Add a hook'}
+          </button>
+        )}
+        {h?.canEdit && (
+          <button type="button" className="btn sm ghost" onClick={() => setOpen('host')}>
+            {to.length ? 'Change' : 'Connect'}
+          </button>
+        )}
+      </div>
+      {open === 'host' && h && (
+        <Suspense fallback={null}>
+          <HostDialog hosts={h.hosts} onClose={() => setOpen(null)} onDone={() => setOpen(null)} />
+        </Suspense>
+      )}
+      {open === 'hook' && <HookDialog id={p.id} hooked={hooked} onClose={() => setOpen(null)} />}
       <div className="prow">
         <span className="rl">
           <b>Tasks run on</b>
@@ -341,6 +378,61 @@ function Connected({ p, site, asked, loading }: { p: Project; site: Project['sit
         </div>
       )}
     </>
+  )
+}
+
+/** Any other host: the secret address it gives to start a build. */
+function HookDialog({ id, hooked, onClose }: { id: string; hooked: boolean; onClose: () => void }) {
+  const qc = useQueryClient()
+  const [url, setUrl] = useState('')
+  const save = useMutation({
+    mutationFn: (to: string | null) => (to ? hostsApi.setHook(id, to) : hostsApi.deleteHook(id)),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['project', id] })
+      void qc.invalidateQueries({ queryKey: ['publish'] })
+      onClose()
+    },
+  })
+  return (
+    <Dialog
+      open
+      title="Deploy hook"
+      sub="For Render, Cloudflare, Railway or any other host that builds this repository."
+      onClose={onClose}
+      onSubmit={(v) => {
+        if (v === 'cancel') return
+        if (!save.isPending) save.mutate(v === 'drop' ? null : url)
+        return false
+      }}
+      left={
+        hooked && (
+          <button className="btn red sm" value="drop" formNoValidate disabled={save.isPending}>
+            Remove
+          </button>
+        )
+      }
+      actions={
+        <>
+          <button className="btn" value="cancel" formNoValidate>
+            Cancel
+          </button>
+          <button className="btn pri" value="save" disabled={save.isPending || !url}>
+            Save
+          </button>
+        </>
+      }
+    >
+      <div className="fld">
+        <label htmlFor="hook">The hook’s address</label>
+        <input id="hook" className="inp mono" type="password" autoComplete="new-password" value={url} placeholder={hooked ? 'Set. Paste a new one to replace it' : 'https://…'} autoFocus onChange={(e) => setUrl(e.target.value.trim())} />
+        <span className="hint">Your host shows it in the project’s settings. Kept encrypted, as anyone who has it can start a build. Publishing calls it, and your host builds what is on GitHub.</span>
+      </div>
+      {save.error && (
+        <span role="alert" style={{ color: 'var(--del)', fontSize: 13 }}>
+          {save.error.message}
+        </span>
+      )}
+    </Dialog>
   )
 }
 
@@ -400,7 +492,7 @@ function SecretDialog({ p, secret, onClose, onDone }: { p: Project; secret: Proj
       <div className="fld">
         <label htmlFor="slive">Live value</label>
         <input id="slive" className="inp mono" type="password" autoComplete="new-password" value={live} placeholder={secret?.live ? 'Set. Paste a new one to replace it' : ''} onChange={(e) => setLive(e.target.value)} />
-        <span className="hint">Never given to the agent. Kept for publishing from here; it isn’t sent to your host yet.</span>
+        <span className="hint">Never given to the agent. Sent to your host when the app is published from here.</span>
       </div>
       {error && (
         <span className="err" role="alert" style={{ color: 'var(--del)', fontSize: 13 }}>

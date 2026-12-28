@@ -68,6 +68,7 @@ export const Hand = (p: P) => <I w={1.5} {...p}><path d="M5.5 8V3.8a1 1 0 012 0V
 export const Layers = (p: P) => <I w={1.5} {...p}><path d="M8 2.5l5.5 3-5.5 3-5.5-3zM2.5 8.3L8 11.3l5.5-3M2.5 11L8 14l5.5-3" /></I>
 export const Sliders = (p: P) => <I w={1.5} {...p}><path d="M3 4.5h10M3 11.5h10" /><circle cx="6" cy="4.5" r="1.6" /><circle cx="10.5" cy="11.5" r="1.6" /></I>
 export const Clock = (p: P) => <I w={1.5} {...p}><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3l2 1.5" /></I>
+export const Publish = (p: P) => <I {...p}><path d="M8 10.5v-8M4.5 6L8 2.5 11.5 6M3 10v3.5h10V10" /></I>
 export const Download = (p: P) => <I w={1.5} {...p}><path d="M8 2.5v8M4.5 7L8 10.5 11.5 7M3 13.5h10" /></I>
 export const Link = (p: P) => <I w={1.5} {...p}><path d="M6.8 9.2a2.6 2.6 0 003.7 0l2-2a2.6 2.6 0 00-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 00-3.7 0l-2 2a2.6 2.6 0 003.7 3.7l.8-.8" /></I>
 export const Star = (p: P) => <I w={1.5} {...p}><path d="M8 2.3l1.7 3.6 3.9.5-2.9 2.7.8 3.9L8 11.1 4.5 13l.8-3.9-2.9-2.7 3.9-.5z" /></I>

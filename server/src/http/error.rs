@@ -59,7 +59,7 @@ impl IntoResponse for AppError {
 
         let (message, detail) = match self {
             Self::Detail(_, _, message, detail) => (message, Some(detail)),
-            Self::Forbidden(m) | Self::NotFound(m) => (m, None),
+            Self::BadRequest(m) | Self::Conflict(m) | Self::Forbidden(m) | Self::NotFound(m) => (m, None),
             other => (other.to_string(), None),
         };
         // A rate limit says when to come back, in the header too.

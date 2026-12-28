@@ -36,8 +36,8 @@ export function SaveCode({ id, title, busy }: { id: string; title: string; busy:
   }, [busy, refetch])
   if (!files.data?.files.length) return null
   return (
-    <div className="save" ref={menu.ref} onKeyDown={menu.onKeyDown}>
-      <button type="button" className="pr" aria-haspopup="dialog" aria-expanded={menu.open} onClick={() => menu.setOpen((o) => !o)}>
+    <div className="save code" ref={menu.ref} onKeyDown={menu.onKeyDown}>
+      <button type="button" className="pr calm" aria-label="Get the code" title="Get the code" aria-haspopup="dialog" aria-expanded={menu.open} onClick={() => menu.setOpen((o) => !o)}>
         <Ic.Download />
         <span className="lbl">Get the code</span>
       </button>

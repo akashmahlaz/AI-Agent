@@ -2,11 +2,12 @@ import '@/app/ui-kit/kit.css'
 import { SetupFrame, SetupTop } from '@/app/setup-nav/setup-nav'
 import './integrations.css'
 import { Link } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useWorkspaces } from '@/app/org/workspace'
 import { groupsQuery } from '@/app/org/api'
 import { githubReposQuery } from '@/lib/queries'
+import { hostsQuery, type HostId } from '@/app/hosts/data'
 import { listen } from '@/lib/live'
 import { getUser } from '@/lib/api'
 import { connectGitHub } from '@/lib/github'
@@ -25,6 +26,8 @@ import { ConnectDialog, DisconnectDialog, RequestDialog } from './dialogs'
 // /integrations: the tools the team works in, connected through one gate.
 // The live gate, the directory, the manage sheet and the connect flows.
 // Live from the server (live.ts) once it answers; the design's sample until then.
+
+const HostDialog = lazy(() => import('@/app/hosts/host-dialog'))
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, reducedMotion() ? 0 : ms))
 
@@ -115,6 +118,8 @@ export function IntegrationsPage() {
   const ws = wsNow?.id ?? ''
   const iq = useQuery({ ...intsQuery(ws), enabled: !!ws })
   const lq = useQuery({ ...gateQuery(ws), enabled: !!ws })
+  const hq = useQuery({ ...hostsQuery(ws), enabled: !!ws })
+  const [hostId, setHostId] = useState<HostId | null>(null)
   const gq = useQuery({ ...groupsQuery(ws), enabled: !!ws && wsNow?.kind === 'team' })
   const rq = useQuery({ ...githubReposQuery, enabled: !!ws && wsNow?.kind === 'personal' })
   const live = !!iq.data
@@ -122,6 +127,16 @@ export function IntegrationsPage() {
   useEffect(() => {
     if (iq.data) setList(toList(iq.data, repos))
   }, [iq.data, repos])
+  // The hosts have their own list and their own dialog.
+  useEffect(() => {
+    if (!hq.data) return
+    setList((l) =>
+      l.map((x) => {
+        const h = hq.data.hosts.find((h) => h.id === x.host)
+        return h ? { ...x, st: h.attention ? 'attn' : h.connected ? 'on' : 'off' } : x
+      }),
+    )
+  }, [hq.data, iq.data, repos])
   const gate = useMemo(() => (lq.data?.length ? toGate(lq.data) : undefined), [lq.data])
   useEffect(() => {
     if (!ws) return
@@ -144,6 +159,7 @@ export function IntegrationsPage() {
   const groups: Cat[] = filt === 'all' || filt === 'connected' ? (Object.keys(CATS) as Cat[]).filter((c) => shown.some((x) => x.cat === c)) : [filt]
 
   const act = (x: Integration, k: 'manage' | 'connect' | 'soon') => {
+    if (x.host) return hq.data?.canEdit ? setHostId(x.host) : toast('A workspace admin connects the hosts.')
     if (k === 'manage') setSheetId(x.id)
     if (k === 'connect') setConId(x.id)
     if (k === 'soon') {
@@ -252,6 +268,20 @@ export function IntegrationsPage() {
         )}
       </div>
 
+      {hostId && (
+        <Suspense fallback={null}>
+          <HostDialog
+            host={hostId}
+            hosts={hq.data?.hosts ?? []}
+            onClose={() => setHostId(null)}
+            onDone={(m) => {
+              doFlash(hostId)
+              setHostId(null)
+              toast(m)
+            }}
+          />
+        </Suspense>
+      )}
       <Sheet
         x={sheetX}
         onClose={() => setSheetId(null)}

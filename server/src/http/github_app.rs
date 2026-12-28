@@ -26,7 +26,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
-use sqlx::Row;
+use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::{
@@ -171,13 +171,13 @@ async fn scoped_token(cfg: &AppConfig, installation_id: i64, repo: Option<&str>)
 }
 
 /// The user's linked installation, if any: (installation id, account login).
-async fn linked_installation(state: &AppState, user_id: Uuid) -> AppResult<Option<(i64, Option<String>)>> {
+async fn linked_installation(db: &PgPool, user_id: Uuid) -> AppResult<Option<(i64, Option<String>)>> {
     let row = sqlx::query(
         "select provider_account_id, scopes from oauth_accounts
              where user_id = $1 and provider = 'github_app' order by updated_at desc limit 1",
     )
     .bind(user_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(db)
     .await?;
     Ok(row.and_then(|r| {
         let account: String = r.try_get("provider_account_id").ok()?;
@@ -191,7 +191,12 @@ async fn linked_installation(state: &AppState, user_id: Uuid) -> AppResult<Optio
 /// app is linked, else a token linked the older way (kept so existing
 /// accounts keep working).
 pub async fn token_for_user(state: &AppState, user_id: Uuid) -> AppResult<Option<String>> {
-    if let (Some(cfg), Some((installation, _))) = (app_config(), linked_installation(state, user_id).await?) {
+    token_for_user_in(&state.db, user_id).await
+}
+
+/// [`token_for_user`], for the agent's tools, which have only the database.
+pub async fn token_for_user_in(db: &PgPool, user_id: Uuid) -> AppResult<Option<String>> {
+    if let (Some(cfg), Some((installation, _))) = (app_config(), linked_installation(db, user_id).await?) {
         return installation_token(cfg, installation).await.map(Some);
     }
     let row = sqlx::query(
@@ -199,7 +204,7 @@ pub async fn token_for_user(state: &AppState, user_id: Uuid) -> AppResult<Option
              where user_id = $1 and provider = 'github' order by updated_at desc limit 1",
     )
     .bind(user_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(db)
     .await?;
     Ok(row
         .and_then(|r| r.try_get::<Option<String>, _>("access_token_ciphertext").ok().flatten())
@@ -210,19 +215,29 @@ pub async fn token_for_user(state: &AppState, user_id: Uuid) -> AppResult<Option
 /// the task's repository (owner/name); a token linked the older way is
 /// what it is.
 pub async fn token_for_repo(state: &AppState, user_id: Uuid, repo: &str) -> AppResult<Option<String>> {
+    token_for_repo_in(&state.db, user_id, repo).await
+}
+
+/// [`token_for_repo`], for the agent's tools, which have only the database.
+pub async fn token_for_repo_in(db: &PgPool, user_id: Uuid, repo: &str) -> AppResult<Option<String>> {
     let name = repo.rsplit('/').next().unwrap_or(repo);
-    if let (Some(cfg), Some((installation, _))) = (app_config(), linked_installation(state, user_id).await?) {
+    if let (Some(cfg), Some((installation, _))) = (app_config(), linked_installation(db, user_id).await?) {
         if !name.is_empty() {
             return scoped_token(cfg, installation, Some(name)).await.map(Some);
         }
     }
-    token_for_user(state, user_id).await
+    token_for_user_in(db, user_id).await
 }
 
 /// Whether the user has GitHub linked, and through what.
 pub async fn status(state: &AppState, user_id: Uuid) -> AppResult<Value> {
+    status_in(&state.db, user_id).await
+}
+
+/// [`status`], for the agent's tools, which have only the database.
+pub async fn status_in(db: &PgPool, user_id: Uuid) -> AppResult<Value> {
     let configured = app_config().is_some();
-    if let Some((installation, login)) = linked_installation(state, user_id).await? {
+    if let Some((installation, login)) = linked_installation(db, user_id).await? {
         return Ok(json!({
             "connected": configured,
             "app": configured,
@@ -233,7 +248,7 @@ pub async fn status(state: &AppState, user_id: Uuid) -> AppResult<Value> {
     }
     let legacy = sqlx::query_scalar::<_, i64>("select count(*) from oauth_accounts where user_id = $1 and provider = 'github'")
         .bind(user_id)
-        .fetch_one(&state.db)
+        .fetch_one(db)
         .await?;
     Ok(json!({ "connected": legacy > 0, "app": configured }))
 }
@@ -241,7 +256,7 @@ pub async fn status(state: &AppState, user_id: Uuid) -> AppResult<Value> {
 /// The repositories the user can work on: the ones the app is installed on,
 /// or, for an older token, the user's own.
 pub async fn repos(state: &AppState, user_id: Uuid) -> AppResult<Value> {
-    if let (Some(cfg), Some((installation, _))) = (app_config(), linked_installation(state, user_id).await?) {
+    if let (Some(cfg), Some((installation, _))) = (app_config(), linked_installation(&state.db, user_id).await?) {
         let token = installation_token(cfg, installation).await?;
         let mut out = Vec::new();
         let mut selection = Value::Null;

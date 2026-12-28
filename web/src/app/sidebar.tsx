@@ -34,19 +34,8 @@ interface Item {
   counts?: { added: number; removed: number; created: number } | null
 }
 
-export function Sidebar({ onClose }: { onClose: () => void }) {
-  const navigate = useNavigate()
-  const params = useParams({ strict: false }) as { id?: string }
-  // Search is the ⌘K palette (it finds tasks, repositories, people,
-  // settings and commands); the list here shows every task.
-  const palette = usePalette()
-  const [ws, setWs, wsList] = useWorkspace()
-  const team = ws?.kind === 'team'
-  // In a team workspace the line is the person's role there, as designed.
-  const teamLine = ws ? `${ORG_ROLE[ws.role]} · ${ws.name}` : ''
-  // A personal workspace: its plan, as the server has it.
-  const planLine = ws ? `${ws.plan ? ws.plan[0]!.toUpperCase() + ws.plan.slice(1) : 'Free'} plan` : ''
-
+/** The person's tasks as Running, Ready for review and Earlier. */
+export function useTaskGroups() {
   // The server sends the list newest first; search filters it in memory,
   // so typing never hits the server.
   const { data: list = [], isLoading } = useQuery(conversationsQuery)
@@ -122,6 +111,23 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
       { label: 'Earlier', kind: 'earlier' as const, items: g.earlier },
     ].filter((x) => x.items.length > 0)
   }, [list, latestRun, details, changes])
+  return { groups, isLoading }
+}
+
+export function Sidebar({ onClose }: { onClose: () => void }) {
+  const navigate = useNavigate()
+  const params = useParams({ strict: false }) as { id?: string }
+  // Search is the ⌘K palette (it finds tasks, repositories, people,
+  // settings and commands); the list here shows every task.
+  const palette = usePalette()
+  const [ws, setWs, wsList] = useWorkspace()
+  const team = ws?.kind === 'team'
+  // In a team workspace the line is the person's role there, as designed.
+  const teamLine = ws ? `${ORG_ROLE[ws.role]} · ${ws.name}` : ''
+  // A personal workspace: its plan, as the server has it.
+  const planLine = ws ? `${ws.plan ? ws.plan[0]!.toUpperCase() + ws.plan.slice(1) : 'Free'} plan` : ''
+
+  const { groups, isLoading } = useTaskGroups()
 
   // Delete shows at once and rolls back if the server refuses.
   const remove = useMutation({
@@ -162,7 +168,7 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
       {team && <TeamNav />}
       <nav className="tasks" aria-label="Tasks">
         {isLoading && <p className="tnote">Loading tasks…</p>}
-        {!isLoading && groups.length === 0 && <p className="tnote">No tasks yet.</p>}
+        {!isLoading && groups.length === 0 && <p className="tnote">No tasks yet. Start as many as you like: they run side by side, in any project.</p>}
         {groups.map((g) => (
           <div key={g.kind}>
             <div className="group">
@@ -192,6 +198,11 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
                 </button>
               </div>
             ))}
+            {g.kind === 'running' && (
+              <Link to="/chat" className="tmore">
+                Start another. Tasks run side by side, in any project.
+              </Link>
+            )}
           </div>
         ))}
       </nav>

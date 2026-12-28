@@ -32,7 +32,7 @@ use super::{
     ship,
 };
 use crate::{
-    agent::{github, net_guard},
+    agent::{github, hosts, net_guard},
     http::error::{AppError, AppResult},
     state::AppState,
 };
@@ -213,6 +213,7 @@ pub async fn home(State(state): State<AppState>, headers: HeaderMap, Path(id): P
         "shared": shared,
         "environment": env.unwrap_or_else(|| "none".into()),
         "runner": runner.unwrap_or_else(|| "cloud".into()),
+        "hosts": hosts::choices(db, m.workspace_id, Some(id)).await.map_err(|e| AppError::Internal(e.to_string()))?,
         "canStart": can_start,
         "canRename": p.can_edit(&m, Perm::RepoEnv),
         "canSecrets": p.can_edit(&m, Perm::RepoSecrets),
@@ -239,14 +240,48 @@ pub async fn rename(State(state): State<AppState>, headers: HeaderMap, Path(id):
     Ok(Json(json!({ "ok": true, "name": name })))
 }
 
-/// GET /projects/{id}/deploys — read from GitHub, where the hosts that build
-/// from a repository report each deploy.
+/// GET /projects/{id}/deploys — the ones made here, and the ones the hosts
+/// that build from the repository report to GitHub, the newest first.
 pub async fn deploys(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     let (auth, m) = me(&state, &headers).await?;
     let p = find(&state, &auth, &m, id).await?;
-    let empty = |why: &str| Ok(Json(json!({ "deploys": [], "site": p.site, "why": why })));
+    let mut ours = hosts::recent(&state.db, id, 12).await.map_err(|e| AppError::Internal(e.to_string()))?;
+    for d in &mut ours {
+        d["production"] = json!(true);
+        if d["state"] == "building" {
+            d["state"] = json!("pending");
+        }
+    }
+    let mut out = from_github(&state, &auth, &m, &p).await?;
+    let when = |d: &Value| d["at"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+    let theirs = out["deploys"].as_array().cloned().unwrap_or_default();
+    let went_live = |list: &[Value]| list.iter().filter(|d| d["production"] == true && d["state"] == "live").filter_map(when).max();
+    // The site is where it went live last.
+    if let Some(d) = ours.iter().find(|d| d["state"] == "live").filter(|_| went_live(&ours) > went_live(&theirs)) {
+        out["site"] = json!({ "url": d["url"], "host": d["host"] });
+    }
+    if out["site"] != p.site && !out["site"].is_null() {
+        sqlx::query("update projects set site_url = $2, site_host = $3 where id = $1").bind(id).bind(out["site"]["url"].as_str()).bind(out["site"]["host"].as_str()).execute(&state.db).await?;
+    }
+    // Only the last that went live on a host is what it serves now.
+    let mut seen: Vec<Value> = Vec::new();
+    for d in ours.iter_mut().filter(|d| d["state"] == "live") {
+        if seen.contains(&d["host"]) {
+            d["state"] = json!("replaced");
+        } else {
+            seen.push(d["host"].clone());
+        }
+    }
+    ours.extend(theirs);
+    ours.sort_by_key(|d| std::cmp::Reverse(when(d)));
+    out["deploys"] = json!(ours);
+    Ok(Json(out))
+}
+
+async fn from_github(state: &AppState, auth: &perm::Authed, m: &Member, p: &Project) -> AppResult<Value> {
+    let empty = |why: &str| Ok(json!({ "deploys": [], "site": p.site, "why": why }));
     let Some(repo) = &p.repo else { return empty("no_repo") };
-    let Ok(Some(token)) = github_app::token_for_repo(&state, auth.user_id, repo).await else { return empty("connect_github") };
+    let Ok(Some(token)) = github_app::token_for_repo(state, auth.user_id, repo).await else { return empty("connect_github") };
     let http = net_guard::client();
     let ask = async {
         let (list, commits) = tokio::join!(github::deployments(http, &token, repo), github::commits(http, &token, repo));
@@ -285,10 +320,7 @@ pub async fn deploys(State(state): State<AppState>, headers: HeaderMap, Path(id)
             })
         })
         .collect();
-    if !site.is_null() && site != p.site {
-        sqlx::query("update projects set site_url = $2, site_host = $3 where id = $1").bind(id).bind(site["url"].as_str()).bind(site["host"].as_str()).execute(&state.db).await?;
-    }
-    Ok(Json(json!({ "deploys": out, "site": if site.is_null() { p.site.clone() } else { site }, "why": null })))
+    Ok(json!({ "deploys": out, "site": if site.is_null() { p.site.clone() } else { site }, "why": null }))
 }
 
 #[derive(Deserialize)]
@@ -299,7 +331,7 @@ pub struct SecretBody {
     pub live: Option<String>,
 }
 
-async fn secret_editor(state: &AppState, headers: &HeaderMap, id: Uuid) -> AppResult<(perm::Authed, Member)> {
+pub(super) async fn secret_editor(state: &AppState, headers: &HeaderMap, id: Uuid) -> AppResult<(perm::Authed, Member)> {
     let (auth, m) = me(state, headers).await?;
     if !find(state, &auth, &m, id).await?.can_edit(&m, Perm::RepoSecrets) {
         m.require(Perm::RepoSecrets)?;
@@ -355,6 +387,46 @@ pub async fn delete_secret(State(state): State<AppState>, headers: HeaderMap, Pa
     audit::write(&mut *tx, Audit::person(auth.user_id, "project.secret_deleted").workspace(m.workspace_id).target("project", id, Some(&name)).before(json!({ "name": name })).req(&headers)).await?;
     tx.commit().await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// A project, for publishing it.
+#[derive(Debug, Clone)]
+pub struct Ref {
+    pub id: Uuid,
+    pub workspace: Uuid,
+    pub name: String,
+    pub repo: Option<String>,
+    /// In a team's workspace: people publish there, not the agent.
+    pub team: bool,
+}
+
+/// The project a task works on, made when there is none yet. None: the task
+/// has neither a repository nor a workspace.
+pub async fn of_task(db: &PgPool, task: Uuid) -> sqlx::Result<Option<Ref>> {
+    sqlx::query(
+        "insert into projects (id, workspace_id, name, repo, conversation_id)
+         select gen_random_uuid(), c.workspace_id, case when r.repo is null then left(c.title, 80) else split_part(r.repo, '/', 2) end, r.repo, case when r.repo is null then c.id end
+           from conversations c, lateral (select nullif(lower(c.repo), '') as repo) r where c.id = $1 and c.workspace_id is not null
+         on conflict do nothing",
+    )
+    .bind(task)
+    .execute(db)
+    .await?;
+    let row = sqlx::query(
+        "select p.id, p.workspace_id, p.name, p.repo, w.kind = 'team' as team from conversations c
+           join projects p on p.workspace_id = c.workspace_id and (p.conversation_id = c.id or p.repo = nullif(lower(c.repo), ''))
+           join workspaces w on w.id = p.workspace_id
+          where c.id = $1 order by p.repo is null limit 1",
+    )
+    .bind(task)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|r| Ref { id: r.get("id"), workspace: r.get("workspace_id"), name: r.get("name"), repo: r.get("repo"), team: r.get("team") }))
+}
+
+/// Where a project is live, as last seen.
+pub async fn site(db: &PgPool, id: Uuid) -> sqlx::Result<Value> {
+    Ok(site_of(&sqlx::query("select site_url, site_host from projects where id = $1").bind(id).fetch_one(db).await?))
 }
 
 /// A task's code went to a repository: its project is the repository's now,

@@ -1,0 +1,98 @@
+//! AWS Amplify Hosting, as a manually deployed app: the built site goes
+//! there as one zip.
+//! https://docs.aws.amazon.com/amplify/hosting/APIReference/
+
+use std::time::SystemTime;
+
+use reqwest::Method;
+use serde_json::{Value, json};
+
+use super::{Fail, Going, Site, ask, base, http, slug};
+use crate::agent::cloud;
+
+const BRANCH: &str = "main";
+
+fn call(key: &Value, method: Method, path: &str, body: Option<Value>) -> Result<reqwest::RequestBuilder, Fail> {
+    let text = |k: &str| key[k].as_str().unwrap_or_default().to_owned();
+    let (region, creds) = (text("region"), cloud::Creds { access_key: text("accessKeyId"), secret_key: text("secretAccessKey"), token: None, expires: None });
+    let url = format!("{}{path}", base("aws").replace("{region}", &region));
+    let body = body.map(|b| b.to_string().into_bytes()).unwrap_or_default();
+    let extra: &[(&str, &str)] = if body.is_empty() { &[] } else { &[("content-type", "application/json")] };
+    let signed = cloud::sign(&creds, &region, "amplify", method.as_str(), &url, extra, &body, SystemTime::now()).map_err(Fail::from)?;
+    let r = signed.into_iter().chain(extra.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))).fold(http().request(method, &url), |r, (k, v)| r.header(k, v));
+    Ok(if body.is_empty() { r } else { r.body(body) })
+}
+
+pub fn valid_region(r: &str) -> bool {
+    (9..=20).contains(&r.len()) && r.split('-').count() >= 3 && r.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+pub async fn check(id: &str, secret: &str, region: &str) -> Result<(Value, String), Fail> {
+    let key = json!({ "accessKeyId": id, "secretAccessKey": secret, "region": region });
+    ask(call(&key, Method::GET, "/apps?maxResults=1", None)?, "AWS").await?;
+    // The id's last letters tell keys apart; the rest isn't shown.
+    let name = format!("…{} in {region}", &id[id.len().saturating_sub(4)..]);
+    Ok((key, name))
+}
+
+async fn project(key: &Value, site: &Site) -> Result<Value, Fail> {
+    if let Some(id) = site.remote["appId"].as_str().filter(|_| site.remote["region"] == key["region"]) {
+        match ask(call(key, Method::GET, &format!("/apps/{id}"), None)?, "AWS").await {
+            Ok(_) => return Ok(site.remote.clone()),
+            Err(f) if f.missing() => {}
+            Err(f) => return Err(f),
+        }
+    }
+    let mut body = json!({ "name": slug(&site.name, 100), "platform": "WEB" });
+    if site.app.single_page {
+        body["customRules"] = json!([{ "source": "/<*>", "target": "/index.html", "status": "404-200" }]);
+    }
+    let v = ask(call(key, Method::POST, "/apps", Some(body))?, "AWS").await?;
+    let Some(id) = v["app"]["appId"].as_str() else { return Err("AWS didn’t say which app it made.".into()) };
+    ask(call(key, Method::POST, &format!("/apps/{id}/branches"), Some(json!({ "branchName": BRANCH, "stage": "PRODUCTION" })))?, "AWS").await?;
+    site.remember(json!({ "appId": id, "name": v["app"]["name"], "domain": v["app"]["defaultDomain"], "region": key["region"] })).await
+}
+
+pub async fn send(key: &Value, site: &Site) -> Result<Going, Fail> {
+    let files = site.built().await?;
+    let zipped = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
+        let mut zip = crate::http::compliance::Zip::new(Vec::new());
+        for f in &files {
+            zip.add(&f.path, &f.data)?;
+        }
+        zip.finish()
+    })
+    .await
+    .map_err(Fail::from)?
+    .map_err(Fail::from)?;
+    let project = project(key, site).await?;
+    let id = project["appId"].as_str().unwrap_or_default().to_owned();
+    let at = format!("/apps/{id}/branches/{BRANCH}/deployments");
+    let d = ask(call(key, Method::POST, &at, Some(json!({})))?, "AWS").await?;
+    let (Some(job), Some(to)) = (d["jobId"].as_str(), d["zipUploadUrl"].as_str()) else { return Err("AWS didn’t say where to send the site.".into()) };
+    ask(http().put(to).header("content-type", "application/zip").body(zipped), "AWS").await?;
+    ask(call(key, Method::POST, &format!("{at}/start"), Some(json!({ "jobId": job })))?, "AWS").await?;
+    let region = key["region"].as_str().unwrap_or_default();
+    Ok(Going {
+        deploy: json!({ "id": job, "appId": id, "url": format!("https://{BRANCH}.{}", project["domain"].as_str().unwrap_or_default()) }),
+        project,
+        log_url: Some(format!("https://{region}.console.aws.amazon.com/amplify/apps/{id}/branches/{BRANCH}/deployments/{job}")),
+    })
+}
+
+pub async fn look(key: &Value, deploy: &Value) -> Result<Option<String>, Fail> {
+    let (app, job) = (deploy["appId"].as_str().unwrap_or_default(), deploy["id"].as_str().unwrap_or_default());
+    let v = ask(call(key, Method::GET, &format!("/apps/{app}/branches/{BRANCH}/jobs/{job}"), None)?, "AWS").await?;
+    match v["job"]["summary"]["status"].as_str().unwrap_or_default() {
+        "SUCCEED" => Ok(deploy["url"].as_str().map(str::to_owned)),
+        s @ ("FAILED" | "CANCELLED") => {
+            let why = v["job"]["steps"].as_array().into_iter().flatten().filter_map(|s| s["statusReason"].as_str()).find(|r| !r.is_empty());
+            Err(match why {
+                Some(w) => Fail::from(format!("AWS: {w}")),
+                None if s == "FAILED" => "The deploy failed on AWS.".into(),
+                None => "The deploy was cancelled on AWS.".into(),
+            })
+        }
+        _ => Ok(None),
+    }
+}
