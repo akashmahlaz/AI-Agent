@@ -4,7 +4,11 @@
 //! turning these into AI SDK UI Message Stream Protocol frames, accumulating
 //! tool call arguments, executing tools, and looping.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
 
 use anyhow::{Context, Result, anyhow};
 use bytes::Bytes;
@@ -225,6 +229,45 @@ fn refuses_max_tokens(error: &str) -> bool {
     (e.contains("error 400") || e.contains("error 422")) && (e.contains("max_tokens") || e.contains("max tokens") || e.contains("maximum output"))
 }
 
+/// Remember the highest accepted `max_tokens` per `(base_url, model)` so
+/// subsequent steps don't waste a 400 round-trip.
+static MODEL_MAX_TOKENS_CAP: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+
+fn max_tokens_cache_key(base_url: &str, model: &str) -> String {
+    format!("{}::{}", base_url.trim_end_matches('/'), model.to_ascii_lowercase())
+}
+
+fn cached_max_tokens_cap(base_url: &str, model: &str) -> Option<u64> {
+    MODEL_MAX_TOKENS_CAP
+        .get()?
+        .lock()
+        .ok()?
+        .get(&max_tokens_cache_key(base_url, model))
+        .copied()
+}
+
+fn record_max_tokens_cap(base_url: &str, model: &str, cap: u64) {
+    let map = MODEL_MAX_TOKENS_CAP.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = map.lock() {
+        let key = max_tokens_cache_key(base_url, model);
+        guard
+            .entry(key)
+            .and_modify(|existing| *existing = (*existing).min(cap))
+            .or_insert(cap);
+    }
+}
+
+/// Tiered output-limit fallback: 32,768 -> 16,384 -> 8,192.
+fn next_lower_max_tokens(current: u64) -> Option<u64> {
+    if current > 16_384 {
+        Some(16_384)
+    } else if current > 8_192 {
+        Some(8_192)
+    } else {
+        None
+    }
+}
+
 /// Returns true if the provider is known to support `stream_options: { include_usage: true }`.
 fn supports_stream_options(base_url: &str) -> bool {
     base_url.contains("api.openai.com")
@@ -274,7 +317,11 @@ pub async fn stream_chat_with(
     if supports_stream_options(base_url) {
         body["stream_options"] = serde_json::json!({ "include_usage": true });
     }
-    if let Some(max_tokens) = provider_max_output_tokens(base_url, model, draws_pages(tools)) {
+    let long = draws_pages(tools);
+    if let Some(mut max_tokens) = provider_max_output_tokens(base_url, model, long) {
+        if let Some(cap) = cached_max_tokens_cap(base_url, model) {
+            max_tokens = max_tokens.min(cap);
+        }
         body["max_tokens"] = serde_json::json!(max_tokens);
     }
     // Only include tools/tool_choice when there are actual tools defined.
@@ -285,16 +332,36 @@ pub async fn stream_chat_with(
     }
     if let Some(effort) = openai_reasoning_effort(reasoning_level) {
         body["reasoning_effort"] = serde_json::json!(effort);
+        if base_url.contains("openrouter.ai") {
+            // OpenRouter's native `reasoning` object reliably controls thinking
+            // across DeepSeek, Gemini, Claude, and Qwen; cap reasoning tokens
+            // during long HTML/file-writing calls so output isn't starved.
+            body["reasoning"] = if long {
+                serde_json::json!({ "effort": effort, "max_tokens": 4_096 })
+            } else {
+                serde_json::json!({ "effort": effort })
+            };
+        }
     }
 
-    let sent = send_openai_stream_request(client, api_key, auth_header, &url, &body, "openai").await;
-    let (response, retries) = match sent {
-        // A model with a smaller output limit refuses the larger one: ask for less.
-        Err(e) if body["max_tokens"].as_u64() > Some(8_192) && refuses_max_tokens(&format!("{e:#}")) => {
-            body["max_tokens"] = serde_json::json!(8_192);
-            send_openai_stream_request(client, api_key, auth_header, &url, &body, "openai").await?
+    let (response, retries) = loop {
+        match send_openai_stream_request(client, api_key, auth_header, &url, &body, "openai").await {
+            Ok(ok) => break ok,
+            Err(e) if refuses_max_tokens(&format!("{e:#}")) => {
+                let Some(next_cap) = body["max_tokens"].as_u64().and_then(next_lower_max_tokens) else {
+                    return Err(e);
+                };
+                tracing::warn!(
+                    model = %model,
+                    previous_max_tokens = body["max_tokens"].as_u64().unwrap_or(0),
+                    next_max_tokens = next_cap,
+                    "provider refused max_tokens; stepping down and caching cap"
+                );
+                record_max_tokens_cap(base_url, model, next_cap);
+                body["max_tokens"] = serde_json::json!(next_cap);
+            }
+            Err(e) => return Err(e),
         }
-        other => other?,
     };
 
     let request_id = extract_request_id(response.headers());
@@ -909,5 +976,8 @@ mod output_limit_tests {
         assert_eq!(provider_max_output_tokens(url, "deepseek/x", draws_pages(&read)), Some(8_192));
         assert!(refuses_max_tokens("openai error 400 Bad Request: max_tokens is too large: 32768"));
         assert!(!refuses_max_tokens("openai error 401 Unauthorized: bad key"));
+        assert_eq!(next_lower_max_tokens(32_768), Some(16_384));
+        assert_eq!(next_lower_max_tokens(16_384), Some(8_192));
+        assert_eq!(next_lower_max_tokens(8_192), None);
     }
 }

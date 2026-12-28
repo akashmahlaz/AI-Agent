@@ -192,14 +192,16 @@
 @keyframes lc-blink { 50% { opacity: 0; } }
 
 /* confirm card, compaction summary, errors, copy and retry */
-.lcw .ccard:not(:where(.kit *)) { border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
-.lcw .ccard b:not(:where(.kit *)) { font-weight: 500; }
-.lcw .ccard p:not(:where(.kit *)) { color: var(--soft); }
-.lcw .ccard .acts:not(:where(.kit *)) { display: flex; gap: 8px; }
-.lcw .ccard .btn:not(:where(.kit *)) { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line2); font-weight: 500; font-size: 13px; }
+.lcw .ccard:not(:where(.kit *)) { border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; word-break: break-word; }
+.lcw .ccard > div:not(:where(.kit *)) { min-width: 0; }
+.lcw .ccard b:not(:where(.kit *)) { display: block; font-weight: 550; line-height: 1.4; }
+.lcw .ccard p:not(:where(.kit *)) { color: var(--soft); margin: 4px 0 0; font-size: 13px; line-height: 1.45; }
+.lcw .ccard .acts:not(:where(.kit *)) { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; min-width: 0; }
+.lcw .ccard form.acts:not(:where(.kit *)) { width: 100%; flex-wrap: nowrap; align-items: center; }
+.lcw .ccard .btn:not(:where(.kit *)) { min-height: 32px; height: auto; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line2); font-weight: 500; font-size: 13px; line-height: 1.35; text-align: left; white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
 .lcw .ccard .btn.primary:not(:where(.kit *)) { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .lcw .ccard .btn:disabled:not(:where(.kit *)) { opacity: .55; }
-.lcw .ccard .qin:not(:where(.kit *)) { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2); background: transparent; color: inherit; font: inherit; font-size: 13px; }
+.lcw .ccard .qin:not(:where(.kit *)) { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2); background: transparent; color: inherit; font: inherit; font-size: 13px; }
 .lcw .tail .pass:not(:where(.kit *)) { color: var(--add); }
 .lcw .tool .name .add:not(:where(.kit *)), .lcw .tool .name .del:not(:where(.kit *)) { font: 12px var(--mono); }
 .lcw .tool .name .add:not(:where(.kit *)) { color: var(--add); }

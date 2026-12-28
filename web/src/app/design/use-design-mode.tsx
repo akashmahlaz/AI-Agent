@@ -120,7 +120,17 @@ export function useDesignMode(o: {
         if (!d) continue
         if ((e.type === 'tool-call-start' || e.type === 'tool-call-input-available') && typeof d.toolName === 'string') {
           const t = d.toolName
-          setStage(t === 'design_system' ? 'Reading your design system' : t === 'design_canvas' ? 'Drawing the screens' : /read|list|search|grep|glob/i.test(t) ? 'Looking at your app' : 'Working')
+          setStage(
+            t === 'design_system'
+              ? 'Reading your design system'
+              : t === 'design_canvas'
+                ? 'Drawing the screens'
+                : t === 'finish_design'
+                  ? 'Verifying screens & links'
+                  : /read|list|search|grep|glob/i.test(t)
+                    ? 'Looking at your app'
+                    : 'Working',
+          )
         }
         if (e.type === 'data-design-draft') {
           if (typeof d.slug === 'string' && d.slug) setStudio((cur) => cur ?? (d.slug as string))
@@ -188,6 +198,14 @@ export function useDesignMode(o: {
     wasBusy.current = busy
   }, [busy, id])
 
+  // Auto-dismiss the result notification bar so it never sticks permanently above the composer.
+  useEffect(() => {
+    if (!result) return
+    const ms = result.undo ? 10_000 : 6_000
+    const t = setTimeout(() => setResult(null), ms)
+    return () => clearTimeout(t)
+  }, [result])
+
   // Open the canvas when the designer draws a new design or redraws one.
   const seen = useRef<Map<string, number> | null>(null)
   useEffect(() => {
@@ -201,17 +219,17 @@ export function useDesignMode(o: {
   }, [list, open])
 
   // The design being built, kept as a card at the end of the task.
-  const handKey = `lc-handoff-${id}`
-  const [handoff, setHandoff] = useState<{
-    slug: string
-    ids: string[]
-  } | null>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(handKey) ?? 'null')
-    } catch {
-      return null
-    }
-  })
+  // Persisted in the server manifest (`design.handoff`) rather than browser localStorage.
+  const [localHandoff, setLocalHandoff] = useState<{ slug: string; ids: string[] } | null>(null)
+  const serverHandoff = useMemo<{ slug: string; ids: string[] } | null>(() => {
+    const handedDesigns = (list?.designs ?? []).filter((d) => d.handoff && d.handoff.length > 0)
+    if (!handedDesigns.length) return null
+    handedDesigns.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    const latest = handedDesigns[0]
+    if (!latest?.handoff?.length) return null
+    return { slug: latest.slug, ids: latest.handoff }
+  }, [list?.designs])
+  const handoff = localHandoff ?? serverHandoff
   const { data: handed } = useQuery({
     ...designQuery(id, handoff?.slug ?? ''),
     enabled: !!handoff && designs.some((d) => d.slug === handoff.slug),
@@ -224,10 +242,11 @@ export function useDesignMode(o: {
     setFlying(true)
     void (async () => {
       try {
-        await Promise.all([
-          patchDesign(id, d.slug, { picked: ids[0] ?? null }),
+        const [patched] = await Promise.all([
+          patchDesign(id, d.slug, { picked: ids[0] ?? null, handoff: ids }),
           new Promise((r) => setTimeout(r, 720)),
         ])
+        cacheDesign(queryClient, id, patched.design)
       } catch {
         /* proceed so the user isn't stuck if patch failed transiently */
       }
@@ -238,13 +257,7 @@ export function useDesignMode(o: {
         artboard: ids[0],
         artboards: ids,
       })
-      const h = { slug: d.slug, ids }
-      setHandoff(h)
-      try {
-        localStorage.setItem(handKey, JSON.stringify(h))
-      } catch {
-        /* private mode: the card lasts for this page only */
-      }
+      setLocalHandoff({ slug: d.slug, ids })
       setFlying(false)
       setPicking(null)
       setResult(null)
@@ -386,9 +399,12 @@ export function useDesignMode(o: {
                 Undo
               </button>
             )}
+            <button type="button" className="dz-x" aria-label="Dismiss" onClick={() => setResult(null)}>
+              ×
+            </button>
           </div>
         )}
-        {full && full.design.artboards.length > 0 && !point && !typed.trim() && (
+        {!result && full && full.design.artboards.length > 0 && !point && !typed.trim() && (
           <div className="dz-ideas">
             {IDEAS.map((t) => (
               <button key={t} type="button" onClick={() => seed(t)}>

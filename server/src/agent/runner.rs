@@ -137,6 +137,10 @@ fn tool_messages(name: &str, args: &Value) -> (String, String) {
             "Drawing on design canvas".to_owned(),
             "Drew on design canvas".to_owned(),
         ),
+        "finish_design" => (
+            "Verifying design canvas".to_owned(),
+            "Verified design canvas".to_owned(),
+        ),
         other => (format!("Running `{}`", other), format!("Ran `{}`", other)),
     }
 }
@@ -170,8 +174,8 @@ const MAX_FINISH_CHECKS: u8 = 2;
 const MAX_LENGTH_CONTINUATIONS: u8 = 3;
 /// Most tool calls in a row that may be cut off before the run stops.
 const MAX_CUT_CALLS: u8 = 5;
-/// Most times a solo design run is nudged to finish drawing planned artboards.
-const MAX_DESIGN_FINISH_CHECKS: u8 = 3;
+/// Most times a solo design run is nudged to finish drawing and pass `finish_design`.
+const MAX_DESIGN_FINISH_CHECKS: u8 = 8;
 /// What it is told when it tries to finish with unchecked edits.
 const FINISH_CHECK: &str = "You changed files but ran nothing after the last change. Before you finish, run the project's own checks (its tests, build, type check or linter, whichever it has) with `exec`. If they fail, fix the code, not the checks, and run them again until they pass. If the project has no way to check this change, write a quick check of your own, run it, then remove it. Then give your final answer: what you changed and what you ran.";
 const OPENAI_MAX_TOOLS: usize = 128;
@@ -572,8 +576,49 @@ pub(crate) fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver
 
 /// The system prompt, plus what the workspace set, how to work on the repo
 /// when there is one, and the repository's AGENTS.md rules.
+fn design_expects_multi_screen(spec: &RunnerSpec) -> bool {
+    let Some(design) = &spec.design else {
+        return false;
+    };
+    if !design.solo() || design.action() != "explore" {
+        return false;
+    }
+    match design.kind.as_deref() {
+        Some("page") => design.options.unwrap_or(1) > 1,
+        Some("wireframe") | Some("redesign") => false,
+        _ => true,
+    }
+}
+
+/// Appends a synthetic recovery prompt as a `user` turn while preserving
+/// strict user/assistant alternation required by OpenAI-compatible and
+/// Anthropic gateways (e.g. after a truncated or empty step).
+fn push_recovery_user_message(messages: &mut Vec<ChatMessage>, prompt: String) {
+    if messages.last().map(|m| m.role.as_str()) != Some("assistant") {
+        messages.push(ChatMessage {
+            role: "assistant".to_owned(),
+            content: Some(Value::String("[Response interrupted before completion]".to_owned())),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+        });
+    }
+    messages.push(ChatMessage {
+        role: "user".to_owned(),
+        content: Some(Value::String(prompt)),
+        name: None,
+        tool_call_id: None,
+        tool_calls: None,
+    });
+}
+
 fn system_message(spec: &RunnerSpec) -> String {
-    let mut text = build_system_message(&spec.workspace, &spec.channel, spec.baseline);
+    let is_design_solo = spec.design.as_ref().is_some_and(|d| d.solo()) && !spec.baseline;
+    let mut text = if is_design_solo {
+        "You are an expert product designer.".to_owned()
+    } else {
+        build_system_message(&spec.workspace, &spec.channel, spec.baseline)
+    };
     if let Some(agent) = &spec.agent {
         text.push_str("\n\n<role>\n");
         text.push_str(&team::role_prompt(agent, spec.team.as_deref()));
@@ -596,37 +641,45 @@ fn system_message(spec: &RunnerSpec) -> String {
         ));
     }
     if let Some(repo) = spec.repo.as_deref() {
-        let shell = if tools::shell_available() {
-            "Run builds and tests with `exec`. Commands run in a sandbox with no network access, so they can't download packages; use what the repo already has and say so if a check could not run."
-        } else {
-            "Shell commands are not available on this server, so you can't run the code; read it carefully instead."
-        };
-        let work = spec
-            .work_branch
-            .clone()
-            .unwrap_or_else(|| super::publish::default_work_branch(&spec.conversation_id));
-        let start = match spec.branch.as_deref() {
-            Some(base) => format!(" The work starts from the branch `{base}`."),
-            None => String::new(),
-        };
-        let publish = match spec.role() {
-            "main" if spec.is_lead() => format!(
-                " When the change is done, call `publish_changes` once with a \
-                 short commit message; it commits on this task's own branch `{work}` in the workspace. Nothing goes to \
-                 GitHub until the person reviews it and opens the pull request from the review page. Then reply with \
-                 what changed, how you tested it, and that it is ready for review."
-            ),
-            _ => format!(" The main agent commits the work on the task's own branch `{work}`."),
-        };
-        text.push_str(&format!(
-            "\n\n<repository>\nThe GitHub repository {repo} is checked out at the workspace root. \
-             Work on these local files with the workspace tools (read_file, search, edit_file, apply_patch, write_file), \
-             not the GitHub file tools. {shell}{start}{publish}\n</repository>"
-        ));
-        if let Some(rules) = agents_md(spec.workspace.root()) {
+        if is_design_solo {
             text.push_str(&format!(
-                "\n\n<agentsMd>\nThe repository's AGENTS.md rules for you:\n{rules}\n</agentsMd>"
+                "\n\n<repository>\nThe repository {repo} is checked out at the workspace root. \
+                 Call `design_system` to inspect its design tokens, fonts, and components; \
+                 use `read_file`, `list_dir`, or `search` only if you need specific copy or structure from existing files.\n</repository>"
             ));
+        } else {
+            let shell = if tools::shell_available() {
+                "Run builds and tests with `exec`. Commands run in a sandbox with no network access, so they can't download packages; use what the repo already has and say so if a check could not run."
+            } else {
+                "Shell commands are not available on this server, so you can't run the code; read it carefully instead."
+            };
+            let work = spec
+                .work_branch
+                .clone()
+                .unwrap_or_else(|| super::publish::default_work_branch(&spec.conversation_id));
+            let start = match spec.branch.as_deref() {
+                Some(base) => format!(" The work starts from the branch `{base}`."),
+                None => String::new(),
+            };
+            let publish = match spec.role() {
+                "main" if spec.is_lead() => format!(
+                    " When the change is done, call `publish_changes` once with a \
+                     short commit message; it commits on this task's own branch `{work}` in the workspace. Nothing goes to \
+                     GitHub until the person reviews it and opens the pull request from the review page. Then reply with \
+                     what changed, how you tested it, and that it is ready for review."
+                ),
+                _ => format!(" The main agent commits the work on the task's own branch `{work}`."),
+            };
+            text.push_str(&format!(
+                "\n\n<repository>\nThe GitHub repository {repo} is checked out at the workspace root. \
+                 Work on these local files with the workspace tools (read_file, search, edit_file, apply_patch, write_file), \
+                 not the GitHub file tools. {shell}{start}{publish}\n</repository>"
+            ));
+            if let Some(rules) = agents_md(spec.workspace.root()) {
+                text.push_str(&format!(
+                    "\n\n<agentsMd>\nThe repository's AGENTS.md rules for you:\n{rules}\n</agentsMd>"
+                ));
+            }
         }
     }
     text
@@ -844,12 +897,16 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     let mut last_call: (u64, u8) = (0, 0);
     let mut asked_person = false;
     let is_design_draw = spec.design.as_ref().is_some_and(|d| d.solo());
+    let design_expects_multi = design_expects_multi_screen(&spec);
     let mut length_continuations: u8 = 0;
     let mut cut_calls: u8 = 0;
     let mut empty_replies: u8 = 0;
     let mut design_finish_checks: u8 = 0;
     let mut design_drawn: usize = 0;
     let mut design_pending_steps: usize = 0;
+    let mut design_plan_created = false;
+    let mut design_finished = false;
+    let mut last_design_slug: Option<String> = spec.design.as_ref().and_then(|d| d.slug.clone());
     let checks_its_work = !spec.baseline
         && tools::shell_available()
         && spec.design.is_none()
@@ -878,6 +935,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         // Uses a labeled inner loop so retries don't consume step budget.
         const MAX_STEP_CONNECTION_RETRIES: u32 = 3;
         let mut step_connection_retries: u32 = 0;
+        const MAX_PARTIAL_STREAM_RETRIES: u32 = 2;
+        let mut partial_stream_retries: u32 = 0;
 
         // Per-step state that persists across retry attempts but is reset each iteration.
         // The initial values are placeholders; they get overwritten at the start of each loop.
@@ -944,36 +1003,28 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         if has_skills {
             tool_definitions.push(super::skills::tool_definition());
         }
-        tool_definitions.retain(|t| {
-            let name = t.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
-            spec.baseline || found_tools.contains(name) || !tools::deferred(name)
-        });
-        {
+        if is_design_draw && !spec.baseline {
+            // Static, minimal toolset for solo Design Mode: excludes coding tools
+            // and `tool_search` so the tool prefix stays small and KV-cacheable.
+            let design_is_refine = spec.design.as_ref().is_some_and(|d| d.action() == "refine");
+            tool_definitions.retain(|t| {
+                let name = t.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
+                matches!(name, "design_system" | "design_canvas" | "finish_design" | "update_plan" | "ask_user")
+                    || (spec.repo.is_some() && matches!(name, "read_file" | "list_dir" | "search"))
+                    || (design_is_refine && name == "read_file")
+            });
+        } else {
+            tool_definitions.retain(|t| {
+                let name = t.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
+                spec.baseline || found_tools.contains(name) || !tools::deferred(name)
+            });
             let role = spec.role();
             // Only the main run hands work out, and only when the workspace
             // has an agent that joins.
             let can_hand_off = spec.is_lead() && spec.team.as_deref().is_some_and(TeamConfig::can_hand_off);
-            let design_is_refine = spec.design.as_ref().is_some_and(|d| d.action() == "refine");
             tool_definitions.retain(|t| {
                 let name = t.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
-                let allowed_in_design = !is_design_draw
-                    || (!matches!(
-                        name,
-                        "write_file"
-                            | "edit_file"
-                            | "apply_patch"
-                            | "create_file"
-                            | "exec"
-                            | "spawn_background_task"
-                            | "list_background_tasks"
-                            | "get_background_task_output"
-                            | "kill_background_task"
-                            | "publish_changes"
-                    ) && (spec.repo.is_some()
-                        || (!matches!(name, "list_dir" | "search")
-                            && (design_is_refine || name != "read_file"))));
-                allowed_in_design
-                    && (spec.repo.is_some() || name != "publish_changes")
+                (spec.repo.is_some() || name != "publish_changes")
                     && (name != "hand_off" || can_hand_off)
                     && (name != "spawn_subagent" || (role == "main" && spec.is_lead()))
                     && (name != "try_in_parallel" || (role == "main" && spec.is_lead() && spec.design.is_none() && !spec.baseline && tools::shell_available()))
@@ -1202,15 +1253,6 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                         // Nothing was emitted to the client yet — retry silently.
                         stream_interrupted_retriable = true;
                     } else {
-                        // Content was already streamed or retries exhausted.
-                        // Surface a user-friendly error instead of the raw OS error.
-                        handle
-                            .emit(&events::stream_error(
-                                &message,
-                                provider_request_id.as_deref(),
-                                Some(spec.provider.as_str()),
-                            ))
-                            .await?;
                         stream_failed = Some(message);
                     }
                     break;
@@ -1240,6 +1282,50 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             );
             tokio::time::sleep(delay).await;
             continue 'retry_step; // inner loop — retry same step without consuming budget
+        }
+        // Recoverable mid-stream disconnect before any tool has executed:
+        // clean up started tool cards, warn, and re-issue the step up to 2 times.
+        if let Some(ref err_msg) = stream_failed {
+            if partial_stream_retries < MAX_PARTIAL_STREAM_RETRIES && !handle.cancel.is_cancelled() {
+                for (idx, started) in tool_call_started.iter().enumerate() {
+                    if *started {
+                        if let Some((tc_id, _)) = streamed_tool_info.get(idx) {
+                            if !tc_id.is_empty() {
+                                handle
+                                    .emit(&events::tool_call_output_error(
+                                        tc_id,
+                                        "Stream interrupted — retrying step",
+                                    ))
+                                    .await?;
+                                handle.emit(&events::tool_call_end(tc_id)).await?;
+                            }
+                        }
+                    }
+                }
+                partial_stream_retries += 1;
+                let delay = std::time::Duration::from_millis(1_500 * partial_stream_retries as u64);
+                let notice = format!(
+                    "Provider stream interrupted ({err_msg}); retrying step ({partial_stream_retries}/{MAX_PARTIAL_STREAM_RETRIES})..."
+                );
+                tracing::warn!(
+                    run_id = %spec.run_id,
+                    attempt = partial_stream_retries,
+                    max = MAX_PARTIAL_STREAM_RETRIES,
+                    delay_ms = delay.as_millis() as u64,
+                    error = %err_msg,
+                    "mid-stream disconnect before tool commit — retrying step"
+                );
+                handle.emit(&events::warning(&notice)).await?;
+                tokio::time::sleep(delay).await;
+                continue 'retry_step;
+            }
+            handle
+                .emit(&events::stream_error(
+                    err_msg,
+                    provider_request_id.as_deref(),
+                    Some(spec.provider.as_str()),
+                ))
+                .await?;
         }
         break 'retry_step; // success or non-retriable error — exit retry loop
         } // end 'retry_step loop
@@ -1435,51 +1521,52 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 } else {
                     "Your previous response hit the output token limit before finishing. Continue concisely from where you stopped and complete the requested action."
                 };
-                messages.push(ChatMessage {
-                    role: "user".to_owned(),
-                    content: Some(Value::String(prompt.to_owned())),
-                    name: None,
-                    tool_call_id: None,
-                    tool_calls: None,
-                });
+                push_recovery_user_message(&mut messages, prompt.to_owned());
                 continue;
             }
 
             // It ended without a word: ask it to go on rather than stop there.
             if only_thought && finish_reason != "length" && !spec.baseline && empty_replies < 2 {
                 empty_replies += 1;
-                messages.push(ChatMessage {
-                    role: "user".to_owned(),
-                    content: Some(Value::String("You stopped without an answer or a tool call. Carry on with the task: make the next tool call now, or if everything is done, say what you did.".to_owned())),
-                    name: None,
-                    tool_call_id: None,
-                    tool_calls: None,
-                });
+                push_recovery_user_message(
+                    &mut messages,
+                    "You stopped without an answer or a tool call. Carry on with the task: make the next tool call now, or if everything is done, say what you did.".to_owned(),
+                );
                 continue;
             }
 
-            // Design finish-check: ensure a solo design run actually draws its
-            // artboards (and finishes any remaining planned screens) before ending.
+            // Relentless Design Compiler gate: in solo Design Mode, never exit on
+            // plain text until `finish_design` passes (or MAX_DESIGN_FINISH_CHECKS).
             if is_design_draw
                 && !spec.baseline
+                && !design_finished
                 && design_finish_checks < MAX_DESIGN_FINISH_CHECKS
-                && (design_drawn == 0 || design_pending_steps > 0)
             {
                 design_finish_checks += 1;
                 let nudge = if design_drawn == 0 {
                     "You have not drawn any artboards yet. Call `design_canvas` now to draw the first screen (complete self-contained HTML with inline `<style>`, under 10,000 characters), instead of only describing it in text.".to_owned()
-                } else {
+                } else if design_pending_steps > 0 {
                     format!(
-                        "You still have {design_pending_steps} unfinished screen(s) in your plan. Call `design_canvas` with `mode: \"merge\"` and the same `slug` to draw the remaining screen(s), mark them `done` in `update_plan`, and only then write your final 2-3 sentence summary."
+                        "You still have {design_pending_steps} unfinished screen(s) in your plan. Call `design_canvas` with `mode: \"merge\"` and the same `slug` to draw the remaining screen(s), mark them `done` in `update_plan`, and then call `finish_design`."
+                    )
+                } else if design_drawn == 1 && !design_plan_created && design_expects_multi {
+                    let slug_hint = last_design_slug
+                        .as_deref()
+                        .map(|s| format!(" with `slug: \"{s}\"`"))
+                        .unwrap_or_default();
+                    format!(
+                        "You only drew 1 screen without a plan. Draw the remaining screens for the brief using `design_canvas` (`mode: \"merge\"`{slug_hint}), then call `finish_design`{slug_hint} to verify the canvas."
+                    )
+                } else {
+                    let slug_hint = last_design_slug
+                        .as_deref()
+                        .map(|s| format!(" with `slug: \"{s}\"`"))
+                        .unwrap_or_default();
+                    format!(
+                        "Do not stop yet: call `finish_design`{slug_hint} to verify that all planned screens, links, and HTML layouts pass the design check before writing your final reply."
                     )
                 };
-                messages.push(ChatMessage {
-                    role: "user".to_owned(),
-                    content: Some(Value::String(nudge)),
-                    name: None,
-                    tool_call_id: None,
-                    tool_calls: None,
-                });
+                push_recovery_user_message(&mut messages, nudge);
                 continue;
             }
 
@@ -1488,13 +1575,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             if checks_its_work && unchecked_edits && finish_checks < MAX_FINISH_CHECKS {
                 finish_checks += 1;
                 unchecked_edits = false;
-                messages.push(ChatMessage {
-                    role: "user".to_owned(),
-                    content: Some(Value::String(FINISH_CHECK.to_owned())),
-                    name: None,
-                    tool_call_id: None,
-                    tool_calls: None,
-                });
+                push_recovery_user_message(&mut messages, FINISH_CHECK.to_owned());
                 continue;
             }
 
@@ -1679,6 +1760,28 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 )
             } else if tc.function.name == "ask_user" {
                 (ask_person(&spec, &handle, &parsed_input).await, tool_start.elapsed())
+            } else if tc.function.name == "finish_design" {
+                let slug = parsed_input
+                    .get("slug")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| last_design_slug.clone())
+                    .unwrap_or_default();
+                let min_screens = if design_expects_multi { 2 } else { 1 };
+                let ws = spec.workspace.clone();
+                let pending = design_pending_steps;
+                let r = tokio::task::spawn_blocking(move || {
+                    if slug.is_empty() {
+                        anyhow::bail!("No design canvas has been drawn yet. Call `design_canvas` before `finish_design`.");
+                    }
+                    super::design::audit(&ws, &slug, min_screens, pending)
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("design audit task failed: {e}"))
+                .and_then(|res| res);
+                (r, tool_start.elapsed())
             } else if tc.function.name == "use_skill" {
                 (super::skills::load(&spec.db, spec.workspace_id, &parsed_input).await, tool_start.elapsed())
             } else if tc.function.name == "try_in_parallel" {
@@ -1736,7 +1839,16 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 Ok(value) => {
                     if tc.function.name == "design_canvas" {
                         design_drawn += 1;
+                        design_finished = false;
+                        if let Some(s) = value.get("slug").and_then(Value::as_str) {
+                            last_design_slug = Some(s.to_owned());
+                        }
+                    } else if tc.function.name == "finish_design" {
+                        if value.get("ok").and_then(Value::as_bool) == Some(true) {
+                            design_finished = true;
+                        }
                     } else if tc.function.name == "update_plan" {
+                        design_plan_created = true;
                         if let Some(steps) = parsed_input.get("steps").and_then(Value::as_array) {
                             design_pending_steps = steps
                                 .iter()
@@ -1838,6 +1950,23 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         }
 
         resave(&spec.db, step_message_id, accumulated_text.as_str(), &assistant_parts).await?;
+        // Slim bulky HTML/file payloads from the just-completed assistant message
+        // in `messages` so subsequent steps don't re-send 40-60 KB of already-saved
+        // artboard HTML or file contents on every turn.
+        if let Some(assistant_msg) = messages
+            .iter_mut()
+            .rev()
+            .find(|m| m.role == "assistant" && m.tool_calls.is_some())
+        {
+            if let Some(tcs) = assistant_msg.tool_calls.as_mut() {
+                for tc in tcs.iter_mut() {
+                    if matches!(tc.function.name.as_str(), "design_canvas" | "write_file") {
+                        let parsed = normalize_tool_arguments(&tc.function.arguments);
+                        tc.function.arguments = slim_args(&parsed).to_string();
+                    }
+                }
+            }
+        }
         // Marks how far the reply is saved, for recovery after a restart.
         handle.emit(&events::step_saved()).await?;
         // Shared thread: record what this step changed (for undo), then hand
