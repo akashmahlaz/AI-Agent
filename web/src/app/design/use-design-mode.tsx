@@ -478,22 +478,24 @@ export function useDesignMode(o: {
       </div>
     ) : null
 
+  // One line at the end of the task: which screens the code is built from.
+  const names = handoff && handed ? handoff.ids.map((x) => handed.design.artboards.find((a) => a.id === x)?.name ?? x) : []
   const afterThread: ReactNode = handoff && handed && !open && (
-    <div className="dz-card">
-      <div className="h">
-        <b>Building {handoff.ids.map((x) => handed.design.artboards.find((a) => a.id === x)?.name ?? x).join(', ')} from the design</b>
-        <small>v{handed.design.version + 1}</small>
-      </div>
-      <div className="row">
-        {handoff.ids.slice(0, 5).map((x) => {
+    <button type="button" className="dz-card" title={names.join('\n')} onClick={() => enter(handoff.slug)}>
+      <span className="screens">
+        {handoff.ids.slice(0, 4).map((x) => {
           const a = handed.design.artboards.find((b) => b.id === x)
-          return a ? <MiniScreen key={x} html={handed.pages[x] ?? ''} width={a.width} height={a.height} tweaks={handed.design.tweaks} size={a.width > a.height ? 200 : 96} /> : null
+          return a ? <MiniScreen key={x} html={handed.pages[x] ?? ''} width={a.width} height={a.height} tweaks={handed.design.tweaks} size={a.width > a.height ? 64 : 24} /> : null
         })}
-        <button type="button" className="dz-btn" onClick={() => enter(handoff.slug)}>
-          Open the design
-        </button>
-      </div>
-    </div>
+      </span>
+      <span className="what">
+        <b>{handed.design.title}</b>
+        <small>
+          {busy ? 'Building' : 'Built from'} {names.length === 1 ? names[0] : `${names.length} screens`}
+        </small>
+      </span>
+      <span className="go">Open the design</span>
+    </button>
   )
 
   return {

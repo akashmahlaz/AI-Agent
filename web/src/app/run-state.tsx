@@ -9,6 +9,7 @@ import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, post } from '@/lib/api'
 import { connectGitHub } from '@/lib/github'
+import { Close } from '@/components/icons'
 import { Badge, BusyLabel, Code, cx, Icon, Kept, Lnk, route, s, Spin, StateCard } from './states/parts'
 
 interface Rail {
@@ -58,12 +59,32 @@ const ago = (iso?: string | null) => {
   const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000))
   return m < 1 ? 'just now' : m < 60 ? `${m} minute${m === 1 ? '' : 's'} ago` : m < 1440 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`
 }
+/** The server's reasons are written for the middle of a line. */
+const sentence = (t = '') => (t ? t[0]!.toUpperCase() + t.slice(1).trimEnd() + (/[.!?…]$/.test(t.trimEnd()) ? '' : '.') : '')
 const clockAt = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false }) : '')
 
 export const runStateQuery = (id: string) => ({
   queryKey: ['run-state', id] as const,
   queryFn: () => api<{ state: RunCard | null; canRetry: boolean }>(`/agent/conversations/${id}/state`),
 })
+
+// A card put away stays away until the task has something new to say.
+const hideKey = (id: string) => `lc-card-hidden-${id}`
+const markOf = (c: RunCard) => [c.kind, c.at ?? '', c.step ?? '', c.checkpoint?.n ?? '', c.resolved ? 'ok' : ''].join('|')
+const hiddenOf = (id: string) => {
+  try {
+    return localStorage.getItem(hideKey(id))
+  } catch {
+    return null
+  }
+}
+const hide = (id: string, c: RunCard) => {
+  try {
+    localStorage.setItem(hideKey(id), markOf(c))
+  } catch {
+    /* storage blocked: hidden on this page only */
+  }
+}
 
 /** The countdown ring while the provider's rate limit resets. */
 function RateCard({ wait }: { wait: Wait }) {
@@ -150,6 +171,7 @@ export function RunStateCard({ conversationId, busy, wait, onRun }: { conversati
   const q = useQuery({ ...runStateQuery(conversationId), staleTime: 5_000 })
   const [doing, setDoing] = useState<false | 'fix' | 'plain' | 'rebase' | 'github'>(false)
   const [err, setErr] = useState('')
+  const [hidden, setHidden] = useState(() => hiddenOf(conversationId))
   // A run that just ended may have left a card.
   useEffect(() => {
     if (!busy) void qc.invalidateQueries({ queryKey: ['run-state', conversationId] })
@@ -157,9 +179,13 @@ export function RunStateCard({ conversationId, busy, wait, onRun }: { conversati
 
   if (wait && busy) return <div className={s.root} style={{ background: 'transparent' }}><RateCard wait={wait} /></div>
   const card = q.data?.state
-  if (!card) return null
+  if (!card || hidden === markOf(card)) return null
   const can = q.data?.canRetry ?? false
   const running = busy && (card.retrying || card.rebasing || false)
+  // The person went on without a retry: nothing to report.
+  if (card.kind === 'failed' && card.resolved && !card.lastRetry) return null
+  // Something new is being worked on: why the last run stopped is over.
+  if (busy && !running && !doing && !card.resolved && ['failed', 'setup', 'provider', 'rate'].includes(card.kind)) return null
 
   const act = async (what: 'fix' | 'plain' | 'rebase') => {
     setDoing(what)
@@ -214,7 +240,7 @@ export function RunStateCard({ conversationId, busy, wait, onRun }: { conversati
         <StateCard
           ok={fixed}
           badge={fixed ? <Badge tone="ok" icon={<Icon n="check" />} /> : <Badge tone="red" icon={<Icon n="alert" />} />}
-          title={fixed ? 'Back on track, from where it stopped' : `The run stopped at ${card.cause === 'checks' ? 'the test step' : `“${card.step ?? 'the last step'}”`}`}
+          title={fixed ? 'Back on track, from where it stopped' : card.cause === 'checks' ? 'The run stopped at the test step' : card.step ? `The run stopped at “${card.step}”` : 'The run stopped'}
           cause={
             fixed
               ? card.after?.command
@@ -224,7 +250,7 @@ export function RunStateCard({ conversationId, busy, wait, onRun }: { conversati
                 ? `Same result: ${card.detail} Retrying without a change won't help this time.${card.fix ? ` ${card.fix} should.` : ''}`
                 : (
                     <>
-                      {card.detail}
+                      {sentence(card.detail)}
                       {card.fix ? <> Try: {card.fix}.</> : null} Everything before {card.cause === 'checks' ? 'the test step' : 'this step'} is finished.
                     </>
                   )
@@ -406,19 +432,29 @@ export function RunStateCard({ conversationId, busy, wait, onRun }: { conversati
       )
       break
     case 'restart':
-      body = (
-        <StateCard
-          ok={!!card.resolved || !busy}
-          badge={<Badge tone={card.resolved || !busy ? 'ok' : 'blue'} icon={<Icon n="refresh" />} />}
-          title="Picked up after a restart"
-          cause="The server restarted while the agents worked. They continued from where they stopped, with the files and plan as they were."
-        />
-      )
+      // Nothing to do about it: the thread says it in one line where it
+      // happened (thread.tsx).
       break
   }
   return body ? (
-    <div className={s.root} style={{ background: 'transparent', margin: '14px 0' }}>
-      {body}
+    <div className="carded">
+      <div className={s.root} style={{ background: 'transparent', margin: '14px 0' }}>
+        {body}
+      </div>
+      {!busy && (
+        <button
+          type="button"
+          className="iconbtn"
+          aria-label="Hide this card"
+          title="Hide"
+          onClick={() => {
+            hide(conversationId, card)
+            setHidden(markOf(card))
+          }}
+        >
+          <Close s={12} />
+        </button>
+      )}
     </div>
   ) : null
 }

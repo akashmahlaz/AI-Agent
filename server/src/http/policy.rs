@@ -1655,17 +1655,34 @@ pub async fn may_open_pr(state: &AppState, m: &Member, conversation: Uuid, repo:
     Ok(Some(id))
 }
 
-/// Whether a task page may be shared, and how widely.
-pub async fn may_share(state: &AppState, m: &Member, conversation: Uuid) -> AppResult<()> {
+/// How widely a task may be shared: `off`, `ws` (its workspace) or `link`
+/// (anyone who has the link). Someone's own workspace has no policy.
+async fn share_level(state: &AppState, m: &Member, conversation: Uuid) -> AppResult<&'static str> {
     if m.kind != Kind::Team {
-        return Ok(());
+        return Ok("link");
     }
     let pol = load(&state.db, m.workspace_id).await?;
     let group: Option<Uuid> = sqlx::query_scalar::<_, Option<Uuid>>("select group_id from conversations where id = $1").bind(conversation).fetch_optional(&state.db).await?.flatten();
     let gv = group.and_then(|g| pol.group(g)).map(|g| pol.gval(g, "share").as_str().unwrap_or("ws").to_owned());
     let ws_share = pol.ws.get("share").and_then(Value::as_str).unwrap_or("ws");
-    let v = strictest(&["off", "ws", "link"], std::iter::once(ws_share).chain(gv.as_deref())).unwrap_or("ws");
-    if v == "off" {
+    Ok(match strictest(&["off", "ws", "link"], std::iter::once(ws_share).chain(gv.as_deref())) {
+        Some("off") => "off",
+        Some("link") => "link",
+        _ => "ws",
+    })
+}
+
+/// Whether anyone with the link may open what this task made.
+pub async fn may_publish(state: &AppState, m: &Member, conversation: Uuid) -> AppResult<()> {
+    if share_level(state, m, conversation).await? != "link" {
+        return Err(AppError::Forbidden("This workspace's policy keeps sharing inside the workspace. An admin can allow links for anyone under Admin, Policies, Sharing.".into()));
+    }
+    Ok(())
+}
+
+/// Whether a task page may be shared with its workspace.
+pub async fn may_share(state: &AppState, m: &Member, conversation: Uuid) -> AppResult<()> {
+    if share_level(state, m, conversation).await? == "off" {
         return Err(AppError::Forbidden("This workspace's policy doesn't allow sharing task pages.".into()));
     }
     Ok(())

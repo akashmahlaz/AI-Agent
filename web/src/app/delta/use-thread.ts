@@ -24,6 +24,8 @@ function follow(id: string, ws: string): () => void {
     )
   }
   const stop = listen(ws, (e) => {
+    // The task started, stopped or waits: the open page looks at its run.
+    if (e.type === 'resync' || (/^task\.(started|state|updated|failed|needs_person|ready_for_review)$/.test(e.type) && (e.data?.id === id || e.data?.task === id))) later('team')
     if (e.type === 'resync') {
       later('thread')
       later('thread-comments')

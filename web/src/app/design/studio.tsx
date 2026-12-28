@@ -16,7 +16,9 @@ import { queryClient } from '@/lib/query'
 import { addComment, cacheDesign, designQuery, designsQuery, patchDesign, restoreDesign, saveArtboard, type Artboard, type Design, type DesignFull, type DraftBoard, type Tweak } from '@/lib/design'
 import { asPrompt, bake, exportHtml, exportPdf, exportPng, exportZip, grounded, sketchPng, tweakCss } from './export'
 import { CSP, prepare } from './frame'
+import { Expand, Play } from './play'
 import { Properties, type StyleChange } from './props'
+import { ShareMenu } from './share'
 import './design.css'
 
 /** The part the person pointed at: the next message changes only it. */
@@ -116,11 +118,19 @@ interface Pos {
   x: number
   y: number
   h: number
+  /** In the bottom row: nothing below it. */
+  last: boolean
 }
 
 const GAP = 120
-const ROWGAP = 170
-const LABEL = 56
+// Words on the canvas, in pixels on screen: a screen's name, its row's name
+// above that, and the space between one row and the next.
+const NAME = 28
+const ROW = 32
+const SPACE = 44
+/** Kept clear for the buttons above the screens and the tools below. */
+const TOP = 66
+const BOTTOM = 76
 /** A CSS path from <body>, for the designer to find the element. */
 function cssPath(el: Element, body: HTMLElement): string {
   const parts: string[] = []
@@ -201,6 +211,7 @@ export default function DesignStudio(p: StudioProps) {
       obs.clear()
     }
   }, [])
+  const [room, setRoom] = useState({ w: 1000, h: 700 })
   const lay = useMemo(() => {
     const boards = design?.artboards ?? []
     const items: { a: Artboard; draft?: DraftBoard }[] = boards.map((a) => ({
@@ -229,29 +240,38 @@ export default function DesignStudio(p: StudioProps) {
       row.items.push(it)
     }
     const named = rows.length > 1
+    // A long page grows its frame. A few pixels over is a phone screen that
+    // scrolls a little: growing it would lift its bottom bar off the edge.
+    const tall = (it: (typeof items)[number]) => {
+      const page = heights[it.a.id] ?? 0
+      return !it.draft && page > it.a.height * 1.1 ? page : it.a.height
+    }
+    // Names keep one size on screen, so rows leave room for them at the zoom
+    // where the whole design fits; further out they shrink with the screens.
+    // Steps of √2 keep the rows still while screens are being added.
+    const wide = Math.max(1, ...rows.map((r) => r.items.reduce((n, it) => n + it.a.width + GAP, -GAP)))
+    const high = Math.max(1, rows.reduce((n, r) => n + Math.max(...r.items.map(tall)), 0))
+    const words = rows.length * (NAME + (named ? ROW : 0) + SPACE)
+    const z = Math.min(1, Math.max(0.05, Math.min((room.w - 120) / wide, (room.h - TOP - BOTTOM - words) / high)))
+    const rest = 2 ** (Math.floor(Math.log2(z) * 2) / 2)
     const pos: Pos[] = []
     const labels: { label: string; y: number }[] = []
     let y = 0
-    for (const r of rows) {
-      if (named) {
-        labels.push({ label: r.label || 'More screens', y })
-        y += LABEL
-      }
+    rows.forEach((r, i) => {
+      y += (NAME + (named ? ROW : 0)) / rest
+      if (named) labels.push({ label: r.label || 'More screens', y })
       let x = 0
       let rh = 0
       for (const it of r.items) {
-        // A long page grows its frame. A few pixels over is a phone screen that
-        // scrolls a little: growing it would lift its bottom bar off the edge.
-        const page = heights[it.a.id] ?? 0
-        const h = !it.draft && page > it.a.height * 1.1 ? page : it.a.height
-        pos.push({ ...it, x, y, h })
+        const h = tall(it)
+        pos.push({ ...it, x, y, h, last: i === rows.length - 1 })
         x += it.a.width + GAP
         rh = Math.max(rh, h)
       }
-      y += rh + ROWGAP
-    }
-    return { pos, labels }
-  }, [design, mine, heights])
+      y += rh + SPACE / rest
+    })
+    return { pos, labels, rest }
+  }, [design, mine, heights, room])
   const layout = lay.pos
   const worldW = Math.max(1, ...layout.map((q) => q.x + q.a.width))
   const worldH = Math.max(1, ...layout.map((q) => q.y + q.h))
@@ -259,16 +279,18 @@ export default function DesignStudio(p: StudioProps) {
   // The view: everything fits above the message box until you move it.
   const canvas = useRef<HTMLDivElement>(null)
   const [view, setView] = useState({ x: 0, y: 0, z: 0.4 })
+  /** The zoom words are drawn for: one size on screen, until it is far out. */
+  const wordZ = Math.max(view.z, lay.rest)
   const moved = useRef(false)
   const fit = useCallback(() => {
     const box = canvas.current?.getBoundingClientRect()
     if (!box || !layout.length) return
-    // Room for the buttons at the top and the tools at the bottom.
-    const z = Math.min((box.width - 120) / worldW, (box.height - 210) / worldH, 1)
+    const free = box.height - TOP - BOTTOM
+    const z = Math.min((box.width - 120) / worldW, free / worldH, 1)
     setView({
       z,
       x: (box.width - worldW * z) / 2,
-      y: Math.max(104, (box.height - 20 - worldH * z) / 2),
+      y: TOP + (free - worldH * z) / 2,
     })
   }, [layout.length, worldW, worldH])
   const fitted = useRef('')
@@ -281,7 +303,10 @@ export default function DesignStudio(p: StudioProps) {
   useEffect(() => {
     const c = canvas.current
     if (!c) return
-    const onResize = () => !moved.current && fit()
+    const onResize = () => {
+      setRoom((r) => (r.w === c.clientWidth && r.h === c.clientHeight ? r : { w: c.clientWidth, h: c.clientHeight }))
+      if (!moved.current) fit()
+    }
     const ro = new ResizeObserver(onResize)
     ro.observe(c)
     // Wheel pans; ⌘/Ctrl and trackpad pinch zoom at the pointer.
@@ -363,8 +388,8 @@ export default function DesignStudio(p: StudioProps) {
   const [over, setOver] = useState('')
   const flows = useMemo(() => {
     if (mine.length) return []
-    // One screen pixel, in the canvas's own units (labels stop growing at 30%).
-    const u = 1 / Math.max(view.z, 0.3)
+    // One screen pixel, in the canvas's own units.
+    const u = 1 / wordZ
     const out: { key: string; d: string; mx: number; my: number; label: string; lit: boolean }[] = []
     for (const q of layout) {
       const lit = over === q.a.id
@@ -396,7 +421,7 @@ export default function DesignStudio(p: StudioProps) {
       }
     }
     return out
-  }, [layout, mine.length, over, view.z])
+  }, [layout, mine.length, over, wordZ])
 
   // Play: the screens as a real app, tap through them and type in them.
   const [play, setPlay] = useState<string | null>(null)
@@ -697,15 +722,8 @@ export default function DesignStudio(p: StudioProps) {
       })
       .catch((e: unknown) => say(e instanceof Error ? e.message : 'Could not go back'))
   }
-  const share = async () => {
-    if (!design) return
-    try {
-      await navigator.clipboard.writeText(`${location.origin}/chat/${conversationId}?design=${encodeURIComponent(design.slug)}`)
-      say('Link copied. People on this task open the design from it.')
-    } catch {
-      say('Could not copy the link')
-    }
-  }
+  const [sharing, setSharing] = useState(false)
+  const closeShare = useCallback(() => setSharing(false), [])
 
   // Design files: a tap there brings that screen into view.
   const [flash, setFlash] = useState('')
@@ -782,7 +800,8 @@ export default function DesignStudio(p: StudioProps) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      if (play) setPlay(null)
+      if (play) return
+      if (sharing) setSharing(false)
       else if (cbox) setCbox(null)
       else if (tweaksOpen) setTweaksOpen(false)
       else if (point) p.onPoint(null)
@@ -794,7 +813,7 @@ export default function DesignStudio(p: StudioProps) {
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
-  }, [play, point, picking, menu, p, cbox, tweaksOpen, tool])
+  }, [play, sharing, point, picking, menu, p, cbox, tweaksOpen, tool])
 
   const shape = /\b(poster|flyer|story|instagram)\b/i.test(p.typed) ? 'poster' : /\b(app|mobile|phone|ios|android|onboarding)\b/i.test(p.typed) ? 'phone' : 'wide'
   const empty = !layout.length
@@ -930,9 +949,12 @@ export default function DesignStudio(p: StudioProps) {
           >
             <Ic.ChevR s={14} /> Play
           </button>
-          <button type="button" className="dz-btn" onClick={() => void share()} title="Copy a link to this design">
-            Share
-          </button>
+          <div className="dz-export dz-share">
+            <button type="button" className="dz-btn" aria-haspopup="dialog" aria-expanded={sharing} onClick={() => setSharing((o) => !o)}>
+              Share
+            </button>
+            {sharing && <ShareMenu key={design.slug} conversationId={conversationId} slug={design.slug} onClose={closeShare} say={say} />}
+          </div>
           <div className="dz-export">
             <button type="button" className="dz-btn" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)} disabled={busy}>
               <Ic.Download s={14} /> Export
@@ -989,14 +1011,14 @@ export default function DesignStudio(p: StudioProps) {
         }}
       >
         {lay.labels.map((l) => (
-          <h4 key={l.label + l.y} className="dz-row" style={{ top: l.y, fontSize: 16 / Math.max(view.z, 0.3) }}>
+          <h4 key={l.label + l.y} className="dz-row" style={{ top: l.y, fontSize: 14 / wordZ, paddingBottom: NAME / wordZ }}>
             {l.label}
           </h4>
         ))}
         {flows.length > 0 && (
           <svg className="dz-flow" width={worldW} height={worldH} style={{ overflow: 'visible' }} aria-hidden>
             {flows.map((f) => (
-              <path key={f.key} d={f.d} className={f.lit ? 'lit' : undefined} style={{ strokeWidth: 2.4 / Math.max(view.z, 0.3) }} />
+              <path key={f.key} d={f.d} className={f.lit ? 'lit' : undefined} style={{ strokeWidth: 1.6 / wordZ }} />
             ))}
           </svg>
         )}
@@ -1009,20 +1031,20 @@ export default function DesignStudio(p: StudioProps) {
                 style={{
                   left: f.mx,
                   top: f.my,
-                  fontSize: 13 / Math.max(view.z, 0.3),
+                  fontSize: 12.5 / wordZ,
                 }}
               >
                 {f.label}
               </span>
             ),
         )}
-        {layout.map(({ a, draft, x, y, h }) => {
+        {layout.map(({ a, draft, x, y, h, last }) => {
           const html = pages[a.id]
           const on = picking?.includes(a.id)
           // What the screen's width has room for at this zoom.
           const shown = a.width * view.z
-          const type = 15 * Math.min(1, view.z / 0.3)
-          const sized = shown > (a.name.length * 0.58 + 7 + (picking ? 2.5 : 0)) * type
+          const type = 13 * Math.min(1, view.z / lay.rest)
+          const sized = shown > (a.name.length * 0.58 + 9 + (picking ? 2.5 : 2)) * type
           return (
             <section
               key={a.id}
@@ -1037,13 +1059,18 @@ export default function DesignStudio(p: StudioProps) {
               onMouseEnter={() => setOver(a.id)}
               onMouseLeave={() => setOver((o) => (o === a.id ? '' : o))}
             >
-              <header style={{ fontSize: 15 / Math.max(view.z, 0.3) }} title={[`${a.name} · ${a.width} × ${a.height}`, a.notes].filter(Boolean).join('\n')}>
+              <header style={{ fontSize: 13 / wordZ }} title={[`${a.name} · ${a.width} × ${a.height}`, a.notes].filter(Boolean).join('\n')}>
                 <b>{a.name}</b>
                 {sized && <span>{draft ? 'Drawing…' : `${a.width} × ${a.height}`}</span>}
                 {overflows[a.id] && !draft && (
                   <span className="dz-ovf" title="Content is wider than this artboard">
                     Overflow
                   </span>
+                )}
+                {!picking && !draft && html !== undefined && shown > 44 && (
+                  <button type="button" className="dz-full" aria-label={`See ${a.name} in full`} title="See this screen in full" onPointerDown={(e) => e.stopPropagation()} onClick={() => setPlay(a.id)}>
+                    <Expand s="1em" />
+                  </button>
                 )}
                 {picking && (
                   <i className="dz-tick" aria-label={on ? 'Picked' : 'Not picked'}>
@@ -1175,7 +1202,7 @@ export default function DesignStudio(p: StudioProps) {
                           style={{
                             left: `${c.x * 100}%`,
                             top: `${c.y * 100}%`,
-                            fontSize: 12 / Math.max(view.z, 0.3),
+                            fontSize: 12 / wordZ,
                           }}
                           title={c.text}
                         >
@@ -1185,8 +1212,9 @@ export default function DesignStudio(p: StudioProps) {
                   )}
                 </div>
               )}
-              {a.notes && !draft && shown >= 240 && (
-                <p className="dz-note" style={{ fontSize: 13 / Math.max(view.z, 0.3) }}>
+              {/* Only where there is room under the screen: over the next row's names it can't be read. */}
+              {a.notes && !draft && shown >= 240 && (last || (SPACE * view.z) / lay.rest >= 84) && (
+                <p className="dz-note" style={{ fontSize: 12.5 / wordZ }}>
                   {a.notes}
                 </p>
               )}
@@ -1251,104 +1279,6 @@ function TweakRow({ t, onChange }: { t: Tweak; onChange: (v: unknown) => void })
         <input type="text" value={String(v ?? '')} onChange={(e) => onChange(e.target.value)} />
       )}
     </label>
-  )
-}
-
-/** The screens as a working prototype: fields take typing, and anything with
- * data-go (or a link to "#<screen>", or a form's submit) goes to that screen.
- * The page still runs no script; the canvas listens from outside. */
-function Play({ design, pages, systemTokens, start, onClose }: { design: Design; pages: Record<string, string>; systemTokens?: Record<string, string>; start: string; onClose: () => void }) {
-  const [trail, setTrail] = useState([start])
-  const stage = useRef<HTMLDivElement>(null)
-  const [z, setZ] = useState(1)
-  const cur = trail[trail.length - 1] ?? start
-  const a = design.artboards.find((b) => b.id === cur) ?? design.artboards[0]
-  const name = (id: string) => design.artboards.find((b) => b.id === id)?.name ?? id
-  useEffect(() => {
-    const fitIt = () => {
-      const r = stage.current?.getBoundingClientRect()
-      if (r && a) setZ(Math.min((r.width - 40) / a.width, (r.height - 20) / a.height, 1))
-    }
-    fitIt()
-    const ro = new ResizeObserver(fitIt)
-    if (stage.current) ro.observe(stage.current)
-    return () => ro.disconnect()
-  }, [a])
-  if (!a) return null
-  const ids = new Set(design.artboards.map((b) => b.id))
-  const go = (to: string | undefined | null) => {
-    const id = to?.replace(/^#/, '')
-    if (id && ids.has(id) && id !== cur) setTrail((t) => [...t, id])
-  }
-  const next = () => a.links?.[0]?.to
-  const wire = (doc: Document | null) => {
-    if (!doc) return
-    doc.addEventListener(
-      'click',
-      (e) => {
-        const t = e.target as Element | null
-        const hit = t?.closest?.('[data-go]') as HTMLElement | null
-        if (hit) {
-          e.preventDefault()
-          return go(hit.dataset.go)
-        }
-        const link = t?.closest?.('a[href]') as HTMLAnchorElement | null
-        if (link) {
-          e.preventDefault()
-          return go(link.getAttribute('href'))
-        }
-        // A button with no target: the screen's main way on.
-        const btn = t?.closest?.('button, [role=button]') as HTMLElement | null
-        if (btn && !btn.closest('form') && (btn.getAttribute('type') ?? 'submit') === 'submit') go(next())
-      },
-      true,
-    )
-    doc.addEventListener(
-      'submit',
-      (e) => {
-        e.preventDefault()
-        const f = e.target as HTMLFormElement
-        go(f.dataset.go ?? (e as SubmitEvent).submitter?.getAttribute('data-go') ?? next())
-      },
-      true,
-    )
-  }
-  const phone = a.device === 'mobile' || a.width <= 480
-  return (
-    <div className="dz-play" onPointerDown={(e) => e.stopPropagation()}>
-      <div className="dz-playbar">
-        <button type="button" className="dz-btn" onClick={onClose}>
-          Back to the canvas
-        </button>
-        <span>
-          {trail.slice(-4).map((id, i, l) => (
-            <span key={i}>
-              {i > 0 && ' › '}
-              {i === l.length - 1 ? <b>{name(id)}</b> : name(id)}
-            </span>
-          ))}
-        </span>
-        <button type="button" className="dz-btn" disabled={trail.length < 2} onClick={() => setTrail((t) => t.slice(0, -1))}>
-          Back
-        </button>
-        <button type="button" className="dz-btn" disabled={trail.length < 2} onClick={() => setTrail([start])}>
-          Start over
-        </button>
-      </div>
-      <div className="dz-stage" ref={stage}>
-        <div key={cur} className={`dz-device slide${phone ? ' phone' : ''}`} style={{ width: a.width * z, height: a.height * z }}>
-          <iframe
-            title={a.name}
-            sandbox="allow-same-origin allow-forms"
-            srcDoc={prepare(pages[a.id] ?? '', design.tweaks, systemTokens)}
-            width={a.width}
-            height={a.height}
-            style={{ transform: `scale(${z})` }}
-            onLoad={(e) => wire(e.currentTarget.contentDocument)}
-          />
-        </div>
-      </div>
-    </div>
   )
 }
 

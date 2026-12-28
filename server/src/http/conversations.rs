@@ -631,7 +631,7 @@ async fn run_compaction(
             let base_url = crate::http::agent::provider_base_url(&provider);
             let prompt = build_summarisation_prompt(&to_compact);
             let messages = vec![
-                ChatMessage {
+                ChatMessage { reasoning: None,
                     role: "system".into(),
                     content: Some(serde_json::Value::String(
                         "You compress chat history. Produce a concise (≤200 word) bullet \
@@ -643,7 +643,7 @@ async fn run_compaction(
                     tool_call_id: None,
                     tool_calls: None,
                 },
-                ChatMessage {
+                ChatMessage { reasoning: None,
                     role: "user".into(),
                     content: Some(serde_json::Value::String(prompt)),
                     name: None,

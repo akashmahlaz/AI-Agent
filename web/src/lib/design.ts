@@ -188,3 +188,33 @@ export const rescanSystem = (id: string) => post<DesignSystem>(`${base(id)}/desi
 export function colorTokens(tokens: Record<string, string>): [string, string][] {
   return Object.entries(tokens).filter(([, v]) => /^(#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(|oklab\(|lab\(|lch\(|color\()/i.test(v.trim()))
 }
+
+/** The design's public link: null while it is off. */
+export interface DesignLink {
+  token: string | null
+  /** Whether this person may turn it on and off. */
+  mine: boolean
+}
+
+export const designLinkQuery = (id: string, slug: string) => ({
+  queryKey: ['design-link', id, slug] as const,
+  queryFn: () => api<DesignLink>(`${base(id)}/designs/${slug}/link`),
+})
+export const publishDesign = (id: string, slug: string) => send<DesignLink>(`${base(id)}/designs/${slug}/link`, 'PUT', {})
+export const unpublishDesign = (id: string, slug: string) => api<DesignLink>(`${base(id)}/designs/${slug}/link`, { method: 'DELETE' })
+
+/** What a public link shows. */
+export interface PublicDesign {
+  title: string
+  updatedAt: string
+  artboards: Artboard[]
+  tweaks: Tweak[]
+  pages: Record<string, string>
+}
+
+export const publicDesignQuery = (token: string) => ({
+  queryKey: ['public-design', token] as const,
+  queryFn: () => api<PublicDesign>(`/design-links/${encodeURIComponent(token)}`),
+  retry: false,
+  refetchOnWindowFocus: true,
+})

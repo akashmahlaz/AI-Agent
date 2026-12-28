@@ -16,6 +16,9 @@ const NOTE: &str = "This reply stopped because the server restarted. Press retry
 /// When the task picks up again by itself.
 const NOTE_RESUMING: &str = "The server restarted while the agents worked. They pick up from here by themselves.";
 
+/// How the message that continues a task after a restart begins.
+pub const RESUME_PROMPT: &str = "The server restarted while you were working.";
+
 /// A task whose lead run a restart cut off, to continue once the server is up.
 #[derive(Debug, Clone)]
 pub struct Interrupted {
@@ -50,7 +53,8 @@ pub(crate) async fn recover(db: &Pool<Postgres>, only: Option<Uuid>) -> Result<V
         "update runs set status = 'failed', last_error = 'interrupted: the server restarted',
                 completed_at = now(), updated_at = now()
           where status in ('queued', 'running', 'paused') and wait_reason is null and ($1::uuid is null or conversation_id = $1)
-          returning id, conversation_id, user_id, model, parent_run_id, created_at > now() - interval '6 hours' as recent",
+          returning id, conversation_id, user_id, model, parent_run_id, greatest(created_at, (select max(e.created_at) from run_events e where e.run_id = runs.id and e.sequence = (select max(sequence) from run_events where run_id = runs.id))) > now() - interval '24 hours'
+              and (select count(*) from runs again where again.conversation_id = runs.conversation_id and again.resumes_run_id is not null and again.created_at > now() - interval '30 minutes') < 5 as recent",
     )
     .bind(only)
     .fetch_all(db)
@@ -97,6 +101,11 @@ pub(crate) async fn recover(db: &Pool<Postgres>, only: Option<Uuid>) -> Result<V
             for row in rows {
                 let frame: Value = row.try_get("payload")?;
                 let kind = frame.get("type").and_then(Value::as_str).unwrap_or_default();
+                // The step started over: what came before it was thrown away.
+                if kind == "step-retry" {
+                    text.clear();
+                    parts.clear();
+                }
                 if !keep(kind) {
                     continue;
                 }

@@ -198,7 +198,12 @@ pub async fn dispatch(state: &AppState) -> AppResult<usize> {
         .fetch_all(&state.db)
         .await?;
     let mut started = 0;
+    let stopping = || crate::agent::runner::DRAINING.load(std::sync::atomic::Ordering::SeqCst);
     for r in rows {
+        // The next server starts them; a restart is no reason to lose one.
+        if stopping() {
+            break;
+        }
         let id: Uuid = r.try_get("id")?;
         let user: Uuid = r.try_get("user_id")?;
         let req: Option<serde_json::Value> = r.try_get("queued_request")?;
@@ -210,6 +215,9 @@ pub async fn dispatch(state: &AppState) -> AppResult<usize> {
         match super::agent::start_run(state, &auth, payload, None, Some(id)).await {
             Ok(res) if res.status == "running" => started += 1,
             Ok(_) => {}
+            // Stopping, or the database is briefly away: it stays in line.
+            Err(_) if stopping() => break,
+            Err(super::error::AppError::Sqlx(e @ (sqlx::Error::Io(_) | sqlx::Error::PoolTimedOut))) => return Err(e.into()),
             Err(e) => fail(state, id, &e.to_string()).await?,
         }
     }

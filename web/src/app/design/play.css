@@ -1,0 +1,32 @@
+/* One screen in full (play.tsx), on the canvas and on the public link. */
+.dzp { position: absolute; inset: 0; z-index: 8; display: flex; flex-direction: column; background: var(--side); color: var(--ink); animation: dzp-in .2s ease; }
+@keyframes dzp-in { from { opacity: 0; } }
+.dzp button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.dzp-bar { display: flex; align-items: center; gap: 4px; height: 52px; padding: 0 12px; flex: none; background: var(--bg); border-bottom: 1px solid var(--line); font-size: 13px; color: var(--soft); }
+.dzp-bar .sp { flex: 1; }
+.dzp-bar > button, .dzp-bar .dzp-step button { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex: none; }
+.dzp-bar button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.dzp-bar button:disabled { opacity: .35; cursor: default; }
+.dzp-bar .dzp-step { display: flex; align-items: center; }
+.dzp-bar .dzp-step small { font-size: 12.5px; font-variant-numeric: tabular-nums; min-width: 40px; text-align: center; white-space: nowrap; }
+.dzp-bar .dzp-size { display: flex; margin: 0 4px; padding: 2px; border-radius: 10px; background: var(--hover); }
+.dzp .dzp-bar .dzp-size button { height: 28px; padding: 0 11px; border-radius: 8px; }
+.dzp-bar .dzp-size button[aria-pressed="true"] { background: var(--card); color: var(--ink); font-weight: 500; box-shadow: 0 1px 3px #0002; }
+.dzp-pick { position: relative; min-width: 0; }
+.dzp .dzp-pick .name { display: flex; align-items: center; gap: 8px; height: 32px; max-width: 100%; padding: 0 10px; border-radius: 9px; color: var(--ink); }
+.dzp-pick .name b { font-weight: 500; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dzp-pick .name svg { flex: none; }
+.dzp-list { position: absolute; left: 0; top: calc(100% + 8px); z-index: 2; width: 290px; max-width: calc(100vw - 32px); max-height: min(560px, 70vh); overflow: auto; padding: 6px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 20px 50px -18px #2a1a4a66; }
+.dzp-list p { margin: 0; padding: 8px 10px 4px; font-size: 12px; color: var(--faint); }
+.dzp .dzp-list button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border-radius: 9px; text-align: left; color: var(--ink); }
+.dzp .dzp-list button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dzp .dzp-list button[aria-current] { background: var(--hover); font-weight: 500; }
+.dzp-stage { flex: 1; min-height: 0; margin: 20px; display: grid; place-items: center; }
+.dzp.fill .dzp-stage { margin: 0; place-items: start center; }
+.dzp-device { position: relative; overflow: hidden; background: #fff; border-radius: 6px; box-shadow: 0 0 0 1px #0002, 0 40px 80px -40px #2a1a4a66; }
+.dzp.fill .dzp-device { border-radius: 0; box-shadow: none; }
+.dzp-device.phone { border-radius: 40px; box-shadow: 0 0 0 10px #0b0b10, 0 40px 80px -30px #2a1a4a88; }
+.dzp-device iframe { display: block; border: 0; transform-origin: 0 0; background: #fff; }
+.dzp button:focus-visible { outline: 2px solid #3b6cff; outline-offset: 1px; }
+@media (max-width: 640px) { .dzp-bar .dzp-step small, .dzp-bar .dzp-size { display: none; } .dzp-bar { padding: 0 8px; gap: 0; } .dzp-stage { margin: 10px; } }
+@media (prefers-reduced-motion: reduce) { .dzp { animation: none; } }

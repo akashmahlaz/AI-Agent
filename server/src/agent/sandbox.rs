@@ -14,6 +14,9 @@
 //!
 //! On macOS, where there is no bubblewrap, the system's own sandbox does the
 //! job (`seatbelt` below), so the agent can run checks on a developer's Mac.
+//! There, `OPERON_SANDBOX_NET=on` also lets commands reach the internet and
+//! open ports of their own, so they can install packages and try a server;
+//! this server's port and its database stay closed to them.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -55,6 +58,12 @@ pub fn available() -> bool {
         ok
     });
     *AVAILABLE
+}
+
+/// Whether agents' commands can reach the internet (a developer's Mac only).
+pub fn network() -> bool {
+    static NET: LazyLock<bool> = LazyLock::new(|| cfg!(target_os = "macos") && matches!(std::env::var("OPERON_SANDBOX_NET").as_deref(), Ok("on" | "1" | "true")));
+    *NET
 }
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -131,6 +140,8 @@ fn bwrap_in(command: &str, root: &Path, cwd: &Path, extra: &Extra) -> Command {
         .args(["--setenv", "LANG", "C.UTF-8"])
         .args(["--setenv", "TERM", "dumb"])
         .args(["--setenv", "CI", "1"])
+        .args(["--setenv", "PYTHONUNBUFFERED", "1"])
+        .args(["--setenv", "PYTHONDONTWRITEBYTECODE", "1"])
         .args(["--setenv", "GIT_TERMINAL_PROMPT", "0"]);
     if let Some(cache) = &extra.cache {
         let cache = cache.to_string_lossy().into_owned();
@@ -238,6 +249,39 @@ mod seatbelt {
 (allow file-read* file-write* file-ioctl (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$"))
 "#;
 
+    /// Internet and local ports, for `OPERON_SANDBOX_NET=on`.
+    const NET: &str = r#"(allow network-outbound network-inbound network-bind)
+(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))
+(allow system-socket)
+(allow mach-lookup
+  (global-name "com.apple.dnssd.service")
+  (global-name "com.apple.trustd")
+  (global-name "com.apple.TrustEvaluationAgent")
+  (global-name "com.apple.trustd.agent")
+  (global-name "com.apple.SystemConfiguration.configd")
+  (global-name "com.apple.SystemConfiguration.DNSConfiguration"))
+"#;
+
+    /// The ports of this server and its database, which stay closed.
+    pub(super) fn own_ports(database: Option<&str>, bind: Option<&str>) -> Vec<u16> {
+        let mut ports = vec![database.and_then(|u| url::Url::parse(u).ok()).and_then(|u| u.port()).unwrap_or(5432)];
+        ports.push(bind.and_then(|b| b.rsplit(':').next()?.parse().ok()).unwrap_or(8080));
+        ports
+    }
+
+    /// The rules that open the network, but for this server's own ports.
+    fn net_rules() -> String {
+        let (db, bind) = (std::env::var("DATABASE_URL").ok(), std::env::var("OPERON_API_BIND").ok());
+        let ports = own_ports(db.as_deref(), bind.as_deref());
+        let mut rules = NET.to_owned();
+        for port in &ports {
+            rules.push_str(&format!("(deny network-outbound (remote ip \"localhost:{port}\"))\n"));
+        }
+        // The database also listens on a socket file.
+        rules.push_str("(deny network-outbound (regex #\"/\\.s\\.PGSQL\\.\"))\n");
+        rules
+    }
+
     fn real(p: &Path) -> PathBuf {
         p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
     }
@@ -301,6 +345,11 @@ mod seatbelt {
             let how = if extra.cache_writable { "file-read* file-write*" } else { "file-read*" };
             profile.push_str(&format!("(allow {how} (subpath (param \"CACHE\")))\n"));
         }
+        // Setup keeps to its own list of hosts.
+        let open = network() && extra.proxy_socket.is_none();
+        if open {
+            profile.push_str(&net_rules());
+        }
         let relay = extra.proxy_socket.as_ref().and_then(|s| relay_exe().ok().map(|exe| (real(s), real(&exe))));
         if let Some((sock, exe)) = &relay {
             params.push(("SOCK".into(), sock.clone()));
@@ -324,25 +373,46 @@ mod seatbelt {
             cmd.arg(exe).arg(crate::env::proxy::RELAY_ARG).arg(sock);
         }
         cmd.args(["/bin/sh", "-c"]).arg(command);
+        // Homebrew has python3 but no `python`, which is what gets typed.
+        let mut dirs = path(home.as_deref());
+        if !std::env::split_paths(&dirs).any(|d| d.join("python").exists()) {
+            if let Some(py) = std::env::split_paths(&dirs).map(|d| d.join("python3")).find(|p| p.exists()) {
+                let bin = tmp.join("bin");
+                if std::fs::create_dir_all(&bin).is_ok() && (bin.join("python").exists() || std::os::unix::fs::symlink(&py, bin.join("python")).is_ok()) {
+                    dirs = format!("{dirs}:{}", bin.display());
+                }
+            }
+        }
         cmd.current_dir(&cwd)
             .env_clear()
-            .env("PATH", path(home.as_deref()))
+            .env("PATH", dirs)
             .env("HOME", &root)
             .env("TMPDIR", &tmp)
             .env("LANG", "en_US.UTF-8")
             .env("TERM", "dumb")
             .env("CI", "1")
+            // What a script printed is there even when it had to be stopped,
+            // and running it leaves no files behind.
+            .env("PYTHONUNBUFFERED", "1")
+            .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("GIT_TERMINAL_PROMPT", "0");
         if let Some(h) = &home {
             // Rust finds its toolchain and the crates already downloaded.
             if h.join(".rustup").exists() {
                 cmd.env("RUSTUP_HOME", h.join(".rustup"));
             }
-            if extra.cache.is_none() && h.join(".cargo").exists() {
+            if extra.cache.is_none() && !open && h.join(".cargo").exists() {
                 cmd.env("CARGO_HOME", h.join(".cargo")).env("CARGO_NET_OFFLINE", "true");
             }
         }
-        if let Some(cache) = &extra.cache {
+        // Downloads never land in the project: HOME is the project itself.
+        let own_cache = tmp.join("cache");
+        if open {
+            // `pip install` works without a virtual environment, into the
+            // task's own folder: the Mac's Python can't be written anyway.
+            cmd.env("PYTHONUSERBASE", own_cache.join("python")).env("PIP_BREAK_SYSTEM_PACKAGES", "1").env("PIP_DISABLE_PIP_VERSION_CHECK", "1");
+        }
+        if let Some(cache) = extra.cache.as_ref().or(Some(&own_cache)).filter(|_| extra.cache.is_some() || open) {
             let cache = real(cache);
             for (k, v) in CACHE_ENV {
                 cmd.env(k, v.replacen("/cache", &cache.to_string_lossy(), 1));
@@ -364,6 +434,41 @@ mod seatbelt {
     #[cfg(test)]
     mod tests {
         use super::super::*;
+
+        /// Run with OPERON_SANDBOX_NET=on: packages install, and this
+        /// server's port and database can't be reached.
+        #[tokio::test]
+        async fn with_the_internet_on_the_database_stays_closed() {
+            if !available() || !network() {
+                eprintln!("OPERON_SANDBOX_NET is not on; skipping");
+                return;
+            }
+            let base = std::env::temp_dir().join(format!("sbx-{}", uuid::Uuid::now_v7()));
+            let ws = base.join("ws");
+            std::fs::create_dir_all(&ws).unwrap();
+            let ports = super::own_ports(std::env::var("DATABASE_URL").ok().as_deref(), std::env::var("OPERON_API_BIND").ok().as_deref());
+            let open = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            let script = format!(
+                "/usr/bin/curl -sS -m 15 -o /dev/null https://example.com && echo net; python -c 'print(1)'; \
+                 python3 -m pip install -q iniconfig >/dev/null 2>&1 && python3 -c 'import iniconfig; print(\"pip\")'; \
+                 (python3 -m http.server {open} --bind 127.0.0.1 >/dev/null 2>&1 & sleep 1; /usr/bin/curl -sS -m 3 -o /dev/null http://127.0.0.1:{open}/ && echo own; kill $!); \
+                 for h in 127.0.0.1 localhost ::1; do for p in {db} {api}; do /usr/bin/nc -z -w 2 $h $p 2>/dev/null && echo reached $h $p; done; done; \
+                 /usr/bin/nc -U -w 2 /tmp/.s.PGSQL.{db} </dev/null 2>/dev/null && echo socket; \
+                 ls {home} >/dev/null 2>&1 && echo home; ls -A",
+                db = ports[0],
+                api = ports[1],
+                home = std::env::var("HOME").unwrap(),
+            );
+            let out = shell(&script, &ws, &ws).output().await.unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "net\n1\npip\nown\n", "{}", String::from_utf8_lossy(&out.stderr));
+            std::fs::remove_dir_all(&base).ok();
+        }
+
+        #[test]
+        fn the_servers_own_ports_stay_closed() {
+            assert_eq!(super::own_ports(Some("postgres://u:p@localhost:6543/db"), Some("127.0.0.1:8098")), [6543, 8098]);
+            assert_eq!(super::own_ports(None, None), [5432, 8080]);
+        }
 
         #[tokio::test]
         async fn a_command_on_a_mac_stays_in_its_workspace() {

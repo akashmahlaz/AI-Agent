@@ -133,7 +133,7 @@ pub fn resume_after_restart(state: AppState, list: Vec<crate::agent::recovery::I
             let card = serde_json::json!({ "kind": "restart", "cause": "restart", "at": chrono::Utc::now().to_rfc3339(), "runId": t.run_id });
             let _ = crate::agent::states::set(&state.db, t.conversation_id, Some(card)).await;
             let payload: crate::agent::types::RunRequest = match serde_json::from_value(serde_json::json!({
-                "prompt": "The server restarted while you were working. Continue from where you stopped: your files and plan are as you left them, so don't redo finished steps.",
+                "prompt": format!("{} Continue from where you stopped: your files and plan are as you left them, so don't redo finished steps.", crate::agent::recovery::RESUME_PROMPT),
                 "conversation_id": t.conversation_id, "channel": "coding",
                 "model": sqlx::query_scalar::<_, String>("select model from runs where id = $1").bind(t.run_id).fetch_optional(&state.db).await.ok().flatten(),
             })) {
@@ -270,6 +270,8 @@ pub fn router(state: AppState) -> Router {
         .route("/agent/conversations/{id}/designs/{slug}/artboards/{aid}", put(designs::save_artboard))
         .route("/agent/conversations/{id}/designs/{slug}/comments", post(designs::comment))
         .route("/agent/conversations/{id}/designs/{slug}/restore", post(designs::restore))
+        .route("/agent/conversations/{id}/designs/{slug}/link", get(designs::link).put(designs::publish).delete(designs::unpublish))
+        .route("/design-links/{token}", get(designs::public))
         .route("/agent/conversations/{id}/pull-request", get(pull_request::pull_request_status).post(pull_request::open_pull_request))
         .route("/agent/conversations/{id}/state", get(run_states::get))
         .route("/agent/conversations/{id}/retry", post(run_states::retry))

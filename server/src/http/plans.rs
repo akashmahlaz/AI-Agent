@@ -141,8 +141,14 @@ pub async fn gate(state: &AppState, ws: Uuid, queued_since: DateTime<Utc>) -> Ap
             return Ok(Some(format!("The {} plan runs {what}. This one starts when one finishes.", plan.name())));
         }
     }
+    hours_used(&state.db, ws).await
+}
+
+/// Set when the plan has no hours left this month and gives no extra ones.
+pub async fn hours_used(db: &sqlx::PgPool, ws: Uuid) -> AppResult<Option<String>> {
+    let plan = of(db, ws).await?;
     if let (Some((hours, _)), false) = (plan.hours(), plan.extra_hours()) {
-        let used = super::billing::workspace_hours(&state.db, ws).await?;
+        let used = super::billing::workspace_hours(db, ws).await?;
         if used >= hours as f64 {
             return Ok(Some(format!("The {} plan's {hours} workspace hours are used this month. New tasks wait until the 1st.", plan.name())));
         }

@@ -2,7 +2,7 @@
 //! every message, and broadcasts SSE frames to subscribed clients.
 //!
 //! Long-session friendly:
-//!   * MAX_STEPS configurable via `OPERON_AGENT_MAX_STEPS` (default 200).
+//!   * MAX_STEPS configurable via `OPERON_AGENT_MAX_STEPS` (no limit by default).
 //!   * Conversation history is reloaded from Postgres at the start of each
 //!     run so multi-turn sessions keep full context.
 //!   * The runner survives client disconnects — its work is independent of
@@ -30,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::{
-    context, events,
+    context, events, keep_going,
     openai::{ChatMessage, OpenAiEvent, ToolCall, ToolCallFunction},
     prompt::build_system_message,
     team::{self, AgentSlot, TeamConfig},
@@ -165,19 +165,18 @@ fn canonical_tool_call(tool_call: &ToolCall) -> ToolCall {
 }
 
 const BROADCAST_CAPACITY: usize = 1024;
-const DEFAULT_MAX_STEPS: usize = 200;
-const DEFAULT_SUBAGENT_MAX_STEPS: usize = 40;
-/// Most times a run is sent back to check its edits before it finishes.
-const MAX_FINISH_CHECKS: u8 = 2;
+/// No limit: a run goes on until its work is done (agent/keep_going.rs).
+const DEFAULT_MAX_STEPS: usize = usize::MAX;
+const DEFAULT_SUBAGENT_MAX_STEPS: usize = 200;
 /// Most times a run automatically continues after hitting `finish_reason == "length"`.
 /// Counted in a row: a step that gets somewhere starts the count again.
-const MAX_LENGTH_CONTINUATIONS: u8 = 3;
+const MAX_LENGTH_CONTINUATIONS: u8 = 5;
 /// Most tool calls in a row that may be cut off before the run stops.
-const MAX_CUT_CALLS: u8 = 5;
-/// Most times a solo design run is nudged to finish drawing and pass `finish_design`.
+const MAX_CUT_CALLS: u8 = 6;
+/// Most consecutive barren nudges (with no new artboards drawn) before a solo design run stops.
 const MAX_DESIGN_FINISH_CHECKS: u8 = 8;
 /// What it is told when it tries to finish with unchecked edits.
-const FINISH_CHECK: &str = "You changed files but ran nothing after the last change. Before you finish, run the project's own checks (its tests, build, type check or linter, whichever it has) with `exec`. If they fail, fix the code, not the checks, and run them again until they pass. If the project has no way to check this change, write a quick check of your own, run it, then remove it. Then give your final answer: what you changed and what you ran.";
+pub(super) const FINISH_CHECK: &str = "You changed files but ran nothing after the last change. Before you finish, run the project's own checks (its tests, build, type check or linter, whichever it has) with `exec`. If they fail, fix the code, not the checks, and run them again until they pass. If the project has no way to check this change, write a quick check of your own, run it, then remove it. Then give your final answer: what you changed and what you ran.";
 const OPENAI_MAX_TOOLS: usize = 128;
 
 fn provider_tool_definitions(
@@ -219,7 +218,11 @@ const MAX_PARALLEL_READS: usize = 8;
 /// Unstored events kept for retry before giving up on them.
 const EVENT_CARRY_MAX: usize = 20_000;
 /// Most active time one run works.
-const MAX_ACTIVE: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+const HOURS_CHECK_AFTER: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+/// How often, from then on.
+const HOURS_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+/// Times in a row a reply may break off halfway before the run gives up.
+const MAX_BROKEN_REPLIES: u32 = 8;
 
 /// Longest an event waits in memory before it is written.
 const EVENT_BATCH_WINDOW: std::time::Duration = std::time::Duration::from_millis(25);
@@ -371,7 +374,7 @@ async fn write_events(
             // client can always replay them from one place or the other. A
             // failed batch is retried briefly, then carried into the next
             // one; only a long outage (a very large carry) drops events.
-            let mut stored = false;
+            let (mut stored, mut refused) = (false, false);
             for wait_ms in [0u64, 200, 1_000] {
                 if wait_ms > 0 {
                     tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
@@ -381,8 +384,26 @@ async fn write_events(
                         stored = true;
                         break;
                     }
-                    Err(err) => tracing::warn!(run_id = %run_id, error = %err, events = batch.len(), "storing run events failed"),
+                    Err(err) => {
+                        refused = !crate::db::passing(&err);
+                        tracing::warn!(run_id = %run_id, error = %format!("{err:#}"), events = batch.len(), "storing run events failed");
+                    }
                 }
+            }
+            // Someone waits for these to be stored (the run is ending, say):
+            // sit out a short outage rather than lose them.
+            if !stored && !waiters.is_empty() {
+                stored = crate::db::patiently("storing run events", || insert_batch(&db, run_id, &batch)).await.is_ok();
+            }
+            // One event the database refuses must not hold back all the rest:
+            // with the database up, they are stored one by one without it.
+            if !stored && refused {
+                for event in &batch {
+                    if let Err(err) = crate::db::patiently("storing a run event", || insert_batch(&db, run_id, std::slice::from_ref(event))).await {
+                        tracing::error!(run_id = %run_id, sequence = event.sequence, error = %format!("{err:#}"), "leaving out an event the database refuses");
+                    }
+                }
+                stored = true;
             }
             if stored || batch.len() >= EVENT_CARRY_MAX {
                 if !stored {
@@ -537,8 +558,10 @@ pub(crate) fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver
     super::redact::register(spec.run_id, [spec.openai_api_key.clone()].into_iter().chain(spec.github_token.clone()));
     tokio::spawn(async move {
         let cancel = task_handle.cancel.clone();
+        // A bug in one step must not leave the task "running" for ever.
+        let work = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(super::states::RUN.scope(task_handle.clone(), run(spec, task_handle.clone()))));
         let result = tokio::select! {
-            r = super::states::RUN.scope(task_handle.clone(), run(spec, task_handle.clone())) => r,
+            r = work => r.unwrap_or_else(|_| Err(anyhow::anyhow!("something went wrong inside the server; press retry to carry on from here"))),
             _ = cancel.cancelled() => Err(anyhow::anyhow!("run cancelled by user")),
         };
         let ok = result.is_ok();
@@ -595,7 +618,7 @@ fn design_expects_multi_screen(spec: &RunnerSpec) -> bool {
 /// Anthropic gateways (e.g. after a truncated or empty step).
 fn push_recovery_user_message(messages: &mut Vec<ChatMessage>, prompt: String) {
     if messages.last().map(|m| m.role.as_str()) != Some("assistant") {
-        messages.push(ChatMessage {
+        messages.push(ChatMessage { reasoning: None,
             role: "assistant".to_owned(),
             content: Some(Value::String("[Response interrupted before completion]".to_owned())),
             name: None,
@@ -603,13 +626,36 @@ fn push_recovery_user_message(messages: &mut Vec<ChatMessage>, prompt: String) {
             tool_calls: None,
         });
     }
-    messages.push(ChatMessage {
+    messages.push(ChatMessage { reasoning: None,
         role: "user".to_owned(),
-        content: Some(Value::String(prompt)),
+        // Marked, so a summary never takes it for the person's words.
+        content: Some(Value::String(format!("{}{prompt}</note>", context::NOTE))),
         name: None,
         tool_call_id: None,
         tool_calls: None,
     });
+}
+
+/// How much of a cut-off thought goes back to the model, in bytes.
+const KEPT_THOUGHTS: usize = 64_000;
+/// A thought this long, with nothing written yet, is stopped and handed back
+/// whole: left alone, some models plan a file to its last line, run out of
+/// room and start over. In bytes; about 17,000 tokens.
+const LONG_THOUGHT: usize = 60_000;
+/// How often in a row that is done before a thought may run on.
+const MAX_THOUGHT_CUTS: u8 = 2;
+
+/// The end of `text`, at most `most` bytes, from the start of a line.
+fn tail_of(text: &str, most: usize) -> &str {
+    if text.len() <= most {
+        return text.trim();
+    }
+    let mut from = text.len() - most;
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    let tail = &text[from..];
+    tail.split_once('\n').map_or(tail, |(_, rest)| rest).trim()
 }
 
 fn system_message(spec: &RunnerSpec) -> String {
@@ -738,7 +784,10 @@ fn agents_md(root: &std::path::Path) -> Option<String> {
 fn llm_client_builder() -> reqwest::ClientBuilder {
     Client::builder()
         // Long-running streams (many tool steps) can exceed 2 minutes.
-        .timeout(std::time::Duration::from_secs(600))
+        // What matters is that something still arrives: a long file or a hard
+        // problem can take a model many minutes, and a queue a few.
+        .timeout(std::time::Duration::from_secs(3600))
+        .read_timeout(std::time::Duration::from_secs(360))
         .connect_timeout(std::time::Duration::from_secs(15))
         // TCP keepalives stop provider load balancers from silently
         // dropping idle connections while the model is thinking.
@@ -852,7 +901,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         }
     }
     let mut messages: Vec<ChatMessage> = Vec::new();
-    messages.push(ChatMessage {
+    messages.push(ChatMessage { reasoning: None,
         role: "system".to_owned(),
         content: Some(Value::String(system_text.clone())),
         name: None,
@@ -866,7 +915,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         load_conversation_history(&spec.db, &spec.conversation_id).await?
     };
     if prior.is_empty() {
-        messages.push(ChatMessage {
+        messages.push(ChatMessage { reasoning: None,
             role: "user".to_owned(),
             content: Some(build_initial_user_content(
                 &spec.initial_user_message,
@@ -889,16 +938,24 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     let mut relay_moves = 0u32;
     let active_since = std::time::Instant::now();
     // The finish check: files changed since the last command that could
-    // have checked them, and how often the agent was sent back to check.
-    let mut unchecked_edits = false;
+    // have checked them (`watch`).
     // Catalog tools `tool_search` found in this run; the rest stay out.
     let mut found_tools: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut finish_checks = 0u8;
     // What the model's context really holds, once it has refused a request,
     // and how the provider counts tokens compared with our estimate.
     let mut context_limit: Option<usize> = None;
+    super::model_facts::refresh(llm_client(false), &spec.base_url).await;
     let mut context_cuts = 0u8;
     let mut token_scale = 1.0f64;
+    // Whether the work moves and may end (agent/keep_going.rs).
+    let mut watch = keep_going::Watch::default();
+    let mut patience = keep_going::Patience::default();
+    let mut hours_checked = HOURS_CHECK_AFTER;
+    // The plan it wrote in this run, or was working through when the server
+    // restarted; an older plan is not this run's to finish.
+    let mut own_plan = spec.initial_user_message.starts_with(super::recovery::RESUME_PROMPT);
+    // Whether earlier thinking goes back to the model; off once refused.
+    let mut replay_reasoning = !spec.baseline;
     // The last call and what came back, and how often in a row: an agent
     // going round in circles is told so.
     let mut last_call: (u64, u8) = (0, 0);
@@ -908,6 +965,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     let mut length_continuations: u8 = 0;
     let mut cut_calls: u8 = 0;
     let mut empty_replies: u8 = 0;
+    let mut thought_cuts: u8 = 0;
     let mut design_finish_checks: u8 = 0;
     let mut design_drawn: usize = 0;
     let mut design_pending_steps: usize = 0;
@@ -915,7 +973,6 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     let mut design_finished = false;
     let mut last_design_slug: Option<String> = spec.design.as_ref().and_then(|d| d.slug.clone());
     let checks_its_work = !spec.baseline
-        && tools::shell_available()
         && spec.design.is_none()
         && matches!(spec.role(), "main" | "code")
         && spec.channel == "coding";
@@ -923,10 +980,15 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         if handle.cancel.is_cancelled() {
             anyhow::bail!("run cancelled");
         }
-        // A run works at most six hours of active time (paused time waiting
-        // for a person doesn't count).
-        if active_since.elapsed().saturating_sub(handle.paused()) >= MAX_ACTIVE {
-            anyhow::bail!("stopped after 6 hours of active time, the most one run works; send a message to carry on");
+        // A run has no time limit of its own, but a plan without extra hours
+        // has one: past six hours of work it is asked now and then.
+        if active_since.elapsed().saturating_sub(handle.paused()) >= hours_checked {
+            hours_checked += HOURS_CHECK_EVERY;
+            if let Some(ws) = spec.workspace_id {
+                if let Ok(Some(why)) = crate::http::plans::hours_used(&spec.db, ws).await {
+                    anyhow::bail!("{why}");
+                }
+            }
         }
         // Planned maintenance: pause here and pick up when it ends.
         maintenance_pause(&spec, &handle).await?;
@@ -942,7 +1004,6 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         // Uses a labeled inner loop so retries don't consume step budget.
         const MAX_STEP_CONNECTION_RETRIES: u32 = 3;
         let mut step_connection_retries: u32 = 0;
-        const MAX_PARTIAL_STREAM_RETRIES: u32 = 2;
         let mut partial_stream_retries: u32 = 0;
 
         // Per-step state that persists across retry attempts but is reset each iteration.
@@ -963,6 +1024,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         let mut final_tool_calls: Vec<ToolCall> = Vec::new();
         #[allow(unused_assignments)]
         let mut finish_reason = String::new();
+        // This reply was stopped while it only thought (LONG_THOUGHT).
+        let mut thought_stopped = false;
         #[allow(unused_assignments)]
         let mut usage: Option<(u64, u64, u64)> = None;
         #[allow(unused_assignments)]
@@ -1041,7 +1104,12 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
 
         // A long task is cut to fit the model; the person still sees it all.
         let limit = context_limit.unwrap_or_else(|| context::model_context_limit(&spec.provider, &spec.model));
-        context::fit(&mut messages, &tool_definitions, limit, token_scale);
+        if context::trim(&mut messages, &tool_definitions, limit, token_scale) == context::Cut::NeedsMore {
+            // Whole messages go: the agent first writes down what it needs
+            // from them, as it would for a colleague taking over.
+            let note = if spec.baseline { None } else { hand_over(&spec, &messages, &tool_definitions).await };
+            context::drop_old(&mut messages, &tool_definitions, limit, token_scale, note.as_deref());
+        }
         let estimated = context::estimate(&messages, &tool_definitions);
 
         tracing::info!(
@@ -1071,6 +1139,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             anthropic_style,
             auth_header: auth_header.as_deref(),
         };
+        if !replay_reasoning {
+            messages.iter_mut().for_each(|m| m.reasoning = None);
+        }
         let stream = match super::gateway::open(&caller, &target, &messages, &tool_definitions, spec.reasoning_level.as_deref()).await
         {
             Ok(s) => s,
@@ -1101,6 +1172,16 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                         }
                     }
                 }
+                if replay_reasoning && matches!(status, 400 | 422) && msg.contains("reasoning") {
+                    tracing::warn!(run_id = %spec.run_id, "the provider refused earlier reasoning; sending none from here on");
+                    replay_reasoning = false;
+                    continue 'retry_step;
+                }
+                // Unreachable, busy or broken: the work waits for it.
+                if let Some(wait) = patience.wait(&msg) {
+                    wait_for_provider(&spec, &handle, patience.tries(), status, wait, &msg).await?;
+                    continue 'retry_step;
+                }
                 return Err(err);
             }
         };
@@ -1118,15 +1199,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             let event = match event {
                 Ok(ev) => ev,
                 Err(err) => {
-                    let msg = format!("{err:#}");
-                    handle
-                        .emit(&events::stream_error(
-                            &msg,
-                            provider_request_id.as_deref(),
-                            Some(spec.provider.as_str()),
-                        ))
-                        .await?;
-                    stream_failed = Some(msg);
+                    // Shown to the person only if it can't be put right below.
+                    stream_failed = Some(format!("{err:#}"));
                     break;
                 }
             };
@@ -1143,6 +1217,23 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                     };
                     accumulated_reasoning.push_str(&delta);
                     handle.emit(&events::reasoning_delta(&id, &delta)).await?;
+                    if accumulated_reasoning.len() > LONG_THOUGHT
+                        && thought_cuts < MAX_THOUGHT_CUTS
+                        && accumulated_text.is_empty()
+                        && !tool_definitions.is_empty()
+                        && !spec.baseline
+                    {
+                        thought_cuts += 1;
+                        thought_stopped = true;
+                        finish_reason = "length".to_owned();
+                        // The provider's own count comes at the end, which
+                        // this reply doesn't reach.
+                        let (p, c) = ((estimated as f64 * token_scale) as u64, (accumulated_reasoning.len() / 4) as u64);
+                        usage = Some((p, c, p + c));
+                        handle.emit(&events::usage(p, c, p + c)).await?;
+                        tracing::info!(run_id = %spec.run_id, step = _step, "long thought stopped and handed back");
+                        break;
+                    }
                 }
                 OpenAiEvent::TextDelta(delta) => {
                     if let Some(id) = reasoning_id.take() {
@@ -1277,6 +1368,10 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         // Silent retry: connection was reset before any content was emitted.
         // Re-issue the same step without touching messages or the user-visible
         // stream. Backoff: 1s, 2s, 3s.
+        if stream_failed.is_none() && !stream_interrupted_retriable {
+            patience.answered();
+            relay_moves = 0;
+        }
         if stream_interrupted_retriable {
             step_connection_retries += 1;
             let delay = std::time::Duration::from_secs(step_connection_retries as u64);
@@ -1290,41 +1385,22 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             tokio::time::sleep(delay).await;
             continue 'retry_step; // inner loop — retry same step without consuming budget
         }
-        // Recoverable mid-stream disconnect before any tool has executed:
-        // clean up started tool cards, warn, and re-issue the step up to 2 times.
+        // It broke off halfway. No tool has run yet, so asking again is safe:
+        // clear what was shown of it and take the step from the start.
         if let Some(ref err_msg) = stream_failed {
-            if partial_stream_retries < MAX_PARTIAL_STREAM_RETRIES && !handle.cancel.is_cancelled() {
-                for (idx, started) in tool_call_started.iter().enumerate() {
-                    if *started {
-                        if let Some((tc_id, _)) = streamed_tool_info.get(idx) {
-                            if !tc_id.is_empty() {
-                                handle
-                                    .emit(&events::tool_call_output_error(
-                                        tc_id,
-                                        "Stream interrupted — retrying step",
-                                    ))
-                                    .await?;
-                                handle.emit(&events::tool_call_end(tc_id)).await?;
-                            }
-                        }
-                    }
-                }
-                partial_stream_retries += 1;
-                let delay = std::time::Duration::from_millis(1_500 * partial_stream_retries as u64);
-                let notice = format!(
-                    "Provider stream interrupted ({err_msg}); retrying step ({partial_stream_retries}/{MAX_PARTIAL_STREAM_RETRIES})..."
-                );
-                tracing::warn!(
-                    run_id = %spec.run_id,
-                    attempt = partial_stream_retries,
-                    max = MAX_PARTIAL_STREAM_RETRIES,
-                    delay_ms = delay.as_millis() as u64,
-                    error = %err_msg,
-                    "mid-stream disconnect before tool commit — retrying step"
-                );
-                handle.emit(&events::warning(&notice)).await?;
-                tokio::time::sleep(delay).await;
+            if context::too_long(err_msg) && context_cuts < 3 {
+                context_cuts += 1;
+                context_limit = Some((limit * 2 / 3).max(8_000));
+                handle.emit(&events::step_retry()).await?;
                 continue 'retry_step;
+            }
+            if partial_stream_retries < MAX_BROKEN_REPLIES {
+                if let Some(wait) = patience.wait(err_msg) {
+                    partial_stream_retries += 1;
+                    handle.emit(&events::step_retry()).await?;
+                    wait_for_provider(&spec, &handle, patience.tries(), super::relay::status_of(err_msg), wait, err_msg).await?;
+                    continue 'retry_step;
+                }
             }
             handle
                 .emit(&events::stream_error(
@@ -1447,6 +1523,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             final_tool_calls.iter().map(canonical_tool_call).collect();
 
         let assistant_message = ChatMessage {
+            reasoning: Some(accumulated_reasoning.clone()).filter(|r| replay_reasoning && !r.is_empty()),
             role: "assistant".to_owned(),
             content: if accumulated_text.is_empty() {
                 None
@@ -1488,11 +1565,12 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
 
         // It spent the whole reply thinking: it thinks less from here on.
         let only_thought = accumulated_text.trim().is_empty() && final_tool_calls.is_empty();
-        if finish_reason == "length" && only_thought && !accumulated_reasoning.is_empty() {
+        if finish_reason == "length" && only_thought && !accumulated_reasoning.is_empty() && !thought_stopped {
             spec.reasoning_level = Some("low".to_owned());
         }
         if !final_tool_calls.is_empty() {
             length_continuations = 0;
+            thought_cuts = 0;
             empty_replies = 0;
             cut_calls = if truncated_call_ids.is_empty() { 0 } else { cut_calls + 1 };
             if cut_calls >= MAX_CUT_CALLS {
@@ -1525,15 +1603,23 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 length_continuations += 1;
                 let prompt = if is_design_draw {
                     "Your previous response hit the output token limit before finishing. Keep your reasoning brief and immediately call `design_canvas` with one compact artboard (complete self-contained HTML with inline `<style>`, under 10,000 characters)."
+                } else if thought_stopped {
+                    "You have thought for long enough to start. Your notes so far are below, nothing is lost: don't go over them again. Write what is settled to a file now with a tool call, run it, and settle the rest as you get there."
+                } else if only_thought {
+                    "Your whole reply went into thinking and nothing was written. Don't think it through again: make the next tool call now, with the approach you had settled on. Write one file, run it, and fix what it shows."
                 } else {
                     "Your previous response hit the output token limit before finishing. Continue concisely from where you stopped and complete the requested action."
                 };
-                push_recovery_user_message(&mut messages, prompt.to_owned());
+                // The thinking that was cut off is work done: it goes back,
+                // its end first of all, where the decisions are.
+                let kept = if only_thought && !spec.baseline { tail_of(&accumulated_reasoning, KEPT_THOUGHTS) } else { "" };
+                let prompt = if kept.is_empty() { prompt.to_owned() } else { format!("{prompt}\nThis is how far your thinking had got (its last part):\n<thinking_so_far>\n{kept}\n</thinking_so_far>") };
+                push_recovery_user_message(&mut messages, prompt);
                 continue;
             }
 
             // It ended without a word: ask it to go on rather than stop there.
-            if only_thought && finish_reason != "length" && !spec.baseline && empty_replies < 2 {
+            if only_thought && finish_reason != "length" && !spec.baseline && empty_replies < 5 {
                 empty_replies += 1;
                 push_recovery_user_message(
                     &mut messages,
@@ -1577,13 +1663,19 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 continue;
             }
 
-            // It changed files and never ran anything after: it goes back
-            // once or twice to run the checks before it may finish.
-            if checks_its_work && unchecked_edits && finish_checks < MAX_FINISH_CHECKS {
-                finish_checks += 1;
-                unchecked_edits = false;
-                push_recovery_user_message(&mut messages, FINISH_CHECK.to_owned());
-                continue;
+            // Open steps in its plan, a failed check, an unchecked change: it
+            // goes back to work for as long as that moves things on.
+            if checks_its_work {
+                let plan = if own_plan && spec.is_lead() { open_plan_steps(&spec).await } else { Vec::new() };
+                let end = keep_going::Ending { asked: &spec.initial_user_message, said: &accumulated_text, plan: &plan };
+                if let Some(back) = watch.may_finish(&end, tools::shell_available()) {
+                    tracing::info!(run_id = %spec.run_id, step = _step, open_steps = plan.len(), "sent back to finish the work");
+                    push_recovery_user_message(&mut messages, back);
+                    continue;
+                }
+            }
+            if only_thought && !spec.baseline {
+                anyhow::bail!("the model stopped without an answer; press retry to carry on from here, or pick another model");
             }
 
             // Shared thread: people sent something while it wrote this
@@ -1623,15 +1715,6 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         // Shared thread: the worktree before this step's tools, so the step
         // can be undone later.
         let tree_before = crate::delta::before_tools(spec.workspace.root(), spec.repo.is_some(), spec.run_id, &final_tool_calls).await;
-
-        // An edit after the last command leaves the work unchecked.
-        for tc in &final_tool_calls {
-            match tc.function.name.as_str() {
-                "write_file" | "edit_file" | "apply_patch" => unchecked_edits = true,
-                "exec" | "spawn_background_task" => unchecked_edits = false,
-                _ => {}
-            }
-        }
 
         // Hand-offs next to each other in one step run at the same time.
         let mut handed: std::collections::HashMap<usize, (Result<Value>, std::time::Duration)> = std::collections::HashMap::new();
@@ -1842,20 +1925,36 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             } else if tc.function.name == "ask_user" && dispatch_result.is_ok() {
                 asked_person = true;
             }
+            let worked = dispatch_result.is_ok();
+            if let Ok(value) = &dispatch_result {
+                match tc.function.name.as_str() {
+                    "write_file" | "edit_file" | "apply_patch" => watch.edited(),
+                    "exec" => {
+                        let command = parsed_input.get("command").and_then(Value::as_str).unwrap_or("");
+                        watch.ran(command, super::checks::failed(value));
+                    }
+                    "update_plan" => own_plan = true,
+                    _ => {}
+                }
+            }
             let (result_value, error_text) = match dispatch_result {
                 Ok(value) => {
                     if tc.function.name == "design_canvas" {
                         design_drawn += 1;
                         design_finished = false;
+                        // Real progress: reset barren nudge counter so multi-screen runs never stop early.
+                        design_finish_checks = 0;
                         if let Some(s) = value.get("slug").and_then(Value::as_str) {
                             last_design_slug = Some(s.to_owned());
                         }
                     } else if tc.function.name == "finish_design" {
                         if value.get("ok").and_then(Value::as_bool) == Some(true) {
                             design_finished = true;
+                            design_finish_checks = 0;
                         }
                     } else if tc.function.name == "update_plan" {
                         design_plan_created = true;
+                        design_finish_checks = 0;
                         if let Some(steps) = parsed_input.get("steps").and_then(Value::as_array) {
                             design_pending_steps = steps
                                 .iter()
@@ -1931,7 +2030,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 found_tools.extend(tools::found_tools(&result_value));
             }
             found_tools.extend(tools::follow_ups(&tc.function.name).iter().map(|t| (*t).to_owned()));
-            let mut said = super::render::for_model(&tc.function.name, &result_value);
+            let mut said = super::render::for_model(&tc.function.name, &result_value).replace('\0', super::redact::NUL);
             let same = {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1942,11 +2041,18 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 r.to_string().hash(&mut h);
                 h.finish()
             };
+            let did = match tc.function.name.as_str() {
+                "get_background_task_output" | "list_background_tasks" | "ask_user" => keep_going::Did::Waited,
+                "exec" if keep_going::only_looks(parsed_input.get("command").and_then(Value::as_str).unwrap_or("")) => keep_going::Did::Looked,
+                name if tools::only_reads(name) => keep_going::Did::Looked,
+                _ => keep_going::Did::Worked,
+            };
+            watch.tool(same, did, worked);
             last_call = if last_call.0 == same { (same, last_call.1.saturating_add(1)) } else { (same, 1) };
             if last_call.1 >= 3 && !spec.baseline {
                 said.push_str(&format!("\n[You made this same call {} times in a row and got the same result. Try another way.]", last_call.1));
             }
-            let tool_message = ChatMessage {
+            let tool_message = ChatMessage { reasoning: None,
                 role: "tool".to_owned(),
                 content: Some(Value::String(said)),
                 name: Some(tc.function.name.clone()),
@@ -1982,6 +2088,17 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         crate::delta::after_tools(&spec.db, spec.workspace_id, spec.conversation_id, spec.run_id, agent_key.as_deref(), _step, spec.workspace.root(), tree_before, accumulated_text.as_str()).await;
         if let Some(m) = crate::delta::take(&spec.db, spec.workspace_id, spec.conversation_id, spec.run_id).await {
             messages.push(m);
+        }
+        if !spec.baseline {
+            match watch.step() {
+                keep_going::Stale::No => {}
+                keep_going::Stale::Tell => {
+                    if let Some(Value::String(s)) = messages.iter_mut().rev().find(|m| m.role == "tool").and_then(|m| m.content.as_mut()) {
+                        s.push_str("\n[Your last steps only repeated earlier calls with the same results. Stop, think about what you have not tried, and take a different way. If you are blocked, ask the person with ask_user.]");
+                    }
+                }
+                keep_going::Stale::Stop => anyhow::bail!("the agent kept repeating the same steps without getting further, so it stopped to save your credit; tell it what to try next and it carries on from here"),
+            }
         }
     }
 
@@ -2020,6 +2137,69 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     Ok(())
 }
 
+/// The steps still open in the task's plan, as the person sees it now.
+async fn open_plan_steps(spec: &RunnerSpec) -> Vec<String> {
+    let plan: Option<Value> = sqlx::query_scalar("select plan from conversations where id = $1").bind(spec.conversation_id).fetch_optional(&spec.db).await.ok().flatten().flatten();
+    plan.map(|p| keep_going::plan_left(&p)).unwrap_or_default()
+}
+
+/// Waits before the provider is asked again, and says so: at the first try
+/// and then less and less often.
+async fn wait_for_provider(spec: &RunnerSpec, handle: &RunHandle, tries: u32, status: u16, wait: std::time::Duration, error: &str) -> Result<()> {
+    tracing::warn!(run_id = %spec.run_id, tries, status, wait_ms = wait.as_millis() as u64, error = %error.chars().take(300).collect::<String>(), "provider not answering; waiting to try again");
+    let quick = wait < std::time::Duration::from_secs(4);
+    if !quick {
+        super::states::rate_wait(wait, &spec.provider).await;
+    }
+    if tries >= 3 && tries.is_power_of_two() {
+        let what = match status {
+            0 | 408 => "The model provider can't be reached",
+            429 => "The model provider is limiting requests",
+            _ => "The model provider is having trouble",
+        };
+        handle.emit(&events::warning(&format!("{what}. Trying again by itself; nothing is lost."))).await?;
+    }
+    tokio::time::sleep(wait).await;
+    if !quick {
+        super::states::rate_resumed(wait).await;
+    }
+    Ok(())
+}
+
+/// Asks the model for a handover note before old messages are dropped. None
+/// when it doesn't answer in time; the summary then does without.
+async fn hand_over(spec: &RunnerSpec, messages: &[ChatMessage], tools: &[Value]) -> Option<String> {
+    let mut ask = messages.to_vec();
+    push_recovery_user_message(&mut ask, context::HAND_OVER.to_owned());
+    let started = std::time::Instant::now();
+    let client = llm_client(spec.custom_endpoint).clone();
+    let (anthropic_style, auth_header) = custom_style(spec).await;
+    let caller = super::gateway::Caller { db: &spec.db, gov: spec.gov.as_deref(), workspace: spec.workspace_id, user: spec.user_id, run: Some(spec.run_id) };
+    let target = super::gateway::Target { provider: &spec.provider, model: &spec.model, key: &spec.openai_api_key, base_url: &spec.base_url, client: &client, anthropic_style, auth_header: auth_header.as_deref() };
+    let (mut text, mut usage) = (String::new(), None);
+    let work = async {
+        let stream = super::gateway::open(&caller, &target, &ask, tools, Some("low")).await?;
+        tokio::pin!(stream);
+        while let Some(event) = stream.next().await {
+            match event? {
+                OpenAiEvent::TextDelta(t) => text.push_str(&t),
+                OpenAiEvent::Usage { prompt_tokens, completion_tokens, .. } => usage = Some((prompt_tokens, completion_tokens)),
+                OpenAiEvent::Finished { .. } => return Ok(()),
+                OpenAiEvent::StreamInterrupted { message, .. } => anyhow::bail!(message),
+                _ => {}
+            }
+        }
+        Ok(())
+    };
+    let done = tokio::time::timeout(std::time::Duration::from_secs(180), work).await;
+    let ok = matches!(done, Ok(Ok(())));
+    if usage.is_some() || ok {
+        super::gateway::record(&caller, &target, 200, started.elapsed(), usage, None).await;
+    }
+    tracing::info!(run_id = %spec.run_id, ok, chars = text.len(), ms = started.elapsed().as_millis() as u64, "handover_note");
+    Some(text.trim().to_owned()).filter(|t| ok && t.len() > 40)
+}
+
 /// Marks a long argument shortened by `slim_args`.
 pub(crate) const CUT_FROM_HISTORY: &str = "[cut from history:";
 
@@ -2032,7 +2212,7 @@ pub(super) fn slim_args(args: &Value) -> Value {
     match args {
         Value::String(text) if text.len() > LONG => {
             let head: String = text.chars().take(KEEP).collect();
-            Value::String(format!("{head}\n{CUT_FROM_HISTORY} {} characters in all; the full text was used and is saved, read the file to see it]", text.chars().count()))
+            Value::String(format!("{head}\n{CUT_FROM_HISTORY} all {} characters you sent were saved. Only this copy is shortened, to save room; read the file only when you need to change it]", text.chars().count()))
         }
         Value::Array(list) => Value::Array(list.iter().map(slim_args).collect()),
         Value::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), slim_args(v))).collect()),
@@ -2102,7 +2282,7 @@ async fn load_conversation_history(
                             .collect()
                     })
                     .unwrap_or_default();
-                out.push(ChatMessage {
+                out.push(ChatMessage { reasoning: None,
                     role: "user".to_owned(),
                     content: Some(build_initial_user_content(&content, &attachments)),
                     name: None,
@@ -2113,7 +2293,7 @@ async fn load_conversation_history(
             // A compaction summary stands in for the messages it replaced.
             // It goes in as context, not as a system message, since some
             // providers refuse system messages after the first.
-            "system" if !content.trim().is_empty() => out.push(ChatMessage {
+            "system" if !content.trim().is_empty() => out.push(ChatMessage { reasoning: None,
                 role: "user".to_owned(),
                 content: Some(Value::String(format!(
                     "<earlierConversationSummary>\n{content}\n</earlierConversationSummary>"
@@ -2174,7 +2354,7 @@ async fn load_conversation_history(
                 if final_text.is_empty() && tool_calls.is_empty() {
                     continue;
                 }
-                out.push(ChatMessage {
+                out.push(ChatMessage { reasoning: None,
                     role: "assistant".to_owned(),
                     content: if final_text.is_empty() {
                         None
@@ -2213,7 +2393,7 @@ async fn load_conversation_history(
                             let tool_name =
                                 part.get("toolName").and_then(|v| v.as_str()).unwrap_or("");
                             let result = part.get("result").cloned().unwrap_or(json!({}));
-                            out.push(ChatMessage {
+                            out.push(ChatMessage { reasoning: None,
                                 role: "tool".to_owned(),
                                 content: Some(Value::String(super::render::for_model(tool_name, &result))),
                                 name: Some(tool_name.to_owned()),
@@ -2227,7 +2407,7 @@ async fn load_conversation_history(
                     // providers never reject the next turn with HTTP 400.
                     for tc in &tool_calls {
                         if seen_ids.insert(tc.id.clone()) {
-                            out.push(ChatMessage {
+                            out.push(ChatMessage { reasoning: None,
                                 role: "tool".to_owned(),
                                 content: Some(Value::String(
                                     json!({ "error": "Tool execution did not complete (interrupted)" })
@@ -2255,9 +2435,15 @@ async fn load_conversation_history(
 /// Saves an agent's reply step as a message, with who said it.
 async fn save(spec: &RunnerSpec, content: &str, parts: &[Value]) -> Result<Uuid> {
     let id = Uuid::now_v7();
+    crate::db::patiently("saving a step", || save_once(spec, id, content, parts)).await?;
+    Ok(id)
+}
+
+async fn save_once(spec: &RunnerSpec, id: Uuid, content: &str, parts: &[Value]) -> Result<()> {
+    // Doing it twice is safe: a try whose answer was lost may have saved it.
     sqlx::query(
         "insert into messages (id, conversation_id, user_id, role, content, parts, model, agent_key, run_id, from_child)
-         values ($1, $2, $3, 'assistant', $4, $5, $6, $7, $8, $9)",
+         values ($1, $2, $3, 'assistant', $4, $5, $6, $7, $8, $9) on conflict (id) do nothing",
     )
     .bind(id)
     .bind(spec.conversation_id)
@@ -2275,11 +2461,15 @@ async fn save(spec: &RunnerSpec, content: &str, parts: &[Value]) -> Result<Uuid>
     .execute(&spec.db)
     .await
     .context("inserting message")?;
-    Ok(id)
+    Ok(())
 }
 
 /// Replaces a saved step once its tools have finished.
 async fn resave(db: &Pool<Postgres>, id: Uuid, content: &str, parts: &[Value]) -> Result<()> {
+    crate::db::patiently("saving a step's results", || resave_once(db, id, content, parts)).await
+}
+
+async fn resave_once(db: &Pool<Postgres>, id: Uuid, content: &str, parts: &[Value]) -> Result<()> {
     let mut parts = Value::Array(parts.to_vec());
     super::redact::value(None, &mut parts);
     sqlx::query("update messages set content = $2, parts = $3 where id = $1")
@@ -2319,7 +2509,11 @@ async fn persist_message(
     Ok(())
 }
 
-async fn set_status(
+async fn set_status(db: &Pool<Postgres>, run_id: RunId, status: RunStatus, last_error: Option<String>) -> Result<()> {
+    crate::db::patiently("storing a run's status", || set_status_once(db, run_id, status, last_error.clone())).await
+}
+
+async fn set_status_once(
     db: &Pool<Postgres>,
     run_id: RunId,
     status: RunStatus,
@@ -2389,7 +2583,10 @@ async fn maintenance_pause(spec: &RunnerSpec, handle: &RunHandle) -> Result<()> 
     let Some(end) = crate::http::maintenance::until() else { return Ok(()) };
     let words = crate::http::maintenance::end_words(end);
     handle.emit(&events::warning(&format!("Paused for planned maintenance. Picks up again at {words}."))).await?;
-    sqlx::query("update runs set status = 'paused', updated_at = now() where id = $1 and status = 'running'").bind(spec.run_id).execute(&spec.db).await?;
+    crate::db::patiently("storing a run's status", || async {
+        Ok(sqlx::query("update runs set status = 'paused', updated_at = now() where id = $1 and status = 'running'").bind(spec.run_id).execute(&spec.db).await?)
+    })
+    .await?;
     if spec.is_lead() {
         team::set_state(&spec.db, spec.conversation_id, "running", Some(&format!("Paused for planned maintenance until {words}"))).await?;
     }
@@ -2399,7 +2596,10 @@ async fn maintenance_pause(spec: &RunnerSpec, handle: &RunHandle) -> Result<()> 
             _ = tokio::time::sleep(std::time::Duration::from_secs(15)) => {}
         }
     }
-    sqlx::query("update runs set status = 'running', updated_at = now() where id = $1 and status = 'paused'").bind(spec.run_id).execute(&spec.db).await?;
+    crate::db::patiently("storing a run's status", || async {
+        Ok(sqlx::query("update runs set status = 'running', updated_at = now() where id = $1 and status = 'paused'").bind(spec.run_id).execute(&spec.db).await?)
+    })
+    .await?;
     if spec.is_lead() {
         team::set_state(&spec.db, spec.conversation_id, "running", Some("Picked up again after maintenance")).await?;
     }

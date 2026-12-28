@@ -76,7 +76,7 @@ export function ThreadBar({ id, onFollow, onRoom }: { id: string; onFollow?: (pa
       {onRoom && (
         <button type="button" className="dl-mini dl-room" onClick={onRoom} title="Open the shared thread: who is here, the file live, replay">
           <span className="dl-livedot" />
-          Shared thread
+          <span className="dl-roomname">Shared thread</span>
         </button>
       )}
       {follow && followed && (

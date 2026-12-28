@@ -82,7 +82,7 @@ fn plain(tool: &str, r: &Value) -> Option<String> {
         }
         "exec" => {
             let mut out = match (r.get("timed_out").and_then(Value::as_bool), r.get("exit_code").and_then(Value::as_i64)) {
-                (Some(true), _) => format!("Stopped: still running after {}s. For a server or watcher use spawn_background_task.\n", n("timeout_secs").unwrap_or(0)),
+                (Some(true), _) => format!("Stopped: still running after {}s. If it was stuck, find out where; if it is only slow, raise timeout_secs. For a server or watcher use spawn_background_task.\n", n("timeout_secs").unwrap_or(0)),
                 (_, Some(c)) => format!("Exit code {c}\n"),
                 _ => "Ended by a signal\n".to_owned(),
             };

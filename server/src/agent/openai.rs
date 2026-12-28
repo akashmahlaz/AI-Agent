@@ -34,6 +34,36 @@ pub struct ChatMessage {
     pub tool_call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<ToolCall>>,
+    /// What the model thought before this reply. Sent back only to the
+    /// providers that take it ([`reasoning_field`]); open models plan across
+    /// tool calls with it.
+    #[serde(skip)]
+    pub reasoning: Option<String>,
+}
+
+/// The message field a provider reads earlier reasoning from, or None when it
+/// takes none (or wants it sealed, as Claude, GPT and Gemini do).
+pub fn reasoning_field(base_url: &str, model: &str) -> Option<&'static str> {
+    let m = model.to_ascii_lowercase();
+    if base_url.contains("openrouter.ai") {
+        let sealed = ["anthropic/", "openai/", "google/", "x-ai/"].iter().any(|p| m.starts_with(p));
+        return (!sealed).then_some("reasoning");
+    }
+    ["api.deepseek.com", "api.moonshot.", "api.z.ai", "sailresearch.com"].iter().any(|h| base_url.contains(h)).then_some("reasoning_content")
+}
+
+/// The messages as the request carries them, with earlier reasoning where the
+/// provider takes it.
+fn messages_for(messages: &[ChatMessage], field: Option<&str>) -> Value {
+    let mut out = serde_json::json!(messages);
+    if let (Some(field), Some(list)) = (field, out.as_array_mut()) {
+        for (m, sent) in messages.iter().zip(list) {
+            if let Some(r) = m.reasoning.as_deref().filter(|r| !r.is_empty()) {
+                sent[field] = Value::String(r.to_owned());
+            }
+        }
+    }
+    out
 }
 
 impl ChatMessage {
@@ -186,16 +216,25 @@ impl ThinkSplitter {
 /// Whether the request can write a whole file or page in one tool call: such a
 /// reply needs more room than chat, or the call is cut off halfway.
 pub fn draws_pages(tools: &[Value]) -> bool {
-    tools.iter().any(|t| {
-        let name = t.pointer("/function/name").or_else(|| t.get("name")).and_then(Value::as_str);
-        matches!(name, Some("design_canvas" | "write_file" | "apply_patch"))
-    })
+    ["design_canvas", "write_file", "apply_patch"].iter().any(|n| has_tool(tools, n))
 }
 
-/// The output limit for a Claude model; 8,192 for Claude 3, 32,000 for later
-/// models when the reply draws a page (every Claude 4 model allows that much).
+fn has_tool(tools: &[Value], name: &str) -> bool {
+    tools.iter().any(|t| t.pointer("/function/name").or_else(|| t.get("name")).and_then(Value::as_str) == Some(name))
+}
+
+/// The longest reply asked for when it can hold a file: hard problems take
+/// tens of thousands of tokens of thinking before the first line.
+const LONG_REPLY: u64 = 64_000;
+
+/// The output limit for a Claude model; 8,192 for Claude 3 and for a reply
+/// that writes nothing. Every Claude 4 model allows 32,000, Claude 5 far more.
 pub fn claude_max_tokens(model: &str, long: bool) -> u64 {
-    if long && !model.contains("claude-3") { 32_000 } else { 8_192 }
+    match long && !model.contains("claude-3") {
+        true if ["-5-", "-5.", "opus-5", "sonnet-5", "haiku-5", "fable-5"].iter().any(|k| model.contains(k)) => LONG_REPLY,
+        true => 32_000,
+        false => 8_192,
+    }
 }
 
 fn provider_max_output_tokens(base_url: &str, model: &str, long: bool) -> Option<u64> {
@@ -203,6 +242,10 @@ fn provider_max_output_tokens(base_url: &str, model: &str, long: bool) -> Option
     // Don't send max_tokens for o1/o3/o4/gpt-5 reasoning models (they use max_completion_tokens)
     if lower.contains("o1") || lower.contains("o3") || lower.contains("o4") || lower.starts_with("gpt-5") {
         return None;
+    }
+    // What the model really allows, when that is known.
+    if let Some(f) = openrouter(base_url).then(|| super::model_facts::get(model)).flatten() {
+        return Some(f.output.min(if long { LONG_REPLY } else { 8_192 }));
     }
     let tokens: u64 = if lower.contains("gpt-4o") {
         16_384
@@ -223,10 +266,32 @@ fn provider_max_output_tokens(base_url: &str, model: &str, long: bool) -> Option
     Some(tokens)
 }
 
+fn openrouter(base_url: &str) -> bool {
+    base_url.contains("openrouter.ai")
+}
+
+/// Whether a provider's error is about the thinking setting.
+fn refuses_reasoning(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    // "reasoning_content" is about the thoughts sent back, not the setting.
+    (e.contains("error 400") || e.contains("error 422")) && e.replace("reasoning_content", "").contains("reasoning")
+}
+
+fn drop_reasoning(body: &mut Value) -> bool {
+    let Some(o) = body.as_object_mut() else { return false };
+    let a = o.remove("reasoning").is_some();
+    o.remove("reasoning_effort").is_some() || a
+}
+
 /// Whether a provider's error says the output limit asked for is too high.
 fn refuses_max_tokens(error: &str) -> bool {
     let e = error.to_ascii_lowercase();
-    (e.contains("error 400") || e.contains("error 422")) && (e.contains("max_tokens") || e.contains("max tokens") || e.contains("maximum output"))
+    if refuses_reasoning(&e) {
+        return false;
+    }
+    // OpenRouter's 402 names the limit when the credit left covers a shorter
+    // reply but not one this long.
+    (e.contains("error 400") || e.contains("error 422") || (e.contains("error 402") && e.contains("fewer max_tokens"))) && (e.contains("max_tokens") || e.contains("max tokens") || e.contains("maximum output"))
 }
 
 /// Remember the highest accepted `max_tokens` per `(base_url, model)` so
@@ -257,9 +322,11 @@ fn record_max_tokens_cap(base_url: &str, model: &str, cap: u64) {
     }
 }
 
-/// Tiered output-limit fallback: 32,768 -> 16,384 -> 8,192.
+/// Tiered output-limit fallback: 64,000 -> 32,768 -> 16,384 -> 8,192.
 fn next_lower_max_tokens(current: u64) -> Option<u64> {
-    if current > 16_384 {
+    if current > 32_768 {
+        Some(32_768)
+    } else if current > 16_384 {
         Some(16_384)
     } else if current > 8_192 {
         Some(8_192)
@@ -312,7 +379,7 @@ pub async fn stream_chat_with(
     let mut body = serde_json::json!({
         "model": model,
         "stream": true,
-        "messages": messages,
+        "messages": messages_for(messages, reasoning_field(base_url, model)),
     });
     if supports_stream_options(base_url) {
         body["stream_options"] = serde_json::json!({ "include_usage": true });
@@ -330,23 +397,24 @@ pub async fn stream_chat_with(
         body["tools"] = serde_json::json!(tools);
         body["tool_choice"] = serde_json::json!("auto");
     }
-    if let Some(effort) = openai_reasoning_effort(reasoning_level) {
-        body["reasoning_effort"] = serde_json::json!(effort);
-        if base_url.contains("openrouter.ai") {
-            // OpenRouter's native `reasoning` object reliably controls thinking
-            // across DeepSeek, Gemini, Claude, and Qwen; cap reasoning tokens
-            // during long HTML/file-writing calls so output isn't starved.
-            body["reasoning"] = if long {
-                serde_json::json!({ "effort": effort, "max_tokens": 4_096 })
-            } else {
-                serde_json::json!({ "effort": effort })
-            };
-        }
+    match openai_reasoning_effort(reasoning_level) {
+        // OpenRouter reads its own `reasoning` object, and refuses one that
+        // has both an effort and a token count.
+        Some(effort) if openrouter(base_url) => body["reasoning"] = serde_json::json!({ "effort": effort }),
+        Some(effort) => body["reasoning_effort"] = serde_json::json!(effort),
+        // Left alone, some models think at their highest: whole files drafted
+        // in the thoughts, and no room left in the reply to write them.
+        None if openrouter(base_url) && long => body["reasoning"] = serde_json::json!({ "effort": "low" }),
+        None => {}
     }
 
     let (response, retries) = loop {
         match send_openai_stream_request(client, api_key, auth_header, &url, &body, "openai").await {
             Ok(ok) => break ok,
+            // A model that takes no such setting still answers without it.
+            Err(e) if refuses_reasoning(&format!("{e:#}")) && drop_reasoning(&mut body) => {
+                tracing::warn!(model = %model, "provider refused the reasoning setting; sending the request without it");
+            }
             Err(e) if refuses_max_tokens(&format!("{e:#}")) => {
                 let Some(next_cap) = body["max_tokens"].as_u64().and_then(next_lower_max_tokens) else {
                     return Err(e);
@@ -509,26 +577,51 @@ async fn send_openai_stream_request(
                 delay_ms: delay.as_millis() as u64,
                 message: format!("{label} was rate limited; retried request"),
             });
+            let delay = delay.min(LONGEST_RATE_WAIT);
             crate::agent::states::rate_wait(delay, "openai").await;
             tokio::time::sleep(delay).await;
             crate::agent::states::rate_resumed(delay).await;
             continue;
         }
 
-        return Err(anyhow!("{label} error {status}: {text}"));
+        return Err(anyhow!("{label} error {status}{}: {text}", crate::agent::keep_going::retry_after_note(retry_after)));
     }
 
     Err(anyhow!("{label} error: exhausted retry attempts"))
 }
 
-fn retry_after_delay(response: &Response) -> Option<Duration> {
+/// The longest one wait for a rate limit, whatever the provider asks: the
+/// runner decides how long to go on after that.
+pub const LONGEST_RATE_WAIT: Duration = Duration::from_secs(300);
+
+pub fn retry_after_delay(response: &Response) -> Option<Duration> {
     let value = response
         .headers()
         .get(reqwest::header::RETRY_AFTER)?
         .to_str()
         .ok()?;
     let seconds = value.parse::<f64>().ok()?;
-    Some(Duration::from_secs_f64(seconds.max(0.0)))
+    Some(Duration::from_secs_f64(seconds.clamp(0.0, 86_400.0)))
+}
+
+/// An error the provider sent inside a stream it had already answered with
+/// 200, worded like a refused request so it is judged the same way.
+fn error_in_stream(label: &str, err: &Value) -> anyhow::Error {
+    let said = err.get("message").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(|| err.to_string());
+    let code = err.get("code").or_else(|| err.get("status"));
+    match code.and_then(|c| c.as_u64().or_else(|| c.as_str()?.parse().ok())).filter(|c| (400..600).contains(c)) {
+        Some(c) => anyhow!("{label} error {c}: {said}"),
+        None => match code.and_then(Value::as_str) {
+            Some(c) => anyhow!("{label} stream error ({c}): {said}"),
+            None => anyhow!("{label} stream error: {said}"),
+        },
+    }
+}
+
+/// A reply that stopped before its end. Its text and calls can't be trusted
+/// to be whole, so nothing of it runs and the step is asked for again.
+fn broke_off(emitted: bool) -> OpenAiEvent {
+    OpenAiEvent::StreamInterrupted { retriable: !emitted, message: "the reply broke off before it was finished".to_owned() }
 }
 
 fn retry_delay_from_body(body: &str) -> Option<Duration> {
@@ -537,7 +630,7 @@ fn retry_delay_from_body(body: &str) -> Option<Duration> {
     let rest = &body[start..];
     let end = rest.find('s')?;
     let seconds = rest[..end].trim().parse::<f64>().ok()?;
-    Some(Duration::from_secs_f64(seconds.max(0.0) + 0.25))
+    Some(Duration::from_secs_f64(seconds.clamp(0.0, 86_400.0) + 0.25))
 }
 
 fn to_responses_tools(tools: &[Value]) -> Vec<Value> {
@@ -669,8 +762,9 @@ fn parse_sse(
                     };
 
                     // Detect provider-level error objects in the stream
-                    if let Some(err_obj) = json.get("error") {
+                    if let Some(err_obj) = json.get("error").filter(|e| !e.is_null()) {
                         tracing::warn!(error = %err_obj, "openai_stream_error_chunk");
+                        Err(error_in_stream("openai", err_obj))?;
                     }
 
                     if let Some(usage) = json.get("usage") {
@@ -794,8 +888,9 @@ fn parse_sse(
             }
         }
 
-        // Stream ended without receiving [DONE]
-        if had_any_content {
+        // Stream ended without receiving [DONE]. Some providers leave it out
+        // after a finish reason; with neither, the reply was cut off.
+        if pending_finish_reason.is_some() {
             tracing::warn!(chunks_received = chunk_count, "openai stream ended without [DONE] sentinel");
             let mut tool_calls: Vec<(usize, ToolCall)> =
                 tool_call_indices.drain().collect();
@@ -813,7 +908,8 @@ fn parse_sse(
                 tool_calls: tool_calls.into_iter().map(|(_, c)| c).collect(),
             };
         } else {
-            tracing::info!(saw_done = false, chunks_received = chunk_count, "openai_stream_end (empty)");
+            tracing::warn!(saw_done = false, chunks_received = chunk_count, had_any_content, "openai stream broke off");
+            yield broke_off(had_any_content);
         }
     }
 }
@@ -938,6 +1034,12 @@ fn parse_responses_sse(
                             yield OpenAiEvent::Finished { finish_reason, tool_calls };
                             return;
                         }
+                        "response.incomplete" if json.pointer("/response/incomplete_details/reason").and_then(Value::as_str) == Some("max_output_tokens") => {
+                            let mut tool_calls: Vec<(usize, ToolCall)> = tool_call_indices.drain().collect();
+                            tool_calls.sort_by_key(|(index, _)| *index);
+                            yield OpenAiEvent::Finished { finish_reason: "length".to_owned(), tool_calls: tool_calls.into_iter().map(|(_, c)| c).collect() };
+                            return;
+                        }
                         "response.failed" | "response.incomplete" => {
                             let message = json
                                 .get("response")
@@ -960,6 +1062,54 @@ fn parse_responses_sse(
                 }
             }
         }
+        yield broke_off(true);
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    fn bytes(parts: &[&str]) -> impl Stream<Item = reqwest::Result<Bytes>> + Send + 'static + Unpin {
+        futures::stream::iter(parts.iter().map(|p| Ok(Bytes::from(p.to_string()))).collect::<Vec<_>>())
+    }
+
+    async fn events(parts: &[&str]) -> Vec<Result<OpenAiEvent>> {
+        parse_sse(bytes(parts)).collect().await
+    }
+
+    const HALF_CALL: &str = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c\",\"function\":{\"name\":\"exec\",\"arguments\":\"{\\\"comm\"}}]}}]}\n\n";
+
+    #[tokio::test]
+    async fn a_reply_that_breaks_off_is_never_taken_as_finished() {
+        // Half a tool call, then the connection closes.
+        assert!(matches!(events(&[HALF_CALL]).await.last(), Some(Ok(OpenAiEvent::StreamInterrupted { retriable: false, .. }))));
+        // Nothing at all.
+        assert!(matches!(events(&[]).await.last(), Some(Ok(OpenAiEvent::StreamInterrupted { retriable: true, .. }))));
+        // A finish reason without [DONE] is an end.
+        let done = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n";
+        assert!(matches!(events(&[done]).await.last(), Some(Ok(OpenAiEvent::Finished { .. }))));
+    }
+
+    #[tokio::test]
+    async fn an_error_inside_the_stream_is_an_error() {
+        let ev = events(&["data: {\"error\":{\"code\":502,\"message\":\"upstream died\"}}\n\n"]).await;
+        let msg = ev.last().unwrap().as_ref().unwrap_err().to_string();
+        assert_eq!(crate::agent::relay::status_of(&msg), 502);
+        assert!(crate::agent::keep_going::passing(&msg));
+    }
+
+    #[test]
+    fn reasoning_goes_back_only_where_it_is_read() {
+        let m = ChatMessage { reasoning: Some("plan".into()), role: "assistant".into(), content: Some("a".into()), name: None, tool_call_id: None, tool_calls: None };
+        let f = reasoning_field("https://openrouter.ai/api/v1", "deepseek/deepseek-v4.1-flash-1214");
+        assert_eq!(messages_for(&[m.clone()], f)[0]["reasoning"], "plan");
+        let f = reasoning_field("https://api.deepseek.com/v1", "deepseek-chat");
+        assert_eq!(messages_for(&[m.clone()], f)[0]["reasoning_content"], "plan");
+        for (url, model) in [("https://openrouter.ai/api/v1", "anthropic/claude-sonnet-5.6"), ("https://api.groq.com/openai/v1", "x"), ("https://api.openai.com/v1", "gpt-4.1")] {
+            assert_eq!(reasoning_field(url, model), None);
+        }
+        assert!(messages_for(&[m], None)[0].get("reasoning").is_none());
     }
 }
 
@@ -976,6 +1126,16 @@ mod output_limit_tests {
         assert_eq!(provider_max_output_tokens(url, "deepseek/x", draws_pages(&read)), Some(8_192));
         assert!(refuses_max_tokens("openai error 400 Bad Request: max_tokens is too large: 32768"));
         assert!(!refuses_max_tokens("openai error 401 Unauthorized: bad key"));
+        assert!(refuses_max_tokens("openai error 402 Payment Required: This request requires more credits, or fewer max_tokens. You requested up to 64000 tokens, but can only afford 21000."));
+        assert!(!refuses_max_tokens("openai error 402 Payment Required: Insufficient credits"));
+        assert_eq!((claude_max_tokens("claude-opus-5-6", true), claude_max_tokens("claude-opus-4-1", true), claude_max_tokens("claude-3-5-sonnet", true)), (64_000, 32_000, 8_192));
+        // OpenRouter's words for a thinking setting it can't take: the output
+        // limit is fine, and must not be lowered (or remembered) for it.
+        let both = "openai error 400 Bad Request: Only one of \"reasoning.effort\" and \"reasoning.max_tokens\" can be specified";
+        assert!(refuses_reasoning(both) && !refuses_max_tokens(both));
+        assert!(!refuses_reasoning("openai error 400 Bad Request: the reasoning_content in the thinking mode must be passed back"));
+        let mut body = serde_json::json!({ "model": "m", "reasoning": { "effort": "low" } });
+        assert!(drop_reasoning(&mut body) && !drop_reasoning(&mut body));
         assert_eq!(next_lower_max_tokens(32_768), Some(16_384));
         assert_eq!(next_lower_max_tokens(16_384), Some(8_192));
         assert_eq!(next_lower_max_tokens(8_192), None);

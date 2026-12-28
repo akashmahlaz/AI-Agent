@@ -1,8 +1,8 @@
 import '@/components/chat.css'
 // The sidebar: the workspace switcher, New task, search, the team nav
 // (Inbox, Board, Automations, Analytics), the tasks grouped as Running,
-// Ready for review and Earlier, and the user row with the theme switch and
-// settings. The workspace and team nav are the team designs' (sample data
+// Ready for review and Earlier, and the user row with its account menu
+// (settings, activity, theme, sign out). The workspace and team nav are the team designs' (sample data
 // until the server has workspaces); the tasks and the user are real.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
@@ -18,7 +18,7 @@ import { ORG_ROLE } from './org/api'
 import { TeamNav, WorkspaceSwitcher } from './org/team-sidebar'
 import { useWorkspace } from './org/workspace'
 import { usePalette } from './palette/host'
-import { savePref } from '@/lib/prefs'
+import { useTheme } from '@/lib/theme'
 
 const ACTIVE = new Set(['queued', 'running'])
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -45,7 +45,7 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
   // In a team workspace the line is the person's role there, as designed.
   const teamLine = ws ? `${ORG_ROLE[ws.role]} · ${ws.name}` : ''
   // A personal workspace: its plan, as the server has it.
-  const planLine = ws ? `${ws.plan ? ws.plan[0]!.toUpperCase() + ws.plan.slice(1) : 'Free'} plan · personal workspace` : ''
+  const planLine = ws ? `${ws.plan ? ws.plan[0]!.toUpperCase() + ws.plan.slice(1) : 'Free'} plan` : ''
 
   // The server sends the list newest first; search filters it in memory,
   // so typing never hits the server.
@@ -231,57 +231,68 @@ function initialOf(user: ReturnType<typeof getUser>) {
   return (name || user?.email || 'U').slice(0, 1).toUpperCase()
 }
 
+const THEMES = [
+  { t: 'light', label: 'Light', icon: <Ic.Sun /> },
+  { t: 'dark', label: 'Dark', icon: <Ic.Moon /> },
+  { t: 'system', label: 'System', icon: <Ic.Screen /> },
+] as const
+
+/** The person's row: one button, with everything about the account in its menu. */
 function Me({ line }: { line: string }) {
   const user = getUser()
-  const name = user?.display_name ?? user?.name ?? 'You'
+  const name = user?.display_name || user?.name || user?.email?.split('@')[0] || 'You'
   const [open, setOpen] = useState(false)
+  const [theme, setTheme] = useTheme()
   const ref = useRef<HTMLDivElement>(null)
+  const btn = useRef<HTMLButtonElement>(null)
   const close = useCallback(() => setOpen(false), [])
   useEffect(() => {
     if (!open) return
     const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && close()
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      // Used here, so it doesn't stop the running reply too.
+      e.preventDefault()
+      close()
+      btn.current?.focus()
+    }
     document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKey, true)
     return () => {
       document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('keydown', onKey, true)
     }
   }, [open, close])
-  const toggleTheme = () => {
-    const d = document.documentElement.classList.toggle('dark')
-    try {
-      savePref('lc-theme', d ? 'dark' : 'light')
-    } catch {
-      /* private mode: the choice lasts for this page only */
-    }
-  }
   return (
     <div className="me" ref={ref}>
-      <button type="button" className="who-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button ref={btn} type="button" className="who-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <span className="av">{initialOf(user)}</span>
-        <span>
-          {name}
-          <br />
+        <span className="wn">
+          <b>{name}</b>
           <small>{line}</small>
         </span>
+        <Ic.UpDown className="ud" />
       </button>
-      <button type="button" className="iconbtn theme" aria-label="Switch light or dark" onClick={toggleTheme}>
-        <Ic.Moon />
-      </button>
-      <Link to="/settings" className="iconbtn" aria-label="Settings">
-        <Ic.Gear />
-      </Link>
       {open && (
-        <div className="pop" role="menu">
-          <Link to="/activity" className="opt" role="menuitem" onClick={close}>
-            <Ic.Pulse />
-            <span>Activity</span>
-          </Link>
+        <div className="pop" role="menu" aria-label="Account">
+          {user?.email && <div className="lab">{user.email}</div>}
           <Link to="/settings" className="opt" role="menuitem" onClick={close}>
             <Ic.Gear />
             <span>Settings</span>
           </Link>
+          <Link to="/activity" className="opt" role="menuitem" onClick={close}>
+            <Ic.Pulse />
+            <span>Activity</span>
+          </Link>
+          <hr />
+          <div className="themes" role="radiogroup" aria-label="Theme">
+            {THEMES.map((x) => (
+              <button key={x.t} type="button" role="radio" aria-checked={theme === x.t} onClick={() => setTheme(x.t)}>
+                {x.icon}
+                {x.label}
+              </button>
+            ))}
+          </div>
           <hr />
           <button
             type="button"

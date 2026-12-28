@@ -497,3 +497,61 @@ async fn overview_and_enterprise_numbers_come_from_the_tables() {
     let Json(free) = workspaces::slug_available(State(st.clone()), h(&owner.token), Query(serde_json::from_value(json!({ "slug": "admin" })).unwrap())).await.unwrap();
     assert_eq!(free["available"], false);
 }
+
+#[tokio::test]
+async fn a_design_link_opens_for_anyone_until_it_is_turned_off() {
+    use super::designs;
+    let st = st!();
+    let (ws, _, owner, _, member) = crew(&st).await;
+    let ada = person(&st, "ada").await;
+    let make = |p: &Person| {
+        let (st, token) = (st.clone(), p.token.clone());
+        async move {
+            let Json(t) = conversations::create_conversation(State(st), h(&token), body(json!({ "title": "Shop" }))).await.unwrap();
+            serde_json::to_value(&t).unwrap()["_id"].as_str().unwrap().parse::<Uuid>().unwrap()
+        }
+    };
+    let draw = |owner: Uuid, id: Uuid| {
+        let root = super::agent::workspace_path_for(&st, &owner, &id, None).unwrap();
+        async move {
+            let w = crate::agent::tools::Workspace::new(root).unwrap();
+            let boards = json!([{ "id": "cart", "name": "Cart", "html": "<style>a{}</style><p>Cart</p>", "notes": "a private note" }]);
+            crate::agent::design::dispatch(&w, "design_canvas", &json!({ "slug": "shop", "title": "Shop", "brief": "a private brief", "artboards": boards })).await.unwrap();
+        }
+    };
+    let id = make(&ada).await;
+    draw(ada.id, id).await;
+    let at = || Path((id, "shop".to_owned()));
+    let token = |v: Value| v["token"].as_str().map(str::to_owned);
+
+    // Off until its owner turns it on; asked twice, it is the same link.
+    let Json(v) = designs::link(State(st.clone()), at(), h(&ada.token)).await.unwrap();
+    assert_eq!(v, json!({ "token": null, "mine": true }));
+    assert!(designs::publish(State(st.clone()), at(), h(&member.token)).await.is_err());
+    let Json(v) = designs::publish(State(st.clone()), at(), h(&ada.token)).await.unwrap();
+    let link = token(v).unwrap();
+    let Json(v) = designs::publish(State(st.clone()), at(), h(&ada.token)).await.unwrap();
+    assert_eq!(token(v).unwrap(), link);
+
+    // No sign-in, and nothing but the screens.
+    let (_, Json(v)) = designs::public(State(st.clone()), Path(link.clone())).await.unwrap();
+    assert_eq!(v["title"], "Shop");
+    assert!(v["pages"]["cart"].as_str().unwrap().contains("Cart"));
+    let all = v.to_string();
+    assert!(!all.contains("private") && !all.contains(&id.to_string()) && !all.contains(&ada.email));
+
+    // Off is off for good: on again is a new link.
+    designs::unpublish(State(st.clone()), at(), h(&ada.token)).await.unwrap();
+    assert_eq!(status(&designs::public(State(st.clone()), Path(link.clone())).await.err().unwrap()), StatusCode::NOT_FOUND);
+    let Json(v) = designs::publish(State(st.clone()), at(), h(&ada.token)).await.unwrap();
+    assert_ne!(token(v).unwrap(), link);
+
+    // A team's policy keeps links inside unless it allows them, and closing it closes them.
+    let team_task = make(&owner).await;
+    sqlx::query("update conversations set workspace_id = $2 where id = $1").bind(team_task).bind(ws).execute(&st.db).await.unwrap();
+    draw(owner.id, team_task).await;
+    let e = designs::publish(State(st.clone()), Path((team_task, "shop".to_owned())), h(&owner.token)).await.err().unwrap();
+    assert_eq!(status(&e), StatusCode::FORBIDDEN);
+    sqlx::query("insert into design_links (token, conversation_id, slug) values ($1, $2, 'shop')").bind(format!("t{}", team_task.simple())).bind(team_task).execute(&st.db).await.unwrap();
+    assert_eq!(status(&designs::public(State(st.clone()), Path(format!("t{}", team_task.simple()))).await.err().unwrap()), StatusCode::NOT_FOUND);
+}

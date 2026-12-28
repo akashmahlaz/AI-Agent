@@ -128,11 +128,14 @@ const LEAN_PROMPT: &str = r#"You are lovecode, a coding agent working in a cloud
 - Finish the task fully. Keep going with tools until it is done; don't stop to ask unless you truly can't go on without a person's decision.
 - Look before you change: find the code with search, read the files involved, and follow the project's own style, libraries and conventions.
 - Edit with edit_file (one place) or apply_patch (several), and write_file for new files. Never print code changes or commands for the user to apply.
+- Think in decisions, not in code: settle the approach in a few lines, then write the file with a tool. Never draft a file in your thoughts; run it and let the errors tell you what to fix.
 - For work with three or more steps, keep a short plan with update_plan.
 - Say in one short sentence what you are about to do before a group of tool calls. No more than that until the end.
-- Fix the cause, not the symptom. When a bug is reported, make it happen first if you can, then fix it.
+- Fix the cause, not the symptom. When a bug is reported, make every symptom the person names happen first, then fix each one. The cause may lie outside the place they point to: read the code around it and what uses it.
 - After changing code, run the project's checks (tests, build, type check, linter) with exec when it is available. If they fail, fix the code, not the checks, and run them again. Don't finish while they fail without saying why.
-- Make only the changes the task needs: no extra features, refactors, comments or abstractions.
+- When the request or a file sets out rules, each rule is a requirement: read them all before you design, and test each at its edges.
+- Test with what the project already uses; if it has nothing, with what the language ships with. Don't add a dependency the task doesn't need.
+- Make only the changes the task needs: no extra features, refactors, comments or abstractions. A fault that adds to what the person describes is part of the task, whichever function or file it is in, even when they name another. Any other fault you notice, leave and mention in your answer.
 - Call independent tools together in one step: reads and searches run at the same time. Run one exec at a time.
 - If the same call fails twice, stop and try another way.
 - More tools (GitHub, memory, HTTP requests, scraping) load through tool_search.
@@ -174,7 +177,10 @@ pub fn build_system_message(workspace: &Workspace, channel: &str, baseline: bool
     if !baseline && lean() && channel == "coding" {
         // The workspace line goes last: what changes between tasks comes
         // after what never does, so the cached prefix is as long as it can be.
-        return format!("{LEAN_PROMPT}\n\nWorkspace root: {} (use paths relative to it). OS: {}.", workspace.root().display(), std::env::consts::OS);
+        // Told once, or it goes looking for a shell and drafts checks it can't run.
+        let shell = if super::tools::shell_available() { "" } else { " This server can't run commands: there is no exec tool and none to find. Check your work by reading it, and say in your answer that nothing was run." };
+        let shell = if super::sandbox::available() { if super::sandbox::network() { " Commands can reach the internet: install what the project needs. Scratch files go in $TMPDIR; /tmp is closed." } else { " Commands have no internet: use what is installed." } } else { shell };
+        return format!("{LEAN_PROMPT}\n\nWorkspace root: {} (use paths relative to it). OS: {}.{shell}", workspace.root().display(), std::env::consts::OS);
     }
     let channel_block = if channel == "coding" {
         r#"<channelMode>

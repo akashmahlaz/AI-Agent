@@ -10,47 +10,8 @@ import { AVATAR_GRADIENTS, SESSIONS, TIME_ZONES, type SignedIn } from '../settin
 import s from '../settings.module.css'
 import { cx, emailOk, Sec, useStore } from '../store'
 import { savePref } from '@/lib/prefs'
+import { useTheme } from '@/lib/theme'
 import { addPasskey as makePasskey, type Passkey as PasskeyRow } from '@/lib/passkey'
-
-type Theme = 'light' | 'dark' | 'system'
-
-const readTheme = (): Theme => {
-  try {
-    const t = localStorage.getItem('lc-theme')
-    return t === 'dark' || t === 'system' ? t : 'light'
-  } catch {
-    return 'light'
-  }
-}
-
-/** Light, dark or the system's choice, kept in localStorage "lc-theme". */
-function useTheme() {
-  const [theme, setTheme] = useState<Theme>(readTheme)
-  // The sidebar's moon button changes the theme too; follow it.
-  useEffect(() => {
-    const mo = new MutationObserver(() => setTheme(readTheme()))
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
-    return () => mo.disconnect()
-  }, [])
-  useEffect(() => {
-    if (theme !== 'system') return
-    const mq = matchMedia('(prefers-color-scheme: dark)')
-    const apply = () => document.documentElement.classList.toggle('dark', mq.matches)
-    apply()
-    mq.addEventListener('change', apply)
-    return () => mq.removeEventListener('change', apply)
-  }, [theme])
-  const choose = (t: Theme) => {
-    try {
-      savePref('lc-theme', t)
-    } catch {
-      /* private mode: the choice lasts for this page only */
-    }
-    setTheme(t)
-    document.documentElement.classList.toggle('dark', t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches))
-  }
-  return [theme, choose] as const
-}
 
 /** The five avatar colours, by the names the server keeps (PATCH /auth/me avatarColor). */
 const AVATAR_NAMES = ['sunrise', 'rose', 'violet', 'sky', 'mint'] as const
