@@ -53,6 +53,7 @@ export interface Design {
   versionAt: string
   versionBy: string
   picked: string | null
+  handoff?: string[]
   artboards: Artboard[]
   tweaks: Tweak[]
   comments: DesignComment[]
@@ -156,7 +157,7 @@ export const saveArtboard = (id: string, slug: string, aid: string, html: string
 export const patchDesign = (
   id: string,
   slug: string,
-  body: Partial<{ title: string; artboards: Artboard[]; pages: Record<string, string>; tweaks: Tweak[]; comments: DesignComment[]; picked: string | null }>,
+  body: Partial<{ title: string; artboards: Artboard[]; pages: Record<string, string>; tweaks: Tweak[]; comments: DesignComment[]; picked: string | null; handoff: string[] }>,
 ) => send<{ design: Design }>(`${base(id)}/designs/${slug}`, 'PATCH', body)
 
 export const addComment = (

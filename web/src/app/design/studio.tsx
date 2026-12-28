@@ -174,16 +174,28 @@ export default function DesignStudio(p: StudioProps) {
   })
   const design = full.data?.design ?? null
   const pages = useMemo(() => full.data?.pages ?? {}, [full.data])
+  const systemTokens = list.data?.system?.tokens
 
   // A newer copy on the server (the designer drew again): fetch it.
   const remoteAt = list.data?.designs.find((x) => x.slug === slug)?.updatedAt
+  const loadedAt = full.data?.design.updatedAt
+  const refetchFull = full.refetch
   useEffect(() => {
-    if (remoteAt && full.data && !full.isFetching && remoteAt > full.data.design.updatedAt) void full.refetch()
-  }, [remoteAt, full])
+    if (remoteAt && loadedAt && !full.isFetching && remoteAt > loadedAt) void refetchFull()
+  }, [remoteAt, loadedAt, full.isFetching, refetchFull])
 
   // Screens in rows by group; a redrawn screen shows its draft in place.
   const mine = useMemo(() => drawing.filter((d) => d.slug === slug), [drawing, slug])
   const [heights, setHeights] = useState<Record<string, number>>({})
+  const [overflows, setOverflows] = useState<Record<string, boolean>>({})
+  const frameObservers = useRef(new Map<string, ResizeObserver>())
+  useEffect(() => {
+    const obs = frameObservers.current
+    return () => {
+      for (const ro of obs.values()) ro.disconnect()
+      obs.clear()
+    }
+  }, [])
   const lay = useMemo(() => {
     const boards = design?.artboards ?? []
     const items: { a: Artboard; draft?: DraftBoard }[] = boards.map((a) => ({
@@ -459,7 +471,7 @@ export default function DesignStudio(p: StudioProps) {
   const undo = useRef<{ slug: string; aid: string; html: string }[]>([])
   const srcOf = (aid: string, html: string) => {
     const h = held.current.get(aid)
-    const doc = h?.html === html ? h.doc : prepare(html, design?.tweaks ?? []) + (loads[aid] ? `<!--${loads[aid]}-->` : '')
+    const doc = h?.html === html ? h.doc : prepare(html, design?.tweaks ?? [], systemTokens) + (loads[aid] ? `<!--${loads[aid]}-->` : '')
     docs.current.set(aid, doc)
     return doc
   }
@@ -1023,6 +1035,11 @@ export default function DesignStudio(p: StudioProps) {
               <header style={{ fontSize: 15 / Math.max(view.z, 0.3) }} title={[`${a.name} · ${a.width} × ${a.height}`, a.notes].filter(Boolean).join('\n')}>
                 <b>{a.name}</b>
                 {sized && <span>{draft ? 'Drawing…' : `${a.width} × ${a.height}`}</span>}
+                {overflows[a.id] && !draft && (
+                  <span className="dz-ovf" title="Content is wider than this artboard">
+                    Overflow
+                  </span>
+                )}
                 {picking && (
                   <i className="dz-tick" aria-label={on ? 'Picked' : 'Not picked'}>
                     <Ic.Check s={13} />
@@ -1042,17 +1059,31 @@ export default function DesignStudio(p: StudioProps) {
                       height={h}
                       ref={(n) => {
                         if (n) frames.current.set(a.id, n)
-                        else frames.current.delete(a.id)
+                        else {
+                          frames.current.delete(a.id)
+                          frameObservers.current.get(a.id)?.disconnect()
+                          frameObservers.current.delete(a.id)
+                        }
                       }}
                       onLoad={(e) => {
                         const d = e.currentTarget.contentDocument
                         // Loaded again while it held a hand-made change: show the saved page.
                         if (held.current.delete(a.id)) setLoads((l) => ({ ...l, [a.id]: (l[a.id] ?? 0) + 1 }))
-                        if (d?.documentElement)
-                          setHeights((hs) => ({
-                            ...hs,
-                            [a.id]: d.documentElement.scrollHeight,
-                          }))
+                        const root = d?.documentElement
+                        if (root) {
+                          const measure = () => {
+                            const nextH = root.scrollHeight
+                            const hasOverflow = root.scrollWidth > a.width + 2
+                            setHeights((hs) => (hs[a.id] === nextH ? hs : { ...hs, [a.id]: nextH }))
+                            setOverflows((ov) => (ov[a.id] === hasOverflow ? ov : { ...ov, [a.id]: hasOverflow }))
+                          }
+                          measure()
+                          void d.fonts?.ready?.then(measure)
+                          frameObservers.current.get(a.id)?.disconnect()
+                          const ro = new ResizeObserver(measure)
+                          ro.observe(root)
+                          frameObservers.current.set(a.id, ro)
+                        }
                         if (point?.aid === a.id) {
                           const el = d?.querySelector(point.selector)
                           setMark(el ? { aid: a.id, box: el.getBoundingClientRect() } : null)
@@ -1187,7 +1218,7 @@ export default function DesignStudio(p: StudioProps) {
         </div>
       )}
       {toast && <div className="dz-toast">{toast}</div>}
-      {play && design && <Play design={design} pages={pages} start={play} onClose={() => setPlay(null)} />}
+      {play && design && <Play design={design} pages={pages} systemTokens={systemTokens} start={play} onClose={() => setPlay(null)} />}
     </div>
   )
 }
@@ -1221,7 +1252,7 @@ function TweakRow({ t, onChange }: { t: Tweak; onChange: (v: unknown) => void })
 /** The screens as a working prototype: fields take typing, and anything with
  * data-go (or a link to "#<screen>", or a form's submit) goes to that screen.
  * The page still runs no script; the canvas listens from outside. */
-function Play({ design, pages, start, onClose }: { design: Design; pages: Record<string, string>; start: string; onClose: () => void }) {
+function Play({ design, pages, systemTokens, start, onClose }: { design: Design; pages: Record<string, string>; systemTokens?: Record<string, string>; start: string; onClose: () => void }) {
   const [trail, setTrail] = useState([start])
   const stage = useRef<HTMLDivElement>(null)
   const [z, setZ] = useState(1)
@@ -1304,7 +1335,7 @@ function Play({ design, pages, start, onClose }: { design: Design; pages: Record
           <iframe
             title={a.name}
             sandbox="allow-same-origin allow-forms"
-            srcDoc={prepare(pages[a.id] ?? '', design.tweaks)}
+            srcDoc={prepare(pages[a.id] ?? '', design.tweaks, systemTokens)}
             width={a.width}
             height={a.height}
             style={{ transform: `scale(${z})` }}

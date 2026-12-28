@@ -37,6 +37,8 @@
 .lcw .col.designing .composer .chip.effort:not(:where(.kit *)) { display: none; }
 .lcw .col.designing .dz-ideas { justify-content: flex-start; }
 .lcw .col.designing .dz-buildbar { flex-wrap: wrap; }
+.lcw .col.designing .ccard .acts:not(form) { flex-direction: column; align-items: stretch; }
+.lcw .col.designing .ccard .acts:not(form) .btn { width: 100%; }
 @container (max-width: 900px) {
   .lcw .col.designing:not(:where(.kit *)) { --dzw: 100%; }
   .lcw .col.designing .dsbay { left: 0; bottom: auto; height: 52vh; border-left: 0; border-bottom: 1px solid var(--line); }
@@ -105,15 +107,16 @@
 @media (max-width: 760px) { .lcw .col.newdesign .empty:not(:where(.kit *)) { padding: 0 12px 12px; } }
 
 /* the line above the box: what the designer is doing, then what came of it */
-.lcw .dz-bar { max-width: 780px; margin: 0 auto 10px; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 6px 4px 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 10px 26px -16px #2a1a4a44; font-size: 13.5px; color: var(--soft); animation: dz-pop .3s ease; }
+.lcw .dz-bar { max-width: 780px; margin: 0 auto 8px; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 5px 6px 5px 12px; border-radius: 11px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 6px 18px -12px #2a1a4a38; font-size: 12.5px; line-height: 1.35; color: var(--soft); overflow: hidden; animation: dz-pop .25s ease; }
 .lcw .dz-bar b { color: var(--ink); font-weight: 500; }
-.lcw .dz-bar > span:nth-child(2) { flex: 1; }
-.lcw .dz-bar.run { background: none; border-color: transparent; box-shadow: none; min-height: 32px; padding: 0 2px 0 6px; }
-.lcw .dz-bar.run > span:first-child { flex: 1; }
+.lcw .dz-bar > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lcw .dz-bar.run { background: none; border-color: transparent; box-shadow: none; min-height: 28px; padding: 0 2px 0 6px; }
+.lcw .dz-bar.run > span:first-child { flex: 1; min-width: 0; }
 .lcw .dz-bar.run b:not(:where(.kit *)) { color: inherit; }
-.lcw .dz-bar .ok { color: var(--add); font-weight: 600; }
-.lcw .dz-bar button { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; color: var(--soft); }
+.lcw .dz-bar .ok { color: var(--add); font-weight: 600; flex: none; }
+.lcw .dz-bar button { height: 24px; padding: 0 8px; border-radius: 7px; font-size: 12px; color: var(--soft); flex: none; }
 .lcw .dz-bar button:hover { background: var(--hover); color: var(--ink); }
+.lcw .dz-bar .dz-x { width: 24px; padding: 0; display: grid; place-items: center; font-size: 14px; line-height: 1; }
 .lcw .dz-ideas { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 780px; margin: 0 auto 8px; }
 .lcw .dz-ideas button { height: 28px; padding: 0 11px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-size: 12.5px; color: var(--soft); }
 .lcw .dz-ideas button:hover { color: var(--ink); }
@@ -128,7 +131,7 @@
 .lcw .dz-btn.pri i { width: 8px; height: 8px; border-radius: 50%; background: conic-gradient(from 200deg, #ff8a5c, #ff5c8a, #7a8cff, #ffb35c, #ff8a5c); }
 
 /* the design handed to the team, at the end of the task */
-.lcw .dz-card { max-width: 780px; margin: 0 auto 200px; padding: 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); display: flex; flex-direction: column; gap: 10px; animation: dz-pop .5s ease; }
+.lcw .dz-card { max-width: 780px; margin: 12px auto 24px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); display: flex; flex-direction: column; gap: 10px; animation: dz-pop .35s ease; }
 .lcw .dz-card .h { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
 .lcw .dz-card .h b { font-weight: 500; }
 .lcw .dz-card .h small { color: var(--faint); margin-left: auto; font-size: 12px; }

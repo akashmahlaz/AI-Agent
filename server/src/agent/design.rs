@@ -189,6 +189,9 @@ pub struct Manifest {
     pub version_by: String,
     #[serde(default)]
     pub picked: Option<String>,
+    /// Artboard ids handed off to the build team (persisted on disk, not browser storage).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handoff: Vec<String>,
     #[serde(default)]
     pub artboards: Vec<Artboard>,
     #[serde(default)]
@@ -381,6 +384,8 @@ pub struct Patch {
     pub comments: Option<Vec<Comment>>,
     #[serde(default)]
     pub picked: Option<Option<String>>,
+    #[serde(default)]
+    pub handoff: Option<Vec<String>>,
 }
 
 pub fn patch(ws: &Workspace, slug: &str, p: Patch, by: &str) -> Result<Manifest> {
@@ -431,9 +436,26 @@ pub fn patch(ws: &Workspace, slug: &str, p: Patch, by: &str) -> Result<Manifest>
         }
         m.picked = picked;
     }
+    if let Some(handoff) = p.handoff {
+        let mut clean = Vec::new();
+        for id in handoff {
+            if !m.artboards.iter().any(|a| a.id == id) {
+                bail!("no artboard {id}");
+            }
+            if !clean.contains(&id) {
+                clean.push(id);
+            }
+        }
+        m.handoff = clean;
+        if !m.handoff.is_empty() && m.picked.is_none() {
+            m.picked = m.handoff.first().cloned();
+        }
+    }
     m.updated_at = Utc::now().to_rfc3339();
     write_manifest(ws, &m)?;
-    if let Some(id) = m.picked.clone() {
+    if !m.handoff.is_empty() {
+        write_handoff_many(ws, &m, &m.handoff)?;
+    } else if let Some(id) = m.picked.clone() {
         write_handoff(ws, &m, &id)?;
     }
     Ok(m)
@@ -541,6 +563,14 @@ pub fn tool_definitions() -> Vec<Value> {
 
             } }
         } }),
+        json!({ "type": "function", "function": {
+            "name": "finish_design",
+            "description": "Run the design compiler on the saved canvas and mark the design complete. Checks that all planned screens exist, all screen-to-screen links resolve, HTML/CSS is complete, and no fixed-width overflow traps exist. Call this after drawing your last screen and before writing your final summary.",
+            "parameters": { "type": "object", "additionalProperties": false, "required": ["slug"], "properties": {
+                "slug": { "type": "string", "description": "The canvas slug to verify and finish." },
+                "summary": { "type": "string", "description": "Optional 2-3 sentence summary of what you drew." }
+            } }
+        } }),
     ]
 }
 
@@ -634,6 +664,7 @@ fn canvas(ws: &Workspace, input: &Value) -> Result<Value> {
         }
         m.artboards.clear();
         m.picked = None;
+        m.handoff.clear();
     }
     let mut written = Vec::new();
     for (i, a) in args.artboards.into_iter().enumerate() {
@@ -704,17 +735,142 @@ fn canvas(ws: &Workspace, input: &Value) -> Result<Value> {
     }
     m.updated_at = now;
     write_manifest(ws, &m)?;
+    let board_ids: std::collections::HashSet<&str> = m.artboards.iter().map(|a| a.id.as_str()).collect();
+    let all_artboards: Vec<Value> = m
+        .artboards
+        .iter()
+        .map(|a| json!({ "id": a.id, "name": a.name }))
+        .collect();
+    let broken_links: Vec<Value> = m
+        .artboards
+        .iter()
+        .flat_map(|a| {
+            a.links
+                .iter()
+                .filter(|l| !board_ids.contains(l.to.as_str()))
+                .map(|l| json!({ "from": a.id, "to": l.to }))
+        })
+        .collect();
+    let link_note = if broken_links.is_empty() {
+        String::new()
+    } else {
+        " Note: `brokenLinks` lists `links[].to` targets not yet on the canvas—draw those screens or update the link IDs before finishing."
+            .to_owned()
+    };
     Ok(json!({
         "slug": slug,
         "path": format!("{ROOT}/{slug}"),
         "artboards": written,
         "totalArtboards": m.artboards.len(),
+        "allArtboards": all_artboards,
+        "brokenLinks": broken_links,
         "version": m.version,
         "note": format!(
-            "Saved {} artboard(s) to canvas `{slug}` ({} total on canvas). If you have more planned screens or options left to draw, keep calling `design_canvas` with mode \"merge\" and slug \"{slug}\" right now. Only write your final 2-3 sentence summary once every planned screen is drawn.",
+            "Saved {} artboard(s) to canvas `{slug}` ({} total on canvas). If you have more planned screens or options left to draw, keep calling `design_canvas` with mode \"merge\" and slug \"{slug}\" right now. Only write your final 2-3 sentence summary once every planned screen is drawn.{link_note}",
             written.len(),
             m.artboards.len()
         )
+    }))
+}
+
+static FIXED_WIDTH_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:^|[;{\s])(?:min-)?width\s*:\s*(\d{3,4})px").unwrap());
+
+/// Deterministic server-side design compiler: validates that a saved canvas
+/// has all planned screens, zero broken links, complete HTML/CSS, and no
+/// obvious fixed-width overflow traps before allowing solo Design Mode to finish.
+pub fn audit(ws: &Workspace, slug: &str, min_screens: usize, pending_plan_steps: usize) -> Result<Value> {
+    let m = read_manifest(ws, slug)?;
+    let d = dir(ws, slug)?;
+    let mut errors: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+
+    if pending_plan_steps > 0 {
+        errors.push(format!(
+            "{pending_plan_steps} planned step(s) in `update_plan` are not marked `done`. Draw the remaining screen(s) with `design_canvas` (mode: \"merge\") and mark each step `done`."
+        ));
+    }
+    if m.artboards.is_empty() {
+        errors.push(format!("Canvas `{slug}` has no saved artboards yet. Call `design_canvas` first."));
+    } else if min_screens > 1 && m.artboards.len() < min_screens {
+        errors.push(format!(
+            "Canvas `{slug}` only has {} artboard(s), but this brief expects at least {min_screens} screens/options. Draw the remaining screen(s) with `design_canvas` (mode: \"merge\", slug: \"{slug}\").",
+            m.artboards.len()
+        ));
+    }
+
+    let board_ids: std::collections::HashSet<&str> = m.artboards.iter().map(|a| a.id.as_str()).collect();
+    let broken: Vec<String> = m
+        .artboards
+        .iter()
+        .flat_map(|a| {
+            a.links
+                .iter()
+                .filter(|l| !board_ids.contains(l.to.as_str()))
+                .map(|l| format!("{} -> {}", a.id, l.to))
+        })
+        .collect();
+    if !broken.is_empty() {
+        errors.push(format!(
+            "Broken screen link(s): {}. Draw the missing target screen(s) or fix `links[].to` so every link resolves to an existing artboard id.",
+            broken.join(", ")
+        ));
+    }
+
+    for a in &m.artboards {
+        let path = d.join(format!("{}.html", a.id));
+        let Ok(html) = std::fs::read_to_string(&path) else {
+            errors.push(format!("Missing HTML file for artboard `{}` (`{}`).", a.name, a.id));
+            continue;
+        };
+        let trimmed = html.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if trimmed.len() < 400 {
+            errors.push(format!(
+                "Artboard `{}` (`{}`) HTML is too short ({} bytes) and looks incomplete. Redraw it with full real content.",
+                a.name,
+                a.id,
+                trimmed.len()
+            ));
+        }
+        if !lower.contains("<style") {
+            errors.push(format!(
+                "Artboard `{}` (`{}`) is missing inline `<style>` CSS.",
+                a.name, a.id
+            ));
+        }
+        if (lower.contains("<html") && !lower.contains("</html>")) || (lower.contains("<body") && !lower.contains("</body>")) {
+            errors.push(format!(
+                "Artboard `{}` (`{}`) appears truncated (missing closing `</body>`/`</html>`). Redraw it cleanly under 10,000 characters.",
+                a.name, a.id
+            ));
+        }
+        if a.width <= 500 {
+            for cap in FIXED_WIDTH_RE.captures_iter(trimmed) {
+                if let Some(px) = cap.get(1).and_then(|g| g.as_str().parse::<u32>().ok()) {
+                    if px > a.width + 20 {
+                        warnings.push(format!(
+                            "Artboard `{}` ({}px wide) uses a fixed CSS width of {}px, which may overflow horizontally.",
+                            a.id, a.width, px
+                        ));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let ok = errors.is_empty();
+    Ok(json!({
+        "ok": ok,
+        "slug": slug,
+        "artboards": m.artboards.len(),
+        "errors": errors,
+        "warnings": warnings,
+        "note": if ok {
+            "Design verification passed. Write your concise 2-3 sentence summary now."
+        } else {
+            "Design verification failed. Fix every item in `errors` using `design_canvas` / `update_plan`, then call `finish_design` again."
+        }
     }))
 }
 
@@ -823,12 +979,16 @@ pub fn prompt(req: &DesignReq, ws: &Workspace, has_repo: bool) -> String {
                         "Draw one strong direction: every screen the brief needs (usually 2 to 5), named the way a person would name them (Cart, Pay, Paid), each with a one-line note on its idea. The person asks for other options afterwards if they want them.",
                     );
                 }
-                text.push_str(" Avoid generic templates: the design needs one specific, memorable idea that fits the brief.");
+                text.push_str(
+                    " Craft rules: commit to one distinctive visual direction (intentional display + body font pairing from Google Fonts, clear typographic hierarchy with 2 weights, one dominant surface and one purposeful accent color reserved for primary actions/active states). \
+                     Avoid generic AI templates: no decorative purple gradients or glowing blobs, no all-caps spaced eyebrow kickers, no identical 4-card filler grids, no vague placeholder copy—use realistic domain nouns and concrete numbers. \
+                     Layout safety: every element must fit cleanly inside the artboard width (`box-sizing: border-box`, `min-width: 0` on flex/grid children, wrapping text, never fixed pixel widths wider than the artboard, zero overlapping text).",
+                );
                 text.push_str(
                     "\nBefore you draw: if the brief leaves out something that would change the whole design (who it is for, phone or desktop, the feel), ask one question with `ask_user` first, \
                      with two or three short options and \"Decide for me\" as the last one; on \"Decide for me\", pick and say in one line what you picked. If the brief is clear enough, don't ask. \
-                     When you can, call `update_plan` with the screens you'll draw, one step each, and mark each done as you draw it. \
-                     After the last screen, reply in two or three plain sentences: what you drew and the idea behind it, with no lists of files.",
+                     Before drawing your first screen, call `update_plan` with the exact screens you'll draw (one step per screen), and mark each step `done` as you draw it. \
+                     When every screen is drawn and linked, call `finish_design` with the canvas `slug` to verify the work; only after `finish_design` returns `ok: true` reply in two or three plain sentences: what you drew and the idea behind it, with no lists of files.",
                 );
             }
         }

@@ -309,8 +309,9 @@ export async function followRun(
   onEvents: (events: MessagePart[]) => void,
   signal: AbortSignal,
 ): Promise<void> {
+  const MAX_ATTEMPTS = 8
   let lastSeq = 0
-  for (let attempt = 0; attempt < 5 && !signal.aborted; attempt++) {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS && !signal.aborted; attempt++) {
     try {
       const res = await fetch(`${API_URL}/agent/runs/${runId}/sse?last_seq=${lastSeq}`, {
         headers: { Authorization: `Bearer ${getToken() ?? ''}`, Accept: 'text/event-stream' },
@@ -348,7 +349,12 @@ export async function followRun(
             /* keep-alive or partial frame */
           }
         }
-        if (batch.length) onEvents(batch)
+        if (batch.length) {
+          // Reset retry budget whenever live progress arrives so long runs
+          // surviving multiple proxy idle timeouts never exhaust retries.
+          attempt = 0
+          onEvents(batch)
+        }
       }
       if (sawTerminal) return
       // Stream closed cleanly without a terminal event (proxy timeout / restart):
@@ -356,8 +362,9 @@ export async function followRun(
       throw new Error('stream closed before done')
     } catch (err) {
       if (signal.aborted) return
-      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)))
-      if (attempt === 4) throw err
+      const delay = Math.min(5000, 500 * 2 ** attempt)
+      await new Promise((r) => setTimeout(r, delay))
+      if (attempt === MAX_ATTEMPTS - 1) throw err
     }
   }
 }
