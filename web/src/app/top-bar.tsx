@@ -10,6 +10,7 @@ import { ago } from '@/lib/time'
 import { Elapsed } from './elapsed'
 import type { PrInfo } from './reply'
 import { useWorkspaceId } from './org/workspace'
+import { previewQuery } from './preview/data'
 import { projectsQuery } from './projects/data'
 import { SaveCode } from './save-code'
 import { Ship } from './ship'
@@ -29,6 +30,9 @@ export interface TaskBar {
   /** Changes in the task's workspace, when there are any. */
   counts: ChangeCounts | null
   panelOpen: boolean
+  /** The running app beside the chat. */
+  previewOpen: boolean
+  onPreview: () => void
   /** Review +N −M: opens the review panel. */
   onReview: () => void
   /** With no changes yet, the files panel instead. */
@@ -52,12 +56,25 @@ export function TopBar({ task, extra }: { task: TaskBar | null; extra?: ReactNod
       {extra}
       {task && (
         <>
+          <PreviewButton task={task} />
           <ReviewButton task={task} />
           {!task.conversation.repo && <SaveCode id={task.conversation._id} title={task.conversation.title} busy={task.busy} />}
           {task.conversation.repo && <Ship id={task.conversation._id} title={task.conversation.title} busy={task.busy} changed={!!task.counts} onAsk={task.onAsk} />}
         </>
       )}
     </div>
+  )
+}
+
+/** Shown once the task has an app to run. */
+function PreviewButton({ task }: { task: TaskBar }) {
+  const { data } = useQuery(previewQuery(task.conversation._id))
+  if (!task.previewOpen && !data?.found) return null
+  return (
+    <button type="button" className="review" aria-pressed={task.previewOpen} aria-label="Preview" title="See the app running" onClick={task.onPreview}>
+      <Ic.Globe />
+      <span className="lbl">Preview</span>
+    </button>
   )
 }
 

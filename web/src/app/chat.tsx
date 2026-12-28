@@ -41,7 +41,7 @@ export interface ChatProps {
   /** The task's workspace changes, for Review +N −M. */
   counts?: ChangeCounts | null
   /** The side panels: review and files. */
-  panel?: { open: boolean; onReview: (path?: string) => void; onFiles: () => void; onPreload?: () => void }
+  panel?: { open: boolean; preview: boolean; onPreview: () => void; onReview: (path?: string) => void; onFiles: () => void; onPreload?: () => void }
   /** A message to send from outside the composer (the design canvas). */
   outbox?: { prompt: string; design?: DesignRun; n: number }
   /** The task's designs, for the composer's Design option. */
@@ -208,7 +208,7 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
         // The run may have changed files: refresh the panels and the counts.
         if (conversationId)
           void queryClient.invalidateQueries({
-            predicate: (q) => ['files', 'changes', 'new-file', 'ship'].includes(q.queryKey[0] as string) && q.queryKey[1] === conversationId,
+            predicate: (q) => ['files', 'changes', 'new-file', 'ship', 'preview'].includes(q.queryKey[0] as string) && q.queryKey[1] === conversationId,
           })
         void queryClient.invalidateQueries({ queryKey: ['runs'] })
         await queryClient.invalidateQueries({ queryKey: conversationsQuery.queryKey })
@@ -473,6 +473,8 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
                 pr,
                 counts,
                 panelOpen: !!panel?.open,
+                previewOpen: !!panel?.preview,
+                onPreview: () => panel?.onPreview(),
                 onReview: () => panel?.onReview(),
                 onFiles: () => panel?.onFiles(),
                 onPreload: panel?.onPreload,

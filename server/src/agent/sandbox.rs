@@ -104,6 +104,19 @@ pub struct Extra {
     /// The environment's machine size (`s`, `m`, `l`): the task's CPU and
     /// memory caps.
     pub machine: Option<String>,
+    /// A preview: the port the app may listen on, and how the server gets in.
+    pub serve: Option<Serve>,
+}
+
+/// The way in to an app running in a sandbox (agent/preview.rs).
+#[derive(Clone, Debug)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub struct Serve {
+    pub port: u16,
+    /// Linux: a socket the server listens on by name, handed over already
+    /// open. The sandbox never sees its path, so it can't swap it for
+    /// another. The relay inside passes its connections to the port.
+    pub listener: Option<std::sync::Arc<std::os::unix::net::UnixListener>>,
 }
 
 /// Where the relay listens inside the sandbox, for HTTPS_PROXY.
@@ -156,6 +169,7 @@ fn bwrap_in(command: &str, root: &Path, cwd: &Path, extra: &Extra) -> Command {
     // If memory runs short, the kernel should kill the agent's command,
     // never the server: raise this process tree's OOM score first.
     let script = "echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec /bin/sh -c \"$0\"";
+    let mut handed = None;
     match (&extra.proxy_socket, relay_exe()) {
         (Some(sock), Ok(exe)) => {
             let proxy = format!("http://{RELAY_ADDR}");
@@ -172,9 +186,21 @@ fn bwrap_in(command: &str, root: &Path, cwd: &Path, extra: &Extra) -> Command {
                 .args(["--", RELAY_BIN, crate::env::proxy::RELAY_ARG, RELAY_SOCK, "/bin/sh", "-c", script])
                 .arg(command);
         }
-        _ => {
-            cmd.args(["--", "/bin/sh", "-c", script]).arg(command);
-        }
+        _ => match (extra.serve.as_ref().and_then(|s| Some((s.port, s.listener.clone()?))), relay_exe()) {
+            (Some((port, listener)), Ok(exe)) => {
+                use std::os::fd::AsRawFd;
+                let fd = listener.as_raw_fd();
+                cmd.arg("--ro-bind")
+                    .arg(exe)
+                    .arg(RELAY_BIN)
+                    .args(["--", RELAY_BIN, crate::env::proxy::SERVE_ARG, &fd.to_string(), &port.to_string(), "/bin/sh", "-c", script])
+                    .arg(command);
+                handed = Some(listener);
+            }
+            _ => {
+                cmd.args(["--", "/bin/sh", "-c", script]).arg(command);
+            }
+        },
     }
     // The task's CPU, memory and process caps: a host shell joins the
     // task's cgroup, then becomes the sandbox, so everything inside is
@@ -183,9 +209,25 @@ fn bwrap_in(command: &str, root: &Path, cwd: &Path, extra: &Extra) -> Command {
         let args: Vec<std::ffi::OsString> = cmd.as_std().get_args().map(|a| a.to_owned()).collect();
         let mut joined = Command::new("/bin/sh");
         joined.arg("-c").arg(super::limits::JOIN).arg(cgroup).arg(BWRAP).args(args);
-        return joined;
+        cmd = joined;
+    }
+    if let Some(listener) = handed {
+        hand_over(&mut cmd, listener);
     }
     cmd
+}
+
+/// Leaves an open socket open in the command (they close on exec otherwise).
+pub(crate) fn hand_over(cmd: &mut Command, listener: std::sync::Arc<std::os::unix::net::UnixListener>) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: only fcntl, which is safe between fork and exec; the closure
+    // keeps the socket open until then.
+    unsafe {
+        cmd.pre_exec(move || match libc::fcntl(listener.as_raw_fd(), libc::F_SETFD, 0) {
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        });
+    }
 }
 
 /// The binary that serves as the relay: this one (OPERON_RELAY_BIN in tests).
@@ -349,6 +391,14 @@ mod seatbelt {
         let open = network() && extra.proxy_socket.is_none();
         if open {
             profile.push_str(&net_rules());
+        }
+        if let (false, Some(serve)) = (open, &extra.serve) {
+            // Its own port, and nothing else on this Mac. An app also calls
+            // itself (a dev server's pages asking its own API).
+            let p = serve.port;
+            profile.push_str(&format!(
+                "(allow network-bind network-inbound (local ip \"localhost:{p}\"))\n(allow network-outbound (remote ip \"localhost:{p}\"))\n(allow system-socket)\n"
+            ));
         }
         let relay = extra.proxy_socket.as_ref().and_then(|s| relay_exe().ok().map(|exe| (real(s), real(&exe))));
         if let Some((sock, exe)) = &relay {
@@ -521,7 +571,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let px = crate::env::proxy::Proxy::start(crate::env::proxy::socket_path(&std::env::temp_dir(), uuid::Uuid::now_v7()), vec!["allowed.invalid".into()], tx).unwrap();
-        let extra = Extra { env: vec![("MY_SECRET".into(), "s3".into())], cache: None, cache_writable: false, proxy_socket: Some(px.socket.clone()), machine: None };
+        let extra = Extra { env: vec![("MY_SECRET".into(), "s3".into())], cache: None, cache_writable: false, proxy_socket: Some(px.socket.clone()), ..Extra::default() };
         let out = shell_in("echo $MY_SECRET; curl -sS -m 5 https://blocked.invalid/ 2>&1; echo rc=$?", &dir, &dir, &extra).output().await.unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(text.starts_with("s3\n"), "{text}");

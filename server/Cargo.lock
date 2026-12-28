@@ -2826,6 +2826,8 @@ dependencies = [
  "futures",
  "hmac",
  "html-escape",
+ "hyper",
+ "hyper-util",
  "ignore",
  "libc",
  "oauth2",

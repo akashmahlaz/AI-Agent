@@ -91,6 +91,7 @@ const HOST_EXEC_TOOLS: &[&str] = &[
     "list_background_tasks",
     "get_background_task_output",
     "kill_background_task",
+    "show_preview",
 ];
 
 /// The command an agent asked to run: in the bubblewrap sandbox when there
@@ -253,6 +254,8 @@ pub struct AgentContext {
     pub workspace_id: Option<Uuid>,
     pub run_id: Option<Uuid>,
     pub agent_key: Option<String>,
+    /// Hosts the workspace's rules let installs reach (None: no such rule).
+    pub install_hosts: Option<Vec<String>>,
 }
 
 impl AgentContext {
@@ -278,6 +281,7 @@ impl AgentContext {
             workspace_id: None,
             run_id: None,
             agent_key: None,
+            install_hosts: None,
         }
     }
 
@@ -332,7 +336,7 @@ impl AgentContext {
 /// finds one, which saves their tokens on every step of every task.
 const CORE_TOOLS: &[&str] = &[
     "read_file", "edit_file", "write_file", "apply_patch", "list_dir", "search", "tool_search", "exec",
-    "publish_changes", "spawn_subagent", "try_in_parallel", "web_search", "web_fetch", "spawn_background_task",
+    "publish_changes", "spawn_subagent", "try_in_parallel", "web_search", "web_fetch", "spawn_background_task", "show_preview",
 ];
 
 /// Tools that go with one just used: a background task brings the tools
@@ -370,6 +374,9 @@ pub fn found_tools(result: &Value) -> Vec<String> {
 
 pub fn tool_definitions(_channel: &str) -> Vec<Value> {
     let mut defs = all_tool_definitions();
+    if super::sandbox::available() {
+        defs.push(super::preview::tool_definition());
+    }
     if !shell_available() {
         defs.retain(|def| {
             let name = def
@@ -960,6 +967,7 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         "list_background_tasks" => list_background_tasks(ctx).await,
         "get_background_task_output" => get_background_task_output(ctx, input).await,
         "kill_background_task" => kill_background_task(ctx, input).await,
+        "show_preview" => super::preview::tool(ctx, input).await,
         // Networking tools
         "http_request" => http_request(ctx, input).await,
         "web_scrape" => web_scrape(ctx, input).await,
@@ -1652,7 +1660,7 @@ async fn exec(ws: &Workspace, input: &Value) -> Result<Value> {
 }
 
 /// A command's process group, ended when the call is over or cancelled.
-struct Group(Option<u32>);
+pub(crate) struct Group(pub(crate) Option<u32>);
 
 impl Drop for Group {
     fn drop(&mut self) {

@@ -447,6 +447,7 @@ pub async fn delete_conversation(
         .bind(id)
         .fetch_optional(&state.db)
         .await?;
+    crate::agent::preview::stop(id);
     audit::write(&state.db, Audit::person(auth.user_id, "task.deleted").workspace(task.workspace_id).target("task", id, title.as_deref()).req(&headers)).await?;
     Ok(Json(json!({ "ok": true })))
 }

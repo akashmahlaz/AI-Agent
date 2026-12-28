@@ -1,12 +1,13 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { Chat } from '@/app/chat'
 import { ReviewPanel, changesQuery } from '@/app/review-panel'
 import { Close, Fold } from '@/components/icons'
 import type { DesignRun } from '@/lib/design'
+
 import { useDesignMode } from '@/app/design/use-design-mode'
-import { conversationQuery } from '@/lib/queries'
+import { conversationQuery, type MessagePart } from '@/lib/queries'
 import { apiFetch } from '@/lib/api'
 import { queryClient } from '@/lib/query'
 import { splitDiff } from '@/lib/diff'
@@ -25,9 +26,12 @@ export const Route = createFileRoute('/_app/chat/$id')({
 
 // The files panel (and its editor) is a separate chunk, fetched on first open.
 const WorkspacePanel = lazy(() => import('@/components/workspace-panel'))
+const PreviewPanel = lazy(() => import('@/app/preview/panel').then((m) => ({ default: m.PreviewPanel })))
 const preload = () => void import('@/components/workspace-panel')
 // The shared thread room is its own chunk.
 const Room = lazy(() => import('@/app/delta/room').then((m) => ({ default: m.Room })))
+// Steps that can change the app's files.
+const EDITS = new Set(['write_file', 'edit_file', 'apply_patch', 'create_file', 'exec'])
 /** Each task has its own page state: the canvas of one never shows in another. */
 function TaskPage() {
   const { id } = Route.useParams()
@@ -40,7 +44,7 @@ function Task({ id }: { id: string }) {
   // Shown at once from the cache, and always checked: the task may have gone
   // on while another page was open.
   const { data } = useSuspenseQuery({ ...conversationQuery(id), staleTime: 0 })
-  const [panel, setPanel] = useState<'review' | 'files' | null>(null)
+  const [panel, setPanel] = useState<'review' | 'files' | 'preview' | null>(null)
   const [focus, setFocus] = useState<{ path?: string; n: number }>()
   const [compact, setCompact] = useState<{ busy: boolean; error?: string }>({ busy: false })
 
@@ -62,6 +66,26 @@ function Task({ id }: { id: string }) {
     send: (prompt, design) => setOutbox((o) => ({ prompt, design, n: (o?.n ?? 0) + 1 })),
     attach: (files) => setFileOutbox((o) => ({ files, n: (o?.n ?? 0) + 1 })),
   })
+  // The agent opened the app: it shows beside the chat, unless the person is
+  // looking at something else. `edits` counts the steps that changed files.
+  const [edits, setEdits] = useState(0)
+  const designing = dm.open
+  // Only a call's first event names its tool.
+  const calls = useRef(new Map<string, string>())
+  const onEvents = (events: MessagePart[]) => {
+    dm.chat.onEvents?.(events)
+    for (const e of events) {
+      const call = e.data as { toolCallId?: string; toolName?: string } | undefined
+      if (!call?.toolCallId) continue
+      if (call.toolName) calls.current.set(call.toolCallId, call.toolName)
+      const name = calls.current.get(call.toolCallId)
+      if (name === 'show_preview' && !designing && (e.type === 'tool-call-execute' || e.type === 'tool-call-output-available')) {
+        void queryClient.invalidateQueries({ queryKey: ['preview', id] })
+        if (window.innerWidth > 1100) setPanel((p) => p ?? 'preview')
+      }
+      if (e.type === 'tool-call-output-available' && name && EDITS.has(name)) setEdits((n) => n + 1)
+    }
+  }
   // Design mode takes the whole task: no side panel beside the canvas.
   useEffect(() => {
     if (dm.open) setPanel(null)
@@ -172,8 +196,11 @@ function Task({ id }: { id: string }) {
         onBusy={setBusy}
         onDesignMode={dm.toggle}
         {...dm.chat}
+        onEvents={onEvents}
         panel={{
-          open: !!panel,
+          open: panel === 'review' || panel === 'files',
+          preview: panel === 'preview',
+          onPreview: () => setPanel((p) => (p === 'preview' ? null : 'preview')),
           onReview: (path?: string) => {
             if (path) {
               setFocus((f) => ({ path, n: (f?.n ?? 0) + 1 }))
@@ -197,6 +224,11 @@ function Task({ id }: { id: string }) {
             setPanel('files')
           }}
         />
+      )}
+      {panel === 'preview' && (
+        <Suspense fallback={null}>
+          <PreviewPanel key={id} id={id} busy={busy} changed={edits} onAsk={(prompt) => setOutbox((o) => ({ prompt, n: (o?.n ?? 0) + 1 }))} onClose={() => setPanel(null)} />
+        </Suspense>
       )}
       {panel === 'files' && (
         <Suspense fallback={null}>

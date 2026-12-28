@@ -27,6 +27,10 @@ fn main() -> Result<()> {
     if args.get(1).map(String::as_str) == Some(env::proxy::RELAY_ARG) {
         env::proxy::relay_main(&args[2..]);
     }
+    // Inside a preview's, the relay that lets the server in.
+    if args.get(1).map(String::as_str) == Some(env::proxy::SERVE_ARG) {
+        env::proxy::serve_main(&args[2..]);
+    }
     // The benchmark's command line (http/bench.rs).
     if matches!(args.get(1).map(String::as_str), Some("bench-queue" | "bench-report")) {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
@@ -176,6 +180,8 @@ const DRAIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(150);
 async fn drain(agents: AgentRegistry) {
     shutdown_signal().await;
     agent::runner::DRAINING.store(true, std::sync::atomic::Ordering::SeqCst);
+    // Their open pages would hold the stop up.
+    agent::preview::stop_all();
     tracing::info!(live_runs = agents.len(), "stopping: waiting for running replies to finish");
     tokio::spawn(async {
         tokio::time::sleep(DRAIN_LIMIT + std::time::Duration::from_secs(10)).await;

@@ -21,6 +21,7 @@ mod sso_enforce;
 mod environments;
 pub(crate) mod error;
 pub(crate) mod repos;
+pub mod preview;
 mod projects;
 mod repository;
 mod ship;
@@ -364,6 +365,7 @@ pub fn router(state: AppState) -> Router {
         .merge(hub::routes())
         .merge(repos::routes())
         .merge(projects::routes())
+        .merge(preview::routes())
         .merge(notices::routes())
         .merge(status::routes())
         .merge(subscribe::routes())
@@ -418,15 +420,18 @@ pub fn router(state: AppState) -> Router {
     };
     // Browsers keep to HTTPS for a year once they've seen the site over it.
     let https = state.config.web_origin.starts_with("https://");
+    let previews = preview::Site::new(&state.config);
     let router = router.layer(cors(state));
-    if https {
+    let router = if https {
         router.layer(tower_http::set_header::SetResponseHeaderLayer::if_not_present(
             header::STRICT_TRANSPORT_SECURITY,
             HeaderValue::from_static("max-age=31536000; includeSubDomains"),
         ))
     } else {
         router
-    }
+    };
+    // Before everything else: a preview's address never reaches this app.
+    router.layer(axum::middleware::from_fn_with_state(previews, preview::by_host))
 }
 
 fn cors(state: AppState) -> CorsLayer {
