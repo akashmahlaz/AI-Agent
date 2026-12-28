@@ -232,28 +232,36 @@ export function QuestionCard({
         {err && <p role="alert">{err}</p>}
       </div>
       {!answered && onAnswer && (
-        <div className="acts">
-          {block.options.length > 0 ? (
-            block.options.map((label, i) => (
-              <button key={label} type="button" disabled={busy} className={'btn' + (i === 0 ? ' primary' : '')} onClick={() => send(label)}>
-                {label}
-              </button>
-            ))
-          ) : (
-            <form
-              className="acts"
-              onSubmit={(e) => {
-                e.preventDefault()
-                send(text)
-              }}
-            >
-              <input className="qin" value={text} onChange={(e) => setText(e.target.value)} placeholder="Your answer" aria-label="Your answer" maxLength={4000} />
-              <button type="submit" className="btn primary" disabled={busy || !text.trim()}>
-                Send
-              </button>
-            </form>
+        <>
+          {block.options.length > 0 && (
+            <div className="acts">
+              {block.options.map((label, i) => (
+                <button key={`${i}:${label}`} type="button" disabled={busy} className={'btn' + (i === 0 ? ' primary' : '')} onClick={() => send(label)}>
+                  {label}
+                </button>
+              ))}
+            </div>
           )}
-        </div>
+          <form
+            className={block.options.length > 0 ? 'acts qcustom' : 'acts'}
+            onSubmit={(e) => {
+              e.preventDefault()
+              send(text)
+            }}
+          >
+            <input
+              className="qin"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder={block.options.length > 0 ? 'Or type your own answer…' : 'Your answer'}
+              aria-label="Your answer"
+              maxLength={4000}
+            />
+            <button type="submit" className={block.options.length > 0 ? 'btn' : 'btn primary'} disabled={busy || !text.trim()}>
+              Send
+            </button>
+          </form>
+        </>
       )}
     </div>
   )

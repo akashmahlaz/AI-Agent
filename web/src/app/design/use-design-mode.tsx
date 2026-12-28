@@ -116,9 +116,17 @@ export function useDesignMode(o: {
   const onEvents = useCallback(
     (events: MessagePart[]) => {
       for (const e of events) {
+        if (e.type === 'question' || e.type === 'confirmation') {
+          setFolded(false)
+          setTab('chat')
+        }
         const d = e.data
         if (!d) continue
         if ((e.type === 'tool-call-start' || e.type === 'tool-call-input-available') && typeof d.toolName === 'string') {
+          if (d.toolName === 'ask_user') {
+            setFolded(false)
+            setTab('chat')
+          }
           const t = d.toolName
           setStage(
             t === 'design_system'
@@ -369,7 +377,13 @@ export function useDesignMode(o: {
               'Planning the screens'
             )}
           </span>
-          <button type="button" onClick={stop}>
+          <button
+            type="button"
+            onClick={() => {
+              pending.current = null
+              stop()
+            }}
+          >
             Stop
           </button>
         </div>
