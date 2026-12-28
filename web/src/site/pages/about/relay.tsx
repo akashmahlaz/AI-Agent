@@ -1,3 +1,4 @@
+import { Logo } from '@/components/logo'
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { STEPS, type Rich } from './about.data'
 
@@ -111,7 +112,7 @@ export function Relay() {
                 style={place(i)}
                 onClick={() => stopAndGo(i)}
               >
-                {s.who[0]}
+                {s.lane === 'h' ? 'Y' : i}
                 <span className="cap">{s.label}</span>
               </button>
             ))}
@@ -136,7 +137,7 @@ export function Relay() {
           </div>
           {step.peek.map((r, i) => (
             <div className="row" key={i}>
-              {r.who === 'you' ? <span className="you">Y</span> : <span className={`agent ${r.who}`}>{r.letter}</span>}
+              {r.who === 'you' ? <span className="you">Y</span> : <Logo size={22} />}
               <div>
                 <RichText text={r.text} />
               </div>

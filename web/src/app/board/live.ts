@@ -4,7 +4,7 @@
 // ids; the server's task ids stay here.
 import { api, post } from '@/lib/api'
 import { respondRun } from '@/lib/stream'
-import { AG, PEOPLE, ago, type Activity, type AgentKey, type AgentRun, type Col, type Comment, type Person, type Task } from './board.data'
+import { PEOPLE, ago, type Activity, type Col, type Comment, type Person, type Task } from './board.data'
 
 export interface ApiTask {
   id: string
@@ -17,7 +17,6 @@ export interface ApiTask {
   own: string
   starter: string
   g: string
-  ag: Record<string, AgentRun>
   add: number
   del: number
   min: number
@@ -61,9 +60,6 @@ export function numOf(uuid: string): number {
 }
 export const uuidOf = (n: number) => uuids.get(n)
 
-const KEYS = Object.keys(AG) as AgentKey[]
-const agentKey = (k: string): AgentKey => (KEYS.includes(k as AgentKey) ? (k as AgentKey) : 'C')
-
 /** Someone who left the workspace still has a name on their old tasks. */
 function ensurePerson(id: string) {
   if (!PEOPLE[id]) PEOPLE[id] = { name: 'Former member', initial: '?', tone: '', group: '' }
@@ -76,7 +72,6 @@ export interface LiveTask extends Task {
 
 export function toTask(a: ApiTask): LiveTask {
   ensurePerson(a.own)
-  const ag = Object.fromEntries(KEYS.map((k) => [k, a.ag[k] ?? 'off'])) as Record<AgentKey, AgentRun>
   return {
     id: numOf(a.id),
     s: a.s,
@@ -85,13 +80,12 @@ export function toTask(a: ApiTask): LiveTask {
     br: a.br,
     own: a.own,
     g: a.g,
-    ag,
     add: a.add,
     del: a.del,
     min: a.min,
     steps: a.steps ?? undefined,
     si: 0,
-    q: a.q ? [agentKey(a.q[0]), a.q[1], a.q[2]] : undefined,
+    q: a.q ? [a.q[0], a.q[1], a.q[2]] : undefined,
     qid: a.qid ?? undefined,
     qrun: a.qrun ?? undefined,
     pr: a.pr ?? undefined,
@@ -115,11 +109,10 @@ interface ApiComment {
 }
 
 export function toComment(c: ApiComment): Comment {
-  const who = c.who ?? 'C'
-  // A person by id, or an agent by its key (a custom agent reads as the Coder's tag).
-  const key = who.length <= 3 ? agentKey(who) : who
-  if (key.length > 3) ensurePerson(key)
-  return [key, c.body, when(c.at)]
+  // A person by id, or an agent by its key.
+  const who = c.who ?? 'main'
+  if (who.length === 36) ensurePerson(who)
+  return [who, c.body, when(c.at)]
 }
 
 export async function commentsOf(ws: string, task: string): Promise<{ comments: Comment[]; activity: Activity[] }> {

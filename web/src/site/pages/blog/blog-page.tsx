@@ -1,3 +1,4 @@
+import { Logo } from '@/components/logo'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useRef, useState, type CSSProperties, type FormEvent, type MouseEvent } from 'react'
 import { NAME } from '@/lib/brand'
@@ -81,7 +82,7 @@ function Featured() {
               </div>
             </div>
             <div className="glass rvw">
-              <span className="agent a-review">R</span>
+              <Logo size={20} />
               <span>This still rounds each line. Round once, at the end.</span>
             </div>
           </div>
@@ -102,7 +103,7 @@ function Featured() {
           <Link {...to}>{FEATURED.title}</Link>
         </h2>
         <p className="ex">
-          A single agent checking its own work kept approving its own mistakes. Adding a second pair of eyes sounded like overhead. It turned out to be the change that made the rest of the system trustworthy.
+          A single agent checking its own work kept approving its own mistakes. For the code you care most about, a second reader with fresh eyes is worth a few extra minutes.
         </p>
         <div className="meta" style={{ marginTop: 20 }}>
           <span className="by">

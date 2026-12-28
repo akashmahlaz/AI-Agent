@@ -6,7 +6,8 @@
 export type TrigId = 'label' | 'comment' | 'ci' | 'slack' | 'linear' | 'jira' | 'cron'
 export type SrcId = 'gh' | 'ci' | 'sl' | 'li' | 'ji' | 'cl'
 export type IconId = 'gh' | 'cm' | 'ci' | 'sl' | 'li' | 'ji' | 'cl'
-export type AgentSet = 'PCTR' | 'PCT' | 'CTR' | 'CT' | 'P'
+/** What the run does: the whole change, or a plan and no code. */
+export type AgentSet = 'work' | 'plan'
 export type ApproverId = 'meera' | 'rohan' | 'trig' | 'oncall' | 'lead'
 export type RunResult = 'ok' | 'wait' | 'fail' | 'skip' | 'run'
 
@@ -63,13 +64,10 @@ export const PR_BRANCH = "the pull request's branch"
 export const REPO_CHOICES = ['kirana-app', 'dukaan-web', 'billing-api', 'ride-share-server', 'design-system', 'data-pipelines', ANY]
 export const BRANCHES = ['main', PR_BRANCH, 'develop', 'release/2026.12']
 
-/** Agent sets: [who, verb, description]. */
+/** What a run does: [its name in the menu, what lovecode does in the sentence, what that means]. */
 export const AGS: Record<AgentSet, [string, string, string]> = {
-  PCTR: ['the whole team', 'starts', 'Planner, Coder, Tester and Reviewer'],
-  PCT: ['Planner, Coder and Tester', 'start', 'No review pass, for urgent fixes'],
-  CTR: ['Coder, Tester and Reviewer', 'start', 'Skips planning, for small changes'],
-  CT: ['Coder and Tester', 'start', 'Fastest, for routine updates'],
-  P: ['the Planner alone', 'starts', 'Writes a plan and no code'],
+  work: ['Make the change', 'makes the change', 'Reads, writes, tests and drafts the pull request'],
+  plan: ['Only write a plan', 'writes a plan', 'Posts the plan for a person and writes no code'],
 }
 
 export const APPR: Record<ApproverId, { t: string; av: string; g: string; sub: string }> = {
@@ -124,37 +122,37 @@ const R = (s: string) => (s ? (s.split(' ') as RunResult[]) : [])
 
 export const AUTOMATIONS: Automation[] = [
   {
-    id: 1, trig: 'label', p: 'agent:fix', repo: 'kirana-app', br: 'main', ag: 'PCTR', appr: 'meera', on: true, runs: R('ok ok wait ok skip ok ok fail ok ok wait ok'), week: 12, max: 10, hrs: 2, dup: true, by: 'Meera Iyer', at: 'Nov 18',
+    id: 1, trig: 'label', p: 'agent:fix', repo: 'kirana-app', br: 'main', ag: 'work', appr: 'meera', on: true, runs: R('ok ok wait ok skip ok ok fail ok ok wait ok'), week: 12, max: 10, hrs: 2, dup: true, by: 'Meera Iyer', at: 'Nov 18',
     instr: 'Reproduce the bug from the issue first. Fix it with a test that fails before the fix. Keep the change under 300 lines; if it needs more, stop and post a plan on the issue instead.',
     recent: [['Today 11:02', '#431 Coupon field accepts spaces', 'Labelled by Ritu Sharma', 'wait'], ['Today 09:18', '#429 Wrong GST on gift cards', 'Labelled by Priya Nair', 'ok'], ['Yesterday 16:20', '#412 Cart total is off by ₹1', 'Labelled by Ritu Sharma', 'ok'], ['Yesterday 10:47', '#408 Order history paging', 'Labelled by Lukas Becker', 'fail']],
   },
   {
-    id: 2, trig: 'comment', p: '', repo: ANY, br: PR_BRANCH, ag: 'CTR', appr: 'trig', on: true, runs: R('ok ok ok wait ok ok ok ok ok ok ok ok'), week: 14, max: 30, hrs: 1, dup: true, by: 'Akashdeep', at: 'Oct 2',
+    id: 2, trig: 'comment', p: '', repo: ANY, br: PR_BRANCH, ag: 'work', appr: 'trig', on: true, runs: R('ok ok ok wait ok ok ok ok ok ok ok ok'), week: 14, max: 30, hrs: 1, dup: true, by: 'Akashdeep', at: 'Oct 2',
     instr: 'Read the comment and the review thread around it. Fix only what the comment asks for, push it as a new commit on the same pull request, and reply in the thread with what changed.',
     recent: [['Today 12:40', 'dukaan-web #388 Date picker on Safari', 'Daniel Okafor commented', 'ok'], ['Today 10:05', 'billing-api #201 Rename invoice fields', 'Sofia Marín commented', 'wait'], ['Yesterday 18:31', 'kirana-app #426 Empty state copy', 'Ritu Sharma commented', 'ok']],
   },
   {
-    id: 3, trig: 'ci', p: 'main', repo: 'billing-api', br: 'main', ag: 'PCT', appr: 'oncall', on: true, runs: R('ok skip ok ok'), week: 2, max: 3, hrs: 1, dup: true, by: 'Rohan Das', at: 'Nov 3',
+    id: 3, trig: 'ci', p: 'main', repo: 'billing-api', br: 'main', ag: 'work', appr: 'oncall', on: true, runs: R('ok skip ok ok'), week: 2, max: 3, hrs: 1, dup: true, by: 'Rohan Das', at: 'Nov 3',
     instr: 'Find the commit that broke the build. If the fix is small, fix forward with a test. If it is not, prepare a revert and explain why in the pull request description.',
     recent: [['Monday 15:22', 'test (invoices) failed', 'Commit 8f3c1e2 by Aisha Bello', 'ok'], ['Monday 15:40', 'test (invoices) failed again', 'Same commit, run already open', 'skip'], ['Dec 19 08:02', 'lint failed', 'Commit 1a9d07c by Tomás Rivera', 'ok']],
   },
   {
-    id: 4, trig: 'slack', p: '#storefront-bugs', repo: 'dukaan-web', br: 'main', ag: 'PCTR', appr: 'lead', on: true, runs: R('ok wait ok ok ok fail'), week: 6, max: 10, hrs: 2, dup: true, by: 'Ananya Rao', at: 'Dec 4',
+    id: 4, trig: 'slack', p: '#storefront-bugs', repo: 'dukaan-web', br: 'main', ag: 'work', appr: 'lead', on: true, runs: R('ok wait ok ok ok fail'), week: 6, max: 10, hrs: 2, dup: true, by: 'Ananya Rao', at: 'Dec 4',
     instr: 'Turn the message into a short bug report, reproduce it on the storefront, then fix it. Reply in the Slack thread with a link when the pull request is ready.',
     recent: [['Tuesday 11:05', 'Search shows nothing for “atta”', 'Reacted by Ananya Rao', 'ok'], ['Tuesday 09:51', 'Banner overlaps the cart on iPad', 'Reacted by Grace Mensah', 'wait'], ['Monday 17:14', 'Pincode check is slow', 'Reacted by Omar Haddad', 'fail']],
   },
   {
-    id: 5, trig: 'linear', p: 'Ready for agents', repo: 'kirana-app', br: 'develop', ag: 'CTR', appr: 'rohan', on: true, runs: R('ok ok ok'), week: 3, max: 10, hrs: 2, dup: true, by: 'Kenji Watanabe', at: 'Dec 10',
+    id: 5, trig: 'linear', p: 'Ready for agents', repo: 'kirana-app', br: 'develop', ag: 'work', appr: 'rohan', on: true, runs: R('ok ok ok'), week: 3, max: 10, hrs: 2, dup: true, by: 'Kenji Watanabe', at: 'Dec 10',
     instr: 'Implement the issue as described. If the acceptance criteria are unclear, ask in the Linear issue before writing code.',
     recent: [['Wednesday 09:40', 'MOB-219 Crash when switching language', 'Moved by Kenji Watanabe', 'ok'], ['Dec 20 13:15', 'MOB-214 Haptics on add to cart', 'Moved by Kenji Watanabe', 'ok']],
   },
   {
-    id: 6, trig: 'jira', p: 'agent', repo: 'billing-api', br: 'main', ag: 'PCTR', appr: 'meera', on: true, attn: true, runs: R('ok ok wait'), week: 2, max: 10, hrs: 2, dup: true, by: 'Tomás Rivera', at: 'Dec 12',
+    id: 6, trig: 'jira', p: 'agent', repo: 'billing-api', br: 'main', ag: 'work', appr: 'meera', on: true, attn: true, runs: R('ok ok wait'), week: 2, max: 10, hrs: 2, dup: true, by: 'Tomás Rivera', at: 'Dec 12',
     instr: 'Start from the Jira description and its linked incidents. Add a regression test that names the issue key.',
     recent: [['Monday 14:12', 'PAY-88 Refund webhook is retried twice', 'Labelled by Tomás Rivera', 'ok'], ['Dec 21 10:30', 'PAY-84 Currency rounding in reports', 'Labelled by Meera Iyer', 'wait']],
   },
   {
-    id: 7, trig: 'cron', p: 'Monday at 07:00', repo: 'data-pipelines', br: 'main', ag: 'CT', appr: 'rohan', on: false, runs: R('ok ok ok ok'), week: 0, max: 1, hrs: 2, dup: true, by: 'Rohan Das', at: 'Sep 29',
+    id: 7, trig: 'cron', p: 'Monday at 07:00', repo: 'data-pipelines', br: 'main', ag: 'work', appr: 'rohan', on: false, runs: R('ok ok ok ok'), week: 0, max: 1, hrs: 2, dup: true, by: 'Rohan Das', at: 'Sep 29',
     instr: 'Update dependencies that have a security advisory. One pull request for all of them, with the advisory links in the description. Skip major versions.',
     recent: [['Dec 15 07:00', 'Weekly security updates', '3 packages updated', 'ok'], ['Dec 8 07:00', 'Weekly security updates', '1 package updated', 'ok']],
   },
@@ -163,14 +161,14 @@ export const AUTOMATIONS: Automation[] = [
 /** What the builder starts from: a blank new automation, or one of the empty state's templates. */
 export type Draft = Pick<Automation, 'trig' | 'p' | 'repo' | 'br' | 'ag' | 'appr'>
 export const TEMPLATES: Record<'new' | 'label' | 'ci' | 'cron', { st: Draft; instr: string }> = {
-  new: { st: { trig: 'label', p: 'agent:fix', repo: 'ride-share-server', br: 'main', ag: 'PCTR', appr: 'trig' }, instr: '' },
-  label: { st: { trig: 'label', p: 'agent:fix', repo: 'ride-share-server', br: 'main', ag: 'PCTR', appr: 'trig' }, instr: '' },
+  new: { st: { trig: 'label', p: 'agent:fix', repo: 'ride-share-server', br: 'main', ag: 'work', appr: 'trig' }, instr: '' },
+  label: { st: { trig: 'label', p: 'agent:fix', repo: 'ride-share-server', br: 'main', ag: 'work', appr: 'trig' }, instr: '' },
   ci: {
-    st: { trig: 'ci', p: 'main', repo: 'billing-api', br: 'main', ag: 'PCT', appr: 'oncall' },
+    st: { trig: 'ci', p: 'main', repo: 'billing-api', br: 'main', ag: 'work', appr: 'oncall' },
     instr: 'Find the commit that broke the build and fix forward with a test, or prepare a revert if the fix is not small.',
   },
   cron: {
-    st: { trig: 'cron', p: 'Monday at 07:00', repo: 'data-pipelines', br: 'main', ag: 'CT', appr: 'rohan' },
+    st: { trig: 'cron', p: 'Monday at 07:00', repo: 'data-pipelines', br: 'main', ag: 'work', appr: 'rohan' },
     instr: 'Update dependencies that have a security advisory, in one pull request, with the advisory links in the description.',
   },
 }

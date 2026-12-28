@@ -33,6 +33,11 @@ fn main() -> Result<()> {
         let code = rt.block_on(http::bench::cli(&args[1..]))?;
         std::process::exit(code);
     }
+    // A test account for the app on this machine (http/dev_account.rs).
+    if args.get(1).map(String::as_str) == Some("dev-account") {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        return rt.block_on(http::dev_account::cli());
+    }
     serve()
 }
 

@@ -3,7 +3,7 @@
 // behind a lock until it does.
 import { useRef, useState } from 'react'
 import {
-  Badge, BusyLabel, Code, Composer, cx, Dock, Icon, Kept, Lnk, Plan, route, s, Section, StateCard, Status, team, Thread, Tool, ToolIcon, TopBar, Turn,
+  Badge, BusyLabel, Code, Composer, cx, Dock, Icon, Kept, Lnk, Plan, route, s, Section, StateCard, Status, Thread, Tool, ToolIcon, TopBar, Turn,
   You, useScrollEnd, useTimers, type StateProps,
 } from './parts'
 
@@ -45,11 +45,10 @@ export function PolicyState({ onMenu }: StateProps) {
         repo="ride-share-server"
         branch="lc/faster-deploy"
         status={approved ? <Status>Working 18m</Status> : <Status tone="vio">1 change held for approval</Status>}
-        team={team('', 'busy', '', '')}
       />
       <Thread scroller={scroller}>
         <You>Deploys take 14 minutes. Get them under 6 without skipping tests.</You>
-        <Turn a="p">
+        <Turn>
           <Plan
             items={[
               ['ok', 'Cache the Rust build between runs'],
@@ -58,7 +57,7 @@ export function PolicyState({ onMenu }: StateProps) {
             ]}
           />
         </Turn>
-        <Turn a="c">
+        <Turn>
           <p>Done in 4 files outside CI. The last change is to the deploy workflow itself:</p>
           {approved ? (
             <Tool
@@ -89,7 +88,7 @@ export function PolicyState({ onMenu }: StateProps) {
           title={approved ? 'Platform approved the change' : 'A workspace policy is holding one change'}
           cause={
             approved ? (
-              'The Coder applied it and the Tester is running the new pipeline. The approval is saved in the audit log with the diff it covered.'
+              'It is applied, and the new pipeline is being tested. The approval is saved in the audit log with the diff it covered.'
             ) : (
               <>
                 In Kirana Labs, changes to CI workflows and <Code>infra/</Code> need an approval from the Platform group. Farah Qureshi set this policy
@@ -105,7 +104,7 @@ export function PolicyState({ onMenu }: StateProps) {
               </>
             ) : asked ? (
               <>
-                <small>You'll get a notification when Platform answers. The agents wait on this file only.</small>
+                <small>You'll get a notification when Platform answers. Only this file waits.</small>
                 <Lnk to={route('/inbox')}>See it in the inbox</Lnk>
               </>
             ) : (

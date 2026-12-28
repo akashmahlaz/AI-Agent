@@ -17,7 +17,9 @@ import { inboxApi, inboxQuery, toItem } from './live'
 import { route } from '@/app/org/routes'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { DESIGN_TOOLS, usePreview } from '@/app/ui-kit/preview'
-import { AG, PEOPLE, setDirectory, type AgentKey } from '@/app/board/board.data'
+import { Ag } from '@/app/board/bits'
+import { agentOfKey } from '@/app/team'
+import { PEOPLE, setDirectory } from '@/app/board/board.data'
 import { CloseIc, MenuButton, StateMenu, isTyping, useRichToast } from '@/app/board/team-base'
 import { ITEMS, KINDS, PASS, SECTION, SHORTCUTS, SNOOZED, setItems, type Item, type Tab } from './inbox.data'
 import { InboxItem, Mark, OkIc, type Form } from './item'
@@ -46,7 +48,7 @@ const tomorrowNine = () => {
 /** An answered item: what was said, and when. */
 type Done = { id: string; said: string; at: string }
 /** The row an answered item leaves in the list for a few seconds. */
-type Flash = { said: string; back?: AgentKey; gone?: boolean }
+type Flash = { said: string; back?: string; gone?: boolean }
 
 const InboxIc = () => (
   <svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
@@ -502,8 +504,8 @@ export function InboxPage() {
                   <span>{f.said}</span>
                   {f.back && (
                     <span className="back">
-                      <span className={'ag ' + AG[f.back].tone}>{f.back}</span>
-                      {AG[f.back].name} is back at work
+                      <Ag k={f.back} />
+                      {agentOfKey(f.back).name} is back at work
                     </span>
                   )}
                   <button type="button" className="undo" onClick={() => undo(i.id)}>
@@ -687,7 +689,7 @@ function CaughtUp({ sample, done, t0 }: { sample: boolean; done: Done[]; t0: num
         </div>
         <div className="stat">
           <b>{sample ? 3 : resumed}</b>
-          <small>agents back at work</small>
+          <small>tasks back at work</small>
         </div>
         <div className="stat">
           <b>{sample ? '4m 10s' : dur}</b>

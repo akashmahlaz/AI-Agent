@@ -1,8 +1,10 @@
 pub mod anthropic;
+pub mod checks;
 pub mod cloud;
 pub mod gateway;
 pub mod context;
 pub mod design;
+pub mod edit;
 pub mod events;
 pub mod gate;
 pub mod git;
@@ -15,6 +17,7 @@ pub mod publish;
 pub mod recovery;
 pub mod redact;
 pub mod registry;
+pub mod render;
 pub mod relay;
 pub mod runner;
 pub mod sandbox;

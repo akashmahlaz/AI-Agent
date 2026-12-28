@@ -168,16 +168,16 @@ export function Flow({ t, view, whatIf, onWhatIf }: { t: Totals; view: View; wha
           {AGC.map((a, i) => (
             <Seg
               key={a[0]}
-              cls={a[2]}
+              cls={a[1]}
               grow={f[i]!}
               tip={() => (
                 <>
                   <b>{a[0]}</b>
-                  <TipRow l={a[1]} v={fmtM(f[i]!)} />
+                  <TipRow l="Median time" v={fmtM(f[i]!)} />
                 </>
               )}
             >
-              {f[i]! / all > 0.045 ? a[3] : ''}
+              {''}
             </Seg>
           ))}
           <Seg
@@ -208,7 +208,7 @@ export function Flow({ t, view, whatIf, onWhatIf }: { t: Totals; view: View; wha
         <div className="fkeys">
           {AGC.map((a, i) => (
             <span key={a[0]} className="fk">
-              <span className={'ag ' + a[2]}>{a[3]}</span>
+              <span className={'ag ' + a[1]} style={{ width: 9, height: 9 }} />
               {a[0]} <b>{fmtM(f[i]!)}</b>
             </span>
           ))}
@@ -374,7 +374,7 @@ export function PassCard({ t, table, onTable }: CardProps) {
                 </div>
               ))}
             </div>
-            <p className="note">Reviewer notes are resolved by the agents before a person sees the pull request, so these are the people’s reviews.</p>
+            <p className="note">The agent’s own review notes are resolved before a person sees the pull request, so these are the people’s reviews.</p>
           </div>
         )}
       </div>

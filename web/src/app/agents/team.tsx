@@ -1,76 +1,103 @@
 import { useState } from 'react'
+import { Logo } from '@/components/logo'
+import { NAME } from '@/lib/brand'
 import { cx } from '@/app/ui-kit/cx'
-import { EFF, KIND, ROUTES, routeNote, whenTxt, type BuiltIn, type Custom, type Effort, type Route } from './agents.data'
+import { EFF, KIND, LIMITS, ROUTES, routeNote, whenTxt, type Custom, type Effort, type MainAgent, type Route } from './agents.data'
 
-// The team: the four built-in agents in the order they hand work along, the
-// custom agents that join when needed, and the panel that changes one.
+// The main agent's limits, and the panel that changes one of the
+// workspace's own agents.
 
-type Hover = { onEnter: (k: string) => void; onLeave: () => void }
+const KEYS = ['plan', 'files', 'tests'] as const
 
-export function Relay({
-  team,
-  customs,
-  sel,
-  lit,
-  onSelect,
-  hover,
-}: {
-  team: BuiltIn[]
-  customs: Custom[]
-  sel: string | null
-  lit: string[] | null
-  onSelect: (k: string) => void
-  hover: Hover
-}) {
-  const state = (k: string) => (lit ? (lit.includes(k) ? 'lit' : 'dim') : undefined)
-  const handlers = (k: string) => ({
-    onMouseEnter: () => hover.onEnter(k),
-    onMouseLeave: hover.onLeave,
-    onFocus: () => hover.onEnter(k),
-    onBlur: hover.onLeave,
-    onClick: () => onSelect(k),
-  })
+/** The one agent that works every task: what it may do without asking. Re-mounted (keyed) when the saved settings change. */
+export function Main({ a, canEdit, onSave }: { a: MainAgent; canEdit: boolean; onSave: (v: { guards: MainAgent['guards']; rule: string }) => void }) {
+  const [guards, setGuards] = useState(a.guards)
+  const [rule, setRule] = useState(a.rule)
+  const [bad, setBad] = useState<string | null>(null)
+  const dirty = rule !== a.rule || KEYS.some((k) => guards[k].on !== a.guards[k].on || (guards[k].on && guards[k].num !== a.guards[k].num))
+  const set = (k: (typeof KEYS)[number], v: Partial<MainAgent['guards']['plan']>) => {
+    setGuards((g) => ({ ...g, [k]: { ...g[k], ...v } }))
+    setBad(null)
+  }
+  const save = () => {
+    const wrong = KEYS.find((k) => k !== 'tests' && guards[k].on && !((guards[k].num ?? 0) >= 1))
+    if (wrong) return setBad(wrong)
+    onSave({ guards, rule: rule.trim() })
+  }
   return (
-    <>
-      <div className="relay" role="group" aria-label="Agents">
-        {team.map((a) => (
-          <button key={a.k} type="button" className={cx('ac', state(a.k))} aria-pressed={sel === a.k} {...handlers(a.k)}>
-            <span className={'big ' + a.c}>{a.k}</span>
-            <span className="nm">{a.n}</span>
-            <span className="rd">{a.role}</span>
-            <span className="rt">
-              <b>{a.route}</b>
-              <span className="dot" />
-              {a.eff} effort
-            </span>
-          </button>
-        ))}
-      </div>
-      {customs.length > 0 && (
-        <div className="joins">
-          <span className="jl">Join when needed</span>
-          {customs.map((a) => (
-            <button
-              key={a.k}
-              type="button"
-              className={cx('join', state(a.k))}
-              aria-pressed={sel === a.k}
-              style={a.on ? undefined : { opacity: 0.55 }}
-              {...handlers(a.k)}
-            >
-              <span className={'big ' + a.c}>{a.k}</span>
-              <span>
-                <b>
-                  {a.n}
-                  {a.on ? '' : ' · paused'}
-                </b>
-                <small>{whenTxt(a)}</small>
-              </span>
-            </button>
-          ))}
+    <div className="cfg">
+      <div className="ch">
+        <Logo size={34} />
+        <div>
+          <b>{NAME}</b>
+          <small>
+            Reads, plans, writes, tests and commits. {a.tasks} {a.tasks === 1 ? 'task' : 'tasks'} this month.
+          </small>
         </div>
-      )}
-    </>
+      </div>
+      {KEYS.map((k) => (
+        <div className="row" key={k}>
+          <div className="rl">
+            <b>{LIMITS[k][0]}</b>
+            <small>{LIMITS[k][1]}</small>
+          </div>
+          <div className="rc">
+            {k !== 'tests' && guards[k].on && (
+              <>
+                <input
+                  className={cx('inp mono', bad === k && 'bad')}
+                  type="number"
+                  min={1}
+                  style={{ width: 84, textAlign: 'center' }}
+                  value={guards[k].num ?? ''}
+                  disabled={!canEdit}
+                  aria-label={`${LIMITS[k][0]}: ${LIMITS[k][2]}`}
+                  onChange={(e) => set(k, { num: e.target.value ? +e.target.value : null })}
+                />
+                <span className="muted" style={{ fontSize: 13 }}>
+                  {LIMITS[k][2]}
+                </span>
+              </>
+            )}
+            <input type="checkbox" className="sw" checked={guards[k].on} disabled={!canEdit} aria-label={LIMITS[k][0]} onChange={(e) => set(k, { on: e.target.checked })} />
+          </div>
+        </div>
+      ))}
+      <div className="row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+        <div className="rl">
+          <b>Instructions for every repository</b>
+          <small>Added to every task in this workspace. A repository’s own rules, below, still apply.</small>
+        </div>
+        <textarea
+          className="inp"
+          rows={3}
+          maxLength={2000}
+          aria-label="Instructions for every repository"
+          placeholder="For example: explain each decision in one sentence in the reply."
+          value={rule}
+          disabled={!canEdit}
+          onChange={(e) => setRule(e.target.value)}
+        />
+      </div>
+      <div className="cfoot">
+        <small>With every limit off it finishes what you asked without stopping. Changes apply to new messages.</small>
+        <button
+          type="button"
+          className="btn"
+          disabled={!dirty}
+          onClick={() => {
+            setGuards(a.guards)
+            setRule(a.rule)
+            setBad(null)
+          }}
+        >
+          Discard
+        </button>
+        <button type="button" className="btn pri" disabled={!dirty || !canEdit} onClick={save}>
+          Save
+        </button>
+      </div>
+    </div>
   )
 }
 
@@ -78,66 +105,51 @@ export interface CfgSave {
   route: Route
   eff: Effort
   extra: string
-  num?: number
-  on?: boolean
 }
 
 /** The panel for one agent. Re-mounted (keyed) for each agent and after Discard. */
 export function Config({
-  a,
-  custom,
+  a: c,
   onSave,
   onDiscard,
   onClose,
   onToggle,
   onRemove,
 }: {
-  a: BuiltIn | Custom
-  custom: boolean
+  a: Custom
   onSave: (v: CfgSave) => void
   onDiscard: () => void
   onClose: () => void
   onToggle: (on: boolean) => void
   onRemove: () => void
 }) {
-  const b = custom ? null : (a as BuiltIn)
-  const c = custom ? (a as Custom) : null
-  const [route, setRoute] = useState<Route>(a.route)
-  const [eff, setEff] = useState<Effort>(a.eff)
-  const [extra, setExtra] = useState(a.extra)
-  const [num, setNum] = useState(b?.opt.num != null ? String(b.opt.num) : '')
-  const [optOn, setOptOn] = useState(b?.opt.on ?? false)
+  const [route, setRoute] = useState<Route>(c.route)
+  const [eff, setEff] = useState<Effort>(c.eff)
+  const [extra, setExtra] = useState(c.extra)
   const [extraErr, setExtraErr] = useState(false)
-  const [numErr, setNumErr] = useState(false)
-  const dirty =
-    route !== a.route || eff !== a.eff || extra !== a.extra || (!!b && (b.opt.num != null ? +num !== b.opt.num : optOn !== b.opt.on))
+  const dirty = route !== c.route || eff !== c.eff || extra !== c.extra
   const save = () => {
-    if (custom && extra.trim().length < 20) return setExtraErr(true)
-    if (b?.opt.num != null && !(+num >= 1)) return setNumErr(true)
-    onSave({ route, eff, extra, num: b?.opt.num != null ? +num : undefined, on: b ? optOn : undefined })
+    if (extra.trim().length < 20) return setExtraErr(true)
+    onSave({ route, eff, extra })
   }
   return (
     <div className="cfg" style={{ marginTop: 12 }}>
       <div className="ch">
-        <span className={'big ' + a.c}>{a.k}</span>
+        <span className={'big ' + c.c}>{c.k}</span>
         <div>
-          <b>{a.n}</b>
+          <b>{c.n}</b>
           <small>
-            {c ? `${KIND[c.kind]} · added by ${c.by} · ${c.tasks} tasks this month` : `Built in · ${a.tasks} tasks this month · ${b!.hand}`}
+            {KIND[c.kind]} · added by {c.by} · {c.tasks} tasks this month
           </small>
         </div>
         <span className="sp" />
-        {c && (
-          <>
-            <label className="lock" style={{ gap: 8, fontSize: 13, color: 'var(--soft)' }}>
-              <input type="checkbox" className="sw" checked={c.on} onChange={(e) => onToggle(e.target.checked)} />
-              {c.on ? 'On' : 'Paused'}
-            </label>
-            <button type="button" className="btn sm red" onClick={onRemove}>
-              Remove
-            </button>
-          </>
-        )}
+        <label className="lock" style={{ gap: 8, fontSize: 13, color: 'var(--soft)' }}>
+          <input type="checkbox" className="sw" checked={c.on} onChange={(e) => onToggle(e.target.checked)} />
+          {c.on ? 'On' : 'Paused'}
+        </label>
+        <button type="button" className="btn sm red" onClick={onRemove}>
+          Remove
+        </button>
         <button type="button" className="iconbtn" aria-label="Close" onClick={onClose}>
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
             <path d="M4 4l8 8M12 4l-8 8" />
@@ -177,41 +189,7 @@ export function Config({
           </div>
         </div>
       </div>
-      {b && (
-        <div className="row">
-          <div className="rl">
-            <b>
-              {b.opt.t}
-              {b.opt.num != null ? '…' : ''}
-            </b>
-            <small>{b.optNote}</small>
-          </div>
-          <div className="rc">
-            {b.opt.num != null ? (
-              <>
-                <input
-                  className={cx('inp mono', numErr && 'bad')}
-                  type="number"
-                  min={1}
-                  style={{ width: 84, textAlign: 'center' }}
-                  value={num}
-                  aria-label={b.opt.unit}
-                  onChange={(e) => {
-                    setNum(e.target.value)
-                    setNumErr(false)
-                  }}
-                />
-                <span className="muted" style={{ fontSize: 13 }}>
-                  {b.opt.unit}
-                </span>
-              </>
-            ) : (
-              <input type="checkbox" className="sw" checked={optOn} aria-label={b.opt.t} onChange={(e) => setOptOn(e.target.checked)} />
-            )}
-          </div>
-        </div>
-      )}
-      {c && (
+      {
         <div className="row">
           <div className="rl">
             <b>{whenTxt(c)}</b>
@@ -231,11 +209,11 @@ export function Config({
             <span className="tag">{KIND[c.kind]}</span>
           </div>
         </div>
-      )}
+      }
       <div className="row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
         <div className="rl">
-          <b>{custom ? 'Instructions' : 'Extra instructions for every repository'}</b>
-          <small>{custom ? 'What it looks for and how it reports.' : 'Added to its own instructions in every task. Repository rules below still apply.'}</small>
+          <b>Instructions</b>
+          <small>What it looks for and how it reports.</small>
         </div>
         <textarea
           className={cx('inp', extraErr && 'bad')}
@@ -244,10 +222,10 @@ export function Config({
           value={extra}
           onChange={(e) => setExtra(e.target.value)}
         />
-        {extraErr && <span className="err">A custom agent needs instructions (20 characters or more).</span>}
+        {extraErr && <span className="err">It needs instructions (20 characters or more).</span>}
       </div>
       <div className="cfoot">
-        <small>{custom ? 'Changes apply to the next task it joins.' : 'Changes apply to new tasks. Running tasks keep their settings.'}</small>
+        <small>Changes apply to the next task it joins.</small>
         <button type="button" className="btn" disabled={!dirty} onClick={onDiscard}>
           Discard
         </button>

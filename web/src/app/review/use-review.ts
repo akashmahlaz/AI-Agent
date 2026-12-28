@@ -63,7 +63,7 @@ export function useReview(model: ReviewModel, toast: (t: string) => void, live?:
   const scrollToNote = (key: string) =>
     requestAnimationFrame(() => document.querySelector(`[data-note-key="${key}"]`)?.scrollIntoView({ block: 'center' }))
 
-  // The sample's special moment: the agents rewrite a line in front of you.
+  // The sample's special moment: a line is rewritten in front of you.
   const fixing = useRef(false)
   const fixUpi = useCallback(
     async (fromUser?: string) => {
@@ -75,11 +75,11 @@ export function useReview(model: ReviewModel, toast: (t: string) => void, live?:
       editNote(id, (n) => {
         let next: Note = { ...n, actions: undefined, state: 'working' }
         next = pushMsg(next, { who: 'A', text: fromUser ?? 'Yes, please require a letter or digit first.' })
-        return pushMsg(next, { who: 'C', working: 'Reading src/checkout/upi.ts…' })
+        return pushMsg(next, { who: 'G', working: 'Reading src/checkout/upi.ts…' })
       })
       scrollToNote('upi')
       if (!(await wait(1300))) return
-      editNote(id, (n) => setLastMsg(n, { who: 'C', working: 'Editing line 2…' }))
+      editNote(id, (n) => setLastMsg(n, { who: 'G', working: 'Editing line 2…' }))
       touch(line, { gone: true })
       if (!(await wait(1100))) return
       touch(line, { gone: false, flash: true, touched: true })
@@ -92,7 +92,7 @@ export function useReview(model: ReviewModel, toast: (t: string) => void, live?:
         }
       }
       touch(line, { c: target })
-      // The Tester pins it with a new test.
+      // A new test pins it.
       const added = sample.newTest.map<Line>((c) => ({ id: lineId(), t: '+', c, o: null, n: null, touched: true, flash: true }))
       setFiles((fs) =>
         fs.map((f) => {
@@ -112,8 +112,8 @@ export function useReview(model: ReviewModel, toast: (t: string) => void, live?:
         return next
       })
       editNote(id, (n) =>
-        pushMsg(setLastMsg(n, { who: 'C', text: `Done. A UPI ID must now start with a letter or digit. Pushed as commit \`${sample.fixCommit}\`.` }), {
-          who: 'T',
+        pushMsg(setLastMsg(n, { who: 'G', text: `Done. A UPI ID must now start with a letter or digit. Pushed as commit \`${sample.fixCommit}\`.` }), {
+          who: 'G',
           working: 'Adding a test and running the suite…',
         }),
       )
@@ -124,8 +124,8 @@ export function useReview(model: ReviewModel, toast: (t: string) => void, live?:
       setSuites((ss) => ss && ss.map((x, i) => (i === 0 ? [x[0], x[1] + 1, '1.0s'] : x)))
       setFreshCell(true)
       editNote(id, (n) => ({
-        ...pushMsg(setLastMsg(n, { who: 'T', text: `Added a test for \`.akash@bank\` in methods.test.ts. ${sample.tests + 1} tests pass.` }), {
-          who: 'R',
+        ...pushMsg(setLastMsg(n, { who: 'G', text: `Added a test for \`.akash@bank\` in methods.test.ts. ${sample.tests + 1} tests pass.` }), {
+          who: 'G',
           text: 'Re-read both changes. Resolved.',
         }),
         state: 'fixed',
@@ -139,17 +139,17 @@ export function useReview(model: ReviewModel, toast: (t: string) => void, live?:
 
   const tests = model.tests === null ? null : model.tests + extraTests
 
-  /** Sample: the Coder and Tester answer a change request after a pause. */
+  /** Sample: a change request is answered after a pause. */
   const askSample = useCallback(
     async (lineIdOf: string, text: string) => {
       const hit = lineById(files, lineIdOf)
       if (!hit) return
       const id = noteId()
-      setNotes((ns) => [...ns, { id, lineId: lineIdOf, state: 'working', msgs: [{ who: 'A', text }, { who: 'C', working: 'Reading the file…' }] }])
+      setNotes((ns) => [...ns, { id, lineId: lineIdOf, state: 'working', msgs: [{ who: 'A', text }, { who: 'G', working: 'Reading the file…' }] }])
       if (!(await wait(1400))) return
-      editNote(id, (n) => setLastMsg(n, { who: 'C', working: `Editing ${nameOf(hit.file.path)}…` }))
+      editNote(id, (n) => setLastMsg(n, { who: 'G', working: `Editing ${nameOf(hit.file.path)}…` }))
       if (!(await wait(1600))) return
-      editNote(id, (n) => pushMsg(n, { who: 'T', working: 'Running the checkout tests…' }))
+      editNote(id, (n) => pushMsg(n, { who: 'G', working: 'Running the checkout tests…' }))
       if (!(await wait(1800))) return
       const c = hex()
       editNote(id, (n) => ({
@@ -157,8 +157,8 @@ export function useReview(model: ReviewModel, toast: (t: string) => void, live?:
         state: 'fixed',
         msgs: [
           n.msgs[0]!,
-          { who: 'C', text: `Done. I pushed commit \`${c}\` to this branch with that change, and left the rest of the file as it was.` },
-          { who: 'T', text: `Checks ran again on \`${c}\`: all ${tests ?? sample.tests} tests pass.` },
+          { who: 'G', text: `Done. I pushed commit \`${c}\` to this branch with that change, and left the rest of the file as it was.` },
+          { who: 'G', text: `Checks ran again on \`${c}\`: all ${tests ?? sample.tests} tests pass.` },
         ],
       }))
       touch(lineIdOf, { touched: true })
@@ -239,7 +239,7 @@ export function useReview(model: ReviewModel, toast: (t: string) => void, live?:
     [editNote, live, model.sample],
   )
 
-  /** A real Reviewer note: the Coder is asked to fix it in this task, and the note is resolved. */
+  /** A real review note: the agent is asked to fix it in this task, and the note is resolved. */
   const askFix = useCallback(
     (id: string) => {
       const n = notes.find((x) => x.id === id)

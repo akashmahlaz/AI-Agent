@@ -66,7 +66,7 @@ export interface Integration {
 export const INT: Integration[] = [
   { id: 'github', n: 'GitHub', cat: 'code', gl: 'gh', st: 'on', by: 'Connected by Akashdeep on Oct 2 · as an app on the kirana-labs organization',
     what: 'Read code, issues and checks. Push lc/ branches, and open pull requests only when a person asks.',
-    perms: [P('in', 'Read code, issues and pull requests', 'Needed for every task', true, 'Always on'), P('in', 'Read CI results', 'So the Tester can see failing checks'), P('in', 'Read review comments', 'So agents can answer reviewers'), P('out', 'Push to lc/ branches', 'Never to main or protected branches', true, 'Always on'), P('out', 'Open a pull request', 'Only when a person presses Open pull request', true, 'Person only'), P('out', 'Comment on issues and pull requests', 'Progress notes and answers to reviewers')],
+    perms: [P('in', 'Read code, issues and pull requests', 'Needed for every task', true, 'Always on'), P('in', 'Read CI results', 'So failing checks can be fixed'), P('in', 'Read review comments', 'So review comments can be answered'), P('out', 'Push to lc/ branches', 'Never to main or protected branches', true, 'Always on'), P('out', 'Open a pull request', 'Only when a person presses Open pull request', true, 'Person only'), P('out', 'Comment on issues and pull requests', 'Progress notes and answers to reviewers')],
     never: ['Merge a pull request or push to main', 'Change branch protection or repository settings', 'Delete a branch, tag or release', 'Read repositories you did not add'],
     scope: { lab: 'Repositories', list: ['kirana-app', 'dukaan-web', 'billing-api', 'ride-share-server', 'design-system', 'data-pipelines'], more: ['infra-terraform', 'android-legacy', 'docs-site'], mono: true },
     stats: [1284, 96, 2], deps: ['Issues labelled agent:fix', '“@{N} fix this” on pull requests', 'CI fails on main'] },
@@ -118,17 +118,15 @@ export const FILTS: [FilterId, string][] = [
 export const matches = (x: Integration, f: FilterId) => f === 'all' || (f === 'connected' ? x.st === 'on' || x.st === 'attn' : x.cat === f)
 
 // ---------- the gate ----------
-export type AgentKey = 'P' | 'C' | 'T' | 'R'
-export const AGN: Record<AgentKey, string> = { P: 'Planner', C: 'Coder', T: 'Tester', R: 'Reviewer' }
 /** The tools drawn on the right of the gate. */
 export const GATE_TOOLS = ['github', 'slack', 'linear', 'sentry']
 /** The requests the gate replays, in order. */
-export const REQ: { a: AgentKey; to: string; txt: string; ok: boolean; why: string; log: string }[] = [
-  { a: 'T', to: 'sentry', txt: 'Read the stack trace for KIRANA-5521', ok: true, why: 'Allowed: read stack traces', log: 'Tester read Sentry issue KIRANA-5521' },
-  { a: 'C', to: 'github', txt: 'Push to main', ok: false, why: 'Never allowed. Only lc/ branches.', log: 'Coder asked to push to main' },
-  { a: 'R', to: 'slack', txt: 'Post “Ready for review” in #kirana-agents', ok: true, why: 'Allowed: post task updates', log: 'Reviewer posted in #kirana-agents' },
-  { a: 'P', to: 'linear', txt: 'Reassign MOB-219 to Kenji', ok: false, why: 'Off in your Linear settings', log: 'Planner asked to reassign MOB-219' },
-  { a: 'C', to: 'github', txt: 'Push 3 commits to lc/upi-checkout', ok: true, why: 'Allowed: lc/ branches only', log: 'Coder pushed to lc/upi-checkout' },
+export const REQ: { to: string; txt: string; ok: boolean; why: string; log: string }[] = [
+  { to: 'sentry', txt: 'Read the stack trace for KIRANA-5521', ok: true, why: 'Allowed: read stack traces', log: 'Read Sentry issue KIRANA-5521' },
+  { to: 'github', txt: 'Push to main', ok: false, why: 'Never allowed. Only lc/ branches.', log: 'Asked to push to main' },
+  { to: 'slack', txt: 'Post “Ready for review” in #kirana-agents', ok: true, why: 'Allowed: post task updates', log: 'Posted in #kirana-agents' },
+  { to: 'linear', txt: 'Reassign MOB-219 to Kenji', ok: false, why: 'Off in your Linear settings', log: 'Asked to reassign MOB-219' },
+  { to: 'github', txt: 'Push 3 commits to lc/upi-checkout', ok: true, why: 'Allowed: lc/ branches only', log: 'Pushed to lc/upi-checkout' },
 ]
 export interface LogLine {
   ts: string
@@ -138,9 +136,9 @@ export interface LogLine {
 }
 /** The log the gate starts with, newest first. */
 export const SEED_LOG: LogLine[] = [
-  { ts: '10:41', ok: false, text: 'Coder asked to delete branch lc/old-cart', key: -1 },
-  { ts: '10:40', ok: true, text: 'Coder read review comments on #431', key: -2 },
-  { ts: '10:39', ok: true, text: 'Tester read CI results for kirana-app', key: -3 },
+  { ts: '10:41', ok: false, text: 'Asked to delete branch lc/old-cart', key: -1 },
+  { ts: '10:40', ok: true, text: 'Read review comments on #431', key: -2 },
+  { ts: '10:39', ok: true, text: 'Read CI results for kirana-app', key: -3 },
 ]
 export const GATE_IDLE = 'Checks each request against your permissions'
 /** The gate's clock starts at 10:42. */

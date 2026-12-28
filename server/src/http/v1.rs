@@ -85,7 +85,6 @@ async fn task_json(state: &AppState, id: Uuid) -> AppResult<Value> {
         "run": { "id": r.try_get::<Option<Uuid>, _>("run_id")?, "status": r.try_get::<Option<String>, _>("run_status")? },
         "changes": { "files": r.try_get::<i32, _>("diff_files")?, "added": r.try_get::<i32, _>("diff_added")?, "removed": r.try_get::<i32, _>("diff_removed")? },
         "workspace": { "network": "none" },
-        "agents": ["planner", "coder", "tester", "reviewer"],
         "pull_request": pr,
         "url": format!("{}/chat/{id}", state.config.web_origin),
         "createdAt": r.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")?,

@@ -239,9 +239,10 @@ pub async fn usage(State(state): State<AppState>, headers: HeaderMap, Query(q): 
     let (first, next) = month_range(&month).ok_or_else(|| AppError::BadRequest("month looks like 2026-12".into()))?;
     let (from, to) = (first.and_hms_opt(0, 0, 0).unwrap().and_utc(), next.and_hms_opt(0, 0, 0).unwrap().and_utc());
     let rows = sqlx::query(
-        "select (r.started_at at time zone 'utc')::date as day, coalesce(c.repo, '') as repo, coalesce(r.agent_role, 'coder') as agent,
+        "select (r.started_at at time zone 'utc')::date as day, coalesce(c.repo, '') as repo, coalesce(a.name, 'lovecode') as agent,
                 sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor)::float8 / 3600 as hours
            from runs r join conversations c on c.id = r.conversation_id
+                left join agents a on a.workspace_id = r.workspace_id and a.key = r.agent_key and not a.builtin
           where r.workspace_id = $1 and r.created_at >= $2 and r.created_at < $3 and r.started_at is not null
           group by 1, 2, 3",
     )

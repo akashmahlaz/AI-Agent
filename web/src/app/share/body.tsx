@@ -7,7 +7,7 @@ import { NAME } from '@/lib/brand'
 import { route } from '@/app/org/routes'
 import { WarnIc } from '@/app/board/team-base'
 import { ACTOR, FILES, LINK, TEST_LOG, VIEW, type ChangedFile } from './share.data'
-import { Replay } from './replay'
+import { ActorMark, Replay } from './replay'
 import { Term } from './runs'
 
 const Ok = () => (
@@ -48,13 +48,6 @@ export function ShareBody({ owner, showDiff, autoplay, run }: { owner: boolean; 
           )}
           {VIEW.group && <span>{VIEW.group}</span>}
           {VIEW.worked && <span>Worked {VIEW.worked}</span>}
-          <span className="team" style={{ paddingLeft: 7 }}>
-            {VIEW.team.map((a) => (
-              <span key={a} className={'ag ' + ACTOR[a].cls}>
-                {a}
-              </span>
-            ))}
-          </span>
         </div>
         <div className="stats">
           <span className="stat">
@@ -247,7 +240,7 @@ function FileRow({ f, open, onClick }: { f: ChangedFile; open: boolean; onClick:
           {f.lines.map((l, j) =>
             'note' in l ? (
               <div key={j} className="rnote">
-                <span className={'ag ' + ACTOR[l.note].cls}>{l.note}</span>
+                <ActorMark a={l.note} />
                 <div>
                   <b style={{ fontWeight: 500 }}>{ACTOR[l.note].name}</b> · {l.text}
                 </div>

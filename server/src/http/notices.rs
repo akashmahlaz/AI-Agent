@@ -340,14 +340,13 @@ pub async fn preview(State(state): State<AppState>, headers: HeaderMap, Path(kin
     let mail = match kind.as_str() {
         "review" => notices::review(&notices::Review {
             to, workspace: "Kirana Labs", title: "Add refund webhooks", repo: "kirana-labs/billing-api", branch: "lc/refund-webhooks",
-            relay: &[("planner", "Planned"), ("coder", "Wrote"), ("tester", "Tested"), ("reviewer", "Reviewed")],
             summary: &["The payment provider now tells billing-api when a refund settles, and each order moves to Refunded on its own.".into()],
             files: &[("src/webhooks/refunds.ts".into(), 148, 0), ("src/orders/status.ts".into(), 36, 22), ("tests/webhooks/refunds.test.ts".into(), 94, 0)],
             total_files: 14, added: 590, removed: 70, tests: Some("46 tests pass.".into()), note: Some("the retry limit is a constant, and you may want it in settings.".into()),
             review_link: &format!("{web}/review/sample"), task_link: &format!("{web}/chat"), links, workspace_id: None,
         }),
         "ask" => notices::ask(&notices::Ask {
-            to, workspace: "Kirana Labs", agent: "Coder", agent_key: "coder", task: "Upgrade to React 19", repo: Some("kirana-labs/dukaan-web"),
+            to, workspace: "Kirana Labs", agent: "lovecode", task: "Upgrade to React 19", repo: Some("kirana-labs/dukaan-web"),
             question: "Three tests in CartDrawer fail because @testing-library/react 13 calls an API that React 19 removed. Should I move to version 16, which supports it?",
             answers: &[("Yes, move to version 16".into(), "#1".into()), ("Keep 13 and patch the three tests".into(), "#2".into())],
             task_link: &format!("{web}/chat"), links, workspace_id: None,

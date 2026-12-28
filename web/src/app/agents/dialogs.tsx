@@ -14,10 +14,8 @@ import {
   type Route,
   type When,
 } from './agents.data'
-import type { Mark } from './marks'
 
-// The page's dialogs: a new custom agent, a new skill, and removing a
-// custom agent. They check their fields here and send nothing anywhere.
+// The page's dialogs: a new agent, a new skill, and removing an agent. They check their fields here and send nothing anywhere.
 
 export function NewAgentDialog({
   open,
@@ -26,7 +24,7 @@ export function NewAgentDialog({
   onAdd,
 }: {
   open: boolean
-  agents: Mark[]
+  agents: { n: string }[]
   onClose: () => void
   onAdd: (a: Omit<Custom, 'k' | 'on' | 'by' | 'tasks'>) => void
 }) {
@@ -95,7 +93,7 @@ export function NewAgentDialog({
             Cancel
           </button>
           <button className="btn pri" value="add">
-            Add to the team
+            Add agent
           </button>
         </>
       }
@@ -107,7 +105,7 @@ export function NewAgentDialog({
             ref={nameRef}
             className={cx('inp', errs.name && 'bad')}
             id="ag-aName"
-            placeholder="Security reviewer"
+            placeholder="Security check"
             maxLength={28}
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -217,19 +215,16 @@ export function NewAgentDialog({
 
 export function NewSkillDialog({
   open,
-  agents,
   onClose,
   onAdd,
 }: {
   open: boolean
-  agents: Mark[]
   onClose: () => void
-  onAdd: (s: { n: string; d: string; who: string; steps: string[] }) => void
+  onAdd: (s: { n: string; d: string; steps: string[] }) => void
 }) {
   const [n, setN] = useState('')
   const [w, setW] = useState('')
   const [steps, setSteps] = useState('')
-  const [who, setWho] = useState<string[]>(['C'])
   const sRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
     if (!open) return
@@ -243,7 +238,6 @@ export function NewSkillDialog({
     setN('')
     setW('')
     setSteps('')
-    setWho(['C'])
     setErrs({ n: false, w: false, steps: false })
   }
   if (!open && wasOpen) setWasOpen(false)
@@ -253,14 +247,14 @@ export function NewSkillDialog({
       className="setup-dlg"
       noValidate
       title="Add a skill"
-      sub="Agents read the description to decide when to load it, then follow the steps."
+      sub="The agent reads the description to decide when to load it, then follows the steps."
       onClose={onClose}
       onSubmit={(v) => {
         if (v !== 'add') return
         const e = { n: !n.trim(), w: !w.trim(), steps: !steps.trim() }
         setErrs(e)
         if (e.n || e.w || e.steps) return false
-        onAdd({ n: n.trim(), d: w.trim(), who: who.join('') || 'C', steps: steps.split('\n').map((x) => x.trim()).filter(Boolean) })
+        onAdd({ n: n.trim(), d: w.trim(), steps: steps.split('\n').map((x) => x.trim()).filter(Boolean) })
       }}
       actions={
         <>
@@ -287,7 +281,7 @@ export function NewSkillDialog({
           value={w}
           onChange={(e) => setW(e.target.value)}
         />
-        {errs.w && <span className="err">Say when an agent should reach for it.</span>}
+        {errs.w && <span className="err">Say when the agent should reach for it.</span>}
       </div>
       <div className="fld">
         <label htmlFor="ag-sSteps">Steps</label>
@@ -301,22 +295,6 @@ export function NewSkillDialog({
         />
         {errs.steps && <span className="err">Add the steps, one per line.</span>}
       </div>
-      <div className="fld">
-        <label>Who can use it</label>
-        <div className="pick">
-          {agents.map((a) => (
-            <label key={a.k}>
-              <input
-                type="checkbox"
-                value={a.k}
-                checked={who.includes(a.k)}
-                onChange={(e) => setWho((l) => (e.target.checked ? [...l, a.k] : l.filter((x) => x !== a.k)))}
-              />
-              {a.n}
-            </label>
-          ))}
-        </div>
-      </div>
     </Dialog>
   )
 }
@@ -327,7 +305,7 @@ export function RemoveDialog({ a, onClose, onGo }: { a: Custom | null; onClose: 
       open={a != null}
       className="setup-dlg"
       title={a ? `Remove ${a.n}?` : ''}
-      sub="It leaves the team at once. Tasks it is part of now finish without it. Its past reviews stay in each task."
+      sub="It stops joining tasks at once. Tasks it is part of now finish without it. Its past reviews stay in each task."
       onClose={onClose}
       onSubmit={(v) => {
         if (v === 'go') onGo()

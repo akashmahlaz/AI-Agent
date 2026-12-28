@@ -1,35 +1,34 @@
-// 4. The Coder's model provider is out of credit (or not answering). A
-// diagram wires each agent to its provider; moving the Coder and Reviewer
-// to the backup re-draws their wires green.
+// 4. The model provider is out of credit (or not answering). A diagram wires
+// the task to its provider; moving it to the backup re-draws the wire green.
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
+import { Logo } from '@/components/logo'
+import { NAME } from '@/lib/brand'
 import {
-  AgentTag, Badge, BusyLabel, CauseSeg, Code, Composer, cx, Dock, Icon, Kept, Lnk, Plan, s, Section, StateCard, Status, team, Thread, TopBar,
-  Turn, You, useTimers, type Agent, type StateProps,
+  Badge, BusyLabel, CauseSeg, Code, Composer, cx, Dock, Icon, Kept, Lnk, Plan, s, Section, StateCard, Status, Thread, TopBar,
+  Turn, You, useTimers, type StateProps,
 } from './parts'
 
 type Cause = 'credit' | 'down'
 const V = {
   credit: {
-    h: "The Coder's model provider is out of credit",
+    h: "Your model provider is out of credit",
     c: (
       <>
-        Your primary provider key, ending in <span className={s.mono}>a91c</span>, answered “insufficient balance” at 11:05. The Planner and Tester
-        use your backup provider, so they kept working.
+        Your primary provider key, ending in <span className={s.mono}>a91c</span>, answered “insufficient balance” at 11:05. Your
+        backup provider still has credit.
       </>
     ),
     pa: 'no credit · a91c',
     l: 'Add credit or change keys',
   },
   down: {
-    h: "The Coder's model provider isn't answering",
-    c: 'Your primary provider has returned server errors for 6 minutes. We retried 4 times with growing gaps. The Planner and Tester use your backup provider, so they kept working.',
+    h: "Your model provider isn't answering",
+    c: 'Your primary provider has returned server errors for 6 minutes. We retried 4 times with growing gaps. Your backup provider is answering.',
     pa: 'errors for 6 min · a91c',
     l: 'Check provider status',
   },
 }
-const NODES: Agent[] = ['p', 'c', 't', 'r']
-const NAMES: Record<Agent, string> = { p: 'Planner', c: 'Coder', t: 'Tester', r: 'Reviewer' }
 
 export function ProviderState({ onMenu }: StateProps) {
   const { later } = useTimers()
@@ -43,13 +42,6 @@ export function ProviderState({ onMenu }: StateProps) {
     later(() => setMoved(true), 1100)
   }
 
-  const small: Record<Agent, [string, string?]> = {
-    p: ['working', 'ok'],
-    c: moved ? ['working', 'ok'] : ['waiting', 'bad'],
-    t: ['working', 'ok'],
-    r: [moved ? 'up next · backup' : 'up next'],
-  }
-
   return (
     <Section>
       <TopBar
@@ -57,12 +49,11 @@ export function ProviderState({ onMenu }: StateProps) {
         title="Add refund webhooks"
         repo="billing-api"
         branch="lc/refund-webhooks"
-        status={moved ? <Status>Working 10m</Status> : <Status tone="warn">Coder waiting</Status>}
-        team={team('busy', moved ? 'busy' : 'off', 'busy', 'off')}
+        status={moved ? <Status>Working 10m</Status> : <Status tone="warn">Waiting</Status>}
       />
       <Thread>
         <You>Send a signed webhook to the merchant when a refund succeeds or fails. Retry with backoff for 24 hours.</You>
-        <Turn a="p">
+        <Turn>
           <Plan
             items={[
               [
@@ -76,7 +67,7 @@ export function ProviderState({ onMenu }: StateProps) {
                 'wait',
                 moved ? (
                   <>
-                    Retry queue with exponential backoff <span style={{ color: 'var(--faint)', fontSize: '12.5px' }}>· Coder</span>
+                    Retry queue with exponential backoff
                   </>
                 ) : (
                   'Retry queue with exponential backoff'
@@ -88,7 +79,7 @@ export function ProviderState({ onMenu }: StateProps) {
         <StateCard
           ok={moved}
           badge={moved ? <Badge tone="ok" icon={<Icon n="check" />} /> : <Badge tone="warn" icon={<Icon n="key" />} />}
-          title={moved ? 'The Coder is working again, on your backup provider' : d.h}
+          title={moved ? 'Working again, on your backup provider' : d.h}
           aside={
             <CauseSeg
               label="Cause"
@@ -114,7 +105,7 @@ export function ProviderState({ onMenu }: StateProps) {
               <>
                 <button type="button" className={cx(s.btn, s.pri)} disabled={busy} onClick={move}>
                   <BusyLabel busy={busy} busyText="Moving to the backup">
-                    Move Coder and Reviewer to the backup
+                    Move this task to the backup
                   </BusyLabel>
                 </button>
                 <span className={s.sp} />
@@ -125,8 +116,8 @@ export function ProviderState({ onMenu }: StateProps) {
             )
           }
         >
-          <Routes moved={moved} small={small} pa={d.pa} />
-          <Kept>The Coder's last step is saved. It retries the moment its provider answers, so nothing is lost while you decide.</Kept>
+          <Routes moved={moved} pa={d.pa} />
+          <Kept>The last step is saved. It retries the moment the provider answers, so nothing is lost while you decide.</Kept>
         </StateCard>
       </Thread>
       <Dock>
@@ -136,41 +127,26 @@ export function ProviderState({ onMenu }: StateProps) {
   )
 }
 
-/** Agents on the left, providers on the right, a curved wire between each pair. */
-function Routes({ moved, small, pa }: { moved: boolean; small: Record<Agent, [string, string?]>; pa: string }) {
+/** The task on the left, providers on the right, a curved wire to the one it uses. */
+function Routes({ moved, pa }: { moved: boolean; pa: string }) {
   const box = useRef<HTMLDivElement>(null)
-  const nodes = useRef<Partial<Record<Agent, HTMLDivElement | null>>>({})
+  const node = useRef<HTMLDivElement>(null)
   const pA = useRef<HTMLDivElement>(null)
   const pB = useRef<HTMLDivElement>(null)
-  const [wires, setWires] = useState<{ k: Agent; d: string; stroke: string; dash: boolean; op: number }[]>([])
+  const [wire, setWire] = useState('')
 
   useLayoutEffect(() => {
     const el = box.current
     if (!el) return
     const draw = () => {
-      if (!el.offsetWidth || !pA.current || !pB.current) return
+      const to = moved ? pB.current : pA.current
+      if (!el.offsetWidth || !node.current || !to) return
       const br = el.getBoundingClientRect()
-      const pt = (n: HTMLElement, left: boolean): [number, number] => {
-        const r = n.getBoundingClientRect()
-        return [left ? r.left - br.left : r.right - br.left, r.top - br.top + r.height / 2]
-      }
-      const A = pA.current, B = pB.current
-      const map: Record<Agent, HTMLElement> = { p: B, c: moved ? B : A, t: B, r: moved ? B : A }
-      setWires(
-        NODES.map((k) => {
-          const [x1, y1] = pt(nodes.current[k]!, false)
-          const [x2, y2] = pt(map[k], true)
-          const mx = (x1 + x2) / 2
-          const bad = map[k] === A
-          return {
-            k,
-            d: `M${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`,
-            stroke: bad ? (k === 'c' ? 'var(--del)' : 'var(--line2)') : 'var(--add)',
-            dash: bad,
-            op: k === 'r' && !moved ? 0.7 : 1,
-          }
-        }),
-      )
+      const a = node.current.getBoundingClientRect()
+      const b = to.getBoundingClientRect()
+      const [x1, y1, x2, y2] = [a.right - br.left, a.top - br.top + a.height / 2, b.left - br.left, b.top - br.top + b.height / 2]
+      const mx = (x1 + x2) / 2
+      setWire(`M${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`)
     }
     draw()
     const ro = new ResizeObserver(draw)
@@ -180,14 +156,12 @@ function Routes({ moved, small, pa }: { moved: boolean; small: Record<Agent, [st
 
   return (
     <div className={cx(s.bx, s.routes)} ref={box}>
-      <div className={s.col}>
-        {NODES.map((k) => (
-          <div key={k} className={s.anode} ref={(n) => void (nodes.current[k] = n)}>
-            <AgentTag a={k} />
-            {NAMES[k]}
-            <small className={cx(small[k][1] && s[small[k][1]])}>{small[k][0]}</small>
-          </div>
-        ))}
+      <div className={s.col} style={{ justifyContent: 'center' }}>
+        <div className={s.anode} ref={node}>
+          <Logo size={22} />
+          {NAME}
+          <small className={moved ? s.ok : s.bad}>{moved ? 'working' : 'waiting'}</small>
+        </div>
       </div>
       <div />
       <div className={s.col}>
@@ -211,9 +185,7 @@ function Routes({ moved, small, pa }: { moved: boolean; small: Record<Agent, [st
         </div>
       </div>
       <svg className={s.rwires} aria-hidden="true">
-        {wires.map((w) => (
-          <path key={w.k} d={w.d} stroke={w.stroke} strokeDasharray={w.dash ? '4 4' : undefined} opacity={w.op} />
-        ))}
+        {wire && <path d={wire} stroke={moved ? 'var(--add)' : 'var(--del)'} strokeDasharray={moved ? undefined : '4 4'} />}
       </svg>
     </div>
   )

@@ -179,10 +179,13 @@ impl ThinkSplitter {
 
 /// Returns a sensible max output token limit based on the provider/model.
 /// Some providers (MiniMax, Groq) have very low defaults if not specified.
-/// Whether the request carries Design mode's canvas tool: a whole HTML page
-/// goes out in one tool call, so the reply needs more room than chat.
+/// Whether the request can write a whole file or page in one tool call: such a
+/// reply needs more room than chat, or the call is cut off halfway.
 pub fn draws_pages(tools: &[Value]) -> bool {
-    tools.iter().any(|t| t.pointer("/function/name").or_else(|| t.get("name")).and_then(Value::as_str) == Some("design_canvas"))
+    tools.iter().any(|t| {
+        let name = t.pointer("/function/name").or_else(|| t.get("name")).and_then(Value::as_str);
+        matches!(name, Some("design_canvas" | "write_file" | "apply_patch"))
+    })
 }
 
 /// The output limit for a Claude model; 8,192 for Claude 3, 32,000 for later
@@ -191,22 +194,35 @@ pub fn claude_max_tokens(model: &str, long: bool) -> u64 {
     if long && !model.contains("claude-3") { 32_000 } else { 8_192 }
 }
 
-fn provider_max_output_tokens(_base_url: &str, model: &str, long: bool) -> Option<u64> {
-    // Don't send max_tokens for o1/o3 reasoning models (they use max_completion_tokens)
-    if model.contains("o1") || model.contains("o3") {
+fn provider_max_output_tokens(base_url: &str, model: &str, long: bool) -> Option<u64> {
+    let lower = model.to_ascii_lowercase();
+    // Don't send max_tokens for o1/o3/o4/gpt-5 reasoning models (they use max_completion_tokens)
+    if lower.contains("o1") || lower.contains("o3") || lower.contains("o4") || lower.starts_with("gpt-5") {
         return None;
     }
-    let tokens: u64 = if model.contains("gpt-4o") {
+    let tokens: u64 = if lower.contains("gpt-4o") {
         16_384
-    } else if model.contains("claude") {
+    } else if lower.contains("claude") {
         claude_max_tokens(model, long)
-    } else if model.contains("gemini") {
-        if long && model.contains("gemini-2.5") { 32_768 } else { 8_192 }
+    } else if lower.contains("gemini") {
+        if long { 32_768 } else { 8_192 }
+    } else if base_url.contains("api.groq.com") {
+        8_192
+    } else if long {
+        // Design mode / full-page HTML generation: reasoning + artboard JSON
+        // easily exceed 8,192 tokens on OpenRouter, DeepSeek, MiniMax, Qwen, etc.
+        32_768
     } else {
-        // Safe default for MiniMax, Groq, DeepSeek, OpenRouter, etc.
+        // Safe default for general chat on MiniMax, DeepSeek, OpenRouter, etc.
         8_192
     };
     Some(tokens)
+}
+
+/// Whether a provider's error says the output limit asked for is too high.
+fn refuses_max_tokens(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    (e.contains("error 400") || e.contains("error 422")) && (e.contains("max_tokens") || e.contains("max tokens") || e.contains("maximum output"))
 }
 
 /// Returns true if the provider is known to support `stream_options: { include_usage: true }`.
@@ -271,8 +287,15 @@ pub async fn stream_chat_with(
         body["reasoning_effort"] = serde_json::json!(effort);
     }
 
-    let (response, retries) =
-        send_openai_stream_request(client, api_key, auth_header, &url, &body, "openai").await?;
+    let sent = send_openai_stream_request(client, api_key, auth_header, &url, &body, "openai").await;
+    let (response, retries) = match sent {
+        // A model with a smaller output limit refuses the larger one: ask for less.
+        Err(e) if body["max_tokens"].as_u64() > Some(8_192) && refuses_max_tokens(&format!("{e:#}")) => {
+            body["max_tokens"] = serde_json::json!(8_192);
+            send_openai_stream_request(client, api_key, auth_header, &url, &body, "openai").await?
+        }
+        other => other?,
+    };
 
     let request_id = extract_request_id(response.headers());
     let byte_stream = response.bytes_stream();
@@ -870,5 +893,21 @@ fn parse_responses_sse(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod output_limit_tests {
+    use super::*;
+
+    #[test]
+    fn writing_files_gets_room_and_a_refused_limit_is_recognised() {
+        let write = vec![serde_json::json!({ "type": "function", "function": { "name": "write_file" } })];
+        let read = vec![serde_json::json!({ "type": "function", "function": { "name": "read_file" } })];
+        let url = "https://openrouter.ai/api/v1";
+        assert_eq!(provider_max_output_tokens(url, "deepseek/x", draws_pages(&write)), Some(32_768));
+        assert_eq!(provider_max_output_tokens(url, "deepseek/x", draws_pages(&read)), Some(8_192));
+        assert!(refuses_max_tokens("openai error 400 Bad Request: max_tokens is too large: 32768"));
+        assert!(!refuses_max_tokens("openai error 401 Unauthorized: bad key"));
     }
 }

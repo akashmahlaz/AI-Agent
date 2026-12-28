@@ -107,6 +107,23 @@ pub async fn shell(State(spa): State<Spa>, req: Request) -> Response {
     res
 }
 
+/// Some pages share their address with an API list (`/agents`, `/repos`).
+/// A person opening or reloading the page asks for HTML and gets the app;
+/// the app's own requests ask for anything else and get the API.
+pub async fn pages_first(State(spa): State<Spa>, req: Request, next: axum::middleware::Next) -> Response {
+    let wants_page = req.method() == axum::http::Method::GET
+        && req.headers().get(header::ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("text/html"))
+        && spa.routes.is_some()
+        && spa.knows(req.uri().path());
+    if !wants_page {
+        return next.run(req).await;
+    }
+    let mut res = shell(State(spa), req).await;
+    res.headers_mut().insert(header::VARY, HeaderValue::from_static("accept, accept-encoding"));
+    res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    res
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +141,25 @@ mod tests {
         assert!(spa.knows("/files/a/b/c"));
         assert!(!spa.knows("/nope"));
         assert!(!spa.knows("/pricing/extra"));
+    }
+
+    #[tokio::test]
+    async fn a_page_wins_over_the_api_only_for_people() {
+        let spa = Spa::from_parts(&["/agents"], "<html>app</html>");
+        let app = axum::Router::new()
+            .route("/agents", axum::routing::get(|| async { "api" }))
+            .route("/me", axum::routing::get(|| async { "api" }))
+            .route_layer(axum::middleware::from_fn_with_state(spa, pages_first));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let ask = |p: &str, accept: &str| {
+            let req = reqwest::Client::new().get(format!("{base}{p}")).header(header::ACCEPT, accept);
+            async move { req.send().await.unwrap().bytes().await.unwrap() }
+        };
+        assert_eq!(&ask("/agents", "text/html,application/xhtml+xml").await[..], b"<html>app</html>");
+        assert_eq!(&ask("/agents", "*/*").await[..], b"api");
+        assert_eq!(&ask("/me", "text/html").await[..], b"api");
     }
 
     #[tokio::test]

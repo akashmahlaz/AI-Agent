@@ -1,23 +1,20 @@
-// 8. Branch conflict: main moved while the agents worked. A small branch
-// graph and the clashing lines explain it; the agents can rebase and fix it,
+// 8. Branch conflict: main moved while the task ran. A small branch
+// graph and the clashing lines explain it; the agent can rebase and fix it,
 // step by step, and the graph moves the branch on top of the new main.
 import { useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
-  AgentTag, Badge, BusyLabel, Code, Composer, cx, Dock, Icon, Lnk, s, Section, Spin, StateCard, Status, team, Thread, TopBar, Turn, You, useScrollEnd,
-  useTimers, type Agent, type StateProps,
+  Badge, BusyLabel, Code, Composer, cx, Dock, Icon, Lnk, s, Section, Spin, StateCard, Status, Thread, TopBar, Turn, You, useScrollEnd,
+  useTimers, type StateProps,
 } from './parts'
 
-const STEPS: [Agent, React.ReactNode][] = [
-  ['p', 'Read #482 to see what moved and why'],
-  [
-    'c',
-    <>
-      Rebase on main and move Hindi into <Code>locales/hi.json</Code>
-    </>,
-  ],
-  ['t', 'Run all tests on top of the new main'],
-  ['r', 'Review the merged result again'],
+const STEPS: React.ReactNode[] = [
+  'Read #482 to see what moved and why',
+  <>
+    Rebase on main and move Hindi into <Code>locales/hi.json</Code>
+  </>,
+  'Run all tests on top of the new main',
+  'Review the merged result again',
 ]
 
 export function ConflictState({ onMenu }: StateProps) {
@@ -50,13 +47,12 @@ export function ConflictState({ onMenu }: StateProps) {
         repo="kirana-app"
         branch="lc/hindi-menu"
         status={clean ? <Status tone="ok">Ready for review</Status> : <Status tone="warn">Conflicts with main</Status>}
-        team={team('', '', '', '')}
         review={[186, 12]}
         pr={clean}
       />
       <Thread scroller={scroller}>
         <You>Add Hindi to the language menu, with every label translated.</You>
-        <Turn a="r">
+        <Turn>
           <p>
             The change looks right and all 418 tests passed. Before opening the pull request I checked <Code>main</Code> again, and it has moved.
           </p>
@@ -71,7 +67,7 @@ export function ConflictState({ onMenu }: StateProps) {
               </>
             ) : (
               <>
-                <Code style={{ fontSize: 14 }}>main</Code> changed while the agents worked
+                <Code style={{ fontSize: 14 }}>main</Code> changed while the task ran
               </>
             )
           }
@@ -79,7 +75,7 @@ export function ConflictState({ onMenu }: StateProps) {
             clean ? (
               <>
                 Hindi now lives in <Code>locales/hi.json</Code>, following the new layout from #482. All 418 tests pass on top of main, and the
-                Reviewer checked the result again.
+                result was checked again.
               </>
             ) : (
               'Priya Nair merged #482, “Move menu labels to locale files”, 40 minutes ago. It changes 2 of the same files, so this branch no longer applies cleanly.'
@@ -97,7 +93,7 @@ export function ConflictState({ onMenu }: StateProps) {
               <>
                 <button type="button" className={cx(s.btn, s.pri)} disabled={rebasing} onClick={rebase}>
                   <BusyLabel busy={rebasing} busyText="Rebasing">
-                    Let the agents rebase and fix it
+                    Rebase and fix it
                   </BusyLabel>
                 </button>
                 <span className={s.sp} />
@@ -160,12 +156,11 @@ export function ConflictState({ onMenu }: StateProps) {
           )}
           {rebasing && (
             <ul className={cx(s.steps, s.appear)}>
-              {STEPS.map(([a, t], i) => {
+              {STEPS.map((t, i) => {
                 const done = i < step.done
                 const on = i === step.on
                 return (
-                  <li key={a} className={cx(on && s.on, done && s.done)}>
-                    <AgentTag a={a} />
+                  <li key={i} className={cx(on && s.on, done && s.done)}>
                     {t}
                     <span className={s.r}>{on ? <Spin /> : done ? <Icon n="check" /> : null}</span>
                   </li>

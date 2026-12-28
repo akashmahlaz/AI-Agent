@@ -3,7 +3,7 @@
 // up on what happened and sends the queued message.
 import { useEffect, useRef, useState } from 'react'
 import {
-  BusyLabel, Code, Composer, cx, Dock, Icon, s, Section, Spin, Status, team, Thread, ToolButton, ToolIcon, TopBar, Turn, You, useScrollEnd, useTimers,
+  BusyLabel, Code, Composer, cx, Dock, Icon, s, Section, Spin, Status, Thread, ToolButton, ToolIcon, TopBar, Turn, You, useScrollEnd, useTimers,
   type StateProps,
 } from './parts'
 
@@ -44,7 +44,6 @@ export function OfflineState({ onMenu }: StateProps) {
         repo="kirana-app"
         branch="lc/upi-checkout"
         status={<Status>{online ? 'Working 15m' : 'Last update 11:48'}</Status>}
-        team={team('', 'busy', 'busy', '')}
       />
       <div className={cx(s.banner, online && s.ok, bannerGone && s.hidden)}>
         <Icon n={online ? 'wifi' : 'wifioff'} />
@@ -68,7 +67,7 @@ export function OfflineState({ onMenu }: StateProps) {
       </div>
       <Thread scroller={scroller}>
         <You>Also show the UPI reference on the order success page.</You>
-        <Turn a="c">
+        <Turn>
           <ToolButton
             icon={<ToolIcon n="edit" />}
             name={
@@ -108,20 +107,20 @@ export function OfflineState({ onMenu }: StateProps) {
               <ul>
                 <li>
                   <Icon n="check" style={{ color: 'var(--add)' }} />
-                  Coder edited <Code>Success.tsx</Code> and <Code>api/orders/get.ts</Code>
+                  Edited <Code>Success.tsx</Code> and <Code>api/orders/get.ts</Code>
                 </li>
                 <li>
                   <Icon n="check" style={{ color: 'var(--add)' }} />
-                  Tester ran 212 tests, all passed
+                  Ran 212 tests, all passed
                 </li>
                 <li>
                   <Icon n="check" style={{ color: 'var(--add)' }} />
-                  Reviewer left 1 note on the UPI reference format
+                  Left 1 note on the UPI reference format
                 </li>
               </ul>
             </div>
             <You className={s.appear}>{QUEUED}</You>
-            <Turn a="c" appear>
+            <Turn appear>
               <span className={cx(s.think, s.shimmer)}>Thinking…</span>
             </Turn>
           </>

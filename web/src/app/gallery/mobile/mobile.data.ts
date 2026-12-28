@@ -1,7 +1,6 @@
 // Sample content for the phone storyboard (site/mobile.html). Names, repos
 // and numbers agree with the team designs (@/app/org/data). Nothing here
 // comes from the server yet.
-import type { Agent } from './parts'
 
 /** The seven screens, in story order, with their captions. */
 export interface Shot {
@@ -10,24 +9,24 @@ export interface Shot {
   text: string
 }
 export const SHOTS: Shot[] = [
-  { n: '01 · 08:41 · on the train', title: 'A decision arrives on the lock screen', text: "The Coder hit something it shouldn't guess at. The question comes with its answers, so a long press is enough." },
-  { n: '02 · 08:42', title: 'Home shows what needs you first', text: 'Two things wait on you, six run without you. The coloured dots are the agents working on each task right now.' },
-  { n: '03 · 08:44', title: 'Watch the team work, live', text: 'Planner, Coder, Tester and Reviewer report in the same thread you see on the desktop. New steps stream in as they happen.' },
+  { n: '01 · 08:41 · on the train', title: 'A decision arrives on the lock screen', text: "The task hit something it shouldn't guess at. The question comes with its answers, so a long press is enough." },
+  { n: '02 · 08:42', title: 'Home shows what needs you first', text: 'Two things wait on you, six run without you. The coloured dots are the tasks working right now.' },
+  { n: '03 · 08:44', title: 'Watch the work, live', text: 'The same thread you see on the desktop, on your phone. New steps stream in as they happen.' },
   { n: '04 · 08:46', title: 'Answer in a tap, or in your own words', text: 'The task paused and saved itself. Your answer resumes it from the same checkpoint, not from the start.' },
-  { n: '05 · 08:52', title: 'Read the change, then slide to open the pull request', text: "The diff and the Reviewer's note fit the phone. Nothing reaches GitHub until your thumb gets to the end." },
+  { n: '05 · 08:52', title: 'Read the change, then slide to open the pull request', text: "The diff and its review note fit the phone. Nothing reaches GitHub until your thumb gets to the end." },
   { n: '06 · 08:58', title: "Clear what's left before you arrive", text: "Approvals, review requests and budget alerts, each settled in one tap, until there's nothing left." },
   { n: '07 · any time', title: "Decide what's allowed to reach you", text: 'Only what needs a person makes noise. The preview shows exactly what your lock screen will get.' },
 ]
 
 /* 1 lock screen */
 export const LOCK_QUESTION = {
-  title: 'The Coder needs you · Upgrade to React 19',
+  title: 'Your task needs you · Upgrade to React 19',
   text: "Test library 13 doesn't work with React 19. Move dukaan-web to version 16?",
   answers: [
     { v: 'Move to version 16', label: 'Move to version 16', rec: true },
     { v: 'Keep 13 and patch', label: 'Keep 13 and patch the tests' },
   ],
-  sent: "The Coder resumed from checkpoint 3. We'll tell you when it's ready for review.",
+  sent: "Resumed from checkpoint 3. We'll tell you when it's ready for review.",
 }
 
 /* 2 home */
@@ -56,18 +55,18 @@ export const HOME_ROWS: HomeRow[] = [
 
 /* 3 live thread: the steps that keep arriving */
 export type FeedStep =
-  | { a: Agent; kind: 'review-read' }
-  | { a: Agent; kind: 'edit' }
-  | { a: Agent; kind: 'test' }
-  | { a: Agent; kind: 'done'; end: true }
+  | { kind: 'review-read' }
+  | { kind: 'edit' }
+  | { kind: 'test' }
+  | { kind: 'done'; end: true }
 export const THREAD_FEED: FeedStep[] = [
-  { a: 'r', kind: 'review-read' },
-  { a: 'c', kind: 'edit' },
-  { a: 't', kind: 'test' },
-  { a: 'r', kind: 'done', end: true },
+  { kind: 'review-read' },
+  { kind: 'edit' },
+  { kind: 'test' },
+  { kind: 'done', end: true },
 ]
 /** What the live line says after each step. */
-export const THREAD_LIVE = ['Reading the diff against the payment rules…', 'The Coder is trimming the input…', 'The Tester is running checkout tests…', 'The Reviewer is checking the fix…']
+export const THREAD_LIVE = ['Reading the diff against the payment rules…', 'Trimming the input…', 'Running checkout tests…', 'Checking the fix…']
 
 /* 4 answer */
 export const ANSWER_OPTIONS = [
@@ -166,7 +165,7 @@ export const NOTIFY: { k: NotifyKind; label: string; note?: string; on: boolean 
 /** The order the preview picks from, and what each kind looks like. */
 export const PREVIEW_ORDER: NotifyKind[] = ['need', 'appr', 'review', 'done']
 export const PREVIEWS: Record<NotifyKind, [string, string]> = {
-  need: ['The Coder needs you · Upgrade to React 19', 'Move dukaan-web to test library 16?'],
+  need: ['Your task needs you · Upgrade to React 19', 'Move dukaan-web to test library 16?'],
   appr: ['Nikhil Rao asks for approval', 'A task wants to change deploy/ in ride-share-server'],
   review: ['Ready for review · Add refund webhooks', 'billing-api · +312 −48 · 46 tests pass'],
   done: ['Merged · Faster search index', 'kirana-app · merged by Meera'],

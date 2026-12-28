@@ -187,7 +187,7 @@ export function RunDialog({ r, open, onClose, onDone, run }: { r: DeletionReques
       open={open}
       onClose={onClose}
       title={`Delete ${r.who}'s data?`}
-      sub="This removes it from Kirana Labs and from our backups within 30 days. It can't be brought back."
+      sub="This removes it from the workspace and from our backups within 30 days. It can't be brought back."
       left={phase === 'done' ? 'The receipt is in the deletion log report' : 'You get a deletion receipt for your records'}
       actions={
         <>
@@ -244,7 +244,7 @@ export function RunDialog({ r, open, onClose, onDone, run }: { r: DeletionReques
           <span>
             {res
               ? `Deleted on ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} at ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })}.${res.backupsClear ? ` Backups roll off by ${res.backupsClear.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}.` : ''}`
-              : 'Deleted from Kirana Labs on Dec 25 at 10:41. Backups roll off by Jan 24.'}
+              : 'Deleted from the workspace on Dec 25 at 10:41. Backups roll off by Jan 24.'}
             <br />
             <span className="mono" style={{ fontSize: 12 }}>
               Receipt {res?.receipt ?? 'del_7c41a9e2'}

@@ -3,7 +3,7 @@ import { APP_URL, B, Body, Btn, Card, Foot, Hero, In, Logo, P, SANS, theme, type
 
 export const inviteMeta = {
   subject: 'Meera Iyer invited you to Kirana Labs',
-  preview: 'Join the Payments group. 48 people and a team of agents are already working in billing-api and kirana-app.',
+  preview: 'Join the Payments group. 48 people are already working in billing-api and kirana-app.',
 }
 
 const AVATARS: [string, string][] = [['MI', '#d9668f'], ['NR', '#6b7fe0'], ['AB', '#4f9e6e'], ['TH', '#c79a3c'], ['LW', '#8a6fd1']]

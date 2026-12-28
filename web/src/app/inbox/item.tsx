@@ -3,7 +3,9 @@
 import { Link } from '@tanstack/react-router'
 import { forwardRef, useEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { route } from '@/app/org/routes'
-import { AG, PEOPLE } from '@/app/board/board.data'
+import { Ag } from '@/app/board/bits'
+import { agentOfKey } from '@/app/team'
+import { PEOPLE } from '@/app/board/board.data'
 import { WarnIc } from '@/app/board/team-base'
 import { PASS, type Act, type Ctx, type Fact, type GrantValue, type Item } from './inbox.data'
 
@@ -36,13 +38,18 @@ const LEAD_IC: Record<NonNullable<Item['lead']>['tone'], ReactNode> = {
   ),
 }
 
-/** Who is asking, in words: "Coder asked", "Meera Iyer asked you to review"… */
-export const whoOf = (i: Item) => (i.kind === 'agent' ? `${AG[i.a!].name} asked` : i.who!)
+/** Who is asking, in words: "lovecode asked", "Meera Iyer asked you to review"… */
+export const whoOf = (i: Item) => (i.kind === 'agent' ? `${agentOfKey(i.a).name} asked` : i.who!)
 
 /** The item's mark: the agent, the person, or a system icon. `cls` is "lead" or "q". */
 export function Mark({ i, cls, go }: { i: Item; cls: 'lead' | 'q'; go?: boolean }) {
   const g = go ? ' go' : ''
-  if (i.kind === 'agent') return <span className={`${cls} ${AG[i.a!].tone}${cls === 'q' ? ' wait' : ''}${g}`} title={cls === 'q' ? `${AG[i.a!].name} is paused` : undefined}>{i.a}</span>
+  if (i.kind === 'agent')
+    return (
+      <span className={`${cls} mk${cls === 'q' ? ' wait' : ''}${g}`} title={cls === 'q' ? `${agentOfKey(i.a).name} is paused` : undefined}>
+        <Ag k={i.a ?? 'main'} size={cls === 'q' ? 24 : 32} />
+      </span>
+    )
   if (i.p) {
     const p = PEOPLE[i.p]!
     return <span className={`${cls} av ${p.tone}${g}`} title={cls === 'q' ? p.name : undefined}>{p.initial}</span>

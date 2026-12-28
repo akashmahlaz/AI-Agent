@@ -72,7 +72,7 @@ export const RULES: Rule[] = [
     id: 'network', cat: 'Network', type: 'set', combine: 'and', uni: DOMAINS, mono: true, s: 'While installing dependencies, sandboxes may reach {v}.', name: 'Network allowlist',
     hint: ['Everything else is blocked. Once agents start running code, the sandbox has no network at all. A repository can add hosts in ', { to: '/environments', text: 'its environment' }, ', with an admin\u2019s approval.'],
   },
-  { id: 'share', cat: 'Data', type: 'choice', order: ['off', 'ws', 'link'], labels: { off: 'with no one', ws: 'with people in Kirana Labs', link: 'with anyone who has the link' }, s: 'Task pages can be shared {v}.', name: 'Sharing', hint: ['A ', { to: '/share/sample', text: 'shared task page' }, ' is read-only and never shows secrets or logs.'] },
+  { id: 'share', cat: 'Data', type: 'choice', order: ['off', 'ws', 'link'], labels: { off: 'with no one', ws: 'with people in the workspace', link: 'with anyone who has the link' }, s: 'Task pages can be shared {v}.', name: 'Sharing', hint: ['A ', { to: '/share/sample', text: 'shared task page' }, ' is read-only and never shows secrets or logs.'] },
   { id: 'retention', cat: 'Data', type: 'choice', order: ['30', '90', '180', '365'], labels: { 30: '30 days', 90: '90 days', 180: '180 days', 365: 'one year' }, s: 'Keep task transcripts and logs for {v}, then delete them.', name: 'Retention', hint: ['Diffs live on with the pull request in GitHub. The audit log is kept for one year on Team.'] },
   { id: 'secrets', cat: 'Data', type: 'fixed', s: 'Secrets are redacted from every transcript, log and export.', name: 'Secret redaction', hint: ['Always on. Values from the vault are replaced before anything is written down.'] },
 ]

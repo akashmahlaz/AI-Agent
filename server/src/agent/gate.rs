@@ -30,7 +30,7 @@ const fn p(key: &'static str, dir: &'static str, title: &'static str, note: &'st
 
 const GITHUB_PERMS: &[PermDef] = &[
             p("read", "in", "Read code, issues and pull requests", "Needed for every task", true, Some("Always on")),
-            p("ci", "in", "Read CI results", "So the Tester can see failing checks", true, None),
+            p("ci", "in", "Read CI results", "So the agent can see failing checks", true, None),
             p("review", "in", "Read review comments", "So agents can answer reviewers", true, None),
             p("push", "out", "Push to lc/ branches", "Never to main or protected branches", true, Some("Always on")),
             p("open_pr", "out", "Open a pull request", "Only when a person presses Open pull request", true, Some("Person only")),

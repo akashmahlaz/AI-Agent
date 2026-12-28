@@ -1,36 +1,37 @@
+import { NAME } from '@/lib/brand'
 import { useRef, useState } from 'react'
 import { WhoTag } from './bits'
-import { AGENTS, type AgentKey } from './product.data'
+import { STEPS, type StepKey } from './product.data'
 import { Ticks } from './ticks'
 
-/** The four agent roles: pick one to see what it does and how it talks. */
-export function Team() {
-  const [pick, setPick] = useState<AgentKey>('plan')
+/** How it works, in four steps: pick one to see what happens in it. */
+export function HowItWorks() {
+  const [pick, setPick] = useState<StepKey>('plan')
   const tabs = useRef<(HTMLButtonElement | null)[]>([])
-  const a = AGENTS.find((x) => x.key === pick) ?? AGENTS[0]!
+  const a = STEPS.find((x) => x.key === pick) ?? STEPS[0]!
 
   const onKey = (e: React.KeyboardEvent, i: number) => {
     const d = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0
     if (!d) return
     e.preventDefault()
-    const n = (i + d + AGENTS.length) % AGENTS.length
+    const n = (i + d + STEPS.length) % STEPS.length
     tabs.current[n]?.focus()
-    setPick(AGENTS[n]!.key)
+    setPick(STEPS[n]!.key)
   }
 
   return (
     <section className="sec wrap" id="team">
       <div className="sec-head reveal">
-        <span className="eyebrow">The agent team</span>
-        <h2 className="h2">Four roles, each with one job</h2>
+        <span className="eyebrow">One agent, start to finish</span>
+        <h2 className="h2">Four habits it never skips</h2>
         <p className="lead">
-          A single agent that plans, writes and grades its own work tends to agree with itself. Splitting the roles gives every change a second and third pair
-          of eyes, the way a good team works.
+          One agent holds the whole task, so nothing is lost between hand-offs. You see every thought, command and edit in one thread. Want a second reader for
+          payments or accessibility? Add an agent of your own and it joins when you say.
         </p>
       </div>
       <div className="team reveal">
-        <div className="roster" role="tablist" aria-label="Agents">
-          {AGENTS.map((x, i) => (
+        <div className="roster" role="tablist" aria-label="Steps">
+          {STEPS.map((x, i) => (
             <button
               key={x.key}
               ref={(el) => {
@@ -43,7 +44,7 @@ export function Team() {
               onClick={() => setPick(x.key)}
               onKeyDown={(e) => onKey(e, i)}
             >
-              <span className={`agent a-${x.key}`}>{x.letter}</span>
+              <span className={`agent a-${x.key}`}>{i + 1}</span>
               <span>
                 <b>{x.name}</b>
                 <small>{x.short}</small>
@@ -54,7 +55,7 @@ export function Team() {
         <div className={`paint profile ${a.paint}`} id="profile" role="tabpanel">
           <div className="job fadein" key={`job-${a.key}`}>
             <span className={`agent a-${a.key}`} style={{ width: 44, height: 44, borderRadius: 13, fontSize: 16 }}>
-              {a.letter}
+              {STEPS.indexOf(a) + 1}
             </span>
             <h3 className="h3">{a.name}</h3>
             <p>{a.job}</p>
@@ -71,8 +72,8 @@ export function Team() {
           </div>
           <div className="glass fadein" key={`say-${a.key}`}>
             <div className="who">
-              <WhoTag k={a.role} l={a.letter} />
-              {a.name} · in the task thread
+              <WhoTag />
+              {NAME} · in the task thread
             </div>
             <p>
               <Ticks text={a.say} />

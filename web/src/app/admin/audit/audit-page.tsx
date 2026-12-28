@@ -366,7 +366,7 @@ export function AuditPage() {
     const csv = [cols.map((c) => COLS.find((x) => x[0] === c)![1]).join(','), ...rows.map((e) => cols.map((c) => cell(get[c](e))).join(','))].join('\n')
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
-    a.download = 'kirana-labs-audit-2026-12-25.csv'
+    a.download = 'workspace-audit-2026-12-25.csv'
     document.body.append(a)
     a.click()
     setTimeout(() => {
@@ -420,7 +420,7 @@ export function AuditPage() {
       <div className="phead">
         <div className="tx">
           <h1>Audit log</h1>
-          <p>Who did what, and when. Every sign-in, invite, role change, policy change, task, pull request and key in Kirana Labs, by people, agents and connected systems. Kept for one year.</p>
+          <p>Who did what, and when. Every sign-in, invite, role change, policy change, task, pull request and key in the workspace, by people, agents and connected systems. Kept for one year.</p>
         </div>
       </div>
 

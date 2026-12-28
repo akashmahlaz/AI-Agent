@@ -1,13 +1,14 @@
 // Design mode for a task, as approved on Dec 27 (screens 1 to 5). Turning
 // Design on puts the canvas beside the task's chat, which narrows into the
-// designer's column with the message box under it; your task list stays on
-// the left, and turning Design off gives the chat its full width back.
+// designer's column with the message box under it. The task list makes room
+// and the column folds away; turning Design off brings both back.
 // Every message goes to the designer. This keeps the session: what is being
 // drawn now, the part you pointed at, the comments and sketches waiting to
 // go, the line above the box, the Chat and Design files tabs, picking
 // screens to build and the hand-off card left in the task.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { ChevL } from '@/components/icons'
 import { queryClient } from '@/lib/query'
 import type { MessagePart } from '@/lib/queries'
 import { cacheDesign, designQuery, designsQuery, foldDraft, patchDesign, restoreDesign, type DesignRun, type DraftBoard } from '@/lib/design'
@@ -21,6 +22,17 @@ export const preloadStudio = () => void import('./studio')
 
 const IDEAS = ['Make the accent warmer', 'Try a dark version', 'Add an empty state']
 
+// Whether a task was left in Design mode: opened again from the task list, it
+// goes on with the designer instead of handing the next message to the coder.
+const openKey = (id: string) => `lc-design-open-${id}`
+const wasOpen = (id: string) => {
+  try {
+    return localStorage.getItem(openKey(id)) === '1'
+  } catch {
+    return false
+  }
+}
+
 interface Pending {
   kind: 'explore' | 'refine'
   what: string
@@ -32,6 +44,9 @@ export function useDesignMode(o: {
   busy: boolean
   /** ?design= on the address: open on that design ('new' for the newest). */
   linked?: string
+  /** What the task was last asked, and whether a run is on as it opens. */
+  asked?: string
+  running?: boolean
   /** Design mode opened: kept on the address so a reload keeps it open. */
   onEnter: (slug: string | null) => void
   onLeave: () => void
@@ -40,9 +55,9 @@ export function useDesignMode(o: {
   attach: (files: File[]) => void
 }) {
   const { id, busy } = o
-  const [studio, setStudio] = useState<string | null | undefined>(o.linked === undefined ? undefined : o.linked === 'new' || !o.linked ? null : o.linked)
+  const [studio, setStudio] = useState<string | null | undefined>(() => (o.linked === undefined ? (wasOpen(id) ? null : undefined) : o.linked === 'new' || !o.linked ? null : o.linked))
   const open = studio !== undefined
-  const { data: list } = useQuery(designsQuery(id, busy && !open))
+  const { data: list } = useQuery(designsQuery(id))
   const designs = useMemo(() => (list?.designs ?? []).map((d) => ({ slug: d.slug, title: d.title })), [list])
   const slug = open ? (studio ?? list?.designs[0]?.slug ?? null) : null
   const known = !!slug && designs.some((d) => d.slug === slug)
@@ -54,16 +69,18 @@ export function useDesignMode(o: {
   const [drafts, setDrafts] = useState<Record<string, DraftBoard>>({})
   const [point, setPoint] = useState<Point | null>(null)
   const [typed, setTyped] = useState('')
-  const [brief, setBrief] = useState('')
+  const [brief, setBrief] = useState(o.asked ?? '')
   const [picking, setPicking] = useState<string[] | null>(null)
   const [flying, setFlying] = useState(false)
   const [result, setResult] = useState<{ text: string; undo?: boolean } | null>(null)
-  const pending = useRef<Pending | null>(null)
+  const pending = useRef<Pending | null>(o.linked === 'new' && o.running ? { kind: 'explore', what: 'the design', drawn: new Set() } : null)
   const [drawingName, setDrawingName] = useState('')
   // What the designer is doing before a screen starts to draw.
   const [stage, setStage] = useState('')
   // The column beside the canvas: the chat, or the design's files.
   const [tab, setTab] = useState<'chat' | 'files'>('chat')
+  // The column folds away so the canvas has the whole window.
+  const [folded, setFolded] = useState(false)
   const [focus, setFocus] = useState<{ id: string; n: number }>()
 
   const enter = useCallback(
@@ -82,6 +99,19 @@ export function useDesignMode(o: {
     o.onLeave()
   }, [o])
 
+  useEffect(() => {
+    try {
+      if (open) localStorage.setItem(openKey(id), '1')
+      else localStorage.removeItem(openKey(id))
+    } catch {
+      /* storage blocked: only the address remembers it */
+    }
+  }, [id, open])
+  // These are answered in the column, so it comes back for them.
+  useEffect(() => {
+    if (point || picking) setFolded(false)
+  }, [point, picking])
+
   // The run's events: drafts of screens being written, and their ends.
   const onEvents = useCallback(
     (events: MessagePart[]) => {
@@ -93,21 +123,41 @@ export function useDesignMode(o: {
           setStage(t === 'design_system' ? 'Reading your design system' : t === 'design_canvas' ? 'Drawing the screens' : /read|list|search|grep|glob/i.test(t) ? 'Looking at your app' : 'Working')
         }
         if (e.type === 'data-design-draft') {
-          if (typeof d.slug === 'string' && d.slug && Number(d.from ?? 0) === 0) setStudio(d.slug)
+          if (typeof d.slug === 'string' && d.slug) setStudio((cur) => cur ?? (d.slug as string))
           if (typeof d.name === 'string') setDrawingName(d.name)
           setDrafts((all) => foldDraft(all, d))
         } else if (e.type === 'tool-call-output-available' || e.type === 'tool-call-output-error') {
           const call = d.toolCallId
-          setDrafts((all) => {
-            const keys = Object.keys(all).filter((k) => all[k]!.toolCallId === call)
-            if (!keys.length) return all
-            if (e.type === 'tool-call-output-available') for (const k of keys) pending.current?.drawn.add(all[k]!.id)
-            const next = { ...all }
-            for (const k of keys) delete next[k]
-            return next
-          })
-          void queryClient.invalidateQueries({ queryKey: ['designs', id] })
-          void queryClient.invalidateQueries({ queryKey: ['design', id] })
+          if (d.toolName === 'design_canvas' || typeof (d.result as { slug?: unknown } | undefined)?.slug === 'string') {
+            setDrawingName('')
+            setStage('Planning what comes next')
+          }
+          if (e.type === 'tool-call-output-available') {
+            const res = d.result as { slug?: unknown; artboards?: unknown } | undefined
+            if (typeof res?.slug === 'string' && res.slug) setStudio((cur) => cur ?? (res.slug as string))
+            if (Array.isArray(res?.artboards)) {
+              for (const aid of res.artboards) {
+                if (typeof aid === 'string' && aid) pending.current?.drawn.add(aid)
+              }
+            }
+          }
+          const drop = () =>
+            setDrafts((all) => {
+              const keys = Object.keys(all).filter((k) => all[k]!.toolCallId === call)
+              if (!keys.length) return all
+              const next = { ...all }
+              for (const k of keys) delete next[k]
+              return next
+            })
+          // The draft stays until the saved screen is here to take its
+          // place, so the frame never blinks away in between.
+          const saved = (d.result as { slug?: unknown } | undefined)?.slug
+          if (e.type === 'tool-call-output-available' && typeof saved === 'string' && saved)
+            void Promise.allSettled([
+              queryClient.fetchQuery({ ...designsQuery(id), staleTime: 0 }),
+              queryClient.fetchQuery({ ...designQuery(id, saved), staleTime: 0 }),
+            ]).then(drop)
+          else drop()
         }
       }
     },
@@ -150,7 +200,7 @@ export function useDesignMode(o: {
     if (fresh) setStudio(fresh.slug)
   }, [list, open])
 
-  // The design handed to the team, kept as a card at the end of the task.
+  // The design being built, kept as a card at the end of the task.
   const handKey = `lc-handoff-${id}`
   const [handoff, setHandoff] = useState<{
     slug: string
@@ -172,8 +222,15 @@ export function useDesignMode(o: {
     if (!d || !picking?.length) return
     const ids = d.artboards.map((a) => a.id).filter((x) => picking.includes(x))
     setFlying(true)
-    setTimeout(() => {
-      void patchDesign(id, d.slug, { picked: ids[0] ?? null })
+    void (async () => {
+      try {
+        await Promise.all([
+          patchDesign(id, d.slug, { picked: ids[0] ?? null }),
+          new Promise((r) => setTimeout(r, 720)),
+        ])
+      } catch {
+        /* proceed so the user isn't stuck if patch failed transiently */
+      }
       const names = ids.map((x) => `"${d.artboards.find((a) => a.id === x)?.name ?? x}"`).join(', ')
       o.send(`Build ${names} from the ${d.title} design.`, {
         action: 'build',
@@ -192,7 +249,7 @@ export function useDesignMode(o: {
       setPicking(null)
       setResult(null)
       leave()
-    }, 720)
+    })()
   }
 
   // Comments waiting to go, as chips in the box. Numbered as their pins.
@@ -244,6 +301,7 @@ export function useDesignMode(o: {
         busy={busy}
         drafts={drafts}
         brief={brief}
+        stage={stage || (slug ? 'Working out the change' : 'Planning the screens')}
         typed={typed}
         point={point}
         onPoint={setPoint}
@@ -251,7 +309,13 @@ export function useDesignMode(o: {
         onPicking={setPicking}
         flying={flying}
         focus={focus}
-        onSketch={o.attach}
+        onSketch={(files) => {
+          setFolded(false)
+          o.attach(files)
+        }}
+        folded={folded}
+        waiting={chips.length}
+        onUnfold={() => setFolded(false)}
       />
     </Suspense>
   )
@@ -263,13 +327,8 @@ export function useDesignMode(o: {
         <div className="dz-buildbar">
           <div>
             <b>{n ? `Build ${n} screen${n > 1 ? 's' : ''}` : 'Pick at least one screen'}</b>
-            <small>The team builds them in this task's repository, with your colors and components. Tap a screen to leave it out.</small>
+            <small>lovecode builds them in this task's repository, with your colors and components. Tap a screen to leave it out.</small>
           </div>
-          <span className="faces" aria-label="Planner, Coder and Reviewer">
-            <span className="p1">P</span>
-            <span className="p2">C</span>
-            <span className="p4">R</span>
-          </span>
           <button type="button" className="dz-btn" onClick={() => setPicking(null)}>
             Cancel
           </button>
@@ -282,9 +341,8 @@ export function useDesignMode(o: {
     if (running) {
       const done = pending.current?.drawn.size ?? 0
       return (
-        <div className="dz-bar" aria-live="polite">
-          <span className="spin" />
-          <span>
+        <div className="dz-bar run" aria-live="polite">
+          <span className="shimmer">
             {drawingName ? (
               <>
                 Drawing <b>{drawingName}</b>
@@ -353,6 +411,9 @@ export function useDesignMode(o: {
       <button type="button" role="tab" aria-selected={tab === 'files'} onClick={() => setTab('files')}>
         Design files {boards.length > 0 && <span>{boards.length}</span>}
       </button>
+      <button type="button" className="fold" aria-label="Hide the chat" title="Hide the chat: the canvas gets the whole window" onClick={() => setFolded(true)}>
+        <ChevL s={14} />
+      </button>
     </div>
   )
   const files: ReactNode =
@@ -412,7 +473,7 @@ export function useDesignMode(o: {
       canvas,
       designAbove: open ? above : undefined,
       afterThread,
-      designSide: open ? { tabs, files } : undefined,
+      designSide: open ? { tabs, files, folded } : undefined,
     },
   }
 }

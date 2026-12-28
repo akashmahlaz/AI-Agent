@@ -85,13 +85,13 @@ export function Journey() {
                 <Scene key={cur} reduce={reduce} />
               </div>
               <div className="lw-dock" aria-hidden="true" style={cur === 0 ? { display: 'none' } : undefined}>
-                Ask for a change, @mention an agent…
+                Ask for a change
                 <div>
                   <span className="chip">
                     <b>kirana-app</b>
                   </span>
                   <span className="chip mono-s">lc/upi-checkout</span>
-                  <span className="chip">Team · 4</span>
+                  <span className="chip">Auto</span>
                   <span className="send">↑</span>
                 </div>
               </div>

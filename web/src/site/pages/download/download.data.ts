@@ -1,17 +1,17 @@
 /** Steps the phone shows while the laptop is closed: progress % and what the agent is doing. */
 export const TASK1_STEPS: readonly [number, string][] = [
-  [62, 'Tester · running 212 tests'],
-  [74, 'Tester · found an edge case'],
-  [82, 'Coder · fixing the empty country'],
-  [92, 'Reviewer · reading 9 files'],
+  [62, 'Running 212 tests'],
+  [74, 'Found an edge case'],
+  [82, 'Fixing the empty country'],
+  [92, 'Reading 9 files'],
   [100, 'Ready for review · +412 −88'],
 ]
 export const TASK2_STEPS: readonly [number, string][] = [
-  [34, 'Coder · updating 31 files'],
-  [45, 'Coder · updating 31 files'],
-  [55, 'Tester · running 418 tests'],
-  [63, 'Tester · running 418 tests'],
-  [70, 'Tester · 401 of 418 passed'],
+  [34, 'Updating 31 files'],
+  [45, 'Updating 31 files'],
+  [55, 'Running 418 tests'],
+  [63, 'Running 418 tests'],
+  [70, '401 of 418 passed'],
 ]
 /** Minutes since the lid closed, at each step. */
 export const STEP_MINUTES = [0, 3, 6, 10, 14]

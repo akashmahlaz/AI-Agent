@@ -1,5 +1,5 @@
 // 5 · Reviewing a change on the phone: the files, the diff with the
-// Reviewer's note, and a slider that opens the pull request only when your
+// review note, and a slider that opens the pull request only when your
 // thumb reaches the end.
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { reducedMotion } from '@/app/ui-kit/cx'

@@ -30,8 +30,8 @@ export const SESSIONS: SignedIn[] = [
 /** [when, detail, email, phone, in app] */
 export const EVENTS: [string, string, boolean, boolean, boolean][] = [
   ['Ready for review', 'A task finished and passed its checks', true, true, true],
-  ['An agent needs you', 'A question it cannot answer from the code', true, true, true],
-  ['Checks failed on a pull request', 'The agents are already on it', false, true, true],
+  ['A task needs you', 'A question it cannot answer from the code', true, true, true],
+  ['Checks failed on a pull request', 'It is already being fixed', false, true, true],
   ['Pull request merged', '', false, false, true],
   ['A task stopped at a limit', 'Hours, spending cap or a paused workspace', true, true, true],
   ['Weekly summary', 'Mondays at 09:00', true, false, false],
@@ -87,25 +87,11 @@ export const ROLES: [string, boolean, boolean, boolean, boolean][] = [
   ['Billing and the danger zone', true, false, false, false],
 ]
 
-export interface AgentRoute {
-  k: 'P' | 'C' | 'T' | 'R'
-  n: string
-  cls: 'p1' | 'p2' | 'p3' | 'p4'
-  col: string
-  tier: 'Auto' | 'Fast' | 'Deep'
-}
-export const AGENT_ROUTES: AgentRoute[] = [
-  { k: 'P', n: 'Planner', cls: 'p1', col: '#f0936d', tier: 'Deep' },
-  { k: 'C', n: 'Coder', cls: 'p2', col: '#6f8cf0', tier: 'Auto' },
-  { k: 'T', n: 'Tester', cls: 'p3', col: '#ee7fac', tier: 'Fast' },
-  { k: 'R', n: 'Reviewer', cls: 'p4', col: '#4dbb7c', tier: 'Deep' },
-]
-
 /** [permission, what it is for, access] */
 export const GITHUB_PERMISSIONS: [string, string, string][] = [
   ['Contents', 'Read files and push to task branches', 'Read and write'],
   ['Pull requests', 'Open the pull request when you press the button', 'Read and write'],
-  ['Checks', 'See CI results so agents can fix failures', 'Read'],
+  ['Checks', 'See CI results to fix failures', 'Read'],
   ['Issues', 'Read linked issues for context', 'Read'],
   ['Metadata', 'Repository names and default branches', 'Read'],
   ['Workflows', 'Change GitHub Actions files', 'No access'],
@@ -148,7 +134,7 @@ export const invoiceTotal = (i: Invoice) => i.members * PLANS.Team.m + i.extraHo
 
 export const COUNTRIES = ['India', 'Germany', 'United Arab Emirates', 'New Zealand', 'United States']
 
-// Usage: workspace hours per day. A task with four agents still counts once.
+// Usage: workspace hours per day.
 const DEC = [12.4, 14.1, 13.2, 11.8, 3.1, 2.4, 13.9, 15.6, 16.2, 14.8, 12.5, 4.2, 1.9, 14.4, 17.1, 18.4, 15.9, 13.0, 3.6, 2.2, 12.7, 11.3, 9.6, 3.2].map((v) => +(v * 2.6).toFixed(1))
 const NOV = Array.from({ length: 30 }, (_, i) => {
   const wd = (i + 6) % 7
@@ -188,12 +174,6 @@ export const PERIODS: Record<PeriodId, Period> = {
     tasks: sum(NOV.map(tasksOn)),
   },
 }
-export const AGENT_SHARES: [string, string, string, number][] = [
-  ['P', 'Planner', 'p1', 0.09],
-  ['C', 'Coder', 'p2', 0.54],
-  ['T', 'Tester', 'p3', 0.24],
-  ['R', 'Reviewer', 'p4', 0.13],
-]
 export const REPO_SHARES: [string, number][] = [
   ['kirana-app', 0.577],
   ['dukaan-web', 0.271],

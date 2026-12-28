@@ -2,7 +2,7 @@
 // agents, every repository with whether your group reaches it, and for the
 // one you point at, exactly what agents can and can't do there.
 import { useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
-import { TEAM } from '../team'
+import { STEPS } from '../steps'
 import { CAN, CANT, SAMPLE_VIEW, type InviteView } from './invite.data'
 import { Info, Lock, No, Yes } from './icons'
 
@@ -52,12 +52,12 @@ export function AccessMap({ state, lit, view = SAMPLE_VIEW.access }: { state: Ma
           <span className="tag">{view.tag}</span>
         </div>
         <div className={state === 'in' ? 'crew on' : 'crew'}>
-          {TEAM.map((a, i) => (
-            <span key={a.letter} className="ag" style={lit[i]}>
-              {a.letter}
+          {STEPS.map((a, i) => (
+            <span key={a.name} className="ag" style={lit[i]}>
+              {i + 1}
             </span>
           ))}
-          <small>{state === 'in' ? 'Your four agents are ready' : 'Your four agents, once you join'}</small>
+          <small>{state === 'in' ? 'Read, write, test, check: ready' : 'Read, write, test, check, once you join'}</small>
         </div>
         <div className="lab">
           <span>Repositories in {view.workspace}</span>

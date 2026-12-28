@@ -1,3 +1,4 @@
+import { Logo } from '@/components/logo'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/api'
@@ -15,8 +16,8 @@ import {
   LIFECYCLE,
   LIMITS,
   NAV,
-  PROVIDERS_YML,
-  ROLES,
+  KINDS,
+  STEPS,
   ROUTING,
   SECTIONS,
 } from './docs.data'
@@ -119,7 +120,7 @@ export function DocsPage() {
             </Link>
             <Link to="/blog/$slug" params={{ slug: 'why-we-gave-our-agents-a-reviewer' }}>
               <small>Read next</small>
-              <b>Why we gave our agents a reviewer</b>
+              <b>What a second reader catches</b>
             </Link>
           </div>
         </article>
@@ -152,10 +153,10 @@ function Overview() {
           Docs, updated 18 Dec 2026
         </span>
         <h1 id="t-over" style={{ marginTop: 22 }}>
-          Hand your first task to the team
+          Hand over your first task
         </h1>
         <p className="lead">
-          Connect a repository, describe what you want, and four agents plan, write, test and review it in a private cloud workspace. You read the result and decide whether it becomes a pull request.
+          Connect a repository, describe what you want, and it is planned, written, tested and checked in a private cloud workspace. You read the result and decide whether it becomes a pull request.
         </p>
         <div className="row">
           <a className="btn" href="#quickstart">
@@ -185,12 +186,10 @@ function Overview() {
         </a>
         <a href="#agents">
           <span className="ic">
-            <span className="agent a-plan" style={{ width: 18, height: 18, fontSize: 9 }}>
-              P
-            </span>
+            <Logo size={16} />
           </span>
-          <b>The four agents</b>
-          <span>Who does what, and why</span>
+          <b>How a task goes</b>
+          <span>What happens, and why</span>
         </a>
         <a href="#workspaces">
           <span className="ic" aria-hidden="true">
@@ -235,7 +234,7 @@ function QuickstartSection() {
 
       <h3 id="pick">2. Pick a repository and branch</h3>
       <p>
-        In the composer, choose a repository, then a branch. The agents clone that branch into a fresh workspace. To keep their commits apart, type a new name in the branch picker and choose <B>Create branch</B>. The branch exists only inside the workspace until you open the pull request.
+        In the composer, choose a repository, then a branch. That branch is cloned into a fresh workspace. To keep the commits apart, type a new name in the branch picker and choose <B>Create branch</B>. The branch exists only inside the workspace until you open the pull request.
       </p>
 
       <h3 id="first-task">3. Write your first task</h3>
@@ -252,16 +251,16 @@ function QuickstartSection() {
         </li>
       </ul>
       <p>
-        Press <kbd style={{ font: '12px var(--mono)', border: '1px solid var(--line)', borderRadius: 6, padding: '1px 6px' }}>⌘ Enter</kbd> to send. The Planner replies first with a plan you can edit before anyone writes code.
+        Press <kbd style={{ font: '12px var(--mono)', border: '1px solid var(--line)', borderRadius: 6, padding: '1px 6px' }}>⌘ Enter</kbd> to send. The work starts at once, and you see every thought, command and edit as it happens. Pick plan mode if you want to read the plan first.
       </p>
 
       <h3 id="review">4. Review and open a pull request</h3>
       <p>
-        When the team is done, the task moves to <B>Ready for review</B> and you get a notification on your phone. Open the{' '}
+        When the work is done, the task moves to <B>Ready for review</B> and you get a notification on your phone. Open the{' '}
         <Link className="il" to="/chat">
           review view
         </Link>{' '}
-        to read the summary, the full diff, the test output and the Reviewer's comments. Ask for changes in the same thread, or press <B>Open pull request</B>. That is the moment anything is pushed to GitHub.
+        to read the summary, the full diff, the test output and the notes on lines worth a look. Ask for changes in the same thread, or press <B>Open pull request</B>. That is the moment anything is pushed to GitHub.
       </p>
     </section>
   )
@@ -270,38 +269,46 @@ function QuickstartSection() {
 function AgentsSection() {
   return (
     <section id="agents" className="doc" aria-labelledby="t-ag">
-      <h2 id="t-ag">How the team works</h2>
-      <p className="intro">
-        Every task gets the same four roles. They share one workspace and one thread, and each one can see and question the others' work. You can @mention any of them.
-      </p>
+      <h2 id="t-ag">How a task goes</h2>
+      <p className="intro">One agent does the whole task in one thread, from the first read to the last check. It doesn’t stop until the work is done or it needs an answer from you.</p>
       <div className="roles">
-        {ROLES.map((r) => (
+        {STEPS.map((r, i) => (
           <div className="role" key={r.name}>
-            <span className={`agent a-${r.agent}`}>{r.letter}</span>
+            <span className="agent" style={{ background: 'var(--panel)' }}>
+              {i + 1}
+            </span>
             <div>
               <b>{r.name}</b>
-              <small>{r.handle}</small>
             </div>
             <div>
               <p>{r.does}</p>
-              <p>
-                {r.note}
-                {r.story && (
-                  <>
-                    <Link className="il" to="/blog/$slug" params={{ slug: 'why-we-gave-our-agents-a-reviewer' }}>
-                      Why we gave our agents a reviewer
-                    </Link>
-                    .
-                  </>
-                )}
-              </p>
+              <p>{r.note}</p>
             </div>
           </div>
         ))}
       </div>
+      <h3 id="own-agents">Agents of your own</h3>
+      <p>
+        A workspace can add specialists, such as a security reader for payments code. Each works in a run of its own with a clear brief, and joins when someone writes its <code>@name</code>, when a path you
+        chose changes, or when the main agent hands it a part. There are four kinds:
+      </p>
+      <ul>
+        {KINDS.map(([name, does]) => (
+          <li key={name}>
+            <B>{name}</B>: {does}
+          </li>
+        ))}
+      </ul>
+      <p>
+        When a second reader is worth it:{' '}
+        <Link className="il" to="/blog/$slug" params={{ slug: 'why-we-gave-our-agents-a-reviewer' }}>
+          What a second reader catches
+        </Link>
+        .
+      </p>
       <h3 id="steer">Steer a running task</h3>
       <p>
-        Write in the thread at any time. A message to the whole team is picked up at the next safe point; a message with <code>@coder</code> or another role goes straight to that agent. To stop everything, press <B>Pause</B>; the workspace keeps its state and you can resume later from any device, including your phone.
+        Write in the thread at any time. Your message is picked up at the next safe point, and <code>@name</code> brings in one of your own agents. To stop everything, press <B>Pause</B>; the workspace keeps its state and you can resume later from any device, including your phone.
       </p>
     </section>
   )
@@ -316,7 +323,7 @@ function WorkspacesSection() {
       </p>
       <div className="note warm">
         <span aria-hidden="true">⚑</span>
-        <p>Because there is no network, dependencies are installed when the workspace is prepared, before the agents start. If a task needs a package that is not in your lockfile, the Planner asks you first.</p>
+        <p>Because there is no network, dependencies are installed when the workspace is prepared, before the work starts. If a task needs a package that is not in your lockfile, it asks you first.</p>
       </div>
       <h3 id="lifecycle">Lifecycle and restarts</h3>
       <p>Work is saved continuously. If a machine restarts, the workspace comes back where it was and the agents carry on. Closing your laptop changes nothing.</p>
@@ -387,7 +394,6 @@ function ProvidersSection() {
         </Link>
         , and every agent on every task can use them. Keys are encrypted at rest and are never visible inside a workspace.
       </p>
-      <CodeBlock name=".agents/providers.yml" code={PROVIDERS_YML} />
       <h3 id="routing">Auto, Fast and Deep</h3>
       <p>Instead of picking a specific model, you pick how the work should feel. We map each choice to the best option your providers offer, and you can override it per role.</p>
       <Table head={['Choice', 'Good for', 'Trade-off']} rows={ROUTING} />
@@ -427,7 +433,7 @@ function ApiSection() {
       </div>
 
       <h3 id="create-task">Create a task</h3>
-      <p>Creates a workspace from the branch you name and starts the team. The call returns right away; follow progress with the events stream.</p>
+      <p>Creates a workspace from the branch you name (the default branch if you leave it out) and starts the agent. The call returns right away; follow progress with the events stream.</p>
       <CodeTabs
         label="Language"
         tabs={[
@@ -443,7 +449,7 @@ function ApiSection() {
 
       <h3 id="events">Stream events</h3>
       <p>
-        <code>{'GET /v1/tasks/{id}/events'}</code> returns server-sent events: one per agent message, file change, test run and status change. Reconnect with the <code>Last-Event-ID</code> header and you get everything you missed.
+        <code>{'GET /v1/tasks/{id}/events'}</code> returns server-sent events: the agent’s words, thoughts and tool calls as they happen. Reconnect with the <code>Last-Event-ID</code> header and you get everything you missed.
       </p>
       <CodeBlock name="text/event-stream" code={EVENTS_SSE} />
 

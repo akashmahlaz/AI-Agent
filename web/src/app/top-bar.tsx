@@ -1,5 +1,4 @@
-// The bar over the thread: the task's title and state, the team with a
-// pulse on whoever is working, Review +N −M and Open PR.
+// The bar over the thread: the task's title and state, Review +N −M and Open PR.
 import type { ReactNode } from 'react'
 import * as Ic from '@/components/icons'
 import type { ConversationDetail } from '@/lib/queries'
@@ -7,7 +6,6 @@ import { useSidebar } from '@/lib/sidebar'
 import { ago } from '@/lib/time'
 import { Elapsed } from './elapsed'
 import { ReviewLink } from './review-link'
-import { TEAM, type Role } from './team'
 import type { PrInfo } from './reply'
 
 export interface ChangeCounts {
@@ -22,8 +20,6 @@ export interface TaskBar {
   busy: boolean
   runStart: number
   pr: PrInfo | null
-  /** Who is working now, while the team works. */
-  working: Role[] | null
   /** Changes in the task's workspace, when there are any. */
   counts: ChangeCounts | null
   panelOpen: boolean
@@ -48,13 +44,6 @@ export function TopBar({ task, extra }: { task: TaskBar | null; extra?: ReactNod
       {extra}
       {task && (
         <>
-          <div className="team" aria-label="Agents on this task">
-            {TEAM.map((a) => (
-              <span key={a.role} className={a.tone + (task.working?.includes(a.role) ? ' busy' : '')} title={a.name}>
-                {a.letter}
-              </span>
-            ))}
-          </div>
           <ReviewButton task={task} />
           {task.conversation.repo && (
             <ReviewLink id={task.conversation._id} className="pr">

@@ -324,7 +324,7 @@ export function PoliciesPage() {
                     <span className="mono">{r}</span>
                   </span>
                 ))}{' '}
-                let a pull request open with no person signing off after the Reviewer agent.
+                let a pull request open with no person signing off.
               </small>
             </span>
             <button type="button" className="btn sm" onClick={fixWarn}>

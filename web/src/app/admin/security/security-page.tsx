@@ -158,7 +158,7 @@ export function SecurityPage() {
               </span>
             ) : (
               <span style={{ color: 'var(--ink)', opacity: 0.8 }}>
-                AWS KMS refuses our requests, so we can't unlock Kirana Labs' data. New tasks are paused and transcripts won't open. Running sandboxes are unaffected. PagerDuty paged
+                AWS KMS refuses our requests, so we can't unlock your workspace's data. New tasks are paused and transcripts won't open. Running sandboxes are unaffected. PagerDuty paged
                 the security on-call.
               </span>
             )}

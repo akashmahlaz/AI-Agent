@@ -1,15 +1,10 @@
+import { NAME } from '@/lib/brand'
+import { Logo } from '@/components/logo'
 import { Link, useRouter } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { CONTACT, DOCS, HOME, STATUS, rank, type KnownPage } from './pages'
 
-type Who = 'P' | 'C' | 'T' | 'R' | 'Y'
-const WHO: Record<Who, { name: string; cls: string }> = {
-  P: { name: 'Planner', cls: 'agent a-plan' },
-  C: { name: 'Coder', cls: 'agent a-code' },
-  T: { name: 'Tester', cls: 'agent a-test' },
-  R: { name: 'Reviewer', cls: 'agent a-review' },
-  Y: { name: 'You', cls: 'agent' },
-}
+type Who = 'agent' | 'you'
 type Post = { id: number; who: Who; body: ReactNode }
 
 function Suggestions({ pages }: { pages: KnownPage[] }) {
@@ -26,16 +21,20 @@ function Suggestions({ pages }: { pages: KnownPage[] }) {
 }
 
 function PostView({ post }: { post: Post }) {
-  const w = WHO[post.who]
+  const you = post.who === 'you'
   return (
     <div className="post">
-      <span className={w.cls} style={post.who === 'Y' ? { background: 'var(--ink)', color: '#fff' } : undefined}>
-        {post.who}
-      </span>
+      {you ? (
+        <span className="agent" style={{ background: 'var(--ink)', color: '#fff' }}>
+          Y
+        </span>
+      ) : (
+        <Logo size={24} />
+      )}
       <div>
         <div className="who">
-          <b>{w.name}</b>
-          {post.who !== 'Y' && <small>just now</small>}
+          <b>{you ? 'You' : NAME}</b>
+          {!you && <small>just now</small>}
         </div>
         <p>{post.body}</p>
       </div>
@@ -43,8 +42,8 @@ function PostView({ post }: { post: Post }) {
   )
 }
 
-/** The agent team "searching" for the missing page, then pointing to the closest real pages. */
-export function TeamSearch({ asked }: { asked: string }) {
+/** The agent "searching" for the missing page, then pointing to the closest real pages. */
+export function PageSearch({ asked }: { asked: string }) {
   const router = useRouter()
   const routeCount = Object.keys(router.routesByPath).length
   const [posts, setPosts] = useState<Post[]>([])
@@ -63,11 +62,11 @@ export function TeamSearch({ asked }: { asked: string }) {
     const guess = asked ? rank(asked.replace(/[-_/]/g, ' ').trim().split(' ')[0] ?? '') : []
     const where = asked ? <code>/{asked.replace(/[<>&"]/g, '')}</code> : 'this address'
     const script: Omit<Post, 'id'>[] = [
-      { who: 'P', body: <>Looking for {where}. Splitting the search: routes, old links, spelling.</> },
-      { who: 'C', body: <>Checked every route on the site, all {routeCount} of them. Nothing answers at {where}.</> },
-      { who: 'T', body: <>Tried it with a trailing slash, without <code>.html</code> and in lower case. Still 404, every time.</> },
+      { who: 'agent', body: <>Looking for {where}. Checking three things: routes, old links, spelling.</> },
+      { who: 'agent', body: <>Checked every route on the site, all {routeCount} of them. Nothing answers at {where}.</> },
+      { who: 'agent', body: <>Tried it with a trailing slash, without <code>.html</code> and in lower case. Still 404, every time.</> },
       {
-        who: 'R',
+        who: 'agent',
         body: guess.length ? (
           <>
             Confirmed it doesn't exist. Closest real {guess.length > 1 ? 'pages' : 'page'}:<Suggestions pages={guess} />
@@ -114,10 +113,10 @@ export function TeamSearch({ asked }: { asked: string }) {
       return
     }
     const safe = q.replace(/[<>&"]/g, '').slice(0, 60)
-    setPosts((list) => [...list, { id: nextId.current++, who: 'Y', body: safe }])
+    setPosts((list) => [...list, { id: nextId.current++, who: 'you', body: safe }])
     const found = rank(q)
     const answer: Omit<Post, 'id'> = {
-      who: 'P',
+      who: 'agent',
       body: found.length ? (
         <>
           Found {found.length === 1 ? 'it' : `${found.length} matches`} for “{safe}”:<Suggestions pages={found} />
@@ -134,11 +133,9 @@ export function TeamSearch({ asked }: { asked: string }) {
   }
 
   return (
-    <div className="team glass" aria-label="The agent team searching for the page">
+    <div className="team glass" aria-label="The agent searching for the page">
       <div className="hd">
-        <span className="agent a-plan" style={{ width: 22, height: 22, fontSize: 10 }}>
-          P
-        </span>
+        <Logo size={22} />
         <b>Find the missing page</b>
         <span className={done ? 'live done' : 'live'}>
           <i />

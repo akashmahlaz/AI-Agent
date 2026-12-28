@@ -14,7 +14,7 @@ export const POOL_GROUPS: [string, number, string][] = [
 /** Tasks shown as resumed once extra hours are on. */
 export const RESUMED = ['Fix the flaky login test', 'Add UPI payments at checkout', 'Upgrade to React 19']
 
-/** No tasks yet: how the four agents would split each idea. */
+/** No tasks yet: the four steps of each idea. */
 export const IDEAS = ['Fix the flaky login test', 'Add Hindi to the menu', 'Find slow database queries']
 export const CREW_BASE = [
   'Reads the code and turns your words into steps.',

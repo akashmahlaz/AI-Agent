@@ -79,7 +79,7 @@ export const CASES: Record<'gst' | 'upi' | 'login' | 'react', CaseFile> = {
       { i: 'task', b: 'Task', s: 'ta_8f21c · Retry the failed GST migration', x: 'started by ci-bot, 10:22' },
       { i: 'repo', b: 'billing-api', s: 'branch lc/gst-migration-retry · base main@4e1a9c2', x: '' },
       { i: 'box', b: 'Sandbox', s: 'sb_19ad · no network except the allowlist', x: '18 min' },
-      { i: 'agents', b: 'Agent timeline', s: 'Planner done · Coder stuck at “installing”', x: 'agents' },
+      { i: 'agents', b: 'Timeline', s: 'Planned · stuck at “installing”', x: 'agents' },
       { i: 'log', b: 'Last 40 lines of output', s: 'setup.log · 2 secrets sealed', x: 'show' },
     ],
     log: [
@@ -98,10 +98,10 @@ export const CASES: Record<'gst' | 'upi' | 'login' | 'react', CaseFile> = {
       { i: 'task', b: 'Task', s: 'ta_7c03e · Add UPI payments at checkout', x: 'Meera Iyer, 10:28' },
       { i: 'repo', b: 'kirana-app', s: 'branch lc/upi-checkout · base main@a90b11f', x: '' },
       { i: 'box', b: 'Sandbox', s: 'sb_2a7f · no network', x: '12 min' },
-      { i: 'agents', b: 'Agent timeline', s: 'Planner done · Coder writing · Tester waiting', x: 'agents' },
+      { i: 'agents', b: 'Timeline', s: 'Planned · writing', x: 'agents' },
       { i: 'log', b: 'Last 40 lines of output', s: 'agent.log · nothing sealed', x: 'show' },
     ],
-    log: [['10:36:40 Coder: editing app/checkout/UpiSheet.kt'], ['10:37:12 Coder: 3 files changed'], ['10:39:58 Tester: waiting for Coder']],
+    log: [['10:36:40 editing app/checkout/UpiSheet.kt'], ['10:37:12 3 files changed'], ['10:39:58 running tests']],
   },
   login: {
     t: 'Fix the flaky login test',
@@ -109,7 +109,7 @@ export const CASES: Record<'gst' | 'upi' | 'login' | 'react', CaseFile> = {
       { i: 'task', b: 'Task', s: 'ta_6b9d1 · Fix the flaky login test', x: 'Rahul Verma, 10:36' },
       { i: 'repo', b: 'kirana-app', s: 'branch lc/flaky-login · base main@a90b11f', x: '' },
       { i: 'box', b: 'Sandbox', s: 'sb_3c10 · no network', x: '4 min' },
-      { i: 'agents', b: 'Agent timeline', s: 'Tester rerunning LoginTest 20 times', x: 'agents' },
+      { i: 'agents', b: 'Timeline', s: 'Rerunning LoginTest 20 times', x: 'agents' },
       { i: 'log', b: 'Last 40 lines of output', s: 'test.log · nothing sealed', x: 'show' },
     ],
     log: [['10:39:10 LoginTest > signsInWithOtp PASSED (run 7 of 20)'], ['10:39:41 LoginTest > signsInWithOtp ', { err: 'FAILED' }, ' (run 8 of 20): timeout after 5000 ms']],
@@ -120,7 +120,7 @@ export const CASES: Record<'gst' | 'upi' | 'login' | 'react', CaseFile> = {
       { i: 'task', b: 'Task', s: 'ta_5e47a · Upgrade to React 19', x: 'Daniel Okafor, 10:19' },
       { i: 'repo', b: 'dukaan-web', s: 'branch lc/react-19 · base main@77c2d08', x: '' },
       { i: 'box', b: 'Sandbox', s: 'sb_4d88 · no network', x: '21 min' },
-      { i: 'agents', b: 'Agent timeline', s: 'Coder fixing 14 type errors', x: 'agents' },
+      { i: 'agents', b: 'Timeline', s: 'Fixing 14 type errors', x: 'agents' },
       { i: 'log', b: 'Last 40 lines of output', s: 'build.log · 1 secret sealed', x: 'show' },
     ],
     log: [['10:35:01 tsc: 14 errors in 6 files'], ['10:35:02 env: NEXT_PUBLIC_MAPS_KEY=', S]],
@@ -162,7 +162,7 @@ export const TICKETS: Ticket[] = [
   {
     id: 'T-2041',
     sev: '2',
-    t: 'Coder agent stuck installing on billing-api',
+    t: 'Task stuck installing on billing-api',
     by: 'Meera Iyer',
     when: '2h ago',
     st: 'Waiting on us',
@@ -190,20 +190,20 @@ export const TICKETS: Ticket[] = [
   {
     id: 'T-2037',
     sev: '3',
-    t: 'Tester ran against an old snapshot in the Hindi menu task',
+    t: 'Tests ran against an old snapshot in the Hindi menu task',
     by: 'Akashdeep',
     when: 'Yesterday',
     st: 'Waiting on you',
     open: true,
     repo: 'kirana-app',
     msgs: [
-      { who: 'Akashdeep', at: 'Dec 24, 16:20', body: [['Tests passed but the screenshots show the English menu. Looks like the Tester used an older build.']], att: 'case-file · ta_29c4f · 5 items' },
+      { who: 'Akashdeep', at: 'Dec 24, 16:20', body: [['Tests passed but the screenshots show the English menu. Looks like the tests used an older build.']], att: 'case-file · ta_29c4f · 5 items' },
       {
         who: 'Lena Hoffmann',
         at: 'Dec 24, 17:05',
         body: [
           [
-            'You’re right: the Tester reused a cached build from before the Coder’s last commit. Could you run the task once more with “fresh build” on? If the screenshots are right this time, I’ll know it’s the cache and not the strings.',
+            'You’re right: the tests reused a cached build from before the last commit. Could you run the task once more with “fresh build” on? If the screenshots are right this time, I’ll know it’s the cache and not the strings.',
           ],
         ],
       },

@@ -949,7 +949,7 @@ pub async fn steps(State(state): State<AppState>, headers: HeaderMap, Path(id): 
             let key: Option<String> = r.try_get("agent_key")?;
             Ok(json!({
                 "id": r.try_get::<Uuid, _>("id")?, "run": r.try_get::<Uuid, _>("run_id")?, "agent": key,
-                "agentName": key.as_deref().and_then(crate::agent::team::AgentSlot::built_in).map(|a| a.name),
+                "agentName": key.as_deref().filter(|k| crate::agent::team::is_main(k)).map(|_| "lovecode"),
                 "step": r.try_get::<i32, _>("step")?, "files": r.try_get::<Value, _>("files")?, "at": r.try_get::<DateTime<Utc>, _>("created_at")?,
                 "note": r.try_get::<Option<String>, _>("note")?, "asked": r.try_get::<Value, _>("asked")?,
                 "undoneAt": r.try_get::<Option<DateTime<Utc>>, _>("undone_at")?, "undoneBy": r.try_get::<Option<String>, _>("undone_by")?,
@@ -1132,7 +1132,7 @@ pub async fn blame(State(state): State<AppState>, headers: HeaderMap, Path(id): 
         let key: Option<String> = r.try_get("agent_key")?;
         steps.push(json!({
             "id": r.try_get::<Uuid, _>("id")?, "index": k + 1, "agent": key,
-            "agentName": key.as_deref().and_then(crate::agent::team::AgentSlot::built_in).map(|a| a.name),
+            "agentName": key.as_deref().filter(|k| crate::agent::team::is_main(k)).map(|_| "lovecode"),
             "note": r.try_get::<Option<String>, _>("note")?, "asked": r.try_get::<Value, _>("asked")?, "at": at,
             "undone": r.try_get::<Option<DateTime<Utc>>, _>("undone_at")?.is_some(),
         }));

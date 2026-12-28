@@ -36,30 +36,30 @@ export type Release = {
 export const RELEASES: Release[] = [
   {
     id: 'v2-4', version: 'v2.4', date: '2026-12-18', dateLabel: '18 Dec 2026', area: 'review', tags: ['Review', 'Agents'],
-    title: 'The Reviewer now reads every line, and can say no',
-    body: ["The Reviewer used to leave a summary. Now it comments on the exact lines it is worried about, the way a careful colleague would, and it can block a task from reaching your review until the Coder answers. Most tasks still pass first time. The ones that don't are the ones you wanted caught."],
+    title: 'Review notes sit on the exact line',
+    body: ["Checks used to end in a summary. Now each doubt sits on the line it is about, the way a careful colleague would leave it. Add a review agent of your own for the areas you care most about, and it reads the change with fresh eyes and gives a verdict."],
     visual: 'review', paint: 'p4',
     also: [
-      { kind: 'new', text: ['Blocking reviews, with a reason you can read and overrule.'] },
-      { kind: 'imp', text: ['Reviewer comments carry over into the pull request on GitHub.'] },
+      { kind: 'new', text: ['Review agents of your own, with a verdict you can read and overrule.'] },
+      { kind: 'imp', text: ['Review notes carry over into the pull request on GitHub.'] },
       { kind: 'fix', text: ['Long diffs no longer collapse unchanged files you had expanded.'] },
     ],
   },
   {
     id: 'v2-3', version: 'v2.3', date: '2026-12-04', dateLabel: '4 Dec 2026', area: 'mobile', tags: ['Mobile'],
     title: 'Steer from your phone, straight from the notification',
-    body: ['When a task needs a decision, you get a notification you can answer without opening anything. Reply in a sentence, approve the plan, or pause the team. Your answer lands in the thread exactly as if you had typed it at your desk.'],
+    body: ['When a task needs a decision, you get a notification you can answer without opening anything. Reply in a sentence, approve the plan, or pause the task. Your answer lands in the thread exactly as if you had typed it at your desk.'],
     visual: 'phone', paint: 'p2',
     also: [
       { kind: 'new', text: ['Reply, approve and pause from lock screen notifications.'] },
-      { kind: 'imp', text: ['Notifications group by task, so four agents finishing at once is one alert.'] },
+      { kind: 'imp', text: ['Notifications group by task, so several updates at once are one alert.'] },
       { kind: 'fix', text: ['Diff view on small screens now wraps long lines instead of scrolling sideways.'] },
     ],
   },
   {
     id: 'v2-2', version: 'v2.2', date: '2026-11-20', dateLabel: '20 Nov 2026', area: 'workspaces', tags: ['Workspaces'],
     title: 'Workspaces that shrug off a restart',
-    body: ['Workspaces now save their state continuously, not only when an agent finishes a step. If the machine underneath is restarted, the workspace comes back on another one where it left off, and the team carries on mid-sentence. You will mostly notice this by not noticing it.'],
+    body: ['Workspaces now save their state continuously, not only when an agent finishes a step. If the machine underneath is restarted, the workspace comes back on another one where it left off, and the work carries on mid-sentence. You will mostly notice this by not noticing it.'],
     visual: 'restart', paint: 'p3',
     also: [
       { kind: 'new', text: ['Continuous workspace snapshots, kept for 14 days after the last change.'] },
@@ -70,7 +70,7 @@ export const RELEASES: Release[] = [
   {
     id: 'v2-1', version: 'v2.1', date: '2026-11-06', dateLabel: '6 Nov 2026', area: 'agents', tags: ['Agents', 'Providers'],
     title: 'Bring your own keys, then choose Auto, Fast or Deep',
-    body: ['Add the model providers you already pay for, including your own self-hosted endpoint. Then stop thinking about which model to pick: choose how the work should feel and we route each step to the best fit your keys allow. Set it per task, or per role.'],
+    body: ['Add the model providers you already pay for, including your own self-hosted endpoint. Then stop thinking about which model to pick: choose how the work should feel and we route each step to the best fit your keys allow. Set it per task, or per agent.'],
     visual: 'providers', paint: 'p1',
     also: [
       { kind: 'new', text: ['Per-task spend caps. A task that reaches its cap pauses and asks.'] },
@@ -79,13 +79,13 @@ export const RELEASES: Release[] = [
   },
   {
     id: 'v2-0', version: 'v2.0', date: '2026-10-23', dateLabel: '23 Oct 2026', area: 'agents', tags: ['Agents', 'Major'],
-    title: 'Agents now work as a team on one task',
-    body: ['One agent doing everything made one kind of mistake over and over: it marked its own homework. Version 2.0 splits the job into four roles that share a workspace and check each other. A Planner, one or more Coders, a Tester and a Reviewer, all visible in one thread you can join at any time.'],
+    title: 'The whole task in one thread',
+    body: ['Version 2.0 shows the work as it happens: what it reads, what it thinks, each command and each edit, in one thread you can join at any time. It reads, writes, tests and checks in order, and keeps going until the task is done.'],
     visual: 'team', paint: 'p2',
     also: [
-      { kind: 'new', text: ['@mention any agent to send it a message directly.'] },
-      { kind: 'new', text: ["Edit the Planner's plan before any code is written."] },
-      { kind: 'imp', text: ['Large tasks run several Coders in parallel on the same branch.'] },
+      { kind: 'new', text: ['Write in the thread while it works. Your message is picked up at the next safe point.'] },
+      { kind: 'new', text: ["Plan mode: read and edit the plan before any code is written."] },
+      { kind: 'imp', text: ['Reads and searches run in parallel, so large tasks start faster.'] },
     ],
   },
   {
@@ -110,8 +110,8 @@ export const RELEASES: Release[] = [
   },
   {
     id: 'v1-7', version: 'v1.7', date: '2026-08-21', dateLabel: '21 Aug 2026', area: 'agents', tags: ['Agents', 'Testing'],
-    title: 'The Tester tries to break things on purpose',
-    body: ['A test that passes once proves very little. The Tester now runs new and changed tests many times in a row and with odd inputs, looking for the one failure in fifty. When it finds one, the work goes back to the Coder before it ever reaches you.'],
+    title: 'It tries to break things on purpose',
+    body: ['A test that passes once proves very little. It now runs new and changed tests many times in a row and with odd inputs, looking for the one failure in fifty. When it finds one, it fixes the cause before the work ever reaches you.'],
     visual: 'runs', paint: 'p1',
     also: [
       { kind: 'new', text: ['Repeated runs and flaky test detection.'] },

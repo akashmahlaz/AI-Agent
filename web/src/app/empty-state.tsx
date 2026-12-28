@@ -14,14 +14,14 @@ export function EmptyState(props: {
 }) {
   return (
     <section className="empty" aria-label="New task">
-      <h1>What should the team build today?</h1>
+      <h1>What are we building today?</h1>
       <p className="lead">
         {props.noModels ? (
           <>
             <Link to="/settings" search={{ section: 'providers' }}>Connect a model provider</Link> to start.
           </>
         ) : (
-          'Describe the work. Agents plan it, write it, test it, and bring it back for your review.'
+          'Describe the work. lovecode writes it, tests it and brings it back for your review.'
         )}
       </p>
       {props.composer}

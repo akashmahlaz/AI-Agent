@@ -9,7 +9,7 @@ export const Route = createFileRoute('/_site/product')({
       {
         name: 'description',
         content:
-          'How a task goes from one sentence to a reviewed pull request: a team of agents plans, writes, tests and reviews inside a private cloud workspace, and nothing reaches your repository until you open the pull request.',
+          'How a task goes from one sentence to a reviewed pull request: it is planned, written, tested and checked inside a private cloud workspace, and nothing reaches your repository until you open the pull request.',
       },
     ],
   }),

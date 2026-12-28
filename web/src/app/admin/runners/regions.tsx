@@ -41,7 +41,7 @@ export function Regions({
         <div className="tx">
           <h2 id="hReg">Data region</h2>
           <p>
-            Where {NAME} keeps Kirana Labs' task records and audit log, and, for tasks that run on our cloud, their sandboxes and transcripts. Company runners keep their own
+            Where {NAME} keeps your workspace's task records and audit log, and, for tasks that run on our cloud, their sandboxes and transcripts. Company runners keep their own
             data wherever you run them.
           </p>
         </div>
@@ -102,7 +102,7 @@ export function Regions({
         open={pend !== null}
         onClose={() => setPend(null)}
         noValidate
-        title={pend ? `Move Kirana Labs’ data to ${pend.n}?` : ''}
+        title={pend ? `Move your workspace’s data to ${pend.n}?` : ''}
         sub={pend && `Task records, the audit log and transcripts for tasks on our cloud move from ${cur.c} to ${pend.c}. Company runners are not affected.`}
         actions={
           <>

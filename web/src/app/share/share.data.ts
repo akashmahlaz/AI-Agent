@@ -2,17 +2,16 @@
 // can share a task. Names and the pull request agree with the board's
 // "Add UPI payments at checkout" card.
 
-/** Who acts in a step: an agent (P C T R) or the person who asked (U). */
-export type Actor = 'P' | 'C' | 'T' | 'R' | 'U'
+import { NAME } from '@/lib/brand'
+
+/** Who acts in a step: lovecode, one of the workspace's own agents, or the person who asked. */
+export type Actor = 'G' | 'O' | 'U'
 
 export const ACTOR: Record<Actor, { name: string; cls: string }> = {
-  P: { name: 'Planner', cls: 'p1' },
-  C: { name: 'Coder', cls: 'p2' },
-  T: { name: 'Tester', cls: 'p3' },
-  R: { name: 'Reviewer', cls: 'p4' },
+  G: { name: NAME, cls: 'p2' },
+  O: { name: 'Agent', cls: 'p1' },
   U: { name: 'Akashdeep', cls: 'u' },
 }
-
 /** A piece of text: plain, inline code, or a coloured run in a terminal ('p' passed, 'f' failed). */
 export type Run = string | { code: string } | { p: string } | { f: string }
 
@@ -30,9 +29,9 @@ export type Step = {
 
 // The story of the task, in seconds from the request.
 export const STEPS: Step[] = [
-  { t: 0, a: 'U', ch: 'Request', h: 'asked the team', p: ['Add UPI as a payment option at checkout. Show it first for customers in India, keep cards first everywhere else.'] },
+  { t: 0, a: 'U', ch: 'Request', h: 'asked for it', p: ['Add UPI as a payment option at checkout. Show it first for customers in India, keep cards first everywhere else.'] },
   {
-    t: 6, a: 'P', ch: 'Plan', h: 'read 23 files and split the work',
+    t: 6, a: 'G', ch: 'Plan', h: 'read 23 files and planned the work',
     p: ['The country is already on the session from the shipping step, so method order can follow it instead of the visitor’s IP. Three parts: checkout UI, the order API, and country edge cases.'],
     term: [
       [{ p: '✓' }, ' Order methods by shipping country'],
@@ -42,11 +41,11 @@ export const STEPS: Step[] = [
     ],
   },
   {
-    t: 100, a: 'C', ch: 'Build', h: 'made the change in a private sandbox',
+    t: 100, a: 'G', ch: 'Build', h: 'made the change in a private sandbox',
     p: ['Added UPI with UPI ID validation in ', { code: 'upi.ts' }, ', ordered methods by shipping country, and moved the order API to a provider table instead of an if-chain.'],
   },
   {
-    t: 430, a: 'T', ch: 'Break it', h: 'tried six ways to break it, and one worked',
+    t: 430, a: 'G', ch: 'Break it', h: 'tried six ways to break it, and one worked',
     p: ['With no shipping country, customers in India lost UPI completely. That happens when someone skips the address step.'],
     term: [
       [{ p: '✓' }, ' India, address filled          UPI first'],
@@ -55,9 +54,9 @@ export const STEPS: Step[] = [
       [{ f: '✗' }, ' India, no shipping country     UPI missing'],
     ],
   },
-  { t: 570, a: 'C', ch: 'Fix', h: 'fixed what the Tester found', p: ['An empty shipping country now falls back to the billing country. The case that broke is pinned by a new test, so it can’t come back quietly.'] },
-  { t: 645, a: 'T', ch: 'Tests', h: 'ran the whole suite', p: ['Every test passes, including the six break attempts.'], term: [[{ p: 'Tests  212 passed' }, ' (212) · Duration 36.2s']] },
-  { t: 740, a: 'R', ch: 'Review', h: 'read every line of all 9 files', p: ['One note fixed by the Coder: the UPI ID pattern accepted a leading dot. One note left for a person: whether to show UPI to business accounts.'] },
+  { t: 570, a: 'G', ch: 'Fix', h: 'fixed what it found', p: ['An empty shipping country now falls back to the billing country. The case that broke is pinned by a new test, so it can’t come back quietly.'] },
+  { t: 645, a: 'G', ch: 'Tests', h: 'ran the whole suite', p: ['Every test passes, including the six break attempts.'], term: [[{ p: 'Tests  212 passed' }, ' (212) · Duration 36.2s']] },
+  { t: 740, a: 'G', ch: 'Review', h: 'read every line of all 9 files', p: ['One note fixed: the UPI ID pattern accepted a leading dot. One note left for a person: whether to show UPI to business accounts.'] },
   { t: 832, a: 'U', ch: 'Pull request', h: 'opened pull request #251', p: ['Reviewed the changes and opened the pull request on kirana-app. Meera Iyer is asked to review.'] },
 ]
 export let END = 832
@@ -94,7 +93,7 @@ export const FILES: ChangedFile[] = [
       L(42, '+', '  const methods = inIndia'),
       L(43, '+', '    ? [upi, card, netbanking]'),
       L(44, '+', '    : [card, netbanking, upi]'),
-      { note: 'R', text: 'Looks right. Saved cards still show first for returning customers outside India.' },
+      { note: 'G', text: 'Looks right. Saved cards still show first for returning customers outside India.' },
       L(45, ' ', ''),
       L(46, ' ', '  return <MethodList key={country} methods={methods} />'),
     ],
@@ -107,7 +106,7 @@ export const FILES: ChangedFile[] = [
       L(3, '+', 'export function isUpiId(value: string) {'),
       L(4, '+', '  return UPI_ID.test(value.trim())'),
       L(5, '+', '}'),
-      { note: 'C', text: 'Fixed after review: the first character can no longer be a dot.' },
+      { note: 'G', text: 'Fixed after review: the first character can no longer be a dot.' },
     ],
   },
   { name: 'src/session/country.ts', add: 12, del: 28, lines: null },
@@ -163,7 +162,6 @@ export const VIEW = {
   group: 'Payments group',
   worked: '13m 52s',
   minutes: 14,
-  team: ['P', 'C', 'T', 'R'] as Actor[],
   stats: { files: 9, add: 412, del: 88, tests: 212 as number | null, breaks: 6 as number | null, notes: 1 },
   changed: ['UPI is a payment method, with UPI ID checks', 'India sees UPI first, everyone else cards first', 'The order API reads methods from one provider table'],
   tested: ['212 tests pass, 14 of them new', 'Six attempts to break it. The one that worked is fixed and pinned by a test'],

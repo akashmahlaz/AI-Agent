@@ -20,7 +20,19 @@ export function bake(html: string, tweaks: Tweak[]): string {
   return /<\/head>/i.test(html) ? html.replace(/<\/head>/i, `${tag}</head>`) : tag + html
 }
 
-function download(name: string, blob: Blob) {
+/** The page's background to the bottom of its frame. A browser gives the whole
+ * window the body's color; inside a picture only the body itself has it. */
+export function grounded(html: string, live: Document | null | undefined): string {
+  const css = live?.defaultView
+  if (!live?.body || !css) return html
+  const clear = /^(transparent|rgba\(0, 0, 0, 0\))$/
+  const color = [live.documentElement, live.body].map((e) => css.getComputedStyle(e).backgroundColor).find((c) => !clear.test(c))
+  if (!color) return html
+  const tag = `<style>html{min-height:100%;background-color:${color}}</style>`
+  return /<\/head>/i.test(html) ? html.replace(/<\/head>/i, `${tag}</head>`) : tag + html
+}
+
+export function download(name: string, blob: Blob) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -35,14 +47,10 @@ export const exportHtml = (name: string, html: string) => download(`${name}.html
 
 /** Draws the page at its size (×2 for sharpness) on a canvas. Web fonts
  * the page loads from elsewhere fall back to system fonts here. */
-async function draw(html: string, width: number, height: number): Promise<{ canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }> {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  doc.querySelectorAll('script,link[rel="stylesheet"]').forEach((n) => n.remove())
-  const xhtml = new XMLSerializer().serializeToString(doc.documentElement)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%">${xhtml}</foreignObject></svg>`
+export async function draw(html: string, width: number, height: number): Promise<{ canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }> {
   const img = new Image()
   img.decoding = 'async'
-  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  img.src = svgOf(html, width, height)
   await img.decode()
   const scale = 2
   const canvas = document.createElement('canvas')
@@ -55,7 +63,16 @@ async function draw(html: string, width: number, height: number): Promise<{ canv
   return { canvas, ctx }
 }
 
-const pngOf = async (canvas: HTMLCanvasElement) => {
+/** The page as an SVG picture's address. */
+function svgOf(html: string, width: number, height: number): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  doc.querySelectorAll('script,link[rel="stylesheet"]').forEach((n) => n.remove())
+  const xhtml = new XMLSerializer().serializeToString(doc.documentElement)
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%">${xhtml}</foreignObject></svg>`
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+}
+
+export const pngOf = async (canvas: HTMLCanvasElement) => {
   const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'))
   if (!blob) throw new Error('Could not draw the artboard')
   return blob
@@ -79,16 +96,26 @@ export async function sketchPng(name: string, html: string, width: number, heigh
   return new File([await pngOf(canvas)], `${name}.png`, { type: 'image/png' })
 }
 
-/** Opens the page alone, sized to the artboard, with the print dialog
- * (Save as PDF). */
-export function exportPdf(html: string, width: number, height: number) {
-  const page = `<style>@page{size:${width}px ${height}px;margin:0}html,body{margin:0}</style>`
+/** Every screen on a page of its own size, with the print dialog (Save as
+ * PDF). Text stays text-sharp: each page is an SVG, not a picture. */
+export function exportPdf(title: string, screens: { html: string; width: number; height: number }[]) {
   const w = window.open('', '_blank')
   if (!w) throw new Error('Allow pop-ups to save a PDF')
-  w.document.open()
-  w.document.write(html.replace(/<head>/i, `<head>${page}`))
-  w.document.close()
-  w.addEventListener('load', () => w.print(), { once: true })
+  const d = w.document
+  d.title = title
+  const css = d.createElement('style')
+  css.textContent =
+    'html,body{margin:0}img{display:block;break-after:page}img:last-child{break-after:auto}' +
+    screens.map((s, i) => `@page s${i}{size:${s.width}px ${s.height}px;margin:0}#s${i}{page:s${i};width:${s.width}px;height:${s.height}px}`).join('')
+  d.head.append(css)
+  const all = screens.map((s, i) => {
+    const img = d.createElement('img')
+    img.id = `s${i}`
+    img.src = svgOf(s.html, s.width, s.height)
+    d.body.append(img)
+    return img.decode()
+  })
+  void Promise.all(all).then(() => w.print())
 }
 
 // CRC-32 (IEEE), for ZIP entries.
@@ -108,19 +135,20 @@ function crc32(b: Uint8Array) {
 }
 
 /** A ZIP with stored (uncompressed) entries. */
-export function zip(files: { name: string; text: string }[]): Blob {
+export function zip(files: { name: string; text: string | Uint8Array }[], type = 'application/zip'): Blob {
   const enc = new TextEncoder()
   const parts: Uint8Array[] = []
   const central: Uint8Array[] = []
   let offset = 0
   for (const f of files) {
     const name = enc.encode(f.name)
-    const data = enc.encode(f.text)
+    const data = typeof f.text === 'string' ? enc.encode(f.text) : f.text
     const crc = crc32(data)
     const local = new DataView(new ArrayBuffer(30))
     local.setUint32(0, 0x04034b50, true)
     local.setUint16(4, 20, true)
     local.setUint16(6, 0x0800, true) // UTF-8 names
+    local.setUint16(12, 0x21, true) // Jan 1, 1980: the format's first day
     local.setUint32(14, crc, true)
     local.setUint32(18, data.length, true)
     local.setUint32(22, data.length, true)
@@ -131,6 +159,7 @@ export function zip(files: { name: string; text: string }[]): Blob {
     cd.setUint16(4, 20, true)
     cd.setUint16(6, 20, true)
     cd.setUint16(8, 0x0800, true)
+    cd.setUint16(14, 0x21, true)
     cd.setUint32(16, crc, true)
     cd.setUint32(20, data.length, true)
     cd.setUint32(24, data.length, true)
@@ -146,7 +175,7 @@ export function zip(files: { name: string; text: string }[]): Blob {
   end.setUint16(10, files.length, true)
   end.setUint32(12, size, true)
   end.setUint32(16, offset, true)
-  return new Blob([...parts, ...central, new Uint8Array(end.buffer)] as BlobPart[], { type: 'application/zip' })
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)] as BlobPart[], { type })
 }
 
 export function exportZip(design: Design, pages: Record<string, string>) {

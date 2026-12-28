@@ -21,7 +21,7 @@ export type Line = Row | Sec | { type: 'none' }
 export const isSec = (l: Line): l is Sec => 'sec' in l
 export const isRow = (l: Line): l is Row => !isSec(l) && l.type !== 'none'
 
-/** A page pushed on the palette (switch workspace, stop agents, start a task in a repository). */
+/** A page pushed on the palette (switch workspace, stop the task, start a task in a repository). */
 export type Page = { kind: 'ws' | 'stop' | 'compose'; label: string; icon: 'ws' | 'stop' | 'repo'; ph: string; repo?: string }
 
 const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -96,8 +96,8 @@ export type Pack = {
   goto: Entry[]
   /** The switch-workspace page's rows. */
   ws: (WsEntry | CmdEntry)[]
-  /** The task open on this page, when its agents can be stopped. */
-  stop: { title: string; agents: string[] } | null
+  /** The task open on this page, when it can be stopped. */
+  stop: { title: string } | null
   /** The workspace's name, for "Similar work already in …". */
   home: string
   guess: (text: string) => Guess
@@ -121,21 +121,20 @@ export function build({ q, scope, page, offline, loadingOnly, pack }: Ctx): Line
     return tidy([{ sec: 'Your workspaces' }, ...mine, ...(more < 0 ? [] : [{ sec: 'More' }, ...list.slice(more)])])
   }
   if (page?.kind === 'stop') {
-    const stop = pack.stop ?? { title: 'this task', agents: [] }
-    const n = stop.agents.length
+    const stop = pack.stop ?? { title: 'this task' }
     return [
-      { sec: `Stop the agents on “${stop.title}”?` },
+      { sec: `Stop “${stop.title}”?` },
       {
         type: 'cmd',
         id: 'x1',
-        title: n ? `Stop ${n} working agent${n > 1 ? 's' : ''}` : 'Stop the task',
-        sub: `${n ? and(stop.agents) + (n > 1 ? ' stop' : ' stops') : 'It stops'} now. Files and the thread are kept, and you can resume later`,
+        title: 'Stop the task',
+        sub: 'It stops now. Files and the thread are kept, and you can resume later',
         kw: '',
         act: 'dostop',
         ic: 'stop',
         danger: true,
       },
-      { type: 'cmd', id: 'x2', title: 'Keep them working', sub: 'Go back', kw: '', act: 'pop', ic: 'back' },
+      { type: 'cmd', id: 'x2', title: 'Keep it working', sub: 'Go back', kw: '', act: 'pop', ic: 'back' },
     ]
   }
   if (page?.kind === 'compose') {

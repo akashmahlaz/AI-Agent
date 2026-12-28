@@ -1,6 +1,5 @@
 import { NAME } from '@/lib/brand'
 import { BranchIcon, Check, GitHubIcon, Plus, SendArrow } from '../icons'
-import { TEAM } from '../team'
 import { langColor } from './onboarding.data'
 
 export type Bump = 'me' | 'repo' | 'branch' | 'mode' | 'task'
@@ -10,7 +9,7 @@ interface Props {
   /** Repositories for the sidebar; undefined while loading. */
   repos: { name: string; language?: string | null }[] | undefined
   repo: string | null
-  /** The Planner's tool row: reading the repo, then done. */
+  /** The tool row: reading the repo, then done. */
   tool: { done: boolean; count?: number; defaultBranch: string; files?: number; stack?: string[] } | null
   heading: string
   line: string
@@ -51,7 +50,7 @@ export function Preview(p: Props) {
                 <span className="spinx" />
                 <span>
                   {p.run.title}
-                  <small>{p.repo} · 4 agents</small>
+                  <small>{p.repo}</small>
                 </span>
               </div>
             ) : (
@@ -87,13 +86,6 @@ export function Preview(p: Props) {
         <div className="mn">
           <div className="tp">
             <b>{p.run ? p.run.title : 'New task'}</b>
-            <div className={p.run ? 'team on' : 'team'} aria-hidden="true">
-              {TEAM.map((a, i) => (
-                <span key={a.name} className={i === 0 ? `${a.tone} busy` : a.tone}>
-                  {a.letter}
-                </span>
-              ))}
-            </div>
           </div>
           <div className="stage">
             <div className="es">
@@ -125,7 +117,7 @@ export function Preview(p: Props) {
                 </span>
               </div>
               <div className="cmp">
-                <div className={p.task.trim() ? 'tx has' : 'tx'}>{p.task.trim() || 'Describe a task for the team'}</div>
+                <div className={p.task.trim() ? 'tx has' : 'tx'}>{p.task.trim() || 'Describe a task'}</div>
                 <div className="crow">
                   <span key={p.bumps.repo} className={hl(p.bumps.repo, p.repo ? 'chip' : 'chip dash')}>
                     <GitHubIcon size={12} />
@@ -149,10 +141,6 @@ export function Preview(p: Props) {
             <div className="thread">
               <div className="u">{p.task.trim()}</div>
               <div className="turn">
-                <div className="who">
-                  <span className="tg q1">P</span>
-                  Planner
-                </div>
                 <span className="shimmer">Thinking… {p.run?.seconds ?? 1}s</span>
               </div>
             </div>

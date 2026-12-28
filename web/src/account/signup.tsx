@@ -5,7 +5,7 @@ import { AccountPage, AuBar } from './au-bar'
 import { Check, GitHubIcon, SendArrow } from './icons'
 import { OAuthButtons, useAuthMethods } from './oauth-buttons'
 import { PasswordField } from './password-field'
-import { TEAM } from './team'
+import { STEPS } from './steps'
 import { easyPassword, isEmail } from './util'
 import './signup.css'
 
@@ -15,15 +15,11 @@ function firstName(email: string) {
   return local ? local.charAt(0).toUpperCase() + local.slice(1).toLowerCase() : ''
 }
 
-/** Every 3 characters of the password brings one more agent in. */
+/** Every 3 characters of the password fills in one more step. */
 const joinedFor = (length: number) => Math.min(4, Math.floor(length / 3))
 
 function meterText(length: number) {
-  const now = joinedFor(length)
-  if (now === 4) return 'The whole team is in.'
-  if (now === 0) return `${3 - length} more for the ${TEAM[0]!.name}.`
-  const names = TEAM.slice(0, now).map((a) => a.name)
-  return `${names.join(', ')} ${now > 1 ? 'are' : 'is'} in. ${Math.max(0, 12 - length)} more for the rest.`
+  return length >= 12 ? 'Long enough.' : `${12 - length} more to go.`
 }
 
 /** Rows that just joined get a short highlight. */
@@ -131,10 +127,10 @@ export function SignupPage() {
         <section className="au-form" aria-labelledby="h">
           <div className="in">
             <h1 className="au-h" id="h">
-              Meet your team.
+              Create your account.
             </h1>
             <p className="au-sub">
-              Create your account and four agents are ready for the first task: one plans it, one writes it, one breaks it, one reads every line.
+              Hand over a task and come back to finished work: read, written, tested and checked, then you decide.
             </p>
 
             {social && <OAuthButtons methods={methods} />}
@@ -171,12 +167,12 @@ export function SignupPage() {
                   invalid={!!errs.pw}
                 />
                 <div className="meter" aria-hidden="true">
-                  {TEAM.map((a, i) => (
+                  {STEPS.map((a, i) => (
                     <i key={a.name} className={i < now ? 'on' : undefined} />
                   ))}
                 </div>
                 <div className="mtxt" id="mtxt" aria-live="polite">
-                  <span>{pw.length === 0 ? 'Every 3 characters brings in one more agent.' : meterText(pw.length)}</span>
+                  <span>{pw.length === 0 ? 'Use at least 12 characters.' : meterText(pw.length)}</span>
                   <span>{Math.min(pw.length, 99)} / 12</span>
                 </div>
                 <span className={errs.pw ? 'err on' : 'err'} id="pwErr" role="alert">
@@ -204,7 +200,7 @@ export function SignupPage() {
           <div className="ws">
             <div className={ready ? 'cap done' : 'cap'}>
               <span className="spin" aria-hidden="true" />
-              <span>{ready ? 'Your team is ready' : 'Getting your workspace ready'}</span>
+              <span>{ready ? 'Your workspace is ready' : 'Getting your workspace ready'}</span>
             </div>
             <div className={ready ? 'win ready' : 'win'}>
               <div className="wt">
@@ -213,11 +209,11 @@ export function SignupPage() {
                 <span className="tag">Private</span>
               </div>
               <ul className="crew">
-                {TEAM.map((a, i) => {
+                {STEPS.map((a, i) => {
                   const on = i < now
                   return (
                     <li key={a.name} className={[on && 'in', flash.has(i) && 'flash'].filter(Boolean).join(' ') || undefined}>
-                      <span className="av">{a.letter}</span>
+                      <span className="av">{i + 1}</span>
                       <span>
                         <b>{a.name}</b>
                         <small>{a.role}</small>

@@ -6,11 +6,11 @@ import { Journey } from './journey'
 import { PhoneSection } from './phone'
 import { ReviewSection } from './review'
 import { Setup } from './setup'
-import { Team } from './team'
+import { HowItWorks } from './how-it-works'
 import { Workspace } from './workspace'
 import './product.css'
 
-const RIBBON = ['You ask', 'Planner splits', 'Coders write', 'Tester breaks', 'Reviewer reads', 'You open the PR']
+const RIBBON = ['You ask', 'It reads', 'It writes', 'It tests', 'It checks', 'You open the PR']
 
 /** The product page: one task followed from a sentence to a reviewed pull request. */
 export function ProductPage() {
@@ -28,7 +28,7 @@ export function ProductPage() {
             From one sentence to a reviewed pull request
           </h1>
           <p className="lead">
-            You describe the work the way you'd brief a colleague. A team of agents plans it, writes it, tries to break it and reads every line, inside a
+            You describe the work the way you'd brief a colleague. The agent plans it, writes it, tries to break it and reads every line again, inside a
             private workspace. Then it waits for you.
           </p>
           <div className="ctas">
@@ -48,14 +48,14 @@ export function ProductPage() {
         <div className="fade" />
       </section>
       <Journey />
-      <Team />
+      <HowItWorks />
       <Workspace />
       <PhoneSection />
       <ReviewSection />
       <Setup />
       <section className="atmos close">
         <div className="wrap">
-          <h2 className="h2">Give the team its first task</h2>
+          <h2 className="h2">Give it a first task</h2>
           <p className="lead" style={{ marginTop: 16 }}>
             Start with the bug that's been sitting in the backlog. See what comes back.
           </p>

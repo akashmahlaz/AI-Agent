@@ -10,6 +10,9 @@ export function getRouter() {
     defaultPreload: 'intent',
     // Let TanStack Query own caching; the router just triggers loads.
     defaultPreloadStaleTime: 0,
+    // The router would keep "Loading…" up for half a second once shown, even
+    // when the page is ready sooner.
+    defaultPendingMinMs: 0,
     defaultPendingComponent: () => (
       <div className="flex h-dvh items-center justify-center text-sm text-muted-foreground">Loading…</div>
     ),

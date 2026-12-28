@@ -232,7 +232,7 @@ export function RunStateCard({ conversationId, busy, wait, onRun }: { conversati
           foot={
             fixed ? (
               <>
-                <small>The Reviewer checks the final change.</small>
+                <small>Read the change before you open the pull request.</small>
                 <Link className={cx(s.btn, s.pri)} to="/review/$id" params={{ id: conversationId }}>
                   Review changes
                 </Link>

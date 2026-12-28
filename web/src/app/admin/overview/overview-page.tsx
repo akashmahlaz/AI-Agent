@@ -110,7 +110,7 @@ export function OverviewPage() {
       const t = name(e.data?.id)
       const st = e.data?.state
       const msg: Tick | null =
-        st === 'ready_for_review' ? [{ b: t ?? 'A task' }, ' is ready for review. The Reviewer agent signed off.']
+        st === 'ready_for_review' ? [{ b: t ?? 'A task' }, ' is ready for review.']
         : st === 'pr_open' ? ['A pull request opened for ', { b: t ?? 'a task' }, '. Its sandbox is wiped.']
         : st === 'running' && !t ? ['A new task started. A fresh sandbox spun up for it with no network.']
         : null

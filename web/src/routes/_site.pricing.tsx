@@ -9,7 +9,7 @@ export const Route = createFileRoute('/_site/pricing')({
       {
         name: 'description',
         content:
-          'Simple plans for individuals, teams and enterprises. Bring your own model keys, pay your provider directly with no markup, and pay us for the agent team and its private workspaces.',
+          'Simple plans for individuals, teams and enterprises. Bring your own model keys, pay your provider directly with no markup, and pay us for the agent and its private workspaces.',
       },
     ],
   }),

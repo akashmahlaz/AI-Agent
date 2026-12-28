@@ -114,7 +114,7 @@ export function Wall({ empty, loading }: { empty: boolean; loading: boolean }) {
             ) : (
               <>
                 Follow one real task, <b style={{ fontWeight: 500 }}>Hindi language menu</b> in <span className="mono">kirana-app</span>, from clone to pull request, and see exactly
-                what stayed inside the Kirana Labs network and what left it.
+                what stayed inside your network and what left it.
               </>
             )}
           </p>
@@ -150,7 +150,7 @@ export function Wall({ empty, loading }: { empty: boolean; loading: boolean }) {
           </span>
           <span>
             <b>GitHub</b>
-            <small>github.com/kirana-labs</small>
+            <small>github.com</small>
           </span>
         </div>
         {wire('w1', false, 'code', 'code')}
@@ -161,7 +161,7 @@ export function Wall({ empty, loading }: { empty: boolean; loading: boolean }) {
               <rect x="3" y="7" width="10" height="7" rx="2" />
               <path d="M5.5 7V5a2.5 2.5 0 015 0v2" />
             </svg>
-            {empty ? 'Once connected: your network' : 'Kirana Labs network · AWS ap-south-1'}
+            {empty ? 'Once connected: your network' : 'Your network · AWS ap-south-1'}
           </span>
           <div className={node('sb', 'sbx')}>
             <span className="ni">
@@ -190,7 +190,7 @@ export function Wall({ empty, loading }: { empty: boolean; loading: boolean }) {
             </span>
             <span>
               <b>Your bucket</b>
-              <small>kirana-lc-artifacts</small>
+              <small>Your own storage</small>
             </span>
           </div>
           <div className={node('md')} style={mdDim}>
@@ -247,7 +247,7 @@ export function Wall({ empty, loading }: { empty: boolean; loading: boolean }) {
             of code reached {NAME}.{' '}
             {mode === 'in' ? (
               <>
-                Model requests stayed on your endpoint too, so <b style={{ fontWeight: 500 }}>no code left the Kirana Labs network at all</b>.
+                Model requests stayed on your endpoint too, so <b style={{ fontWeight: 500 }}>no code left your network at all</b>.
               </>
             ) : (
               <>

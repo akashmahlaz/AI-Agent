@@ -1,26 +1,26 @@
 /** Content for the home page. Text in backticks renders as inline code. */
 
-export type Agent = 'planner' | 'coder' | 'tester' | 'reviewer'
+export type Step = 'Read' | 'Write' | 'Test' | 'Check'
 
-/** Each agent's avatar colour in the live team feed. */
-export const AGENT_COLOR: Record<Agent, string> = {
-  planner: '#ffd0b5',
-  coder: '#c9d6ff',
-  tester: '#ffc7da',
-  reviewer: '#d2f0e4',
+/** Each step's colour in the live trace. */
+export const STEP_COLOR: Record<Step, string> = {
+  Read: '#ffd0b5',
+  Write: '#c9d6ff',
+  Test: '#ffc7da',
+  Check: '#d2f0e4',
 }
 
-/** The conversation the team plays out, one line at a time, in the hero window. */
-export const TEAM_SCRIPT: readonly (readonly [Agent, string])[] = [
-  ['planner', 'Split this into 3 parts: `upi.ts`, checkout order, tests.'],
-  ['coder', 'Taking `upi.ts`. VPA looks like name@bank, validating that.'],
-  ['tester', 'Writing cases for India, the US and returning users.'],
-  ['coder', 'Checkout now sorts methods by shipping country.'],
-  ['tester', 'Found one: an empty country hid UPI. Sent it back.'],
-  ['coder', 'Fixed. Empty country falls back to cards first.'],
-  ['tester', '48 passed, 0 failed.'],
-  ['reviewer', 'Read all 9 files. One rename suggested, otherwise ready.'],
-  ['planner', 'Done. Ready for your review.'],
+/** The work as the agent does it, one line at a time, in the hero window. */
+export const TRACE: readonly (readonly [Step, string])[] = [
+  ['Read', 'Three parts to this: `upi.ts`, checkout order, tests.'],
+  ['Write', 'Added `upi.ts`. A VPA looks like name@bank, validating that.'],
+  ['Test', 'Writing cases for India, the US and returning users.'],
+  ['Write', 'Checkout now sorts methods by shipping country.'],
+  ['Test', '1 failed: an empty country hides UPI.'],
+  ['Write', 'Fixed. Empty country falls back to cards first.'],
+  ['Test', '48 passed, 0 failed.'],
+  ['Check', 'Read all 9 files again. Renamed one function.'],
+  ['Check', 'Done. Ready for your review.'],
 ]
 
 export type SideTask = { title: string; spin?: string; time?: string; live?: boolean }
@@ -35,13 +35,13 @@ export const READY: readonly string[] = ['Hindi language menu', 'Invoice GST rou
 
 export const STACK: readonly string[] = ['TypeScript', 'Python', 'Rust', 'Go', 'Swift', 'Kotlin', 'Java', 'Ruby']
 
-export type TeamCard = { letter: string; color: string; name: string; doing: string; state: 'done' | 'working' | 'queued' }
+export type StepCard = { color: string; name: string; doing: string; state: 'done' | 'working' | 'next' }
 
-export const TEAM_CARDS: readonly TeamCard[] = [
-  { letter: 'P', color: '#ffd0b5', name: 'Planner', doing: 'Split UPI work into 3 parts', state: 'done' },
-  { letter: 'C', color: '#c9d6ff', name: 'Coder', doing: 'Writing the VPA field and validation', state: 'working' },
-  { letter: 'T', color: '#ffc7da', name: 'Tester', doing: '14 new tests, 2 edge cases found', state: 'working' },
-  { letter: 'R', color: '#d2f0e4', name: 'Reviewer', doing: 'Waiting for the first draft', state: 'queued' },
+export const STEP_CARDS: readonly StepCard[] = [
+  { color: '#ffd0b5', name: 'Read', doing: 'Read 23 files and made a plan', state: 'done' },
+  { color: '#c9d6ff', name: 'Write', doing: 'Adding the VPA field and validation', state: 'working' },
+  { color: '#ffc7da', name: 'Test', doing: '14 new tests, 2 edge cases to cover', state: 'next' },
+  { color: '#d2f0e4', name: 'Check', doing: 'Reads the whole change again', state: 'next' },
 ]
 
 export type PhoneTask = { title: string; spin?: string; small: string; done?: boolean }

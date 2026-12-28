@@ -20,7 +20,7 @@ export const PAGES: KnownPage[] = [
     to: '/blog/$slug',
     params: { slug: 'why-we-gave-our-agents-a-reviewer' },
     href: '/blog/why-we-gave-our-agents-a-reviewer',
-    label: 'Why we gave our agents a reviewer',
+    label: 'What a second reader catches',
     keys: 'reviewer review post',
   },
   page('/status', 'System status', 'status uptime incidents outage down'),

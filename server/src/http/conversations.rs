@@ -317,7 +317,7 @@ pub async fn get_conversation(
                 id: row.try_get("id")?,
                 role: row.try_get("role")?,
                 content: row.try_get("content")?,
-                parts: row.try_get("parts")?,
+                parts: slim_parts(row.try_get("parts")?),
                 created_at: row.try_get("created_at")?,
                 agent_key: row.try_get("agent_key")?,
                 run_id: row.try_get("run_id")?,
@@ -325,6 +325,92 @@ pub async fn get_conversation(
         })
         .collect::<AppResult<Vec<_>>>()?;
     Ok(Json(ConversationDetail { messages, ..detail }))
+}
+
+/// The longest text of one tool call the page gets; it shows less than this.
+const PART_TEXT: usize = 24_000;
+
+/// Message parts as the page needs them. Each tool call is stored four times
+/// (started, its input, running, its result), every time with its arguments:
+/// the last one says it all, and takes the place of the first.
+fn slim_parts(parts: Value) -> Value {
+    let Value::Array(list) = parts else { return parts };
+    let mut out: Vec<Value> = Vec::with_capacity(list.len());
+    let mut at = std::collections::HashMap::<String, usize>::new();
+    for mut p in list {
+        let kind = p.get("type").and_then(Value::as_str).unwrap_or("");
+        if !kind.starts_with("tool-call-") {
+            out.push(p);
+            continue;
+        }
+        let id = p.get("toolCallId").and_then(Value::as_str).unwrap_or("").to_owned();
+        cut_texts(&mut p);
+        match at.get(&id) {
+            Some(&i) if !id.is_empty() => {
+                // A failed call's part may leave out what it was asked to do.
+                if let (Value::Object(new), Value::Object(old)) = (&mut p, std::mem::take(&mut out[i])) {
+                    for (k, v) in old {
+                        new.entry(k).or_insert(v);
+                    }
+                }
+                out[i] = p;
+            }
+            _ => {
+                at.insert(id, out.len());
+                out.push(p);
+            }
+        }
+    }
+    Value::Array(out)
+}
+
+fn cut_texts(v: &mut Value) {
+    match v {
+        Value::String(s) if s.len() > PART_TEXT => {
+            let mut end = PART_TEXT;
+            while !s.is_char_boundary(end) {
+                end -= 1;
+            }
+            s.truncate(end);
+            s.push_str("\n… (cut for display)");
+        }
+        Value::Array(a) => a.iter_mut().for_each(cut_texts),
+        Value::Object(o) => o.values_mut().for_each(cut_texts),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod slim_tests {
+    use super::*;
+
+    #[test]
+    fn a_tool_call_is_sent_once_in_its_first_place() {
+        let args = json!({ "path": "a.rs", "contents": "x".repeat(30_000) });
+        let parts = json!([
+            { "type": "text-delta", "text": "Hi" },
+            { "type": "tool-call-start", "toolCallId": "1", "toolName": "write_file", "invocationMessage": "Writing" },
+            { "type": "tool-call-execute", "toolCallId": "1", "toolName": "write_file", "args": args },
+            { "type": "tool-call-start", "toolCallId": "2", "toolName": "exec" },
+            { "type": "tool-call-output-available", "toolCallId": "2", "toolName": "exec", "result": { "exit_code": 0 } },
+            { "type": "tool-call-output-error", "toolCallId": "1", "errorText": "no space" },
+        ]);
+        let out = slim_parts(parts);
+        let l = out.as_array().unwrap();
+        assert_eq!(l.len(), 3);
+        assert_eq!(l[1]["type"], "tool-call-output-error");
+        assert_eq!(l[1]["toolName"], "write_file");
+        assert_eq!(l[1]["errorText"], "no space");
+        assert!(l[1]["args"]["contents"].as_str().unwrap().len() < 25_000);
+        assert_eq!(l[2]["result"]["exit_code"], 0);
+    }
+
+    #[test]
+    fn other_parts_and_odd_shapes_pass_through() {
+        assert_eq!(slim_parts(json!(null)), json!(null));
+        let p = json!([{ "type": "tool-call-start" }, { "type": "tool-call-start" }]);
+        assert_eq!(slim_parts(p.clone()), p);
+    }
 }
 
 pub async fn update_conversation(
@@ -797,7 +883,7 @@ where
     let caller = gateway::Caller { db, gov: None, workspace: None, user: user_id, run: None };
     let target = gateway::Target { provider, model, key: api_key, base_url, client, anthropic_style: false, auth_header: None };
     let started = std::time::Instant::now();
-    let stream = gateway::open(&caller, &target, messages, messages, &[], None).await?;
+    let stream = gateway::open(&caller, &target, messages, &[], None).await?;
     tokio::pin!(stream);
 
     use futures::StreamExt as _;

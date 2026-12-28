@@ -28,7 +28,7 @@ export function AboutPage() {
           <h1>
             Software was always a team sport. <em>The team just got bigger.</em>
           </h1>
-          <p className="lead">We build the place where engineers hand real work to a team of agents, and stay the ones who decide what reaches their code.</p>
+          <p className="lead">We build the place where engineers hand real work to an agent, and stay the ones who decide what reaches their code.</p>
           <div className="meta">
             <div>
               <b>Remote first</b>Spread across many time zones
@@ -143,7 +143,7 @@ export function AboutPage() {
             We use it every day, on itself
           </h2>
           <p>
-            Our own repository runs through the same planner, coders, tester and reviewer you'll use. When the product annoys us, we feel it first, and we fix
+            Our own repository runs through the same agent you'll use. When the product annoys us, we feel it first, and we fix
             it first.
           </p>
           <p>

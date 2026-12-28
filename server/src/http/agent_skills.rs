@@ -79,16 +79,12 @@ use axum::extract::Path;
 use super::perm::{self, Perm};
 use crate::http::error::AppError;
 
-/// Agent keys a skill can name.
-const AGENT_KEYS: [&str; 4] = ["P", "C", "T", "R"];
-
 fn skill_json(r: &sqlx::postgres::PgRow) -> Result<serde_json::Value, sqlx::Error> {
     Ok(json!({
         "id": r.try_get::<Uuid, _>("id")?,
         "name": r.try_get::<String, _>("name")?,
         "trigger": r.try_get::<Option<String>, _>("trigger")?.unwrap_or_default(),
         "steps": r.try_get::<serde_json::Value, _>("steps")?,
-        "agents": r.try_get::<Vec<String>, _>("agents")?,
         "enabled": r.try_get::<bool, _>("enabled")?,
         "uses": r.try_get::<i32, _>("invocation_count")?,
         "lastUsedAt": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("last_used_at")?,
@@ -102,7 +98,7 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
     let m = perm::current(&state, &auth).await?;
     m.require(Perm::TaskRead)?;
     let rows = sqlx::query(
-        "select s.id, s.name, s.trigger, s.steps, s.agents, s.enabled, s.invocation_count, s.last_used_at,
+        "select s.id, s.name, s.trigger, s.steps, s.enabled, s.invocation_count, s.last_used_at,
                 coalesce(u.display_name, u.email) as by
            from agent_skills s left join users u on u.id = s.user_id
           where s.workspace_id = $1 order by s.updated_at desc limit 200",
@@ -119,7 +115,6 @@ pub struct NewSkill {
     name: String,
     trigger: String,
     steps: Vec<String>,
-    agents: Vec<String>,
 }
 
 /// POST /skills: a new skill for the workspace's agents.
@@ -139,19 +134,17 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(b): 
     if steps.is_empty() || steps.len() > 50 {
         return Err(AppError::BadRequest("Add the steps, one per line.".into()));
     }
-    let agents: Vec<&str> = b.agents.iter().map(String::as_str).filter(|a| AGENT_KEYS.contains(a)).collect();
     let row = sqlx::query(
-        "insert into agent_skills (user_id, workspace_id, name, description, trigger, steps, agents)
-         values ($1, $2, $3, $4, $4, $5, $6)
+        "insert into agent_skills (user_id, workspace_id, name, description, trigger, steps)
+         values ($1, $2, $3, $4, $4, $5)
          on conflict (user_id, name) do nothing
-         returning id, name, trigger, steps, agents, enabled, invocation_count, last_used_at, null::text as by",
+         returning id, name, trigger, steps, enabled, invocation_count, last_used_at, null::text as by",
     )
     .bind(auth.user_id)
     .bind(m.workspace_id)
     .bind(name)
     .bind(trigger)
     .bind(json!(steps))
-    .bind(&agents)
     .fetch_optional(&state.db)
     .await?;
     let Some(row) = row else {

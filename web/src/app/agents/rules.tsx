@@ -1,14 +1,13 @@
 import { Link } from '@tanstack/react-router'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { route as to } from '@/app/org/routes'
-import { cx, reducedMotion } from '@/app/ui-kit/cx'
-import { BLANK_MD, GEN_STEPS, MD_NOTE, POLICY, SUGGESTED_MD, type Custom, type MdState } from './agents.data'
+import { reducedMotion } from '@/app/ui-kit/cx'
+import { BLANK_MD, GEN_STEPS, MD_NOTE, POLICY, SUGGESTED_MD, type MdState } from './agents.data'
 import { parseMd } from './md'
-import { Ag, Ags, Inline, type Mark } from './marks'
+import { Inline } from './marks'
 
-// The page's special moment: a repository's AGENTS.md beside what each agent
-// reads from it. Hovering a rule lights the agents that read it; hovering an
-// agent lights its rules. Saving opens a pull request (here, only on screen).
+// A repository's AGENTS.md beside the rules the agent reads from it. Saving
+// opens a pull request.
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, reducedMotion() ? 0 : ms))
 const LOCK = (
@@ -25,26 +24,11 @@ const CHECK = (
 
 export function Rules({
   md,
-  customs,
-  agents,
-  of,
-  litAgent,
-  lit,
-  onRuleHover,
-  onReaderHover,
   onSaved,
   onToast,
   propose,
 }: {
   md: Record<string, { st: MdState; t: string }>
-  customs: Custom[]
-  /** Every agent, built in and custom, in order. */
-  agents: Mark[]
-  of: (k: string) => Mark | undefined
-  litAgent: string | null
-  lit: string[] | null
-  onRuleHover: (keys: string[] | null) => void
-  onReaderHover: (k: string | null) => void
   onSaved: (repo: string, text: string) => void
   onToast: (t: string) => void
   /** The live page: opens the real pull request with the new AGENTS.md. */
@@ -68,7 +52,7 @@ export function Rules({
     const t = setTimeout(() => setShown(text), 90)
     return () => clearTimeout(t)
   }, [text])
-  const P = useMemo(() => parseMd(shown, repo, customs), [shown, repo, customs])
+  const P = useMemo(() => parseMd(shown), [shown])
 
   const load = (k: string) => {
     if (text !== saved) onToast('Unsaved edits were discarded.')
@@ -179,16 +163,6 @@ export function Rules({
 
   const dirty = text !== saved
   const st = md[repo]?.st ?? 'none'
-  const ruleState = (readers: string[]) => (litAgent ? (readers.includes(litAgent) ? 'lit' : 'dim') : undefined)
-  const who = (keys: string[]) => (
-    <span className="who">
-      {keys.map((k) => {
-        const a = of(k)
-        return a ? <Ag key={k} a={a} /> : null
-      })}
-    </span>
-  )
-  const readerState = (k: string) => (lit ? (lit.includes(k) ? 'lit' : 'dim') : undefined)
 
   return (
     <div className="card">
@@ -273,20 +247,13 @@ export function Rules({
                   <path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z" />
                   <circle cx="8" cy="8" r="1.8" />
                 </svg>
-                What each agent reads
+                What the agent reads
                 <span className="sp" />
                 <span>
                   {P.rules} rules{P.warns ? ` · ${P.warns} to sharpen` : ''}
                 </span>
               </div>
-              <div
-                className="mdpv"
-                onMouseOver={(e) => {
-                  const r = (e.target as Element).closest<HTMLElement>('.rule')
-                  onRuleHover(r ? r.dataset.r!.split(' ') : null)
-                }}
-                onMouseLeave={() => onRuleHover(null)}
-              >
+              <div className="mdpv">
                 {P.blocks.map((b, i) => {
                   if (b.t === 'h1')
                     return (
@@ -304,7 +271,6 @@ export function Rules({
                     return (
                       <h2 key={i}>
                         <Inline text={b.text} />
-                        <Ags keys={b.readers} of={of} />
                       </h2>
                     )
                   if (b.t === 'policy')
@@ -321,14 +287,9 @@ export function Rules({
                         </h2>
                         <ul>
                           {POLICY.map((p) => (
-                            <li
-                              key={p}
-                              className={cx('rule locked', ruleState(b.readers))}
-                              data-r={b.readers.join(' ')}
-                            >
+                            <li key={p} className="rule locked">
                               {LOCK}
                               <span>{p}</span>
-                              {who(b.readers)}
                             </li>
                           ))}
                         </ul>
@@ -337,34 +298,16 @@ export function Rules({
                   return (
                     <ul key={i}>
                       {b.rules.map((r, j) => (
-                        <li key={j} className={cx('rule', ruleState(r.readers))} data-r={r.readers.join(' ')}>
+                        <li key={j} className="rule">
                           <span>
                             <Inline text={r.text} />
                             {r.warn && <span className="warn">{r.warn}</span>}
                           </span>
-                          {who(r.readers)}
                         </li>
                       ))}
                     </ul>
                   )
                 })}
-              </div>
-              <div className="readers">
-                <span>Reads</span>
-                {agents
-                  .filter((a) => P.counts[a.k])
-                  .map((a) => (
-                    <span
-                      key={a.k}
-                      className={cx('rd', readerState(a.k))}
-                      onMouseEnter={() => onReaderHover(a.k)}
-                      onMouseLeave={() => onReaderHover(null)}
-                    >
-                      <Ag a={a} />
-                      {a.n}
-                      <b>{P.counts[a.k]}</b>
-                    </span>
-                  ))}
               </div>
             </div>
           </div>

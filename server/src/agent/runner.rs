@@ -76,6 +76,10 @@ fn tool_messages(name: &str, args: &Value) -> (String, String) {
             format!("Wrote{}", target_md),
         ),
         "apply_patch" => ("Applying edits".to_owned(), "Applied edits".to_owned()),
+        "edit_file" => (format!("Editing{target_md}"), format!("Edited{target_md}")),
+        "tool_search" => ("Looking for a tool".to_owned(), "Looked for a tool".to_owned()),
+        "web_search" => (format!("Searching the web for{target_md}"), format!("Searched the web for{target_md}")),
+        "spawn_background_task" => (format!("Starting{target_md}"), format!("Started{target_md}")),
         "list_dir" => (
             format!("Listing{}", target_md),
             format!("Listed{}", target_md),
@@ -125,6 +129,14 @@ fn tool_messages(name: &str, args: &Value) -> (String, String) {
             format!("Listing pull requests{}", repo_target),
             format!("Listed pull requests{}", repo_target),
         ),
+        "design_system" => (
+            "Scanning design system".to_owned(),
+            "Scanned design system".to_owned(),
+        ),
+        "design_canvas" => (
+            "Drawing on design canvas".to_owned(),
+            "Drew on design canvas".to_owned(),
+        ),
         other => (format!("Running `{}`", other), format!("Ran `{}`", other)),
     }
 }
@@ -153,6 +165,13 @@ const DEFAULT_MAX_STEPS: usize = 200;
 const DEFAULT_SUBAGENT_MAX_STEPS: usize = 40;
 /// Most times a run is sent back to check its edits before it finishes.
 const MAX_FINISH_CHECKS: u8 = 2;
+/// Most times a run automatically continues after hitting `finish_reason == "length"`.
+/// Counted in a row: a step that gets somewhere starts the count again.
+const MAX_LENGTH_CONTINUATIONS: u8 = 3;
+/// Most tool calls in a row that may be cut off before the run stops.
+const MAX_CUT_CALLS: u8 = 5;
+/// Most times a solo design run is nudged to finish drawing planned artboards.
+const MAX_DESIGN_FINISH_CHECKS: u8 = 3;
 /// What it is told when it tries to finish with unchecked edits.
 const FINISH_CHECK: &str = "You changed files but ran nothing after the last change. Before you finish, run the project's own checks (its tests, build, type check or linter, whichever it has) with `exec`. If they fail, fix the code, not the checks, and run them again until they pass. If the project has no way to check this change, write a quick check of your own, run it, then remove it. Then give your final answer: what you changed and what you ran.";
 const OPENAI_MAX_TOOLS: usize = 128;
@@ -191,6 +210,8 @@ fn provider_tool_definitions(
 
 /// Most events a single batched insert carries.
 const EVENT_BATCH_MAX: usize = 256;
+/// How many reads of one step run at once.
+const MAX_PARALLEL_READS: usize = 8;
 /// Unstored events kept for retry before giving up on them.
 const EVENT_CARRY_MAX: usize = 20_000;
 /// Most active time one run works.
@@ -250,7 +271,7 @@ impl RunHandle {
         std::time::Duration::from_millis(self.paused_ms.load(std::sync::atomic::Ordering::Relaxed))
     }
 
-    /// The agent's key (P, C, T, R…), when this run is one of the team.
+    /// The agent's key, when one of the workspace's own agents runs.
     pub fn agent_key(&self) -> Option<String> {
         self.agent.as_ref().and_then(|a| a.get("key")).and_then(Value::as_str).map(str::to_owned)
     }
@@ -450,15 +471,16 @@ pub struct RunnerSpec {
     pub allowed_repos: Option<Vec<String>>,
     /// The task's workspace.
     pub workspace_id: Option<Uuid>,
-    /// Which agent this run is. None: one agent alone works the task (the
-    /// workspace's single-agent setting), as before the team.
+    /// One of the workspace's own agents, when it runs. None: the main agent.
     pub agent: Option<AgentSlot>,
-    /// The team, its routes and guards. The lead run (the Planner) hands
-    /// work to the others through it.
+    /// What the workspace set: its policy, guards and own agents. None for
+    /// an unattended run (the benchmark).
     pub team: Option<Arc<TeamConfig>>,
     /// A run another agent handed work to: its brief. It starts from the
     /// brief alone, not the conversation's history.
     pub brief: Option<String>,
+    /// Write a plan and change nothing.
+    pub plan_only: bool,
     /// The run that handed this one its work.
     pub parent_run_id: Option<Uuid>,
     /// Policy limits and the company key relay (team workspaces).
@@ -472,7 +494,11 @@ pub struct RunnerSpec {
 
 impl RunnerSpec {
     fn role(&self) -> &str {
-        self.agent.as_ref().map(|a| a.role.as_str()).unwrap_or("solo")
+        match &self.agent {
+            Some(a) => &a.role,
+            None if self.plan_only => "plan",
+            None => "main",
+        }
     }
 
     fn agent_key(&self) -> Option<&str> {
@@ -544,14 +570,21 @@ pub(crate) fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver
     (handle, watcher)
 }
 
-/// The system prompt, plus how to work on the repo when there is one, the
-/// agent's role on the team and the repository's AGENTS.md rules for it.
+/// The system prompt, plus what the workspace set, how to work on the repo
+/// when there is one, and the repository's AGENTS.md rules.
 fn system_message(spec: &RunnerSpec) -> String {
     let mut text = build_system_message(&spec.workspace, &spec.channel, spec.baseline);
     if let Some(agent) = &spec.agent {
         text.push_str("\n\n<role>\n");
-        text.push_str(&team::role_prompt(agent, spec.team.as_deref(), spec.repo.is_some()));
+        text.push_str(&team::role_prompt(agent, spec.team.as_deref()));
         text.push_str("\n</role>");
+    } else if spec.is_lead() {
+        if let Some(cfg) = spec.team.as_deref() {
+            text.push_str(&team::main_prompt(cfg));
+        }
+        if spec.plan_only {
+            text.push_str(team::PLAN_ONLY);
+        }
     }
     if let Some(design) = &spec.design {
         text.push_str(&super::design::prompt(design, &spec.workspace, spec.repo.is_some()));
@@ -576,24 +609,21 @@ fn system_message(spec: &RunnerSpec) -> String {
             Some(base) => format!(" The work starts from the branch `{base}`."),
             None => String::new(),
         };
-        let coder_pushes = spec.role() == "coder" && spec.team.as_deref().is_some_and(TeamConfig::coder_publishes);
         let publish = match spec.role() {
-            "solo" | "reviewer" => format!(
+            "main" if spec.is_lead() => format!(
                 " When the change is done, call `publish_changes` once with a \
                  short commit message; it commits on this task's own branch `{work}` in the workspace. Nothing goes to \
                  GitHub until the person reviews it and opens the pull request from the review page. Then reply with \
                  what changed, how you tested it, and that it is ready for review."
             ),
-            "coder" if coder_pushes => format!(" When the change is done, call `publish_changes` once with a short commit message; it commits on this task's own branch `{work}` (the person pushes it by opening the pull request from the review page)."),
-            _ if spec.team.as_deref().is_some_and(TeamConfig::coder_publishes) => format!(" The Coder commits on the task's own branch `{work}` when the change is done; the person opens the pull request."),
-            _ => format!(" The Reviewer commits on the task's own branch `{work}` when it approves; the person opens the pull request."),
+            _ => format!(" The main agent commits the work on the task's own branch `{work}`."),
         };
         text.push_str(&format!(
             "\n\n<repository>\nThe GitHub repository {repo} is checked out at the workspace root. \
-             Work on these local files with the workspace tools (read_file, search, apply_patch, write_file), \
+             Work on these local files with the workspace tools (read_file, search, edit_file, apply_patch, write_file), \
              not the GitHub file tools. {shell}{start}{publish}\n</repository>"
         ));
-        if let Some(rules) = agents_md(spec.workspace.root(), spec.agent.as_ref().map(|a| a.name.as_str())) {
+        if let Some(rules) = agents_md(spec.workspace.root()) {
             text.push_str(&format!(
                 "\n\n<agentsMd>\nThe repository's AGENTS.md rules for you:\n{rules}\n</agentsMd>"
             ));
@@ -642,42 +672,14 @@ async fn hand_people_notes(db: &Pool<Postgres>, conversation: Uuid, run_id: Uuid
     )))
 }
 
-/// The parts of the repository's AGENTS.md an agent reads: sections headed
-/// "All agents" and its own name, or the whole file when it has no
-/// per-agent sections.
-fn agents_md(root: &std::path::Path, name: Option<&str>) -> Option<String> {
+/// The repository's AGENTS.md, whole.
+fn agents_md(root: &std::path::Path) -> Option<String> {
     let meta = std::fs::symlink_metadata(root.join("AGENTS.md")).ok()?;
     if !meta.is_file() || meta.len() > 64 * 1024 {
         return None;
     }
     let text = std::fs::read_to_string(root.join("AGENTS.md")).ok()?;
-    Some(agents_md_for(&text, name)).filter(|t| !t.trim().is_empty())
-}
-
-pub(crate) fn agents_md_for(text: &str, name: Option<&str>) -> String {
-    let sections: Vec<(String, String)> = {
-        let mut out: Vec<(String, String)> = Vec::new();
-        for line in text.lines() {
-            if let Some(h) = line.strip_prefix("## ") {
-                out.push((h.trim().to_ascii_lowercase(), String::new()));
-            } else if let Some(last) = out.last_mut() {
-                last.1.push_str(line);
-                last.1.push('\n');
-            }
-        }
-        out
-    };
-    let per_agent = sections.iter().any(|(h, _)| h == "all agents" || crate::agent::team::BUILT_IN.iter().any(|b| h == &b.2.to_ascii_lowercase()));
-    if !per_agent {
-        return text.trim().to_owned();
-    }
-    let me = name.map(str::to_ascii_lowercase);
-    sections
-        .into_iter()
-        .filter(|(h, _)| h == "all agents" || Some(h) == me.as_ref())
-        .map(|(_, body)| body.trim().to_owned())
-        .collect::<Vec<_>>()
-        .join("\n")
+    Some(text.trim().to_owned()).filter(|t| !t.is_empty())
 }
 
 fn llm_client_builder() -> reqwest::ClientBuilder {
@@ -711,9 +713,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     let mut spec = spec;
     set_status(&spec.db, spec.run_id, RunStatus::Running, None).await?;
     if spec.is_lead() {
-        if let Some(team) = spec.team.as_deref() {
-            team::start_team(&spec.db, spec.conversation_id, team).await?;
-        }
+        team::clear_agents(&spec.db, spec.conversation_id).await?;
         team::set_state(&spec.db, spec.conversation_id, "running", None).await?;
     }
 
@@ -778,7 +778,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     }
 
     let mut system_text = system_message(&spec);
-    let has_skills = match super::skills::catalog(&spec.db, spec.workspace_id, spec.agent_key()).await {
+    let has_skills = match super::skills::catalog(&spec.db, spec.workspace_id).await {
         Some(block) if !spec.baseline => {
             system_text.push_str(&block);
             true
@@ -834,10 +834,26 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     // Catalog tools `tool_search` found in this run; the rest stay out.
     let mut found_tools: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut finish_checks = 0u8;
+    // What the model's context really holds, once it has refused a request,
+    // and how the provider counts tokens compared with our estimate.
+    let mut context_limit: Option<usize> = None;
+    let mut context_cuts = 0u8;
+    let mut token_scale = 1.0f64;
+    // The last call and what came back, and how often in a row: an agent
+    // going round in circles is told so.
+    let mut last_call: (u64, u8) = (0, 0);
+    let mut asked_person = false;
+    let is_design_draw = spec.design.as_ref().is_some_and(|d| d.solo());
+    let mut length_continuations: u8 = 0;
+    let mut cut_calls: u8 = 0;
+    let mut empty_replies: u8 = 0;
+    let mut design_finish_checks: u8 = 0;
+    let mut design_drawn: usize = 0;
+    let mut design_pending_steps: usize = 0;
     let checks_its_work = !spec.baseline
         && tools::shell_available()
         && spec.design.is_none()
-        && matches!(spec.role(), "solo" | "coder")
+        && matches!(spec.role(), "main" | "code")
         && spec.channel == "coding";
     for _step in 0..spec.max_steps {
         if handle.cancel.is_cancelled() {
@@ -934,31 +950,41 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         });
         {
             let role = spec.role();
-            // Only the lead hands work out, and only when there is a team.
-            let can_hand_off = spec.team.is_some() && spec.is_lead();
+            // Only the main run hands work out, and only when the workspace
+            // has an agent that joins.
+            let can_hand_off = spec.is_lead() && spec.team.as_deref().is_some_and(TeamConfig::can_hand_off);
+            let design_is_refine = spec.design.as_ref().is_some_and(|d| d.action() == "refine");
             tool_definitions.retain(|t| {
                 let name = t.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
-                (spec.repo.is_some() || name != "publish_changes")
+                let allowed_in_design = !is_design_draw
+                    || (!matches!(
+                        name,
+                        "write_file"
+                            | "edit_file"
+                            | "apply_patch"
+                            | "create_file"
+                            | "exec"
+                            | "spawn_background_task"
+                            | "list_background_tasks"
+                            | "get_background_task_output"
+                            | "kill_background_task"
+                            | "publish_changes"
+                    ) && (spec.repo.is_some()
+                        || (!matches!(name, "list_dir" | "search")
+                            && (design_is_refine || name != "read_file"))));
+                allowed_in_design
+                    && (spec.repo.is_some() || name != "publish_changes")
                     && (name != "hand_off" || can_hand_off)
-                    && (name != "spawn_subagent" || role == "solo")
-                    && (name != "try_in_parallel" || (role == "solo" && spec.is_lead() && spec.design.is_none() && !spec.baseline && tools::shell_available()))
-                    && (team::allowed(role, name)
-                        || (name == "publish_changes" && role == "coder" && spec.team.as_deref().is_some_and(TeamConfig::coder_publishes)))
+                    && (name != "spawn_subagent" || (role == "main" && spec.is_lead()))
+                    && (name != "try_in_parallel" || (role == "main" && spec.is_lead() && spec.design.is_none() && !spec.baseline && tools::shell_available()))
+                    && team::allowed(role, name)
             });
         }
 
-        // Apply automatic context windowing — transparent to user.
-        // The UI shows all messages; the model receives a sliding window with
-        // a heuristic summary of older turns if the budget is exceeded.
-        let system_tokens = context::estimate_system_tokens(&system_text);
-        let tool_tokens = context::estimate_tools_tokens(&tool_definitions);
-        let windowed_messages = context::prepare_context(
-            &messages,
-            system_tokens,
-            tool_tokens,
-            &spec.provider,
-            &spec.model,
-        );
+        // A long task is cut to fit the model; the person still sees it all.
+        let limit = context_limit.unwrap_or_else(|| context::model_context_limit(&spec.provider, &spec.model));
+        context::fit(&mut messages, &tool_definitions, limit, token_scale);
+        let estimated = context::estimate(&messages, &tool_definitions);
 
         tracing::info!(
             run_id = %spec.run_id,
@@ -966,7 +992,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             provider = %spec.provider,
             model = %spec.model,
             messages_count = messages.len(),
-            windowed_count = windowed_messages.len(),
+            estimated_tokens = estimated,
             tools_count = tool_definitions.len(),
             retry_attempt = step_connection_retries,
             "llm_request_start"
@@ -987,11 +1013,20 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             anthropic_style,
             auth_header: auth_header.as_deref(),
         };
-        let stream = match super::gateway::open(&caller, &target, &windowed_messages, &messages, &tool_definitions, spec.reasoning_level.as_deref()).await
+        let stream = match super::gateway::open(&caller, &target, &messages, &tool_definitions, spec.reasoning_level.as_deref()).await
         {
             Ok(s) => s,
             Err(err) => {
                 let msg = format!("{err:#}");
+                // The model takes less than was thought: cut to what it
+                // refused, less a third, and ask again.
+                if context::too_long(&msg) && context_cuts < 3 {
+                    context_cuts += 1;
+                    let sent = (estimated as f64 * token_scale) as usize;
+                    context_limit = Some((limit.min(sent) * 2 / 3).max(8_000));
+                    tracing::warn!(run_id = %spec.run_id, limit = context_limit, "the request was too long for the model; cutting it");
+                    continue 'retry_step;
+                }
                 let status = super::relay::status_of(&msg);
                 // The key failed before anything streamed: the next key in
                 // the relay picks the step up.
@@ -1110,6 +1145,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                     cached_tokens: cached,
                 } => {
                     usage = Some((prompt_tokens, completion_tokens, total_tokens));
+                    if prompt_tokens > 0 && estimated > 0 {
+                        token_scale = (prompt_tokens as f64 / estimated as f64).clamp(0.7, 2.5);
+                    }
                     cached_tokens = cached;
                     handle
                         .emit(&events::usage(
@@ -1296,6 +1334,22 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             }));
         }
 
+        let truncated_call_ids: std::collections::HashSet<String> = if finish_reason == "length" {
+            final_tool_calls
+                .iter()
+                .filter(|tc| {
+                    let trimmed = tc.function.arguments.trim();
+                    !trimmed.is_empty()
+                        && !serde_json::from_str::<Value>(trimmed)
+                            .map(|v| v.is_object())
+                            .unwrap_or(false)
+                })
+                .map(|tc| tc.id.clone())
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
+
         let final_tool_calls: Vec<ToolCall> =
             final_tool_calls.iter().map(canonical_tool_call).collect();
 
@@ -1314,11 +1368,18 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 Some(final_tool_calls.clone())
             },
         };
-        messages.push(assistant_message.clone());
+        // A reply cut off while it was still thinking has nothing to send back,
+        // and some providers refuse an empty assistant message.
+        if assistant_message.content.is_some() || assistant_message.tool_calls.is_some() {
+            messages.push(assistant_message.clone());
+        }
 
         // Warn if the model hit its output token limit (response truncated).
+        // The person hears of it only when the run can't go on by itself.
         if finish_reason == "length" {
             tracing::warn!(run_id = %spec.run_id, "model hit max_tokens limit - response truncated");
+        }
+        if finish_reason == "length" && final_tool_calls.is_empty() && length_continuations >= MAX_LENGTH_CONTINUATIONS {
             handle.emit(&events::warning("Response was truncated because the model reached its output token limit. Try a shorter prompt or enable a model with higher output limits.")).await?;
         }
 
@@ -1332,7 +1393,22 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             "llm_stream_ended"
         );
 
-        // No tool calls → final answer.
+        // It spent the whole reply thinking: it thinks less from here on.
+        let only_thought = accumulated_text.trim().is_empty() && final_tool_calls.is_empty();
+        if finish_reason == "length" && only_thought && !accumulated_reasoning.is_empty() {
+            spec.reasoning_level = Some("low".to_owned());
+        }
+        if !final_tool_calls.is_empty() {
+            length_continuations = 0;
+            empty_replies = 0;
+            cut_calls = if truncated_call_ids.is_empty() { 0 } else { cut_calls + 1 };
+            if cut_calls >= MAX_CUT_CALLS {
+                save(&spec, accumulated_text.as_str(), &assistant_parts).await?;
+                anyhow::bail!("the model's replies keep reaching its output limit before a file is finished; pick a model with a higher output limit, or ask for a smaller piece");
+            }
+        }
+
+        // No tool calls → final answer (unless truncated or unfinished).
         if final_tool_calls.is_empty() {
             save(&spec, accumulated_text.as_str(), &assistant_parts)
             .await?;
@@ -1350,18 +1426,68 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 .ok(); // non-fatal
             }
 
+            // Recover automatically when the model hit max_tokens before emitting
+            // its tool call or finishing its answer (especially reasoning models).
+            if finish_reason == "length" && length_continuations < MAX_LENGTH_CONTINUATIONS {
+                length_continuations += 1;
+                let prompt = if is_design_draw {
+                    "Your previous response hit the output token limit before finishing. Keep your reasoning brief and immediately call `design_canvas` with one compact artboard (complete self-contained HTML with inline `<style>`, under 10,000 characters)."
+                } else {
+                    "Your previous response hit the output token limit before finishing. Continue concisely from where you stopped and complete the requested action."
+                };
+                messages.push(ChatMessage {
+                    role: "user".to_owned(),
+                    content: Some(Value::String(prompt.to_owned())),
+                    name: None,
+                    tool_call_id: None,
+                    tool_calls: None,
+                });
+                continue;
+            }
+
+            // It ended without a word: ask it to go on rather than stop there.
+            if only_thought && finish_reason != "length" && !spec.baseline && empty_replies < 2 {
+                empty_replies += 1;
+                messages.push(ChatMessage {
+                    role: "user".to_owned(),
+                    content: Some(Value::String("You stopped without an answer or a tool call. Carry on with the task: make the next tool call now, or if everything is done, say what you did.".to_owned())),
+                    name: None,
+                    tool_call_id: None,
+                    tool_calls: None,
+                });
+                continue;
+            }
+
+            // Design finish-check: ensure a solo design run actually draws its
+            // artboards (and finishes any remaining planned screens) before ending.
+            if is_design_draw
+                && !spec.baseline
+                && design_finish_checks < MAX_DESIGN_FINISH_CHECKS
+                && (design_drawn == 0 || design_pending_steps > 0)
+            {
+                design_finish_checks += 1;
+                let nudge = if design_drawn == 0 {
+                    "You have not drawn any artboards yet. Call `design_canvas` now to draw the first screen (complete self-contained HTML with inline `<style>`, under 10,000 characters), instead of only describing it in text.".to_owned()
+                } else {
+                    format!(
+                        "You still have {design_pending_steps} unfinished screen(s) in your plan. Call `design_canvas` with `mode: \"merge\"` and the same `slug` to draw the remaining screen(s), mark them `done` in `update_plan`, and only then write your final 2-3 sentence summary."
+                    )
+                };
+                messages.push(ChatMessage {
+                    role: "user".to_owned(),
+                    content: Some(Value::String(nudge)),
+                    name: None,
+                    tool_call_id: None,
+                    tool_calls: None,
+                });
+                continue;
+            }
+
             // It changed files and never ran anything after: it goes back
             // once or twice to run the checks before it may finish.
             if checks_its_work && unchecked_edits && finish_checks < MAX_FINISH_CHECKS {
                 finish_checks += 1;
                 unchecked_edits = false;
-                messages.push(ChatMessage {
-                    role: "assistant".to_owned(),
-                    content: (!accumulated_text.is_empty()).then(|| Value::String(accumulated_text.clone())),
-                    name: None,
-                    tool_call_id: None,
-                    tool_calls: None,
-                });
                 messages.push(ChatMessage {
                     role: "user".to_owned(),
                     content: Some(Value::String(FINISH_CHECK.to_owned())),
@@ -1376,13 +1502,6 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             // answer. The lead reads it and carries on instead of stopping.
             if spec.is_lead() {
                 if let Some(m) = crate::delta::take(&spec.db, spec.workspace_id, spec.conversation_id, spec.run_id).await {
-                    messages.push(ChatMessage {
-                        role: "assistant".to_owned(),
-                        content: (!accumulated_text.is_empty()).then(|| Value::String(accumulated_text.clone())),
-                        name: None,
-                        tool_call_id: None,
-                        tool_calls: None,
-                    });
                     messages.push(m);
                     continue;
                 }
@@ -1420,7 +1539,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         // An edit after the last command leaves the work unchecked.
         for tc in &final_tool_calls {
             match tc.function.name.as_str() {
-                "write_file" | "apply_patch" | "create_file" => unchecked_edits = true,
+                "write_file" | "edit_file" | "apply_patch" => unchecked_edits = true,
                 "exec" | "spawn_background_task" => unchecked_edits = false,
                 _ => {}
             }
@@ -1461,9 +1580,10 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                     handle.emit(&events::tool_call_execute(&call.id)).await?;
                     let (spec_ref, handle_ref, ctx_ref) = (&spec, &handle, &agent_ctx);
                     let id = call.id.clone();
+                    let to_agent = call.function.name == "hand_off";
                     jobs.push(async move {
                         let started = std::time::Instant::now();
-                        let r = execute_subagent(spec_ref, handle_ref, ctx_ref, &id, agent_name.as_deref(), &brief).await;
+                        let r = execute_subagent(spec_ref, handle_ref, ctx_ref, &id, agent_name.as_deref(), to_agent, &brief).await;
                         (idx, r, started.elapsed())
                     });
                 }
@@ -1471,10 +1591,25 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                     handed.insert(idx, (r, took));
                 }
             }
+            // Tools that only look, next to each other, run at the same time.
+            let looks = |c: &ToolCall| tools::only_reads(&c.function.name) && !truncated_call_ids.contains(&c.id);
+            if looks(tc) && !handed.contains_key(&tc_idx) && final_tool_calls.get(tc_idx + 1).is_some_and(looks) {
+                let jobs = final_tool_calls.iter().enumerate().skip(tc_idx).take_while(|(_, c)| looks(c)).take(MAX_PARALLEL_READS).map(|(idx, call)| {
+                    let ctx = &agent_ctx;
+                    async move {
+                        let started = std::time::Instant::now();
+                        let r = tools::dispatch(ctx, &call.function.name, &normalize_tool_arguments(&call.function.arguments)).await;
+                        (idx, r, started.elapsed())
+                    }
+                });
+                for (idx, r, took) in futures::future::join_all(jobs).await {
+                    handed.insert(idx, (r, took));
+                }
+            }
             let parsed_input: Value = normalize_tool_arguments(&tc.function.arguments);
             let (invocation, past_tense) = tool_messages(&tc.function.name, &parsed_input);
             let prefetched = handed.remove(&tc_idx);
-            let is_subagent = prefetched.is_some();
+            let is_subagent = is_handoff(&tc.function.name);
             let agent_name = parsed_input
                 .get("agent")
                 .or_else(|| parsed_input.get("agentName"))
@@ -1496,8 +1631,13 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                     .emit(&events::tool_call_input_available(&tc.id, &parsed_input))
                     .await?;
                 handle.emit(&events::tool_call_execute(&tc.id)).await?;
-                if let (Some(agent), true) = (&spec.agent, spec.workspace_id.is_some()) {
-                    team::set_step(&spec.db, spec.conversation_id, spec.workspace_id, &format!("{} · {}", agent.name, invocation.replace('`', ""))).await;
+                if spec.workspace_id.is_some() && !spec.baseline {
+                    let what = invocation.replace('`', "");
+                    let line = match &spec.agent {
+                        Some(a) => format!("{} · {what}", a.name),
+                        None => what,
+                    };
+                    team::set_step(&spec.db, spec.conversation_id, spec.workspace_id, &line).await;
                 }
             }
 
@@ -1528,10 +1668,19 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             let tool_start = std::time::Instant::now();
             let (dispatch_result, tool_elapsed) = if let Some((r, took)) = prefetched {
                 (r, took)
+            } else if truncated_call_ids.contains(&tc.id) {
+                (
+                    Err(anyhow::anyhow!(
+                        "Tool call arguments for `{}` were truncated because the model hit its output token limit. Call `{}` again with shorter, more compact arguments (for `design_canvas`, one artboard per call with HTML under 10,000 characters; for a long file, write the first part, then add the rest with `apply_patch`).",
+                        tc.function.name,
+                        tc.function.name
+                    )),
+                    tool_start.elapsed(),
+                )
             } else if tc.function.name == "ask_user" {
                 (ask_person(&spec, &handle, &parsed_input).await, tool_start.elapsed())
             } else if tc.function.name == "use_skill" {
-                (super::skills::load(&spec.db, spec.workspace_id, spec.agent_key(), &parsed_input).await, tool_start.elapsed())
+                (super::skills::load(&spec.db, spec.workspace_id, &parsed_input).await, tool_start.elapsed())
             } else if tc.function.name == "try_in_parallel" {
                 (super::tries::run(&spec, &handle, &agent_ctx, &tc.id, &parsed_input).await, tool_start.elapsed())
             } else if crate::delta::is_tool(&tc.function.name) {
@@ -1543,7 +1692,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                     run_id: spec.run_id,
                     conversation: spec.conversation_id,
                     workspace: spec.workspace_id,
-                    agent_key: spec.agent_key().unwrap_or(""),
+                    agent_key: spec.agent_key().unwrap_or(team::MAIN),
                     root: spec.workspace.root(),
                 };
                 let r = match team::dispatch(&caller, &tc.function.name, &parsed_input).await {
@@ -1553,13 +1702,13 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                             assistant_parts.push(event);
                         }
                         // The guard on big plans: over the workspace's limit, a
-                        // person approves the plan before the work is handed on.
+                        // person approves the plan before the work starts.
                         if tc.function.name == "update_plan" {
                             if let (Some(limit), Some(lines)) = (spec.team.as_ref().and_then(|t| t.guards.plan_lines), parsed_input.get("estimated_lines").and_then(Value::as_i64)) {
                                 let approved = value.pointer("/plan/approved").and_then(Value::as_bool).unwrap_or(false);
                                 if lines > i64::from(limit) && !approved {
                                     value["note"] = json!(format!(
-                                        "This plan is about {lines} lines, over this workspace's limit of {limit}. Ask the person to approve it with ask_user before you hand work to the Coder."
+                                        "This plan is about {lines} lines, over this workspace's limit of {limit}. Ask the person to approve it with ask_user before you edit."
                                     ));
                                 }
                             }
@@ -1569,11 +1718,32 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                     Err(e) => Err(e),
                 };
                 (r, tool_start.elapsed())
+            } else if let Some(over) = too_many_files(&spec, &tc.function.name, asked_person).await {
+                (Err(anyhow::anyhow!(over)), tool_start.elapsed())
             } else {
                 (tools::dispatch(&agent_ctx, &tc.function.name, &parsed_input).await, tool_start.elapsed())
             };
+            if tc.function.name == "exec" {
+                if let Ok(value) = &dispatch_result {
+                    if let Err(e) = super::checks::record(&spec.db, spec.conversation_id, spec.run_id, spec.workspace_id, &parsed_input, value).await {
+                        tracing::warn!(run_id = %spec.run_id, error = %e, "storing the test result failed");
+                    }
+                }
+            } else if tc.function.name == "ask_user" && dispatch_result.is_ok() {
+                asked_person = true;
+            }
             let (result_value, error_text) = match dispatch_result {
                 Ok(value) => {
+                    if tc.function.name == "design_canvas" {
+                        design_drawn += 1;
+                    } else if tc.function.name == "update_plan" {
+                        if let Some(steps) = parsed_input.get("steps").and_then(Value::as_array) {
+                            design_pending_steps = steps
+                                .iter()
+                                .filter(|s| s.get("status").and_then(Value::as_str) != Some("done"))
+                                .count();
+                        }
+                    }
                     tracing::info!(
                         run_id = %spec.run_id,
                         tool = %tc.function.name,
@@ -1641,9 +1811,25 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             if tc.function.name == "tool_search" {
                 found_tools.extend(tools::found_tools(&result_value));
             }
+            found_tools.extend(tools::follow_ups(&tc.function.name).iter().map(|t| (*t).to_owned()));
+            let mut said = super::render::for_model(&tc.function.name, &result_value);
+            let same = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (&tc.function.name, &tc.function.arguments).hash(&mut h);
+                // Times differ between equal runs of a command.
+                let mut r = result_value.clone();
+                r.as_object_mut().map(|o| o.remove("duration_ms"));
+                r.to_string().hash(&mut h);
+                h.finish()
+            };
+            last_call = if last_call.0 == same { (same, last_call.1.saturating_add(1)) } else { (same, 1) };
+            if last_call.1 >= 3 && !spec.baseline {
+                said.push_str(&format!("\n[You made this same call {} times in a row and got the same result. Try another way.]", last_call.1));
+            }
             let tool_message = ChatMessage {
                 role: "tool".to_owned(),
-                content: Some(Value::String(result_value.to_string())),
+                content: Some(Value::String(said)),
                 name: Some(tc.function.name.clone()),
                 tool_call_id: Some(tc.id.clone()),
                 tool_calls: None,
@@ -1698,6 +1884,41 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     Ok(())
 }
 
+/// Marks a long argument shortened by `slim_args`.
+pub(crate) const CUT_FROM_HISTORY: &str = "[cut from history:";
+
+/// A past tool call's arguments as later messages see them: what was called
+/// and on what, without the whole pages and files it wrote. Those are saved in
+/// the workspace, and sending them again would be paid for on every step.
+pub(super) fn slim_args(args: &Value) -> Value {
+    const LONG: usize = 1_500;
+    const KEEP: usize = 300;
+    match args {
+        Value::String(text) if text.len() > LONG => {
+            let head: String = text.chars().take(KEEP).collect();
+            Value::String(format!("{head}\n{CUT_FROM_HISTORY} {} characters in all; the full text was used and is saved, read the file to see it]", text.chars().count()))
+        }
+        Value::Array(list) => Value::Array(list.iter().map(slim_args).collect()),
+        Value::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), slim_args(v))).collect()),
+        other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    #[test]
+    fn long_arguments_are_shortened_and_the_rest_kept() {
+        let args = json!({ "slug": "linden", "artboards": [{ "id": "home", "html": "é".repeat(5_000) }] });
+        let slim = slim_args(&args);
+        assert_eq!(slim["slug"], "linden");
+        assert_eq!(slim["artboards"][0]["id"], "home");
+        let html = slim["artboards"][0]["html"].as_str().unwrap();
+        assert!(html.len() < 1_000 && html.contains(CUT_FROM_HISTORY) && html.contains("5000"));
+    }
+}
+
 /// Reconstruct the OpenAI ChatMessage history from the persisted UI parts.
 async fn load_conversation_history(
     db: &Pool<Postgres>,
@@ -1722,13 +1943,37 @@ async fn load_conversation_history(
         let parts: Value = row.try_get("parts")?;
 
         match role.as_str() {
-            "user" => out.push(ChatMessage {
-                role: "user".to_owned(),
-                content: Some(Value::String(content)),
-                name: None,
-                tool_call_id: None,
-                tool_calls: None,
-            }),
+            "user" => {
+                let attachments: Vec<AttachmentInput> = parts
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter(|p| p.get("type").and_then(Value::as_str) == Some("attachment"))
+                            .filter_map(|p| {
+                                let url = p.get("url").and_then(Value::as_str)?.to_owned();
+                                Some(AttachmentInput {
+                                    url,
+                                    mime_type: p
+                                        .get("mimeType")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned),
+                                    name: p
+                                        .get("name")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                out.push(ChatMessage {
+                    role: "user".to_owned(),
+                    content: Some(build_initial_user_content(&content, &attachments)),
+                    name: None,
+                    tool_call_id: None,
+                    tool_calls: None,
+                });
+            }
             // A compaction summary stands in for the messages it replaced.
             // It goes in as context, not as a system message, since some
             // providers refuse system messages after the first.
@@ -1760,16 +2005,23 @@ async fn load_conversation_history(
                                     .unwrap_or("");
                                 let tool_name =
                                     part.get("toolName").and_then(|v| v.as_str()).unwrap_or("");
-                                let args = part.get("args").cloned().unwrap_or(json!({}));
-                                if !tool_call_id.is_empty()
-                                    && tool_calls.iter().all(|tc| tc.id != tool_call_id)
-                                {
+                                // The call's first part has no arguments yet: they
+                                // come with a later one.
+                                let args = part.get("args").map(|a| slim_args(a).to_string());
+                                if tool_call_id.is_empty() {
+                                    continue;
+                                }
+                                if let Some(tc) = tool_calls.iter_mut().find(|tc| tc.id == tool_call_id) {
+                                    if let Some(args) = args {
+                                        tc.function.arguments = args;
+                                    }
+                                } else {
                                     tool_calls.push(ToolCall {
                                         id: tool_call_id.to_owned(),
                                         kind: "function".to_owned(),
                                         function: ToolCallFunction {
                                             name: tool_name.to_owned(),
-                                            arguments: args.to_string(),
+                                            arguments: args.unwrap_or_else(|| "{}".to_owned()),
                                         },
                                     });
                                 }
@@ -1783,6 +2035,9 @@ async fn load_conversation_history(
                 } else {
                     text_buf
                 };
+                if final_text.is_empty() && tool_calls.is_empty() {
+                    continue;
+                }
                 out.push(ChatMessage {
                     role: "assistant".to_owned(),
                     content: if final_text.is_empty() {
@@ -1824,9 +2079,26 @@ async fn load_conversation_history(
                             let result = part.get("result").cloned().unwrap_or(json!({}));
                             out.push(ChatMessage {
                                 role: "tool".to_owned(),
-                                content: Some(Value::String(result.to_string())),
+                                content: Some(Value::String(super::render::for_model(tool_name, &result))),
                                 name: Some(tool_name.to_owned()),
                                 tool_call_id: Some(tool_call_id.to_owned()),
+                                tool_calls: None,
+                            });
+                        }
+                    }
+                    // Guarantee 1-to-1 pairing: synthesize a tool result for any
+                    // orphaned tool_call_id (e.g. after a crash or cancel) so
+                    // providers never reject the next turn with HTTP 400.
+                    for tc in &tool_calls {
+                        if seen_ids.insert(tc.id.clone()) {
+                            out.push(ChatMessage {
+                                role: "tool".to_owned(),
+                                content: Some(Value::String(
+                                    json!({ "error": "Tool execution did not complete (interrupted)" })
+                                        .to_string(),
+                                )),
+                                name: Some(tc.function.name.clone()),
+                                tool_call_id: Some(tc.id.clone()),
                                 tool_calls: None,
                             });
                         }
@@ -2061,6 +2333,14 @@ pub fn default_max_steps() -> usize {
         .unwrap_or(DEFAULT_MAX_STEPS)
 }
 
+/// The workspace's guard on big changes: over its limit, committing waits
+/// until the person was asked. What to tell the agent, when it applies.
+async fn too_many_files(spec: &RunnerSpec, tool: &str, asked: bool) -> Option<String> {
+    let limit = spec.team.as_ref()?.guards.max_files.filter(|_| tool == "publish_changes" && !asked)?;
+    let n = team::diffstat(spec.workspace.root()).await.ok()?.len();
+    (n as u32 > limit).then(|| format!("The change touches {n} files, over this workspace's limit of {limit}. Ask the person with ask_user first, then call publish_changes again."))
+}
+
 fn is_handoff(name: &str) -> bool {
     matches!(name, "hand_off" | "spawn_subagent" | "run_subagent" | "runSubagent")
 }
@@ -2082,7 +2362,7 @@ async fn ask_person(spec: &RunnerSpec, handle: &RunHandle, input: &Value) -> Res
     };
     let options = list("options", 4);
     let context = list("context", 4);
-    let key = spec.agent_key().unwrap_or("");
+    let key = spec.agent_key().unwrap_or(team::MAIN);
     let id = team::store_question(&spec.db, spec.run_id, spec.conversation_id, spec.workspace_id, spec.user_id, key, question, &options, &context).await?;
     let waiting = team::wait_for(id);
     let who = spec.agent.as_ref().map(|a| a.name.as_str()).unwrap_or("The agent");
@@ -2111,7 +2391,7 @@ async fn ask_person(spec: &RunnerSpec, handle: &RunHandle, input: &Value) -> Res
     Ok(json!({ "answer": answer }))
 }
 
-/// Hands part of the work to another agent: a child run with its own role,
+/// Hands part of the work on: a child run with its own
 /// prompt, tools and route, working in the same workspace. Every event it
 /// emits is forwarded into the parent's stream with its own agent tag, so
 /// the thread draws each agent's turn live. Returns what it replied.
@@ -2121,22 +2401,20 @@ async fn execute_subagent(
     parent_ctx: &tools::AgentContext,
     parent_tool_call_id: &str,
     agent_name: Option<&str>,
+    to_agent: bool,
     prompt: &str,
 ) -> Result<Value> {
     if prompt.trim().is_empty() {
         anyhow::bail!("the brief is required");
     }
-    // Who it goes to: a team agent by key or name, or (one agent alone) a
-    // helper with the same role.
-    let slot = match (&parent_spec.team, agent_name) {
-        (Some(team), Some(who)) => Some(
-            team.agent(who)
-                .filter(|a| a.key != "P")
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("no agent called {who} on this team"))?,
-        ),
-        (Some(_), None) => anyhow::bail!("say which agent gets the work"),
-        (None, _) => None,
+    // Who it goes to: one of the workspace's agents by key or name, or a
+    // helper that works like the main agent.
+    let slot = if to_agent {
+        let who = agent_name.ok_or_else(|| anyhow::anyhow!("say which agent gets the work"))?;
+        let found = parent_spec.team.as_ref().and_then(|t| t.agent(who)).cloned();
+        Some(found.ok_or_else(|| anyhow::anyhow!("this workspace has no agent called {who}"))?)
+    } else {
+        None
     };
     let route = slot
         .as_ref()
@@ -2214,6 +2492,7 @@ async fn execute_subagent(
         agent: slot.clone(),
         team: parent_spec.team.clone(),
         brief: Some(prompt.to_string()),
+        plan_only: false,
         design: parent_spec.design.clone(),
         baseline: parent_spec.baseline,
         parent_run_id: Some(parent_spec.run_id),
@@ -2292,27 +2571,12 @@ async fn execute_subagent(
     });
     if hand_back {
         result["handBack"] = json!(true);
-        result["note"] = json!("The Tester asks to hand this back: send what failed to the Coder, then test again.");
+        result["note"] = json!("The change is at fault: fix what failed, then hand it back to be tested again.");
     }
     if let Some(err) = &had_error {
         result["error"] = json!(err);
     }
-    // The guard on big changes: after the Coder, count the files.
-    if let (Some(s), Some(team)) = (&slot, &parent_spec.team) {
-        if s.role == "coder" {
-            if let Some(limit) = team.guards.max_files {
-                if parent_spec.repo.is_some() && super::sandbox::available() {
-                    if let Ok(files) = team::diffstat(parent_ctx.workspace.root()).await {
-                        if files.len() as u32 > limit {
-                            result["note"] = json!(format!(
-                                "The change now touches {} files, over this workspace's limit of {limit}. Ask the person with ask_user before going on.",
-                                files.len()
-                            ));
-                        }
-                    }
-                }
-            }
-        }
+    if let Some(s) = &slot {
         // The person may have edited the plan while the agent worked.
         if let Ok(Some(plan)) = sqlx::query_scalar::<_, Option<Value>>("select plan from conversations where id = $1 and plan ? 'editedBy' and plan->>'editedBy' is not null")
             .bind(parent_spec.conversation_id)

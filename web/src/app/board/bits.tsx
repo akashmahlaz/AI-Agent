@@ -1,6 +1,8 @@
 // Small pieces the board's cards, list and panel share.
 import { MergedIc } from './team-base'
-import { AG, AGENT_KEYS, PEOPLE, n, type AgentKey, type Col, type Task } from './board.data'
+import { Logo } from '@/components/logo'
+import { agentOfKey, isMain } from '@/app/team'
+import { PEOPLE, n, type Col, type Task } from './board.data'
 
 /** A person's avatar, in the design's tone for them. */
 export function Av({ k, size = 'xs' }: { k: string; size?: 'xs' | 'sm' }) {
@@ -12,24 +14,15 @@ export function Av({ k, size = 'xs' }: { k: string; size?: 'xs' | 'sm' }) {
   )
 }
 
-/** An agent's letter mark. */
-export function Ag({ k, busy, style }: { k: AgentKey; busy?: boolean; style?: React.CSSProperties }) {
-  return (
-    <span className={`ag ${AG[k].tone}${busy ? ' busy' : ''}`} style={style}>
-      {k}
-    </span>
-  )
-}
+/** Whether a commenter is an agent (people have ids of their own). */
+export const isAgent = (k: string) => !PEOPLE[k]
 
-/** The agents on a task, overlapped, a pulse on those working now. */
-export function Team({ t }: { t: Task }) {
+/** An agent's mark: lovecode's own, or the letter of one the workspace made. */
+export function Ag({ k, size = 20 }: { k: string; size?: number }) {
+  if (isMain(k)) return <Logo size={size} />
   return (
-    <span className="team">
-      {AGENT_KEYS.filter((k) => t.ag[k] !== 'off').map((k) => (
-        <span key={k} className={`ag ${AG[k].tone}${t.ag[k] === 'busy' ? ' busy' : ''}`} title={AG[k].name + (t.ag[k] === 'busy' ? ' · working' : '')}>
-          {k}
-        </span>
-      ))}
+    <span className={`ag ${agentOfKey(k).tone}`} style={{ width: size, height: size }} title={agentOfKey(k).name}>
+      {k[0]}
     </span>
   )
 }
@@ -67,9 +60,9 @@ export function StateTag({ s }: { s: Col }) {
   )
 }
 
-/** Mentions (@Coder, @Leila Haddad) in blue, as the design marks them. */
+/** Mentions (@lovecode, @Leila Haddad) in blue, as the design marks them. */
 export function Mentions({ text }: { text: string }) {
-  const parts = text.split(/(@(?:Planner|Coder|Tester|Reviewer|[A-Z][a-zá]+(?: [A-Z][a-z]+)?))/g)
+  const parts = text.split(/(@(?:lovecode|[A-Z][a-zá]+(?: [A-Z][a-z]+)?))/g)
   return (
     <>
       {parts.map((p, i) =>

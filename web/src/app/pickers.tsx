@@ -1,5 +1,5 @@
 // The composer's chips: repository, branch (pick one or create a new one
-// from the base), the team, and the model with its effort.
+// from the base), and the model with its effort.
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -8,8 +8,6 @@ import { githubBranchesQuery, githubReposQuery } from '@/lib/queries'
 import { connectGitHub } from '@/lib/github'
 import { modelSupportsReasoning, type ReasoningLevel } from '@/lib/reasoning'
 import { useMenu } from './use-menu'
-import { TEAM } from './team'
-import { AgentTag } from './turn'
 
 export const REPO_RE = /^[\w.-]+\/[\w.-]+$/
 const BRANCH_RE = /^(?!-)(?!.*\.\.)[\w./-]+$/
@@ -245,38 +243,6 @@ export function FixedChip({ kind, value, repo }: { kind: 'repo' | 'branch'; valu
             <Ic.Plus s={14} />
             {kind === 'repo' ? 'Start a new task on another repository' : 'Start a new task on another branch'}
           </Link>
-        </>
-      )}
-    </Picker>
-  )
-}
-
-/** "Team · 4": who works on every task. */
-export function TeamChip() {
-  return (
-    <Picker
-      label="Team · 4"
-      className="agents"
-      role="dialog"
-      chip={
-        <>
-          <Ic.People />
-          Team · 4
-        </>
-      }
-    >
-      {() => (
-        <>
-          <div className="lab">Agents on every task</div>
-          {TEAM.map((a) => (
-            <div key={a.role} className="opt agent">
-              <AgentTag role={a.role} />
-              <span>
-                {a.name}
-                <small>{a.does}</small>
-              </span>
-            </div>
-          ))}
         </>
       )}
     </Picker>

@@ -16,7 +16,7 @@ export const REVIEW: Record<ReviewRule, [string, string]> = {
   one: ['One teammate approves', ''],
   lead: ['A group lead approves', ''],
   two: ['Two people approve', 'one of them a group lead'],
-  none: ['No person approves', 'only the Reviewer agent'],
+  none: ['No person approves', 'only the agent’s own check'],
 }
 
 export const LANG: Record<string, string> = { TypeScript: '#3178c6', Go: '#00add8', Rust: '#dea584', Python: '#3572a5' }
@@ -138,7 +138,7 @@ export function gatesFor(n: string, r: RepoInfo): Gate[] {
     },
     {
       t: 'Agent review',
-      p: n === 'billing-api' || n === 'kirana-app' || n === 'ride-share-server' ? 'The Reviewer agent, plus the Security reviewer for auth and payments code.' : 'The Reviewer agent reads every line and checks the rules file.',
+      p: n === 'billing-api' || n === 'kirana-app' || n === 'ride-share-server' ? 'The agent’s own check, plus the Security reviewer for auth and payments code.' : 'The agent reads every line again and checks the rules file.',
       s: ['ok', n === 'billing-api' ? '2 reviewers' : '1 reviewer'],
       more: ['A change can’t go on with an open note from a reviewer.', 'Rules come from this repository’s rules file.'],
     },
@@ -168,7 +168,7 @@ export interface Dot {
 export function dotsFor(n: string, r: RepoInfo): Dot[] {
   const d: Dot[] = []
   r.running.forEach(([t, w], i) =>
-    d.push({ t, w, g: n === 'billing-api' ? (i ? 2 : 1) : 1, cls: 'run', st: i === 0 && n === 'billing-api' ? 'Testing on the Dec 23 build' : 'Coder is writing the change' }),
+    d.push({ t, w, g: n === 'billing-api' ? (i ? 2 : 1) : 1, cls: 'run', st: i === 0 && n === 'billing-api' ? 'Testing on the Dec 23 build' : 'Writing the change' }),
   )
   r.ready.forEach(([t, w]) => d.push({ t, w, g: 3, cls: 'wait', st: n === 'billing-api' ? 'Waiting for a second approval' : 'Waiting for a teammate’s approval' }))
   return d
@@ -183,13 +183,13 @@ export function replayFor(n: string, r: RepoInfo, lead: string): Replay | null {
   if (n === 'billing-api')
     return {
       pr: '#479', t: 'Idempotency keys for refunds',
-      steps: [['Dec 23 · 10:02', 'Planner split it into 3 parts on lc/refund-idempotency'], ['10:19', '214 tests passed in the sandbox'], ['10:31', '2 notes from the reviewers, both fixed by the Coder'], ['11:05', 'Meera Iyer and Aisha Bello approved'], ['11:12', 'Meera Iyer merged into main']],
+      steps: [['Dec 23 · 10:02', 'Planned in 3 parts on lc/refund-idempotency'], ['10:19', '214 tests passed in the sandbox'], ['10:31', '2 review notes, both fixed'], ['11:05', 'Meera Iyer and Aisha Bello approved'], ['11:12', 'Meera Iyer merged into main']],
     }
   const d = r.done[0]
   if (!d) return null
   return {
     pr: (r.prs.find((p) => p[2] === 'merged') || ['#'])[0], t: d[0],
-    steps: [[d[2] + ' · 09:40', 'Planner split it into parts on a new lc/ branch'], ['10:05', 'All tests passed in the sandbox'], ['10:12', 'Reviewer agent signed off'], ['10:40', r.review === 'none' ? 'Opened with no person’s approval' : 'Approved by ' + lead], ['10:46', 'Merged into main by ' + lead]],
+    steps: [[d[2] + ' · 09:40', 'Planned on a new lc/ branch'], ['10:05', 'All tests passed in the sandbox'], ['10:12', 'Checked line by line'], ['10:40', r.review === 'none' ? 'Opened with no person’s approval' : 'Approved by ' + lead], ['10:46', 'Merged into main by ' + lead]],
   }
 }
 

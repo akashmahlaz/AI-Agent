@@ -42,7 +42,7 @@ export const REPO_ACCESS: RepoAccess[] = [
 export const CAN = ['Read the code and its history', 'Run the tests and the app in a sealed sandbox', 'Write a change and draft a pull request', 'Ask you when the plan is unclear']
 export const CANT = ['Push to any branch, ever', 'Reach the internet from the sandbox', 'See secrets you didn\u2019t add to the environment', 'Open repositories outside Payments']
 
-/** The four agents' colours as they light up on joining. */
+/** The four steps' colours as they light up on joining. */
 export const CREW_LIT = [
   { background: '#ffe3d6', color: '#c2552e' },
   { background: '#dfe6ff', color: '#3a54c9' },

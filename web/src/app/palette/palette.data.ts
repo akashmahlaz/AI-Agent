@@ -18,8 +18,6 @@ export type TaskEntry = Base & {
   b: string
   o: string
   g: string
-  /** The agents: a capital letter has started, a small one hasn't. */
-  ag: string
   pr: number | null
   /** lines added and removed */
   d: [number, number]
@@ -28,10 +26,8 @@ export type TaskEntry = Base & {
   href: string
   /** A task of the user's own, from the server: opens /chat/$id. */
   mine?: string
-  /** A workspace task from the server: its id, each agent's state, and who a question waits on. */
+  /** A workspace task from the server: its id. */
   uid?: string
-  live?: Record<string, 'busy' | 'done' | 'off'>
-  wait?: string
 }
 export type RepoEntry = Base & { type: 'repo'; l: string; open: number; setup: string; wk: number[]; href: string; full?: string }
 export type PersonEntry = Base & { type: 'person'; i: string; g: string; role: string; grp: string; mail: string; href: string }
@@ -56,25 +52,25 @@ export const ST: Record<TaskState, [label: string, tag: string, icon: IconKey]> 
   mine: ['Your task', 'tag', 'task'],
 }
 
-// title, state, repo, branch, owner, group, agents, pull request, diff, summary, when, link
-const RAW_TASKS: [string, TaskState, string, string, string, string, string, number | null, [number, number], string, string, string][] = [
-  ['Add UPI payments at checkout', 'run', 'kirana-app', 'lc/upi-checkout', 'Akashdeep', 'Payments', 'PCTr', null, [412, 88], 'Coder is adding the UPI reference to the order success page. 212 tests pass.', '12m', '/chat'],
-  ['Hindi language menu', 'rev', 'kirana-app', 'lc/hindi-menu', 'Akashdeep', 'Storefront', 'PCTR', 248, [186, 12], 'Done. 212 tests pass and the Reviewer approved with one note.', '2h', '/review/sample'],
-  ['Rotate the payment gateway keys', 'need', 'billing-api', 'lc/rotate-keys', 'Aiko Tanaka', 'Security', 'PCTR', null, [64, 22], 'Reviewer is asking whether to revoke the old key now or after the refunds job moves.', '25m', '/board'],
-  ['Invoice GST rounding', 'rev', 'billing-api', 'lc/gst-rounding', 'Meera Iyer', 'Payments', 'PCTR', 247, [41, 9], 'Ready. Meera asked you to review the half-paisa case.', '3h', '/review/sample'],
-  ['Retry failed webhooks with backoff', 'run', 'billing-api', 'lc/webhook-retry', 'Priya Raman', 'Payments', 'Pctr', null, [0, 0], 'Planner is comparing two retry queues.', '2m', '/board'],
-  ['Fix the flaky login test', 'run', 'kirana-app', 'lc/login-flake', 'Akashdeep', 'Storefront', 'PCTr', null, [18, 6], 'Tester is running the suite five times in a row.', '4m', '/chat'],
-  ['Upgrade to React 19', 'run', 'dukaan-web', 'lc/react-19', 'Akashdeep', 'Storefront', 'PCtr', null, [1204, 960], 'Coder is replacing forwardRef in 12 components.', '21m', '/chat'],
-  ['Offline cart for the Android app', 'run', 'kirana-app', 'lc/offline-cart', 'Sara Lindqvist', 'Mobile', 'PCTr', null, [290, 41], 'Tester is simulating a dropped connection mid-checkout.', '34m', '/board'],
-  ['Partition the orders table by month', 'run', 'data-pipelines', 'lc/orders-partition', 'Tomás Okafor', 'Data', 'PCtr', null, [156, 12], 'Coder is updating 4 queries to use the partition key.', '18m', '/board'],
-  ['Driver ETA in the ride tracker', 'need', 'ride-share-server', 'lc/driver-eta', 'Daniel Mensah', 'Platform', 'Pctr', null, [0, 0], 'Planner found two ETA sources that disagree by up to 4 minutes.', '1h', '/board'],
-  ['Add a tokens page to the design system', 'need', 'design-system', 'lc/tokens-page', 'Chen Wei', 'Storefront', 'PCTr', null, [230, 4], 'Tester is waiting on network access for web fonts.', '8m', '/board'],
-  ['Faster search index', 'done', 'kirana-app', 'lc/search-index', 'Akashdeep', 'Storefront', 'PCTR', 239, [322, 140], 'Merged 2 days ago. Search is 3.1× faster on the product list.', '2d', '/board'],
-  ['Fraud score on new orders', 'done', 'billing-api', 'lc/fraud-score', 'Priya Raman', 'Payments', 'PCTR', 235, [508, 31], 'Merged 3 days ago.', '3d', '/board'],
-  ['Nightly sales rollup', 'done', 'data-pipelines', 'lc/sales-rollup', 'Tomás Okafor', 'Data', 'PCTR', 233, [201, 77], 'Merged 4 days ago.', '4d', '/board'],
+// title, state, repo, branch, owner, group, pull request, diff, summary, when, link
+const RAW_TASKS: [string, TaskState, string, string, string, string, number | null, [number, number], string, string, string][] = [
+  ['Add UPI payments at checkout', 'run', 'kirana-app', 'lc/upi-checkout', 'Akashdeep', 'Payments', null, [412, 88], 'Adding the UPI reference to the order success page. 212 tests pass.', '12m', '/chat'],
+  ['Hindi language menu', 'rev', 'kirana-app', 'lc/hindi-menu', 'Akashdeep', 'Storefront', 248, [186, 12], 'Done. 212 tests pass and the review passed with one note.', '2h', '/review/sample'],
+  ['Rotate the payment gateway keys', 'need', 'billing-api', 'lc/rotate-keys', 'Aiko Tanaka', 'Security', null, [64, 22], 'Asking whether to revoke the old key now or after the refunds job moves.', '25m', '/board'],
+  ['Invoice GST rounding', 'rev', 'billing-api', 'lc/gst-rounding', 'Meera Iyer', 'Payments', 247, [41, 9], 'Ready. Meera asked you to review the half-paisa case.', '3h', '/review/sample'],
+  ['Retry failed webhooks with backoff', 'run', 'billing-api', 'lc/webhook-retry', 'Priya Raman', 'Payments', null, [0, 0], 'Comparing two retry queues.', '2m', '/board'],
+  ['Fix the flaky login test', 'run', 'kirana-app', 'lc/login-flake', 'Akashdeep', 'Storefront', null, [18, 6], 'Running the suite five times in a row.', '4m', '/chat'],
+  ['Upgrade to React 19', 'run', 'dukaan-web', 'lc/react-19', 'Akashdeep', 'Storefront', null, [1204, 960], 'Replacing forwardRef in 12 components.', '21m', '/chat'],
+  ['Offline cart for the Android app', 'run', 'kirana-app', 'lc/offline-cart', 'Sara Lindqvist', 'Mobile', null, [290, 41], 'Simulating a dropped connection mid-checkout.', '34m', '/board'],
+  ['Partition the orders table by month', 'run', 'data-pipelines', 'lc/orders-partition', 'Tomás Okafor', 'Data', null, [156, 12], 'Updating 4 queries to use the partition key.', '18m', '/board'],
+  ['Driver ETA in the ride tracker', 'need', 'ride-share-server', 'lc/driver-eta', 'Daniel Mensah', 'Platform', null, [0, 0], 'Found two ETA sources that disagree by up to 4 minutes.', '1h', '/board'],
+  ['Add a tokens page to the design system', 'need', 'design-system', 'lc/tokens-page', 'Chen Wei', 'Storefront', null, [230, 4], 'Waiting on network access for web fonts.', '8m', '/board'],
+  ['Faster search index', 'done', 'kirana-app', 'lc/search-index', 'Akashdeep', 'Storefront', 239, [322, 140], 'Merged 2 days ago. Search is 3.1× faster on the product list.', '2d', '/board'],
+  ['Fraud score on new orders', 'done', 'billing-api', 'lc/fraud-score', 'Priya Raman', 'Payments', 235, [508, 31], 'Merged 3 days ago.', '3d', '/board'],
+  ['Nightly sales rollup', 'done', 'data-pipelines', 'lc/sales-rollup', 'Tomás Okafor', 'Data', 233, [201, 77], 'Merged 4 days ago.', '4d', '/board'],
 ]
 
-export const TASKS: TaskEntry[] = RAW_TASKS.map(([title, s, r, b, o, g, ag, pr, d, sum, when, href], n) => ({
+export const TASKS: TaskEntry[] = RAW_TASKS.map(([title, s, r, b, o, g, pr, d, sum, when, href], n) => ({
   type: 'task',
   id: 't' + n,
   title,
@@ -83,7 +79,6 @@ export const TASKS: TaskEntry[] = RAW_TASKS.map(([title, s, r, b, o, g, ag, pr, 
   b,
   o,
   g,
-  ag,
   pr,
   d,
   sum,
@@ -144,9 +139,9 @@ const RAW_SETTINGS: [string, string, string, string, string, string][] = [
   ['Environments and secrets', 'Setup', 'Setup commands, secrets vault and base image per repository', '/environments', 'secret env vault docker', 'Admins and leads'],
   ['Network allowlist', 'Setup · Environments', 'Domains sandboxes may reach, per repository', '/environments', 'network domain internet allow', 'Owners and admins'],
   ['Integrations', 'Setup', 'GitHub, Slack, Linear, Jira, PagerDuty, Sentry', '/integrations', 'slack linear jira github', 'Admins'],
-  ['Model providers', 'Settings · Workspace', 'Which providers agents run on, keys and gateways', '/settings', 'provider keys', 'Owners and admins'],
+  ['Model providers', 'Settings · Workspace', 'Which providers tasks run on, keys and gateways', '/settings', 'provider keys', 'Owners and admins'],
   ['Notifications', 'Settings · You', 'Email, desktop and phone, per kind of event', '/settings', 'email alerts', 'You'],
-  ['Agents and instructions', 'Setup', 'Roster, custom agents, per-repository rules', '/agents', 'planner coder tester reviewer custom rules', 'Admins and leads'],
+  ['Agents and instructions', 'Setup', 'Limits, your own agents, per-repository rules', '/agents', 'limits skills custom rules AGENTS.md', 'Admins and leads'],
 ]
 export const SETTINGS: SettingEntry[] = RAW_SETTINGS.map(([title, path, d, href, kw, who], n) => ({
   type: 'setting',
@@ -173,7 +168,7 @@ export const CMDS: CmdEntry[] = [
   cmd({ id: 'c-board', title: 'Go to the board', sub: 'Everyone’s tasks this week', kw: 'kanban columns', href: '/board', ic: 'board', key: 'G B' }),
   cmd({ id: 'c-analytics', title: 'Go to analytics', sub: 'Pull requests, hours saved, review pass rate', kw: 'stats metrics', href: '/analytics', ic: 'chart', key: 'G A' }),
   cmd({ id: 'c-admin', title: 'Open the admin console', sub: 'Owners and admins', kw: 'org settings organization', href: '/admin', ic: 'shield' }),
-  cmd({ id: 'c-stop', title: 'Stop the agents on this task', sub: 'Add UPI payments at checkout · work so far is kept', kw: 'cancel halt pause', act: 'stop', ic: 'stop', danger: true }),
+  cmd({ id: 'c-stop', title: 'Stop this task', sub: 'Add UPI payments at checkout · work so far is kept', kw: 'cancel halt pause', act: 'stop', ic: 'stop', danger: true }),
 ]
 export const cmdById = (id: string) => CMDS.find((c) => c.id === id)!
 

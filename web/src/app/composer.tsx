@@ -1,12 +1,13 @@
 // The message box: text that grows, attachments, and the row of chips with
-// attach and send (stop while the team works).
-import { useEffect, useRef, useState } from 'react'
+// attach and send (stop while the agent works).
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
 import { githubQuery, type ConversationDetail } from '@/lib/queries'
 import type { ReasoningLevel } from '@/lib/reasoning'
-import { BranchChip, ConnectGitHub, EffortChip, FixedChip, REPO_RE, RepoChip, TeamChip } from './pickers'
+import { BranchChip, ConnectGitHub, EffortChip, FixedChip, REPO_RE, RepoChip } from './pickers'
 import type { DesignRun } from '@/lib/design'
+import { glideIn, leaveFrom } from './arrive'
 import './design/composer.css'
 
 /** Settings > Account > Send with Enter (kept as lc-send-enter). */
@@ -76,6 +77,8 @@ export interface ComposerProps {
   onRemoveFile: (key: string) => void
   onSend: (prompt: string, design?: DesignRun) => void
   onStop: () => void
+  /** While the agent works: a message it reads when its current step ends. */
+  onSteer?: (text: string) => Promise<void>
   /** The task's designs, to refine one from the Design option. */
   designs?: { slug: string; title: string }[]
   /** Design mode is open: every message goes to the designer. */
@@ -101,6 +104,9 @@ export function Composer(props: ComposerProps) {
   const [design, setDesign] = useState({ on: false, options: 3, device: 'auto', target: '' })
   const ref = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
+  const box = useRef<HTMLFormElement>(null)
+  // The box glides here from the page the message was sent on.
+  useLayoutEffect(() => glideIn(box.current), [])
   const c = props.conversation
   const { data: gh, isLoading: ghLoading } = useQuery({ ...githubQuery, enabled: !c })
   // New task opens with the box focused, as the design does.
@@ -121,9 +127,17 @@ export function Composer(props: ComposerProps) {
   const chips = dm?.chips ?? []
   const submit = () => {
     const typed = text.trim()
+    if (props.busy && props.onSteer && typed) {
+      setText('')
+      dm?.onText?.('')
+      // Not sent: the words come back, unless something new was typed.
+      props.onSteer(typed).catch(() => setText((t) => t || typed))
+      return
+    }
     // Queued comments can go alone: "Update the design from my comments".
     const prompt = typed || (dm && chips.length ? `Update the design from my ${chips.length} queued note${chips.length > 1 ? 's' : ''}.` : '')
     if (!prompt || props.busy || props.uploading) return
+    if (!c) leaveFrom(box.current)
     const pt = dm?.point
     dm?.onSent?.(prompt)
     props.onSend(
@@ -155,6 +169,7 @@ export function Composer(props: ComposerProps) {
   const designOn = !!dm || design.on
   return (
     <form
+      ref={box}
       hidden={dm?.hidden}
       className={designOn ? 'composer designing' : 'composer'}
       onSubmit={(e) => {
@@ -227,7 +242,7 @@ export function Composer(props: ComposerProps) {
             submit()
           }
         }}
-        placeholder={dm ? (dm.point ? 'What should change here?' : props.placeholder) : design.on ? (design.target ? 'What should change in this design?' : 'Describe a screen, flow or page to design') : props.placeholder}
+        placeholder={props.busy && props.onSteer ? 'Add to this while it works' : dm ? (dm.point ? 'What should change here?' : props.placeholder) : design.on ? (design.target ? 'What should change in this design?' : 'Describe a screen, flow or page to design') : props.placeholder}
         aria-label="Message"
       />
       <div className="crow">
@@ -248,7 +263,6 @@ export function Composer(props: ComposerProps) {
         ) : (
           <ConnectGitHub app={!!gh?.app} />
         )}
-        <TeamChip />
         <button
           type="button"
           className={designOn ? 'chip design on' : 'chip design'}
@@ -320,7 +334,7 @@ export function Composer(props: ComposerProps) {
         <button type="button" className="iconbtn" aria-label="Attach a file" onClick={() => picker.current?.click()}>
           <Ic.Attach />
         </button>
-        {props.busy ? (
+        {props.busy && !(props.onSteer && text.trim()) ? (
           <button type="button" className="send" onClick={props.onStop} aria-label="Stop">
             <Ic.Stop />
           </button>

@@ -2,8 +2,6 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { NAV, type NavItem } from './docs.data'
 
-const LETTER = { plan: 'P', code: 'C', test: 'T', review: 'R' } as const
-
 /** Marks the first place `q` appears in `label`. */
 function Marked({ label, q }: { label: string; q: string }) {
   const i = q ? label.toLowerCase().indexOf(q) : -1
@@ -20,11 +18,6 @@ function Marked({ label, q }: { label: string; q: string }) {
 function ItemBody({ item, q }: { item: NavItem; q: string }) {
   return (
     <>
-      {item.agent && (
-        <span className={`agent a-${item.agent}`} aria-hidden="true">
-          {LETTER[item.agent]}
-        </span>
-      )}
       <Marked label={item.label} q={q} />
       {item.meta && (
         <>

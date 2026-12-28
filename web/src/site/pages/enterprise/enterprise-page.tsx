@@ -23,7 +23,7 @@ export function EnterprisePage() {
             Agents for every team. Control stays with you.
           </h1>
           <p className="lead">
-            Roll out a team of agents across your organization without handing over your code, your keys or your judgment. You set the rules once. Every task
+            Roll out coding agents across your organization without handing over your code, your keys or your judgment. You set the rules once. Every task
             follows them.
           </p>
           <div className="ctas">

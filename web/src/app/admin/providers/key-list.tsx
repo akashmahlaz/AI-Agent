@@ -53,7 +53,7 @@ export function KeyList({
         <div className="empty" style={{ padding: '44px 18px' }}>
           <b style={{ fontWeight: 500, color: 'var(--ink)', display: 'block', fontSize: 15 }}>No company keys yet</b>
           <span style={{ display: 'block', margin: '6px auto 16px', maxWidth: '52ch' }}>
-            Until you add one, tasks use the hours included in your Team plan: {POOL} per member, pooled across Kirana Labs.
+            Until you add one, tasks use the hours included in your Team plan: {POOL} per member, pooled across the workspace.
           </span>
           <button type="button" className="btn pri" onClick={onAdd}>
             Add the first key

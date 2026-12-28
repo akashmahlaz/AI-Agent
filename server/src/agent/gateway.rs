@@ -86,7 +86,7 @@ pub async fn refuses(db: &PgPool, ws: Option<Uuid>, user: Uuid, provider: &str) 
 
 /// Opens one streamed model call. A call that fails to open is recorded
 /// here; the caller records how a stream that opened ended.
-pub async fn open(c: &Caller<'_>, t: &Target<'_>, messages: &[ChatMessage], full: &[ChatMessage], tools: &[Value], reasoning: Option<&str>) -> Result<ModelStream> {
+pub async fn open(c: &Caller<'_>, t: &Target<'_>, messages: &[ChatMessage], tools: &[Value], reasoning: Option<&str>) -> Result<ModelStream> {
     if let Some(why) = refuses(c.db, c.workspace, c.user, t.provider).await {
         record(c, t, 403, Duration::ZERO, None, Some(&why)).await;
         return Err(anyhow!("{} error 403 Forbidden: {why}", t.provider));
@@ -128,7 +128,7 @@ pub async fn open(c: &Caller<'_>, t: &Target<'_>, messages: &[ChatMessage], full
         } else if t.provider == "openai" && openai::requires_responses_api(t.model) {
             Box::pin(openai::stream_responses(t.client, &access.key, t.base_url, t.model, messages, tools, reasoning).await?) as ModelStream
         } else {
-            Box::pin(openai::stream_chat_with(t.client, &access.key, header, t.base_url, t.model, full, tools, reasoning).await?) as ModelStream
+            Box::pin(openai::stream_chat_with(t.client, &access.key, header, t.base_url, t.model, messages, tools, reasoning).await?) as ModelStream
         })
     }
     .await;

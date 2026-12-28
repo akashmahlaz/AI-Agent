@@ -96,7 +96,7 @@ export function Notifications() {
   }
 
   return (
-    <Sec id="notifications" desc="The team works while you're away. Choose what is worth interrupting you for, and where.">
+    <Sec id="notifications" desc="lovecode works while you're away. Choose what is worth interrupting you for, and where.">
       <div className={s.card}>
         <table className={cx(s.tbl, s.nmatrix)}>
           <thead>

@@ -8,16 +8,15 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-/// The skills one agent may load, as a prompt block (None when there are none).
-pub async fn catalog(db: &PgPool, workspace: Option<Uuid>, agent: Option<&str>) -> Option<String> {
+/// The workspace's skills, as a prompt block (None when there are none).
+pub async fn catalog(db: &PgPool, workspace: Option<Uuid>) -> Option<String> {
     let ws = workspace?;
     let rows = sqlx::query(
         "select name, coalesce(nullif(trigger, ''), description, '') as when_ from agent_skills
-          where workspace_id = $1 and enabled and (cardinality(agents) = 0 or $2::text = any(agents))
+          where workspace_id = $1 and enabled
           order by name limit 100",
     )
     .bind(ws)
-    .bind(agent)
     .fetch_all(db)
     .await
     .ok()?;
@@ -51,18 +50,16 @@ pub fn tool_definition() -> Value {
     })
 }
 
-pub async fn load(db: &PgPool, workspace: Option<Uuid>, agent: Option<&str>, input: &Value) -> Result<Value> {
+pub async fn load(db: &PgPool, workspace: Option<Uuid>, input: &Value) -> Result<Value> {
     let ws = workspace.ok_or_else(|| anyhow!("this task has no workspace, so no skills"))?;
     let name = input.get("name").and_then(Value::as_str).unwrap_or("").trim();
     let row = sqlx::query(
         "update agent_skills set invocation_count = invocation_count + 1, last_used_at = now()
-          where id = (select id from agent_skills where workspace_id = $1 and enabled and lower(name) = lower($2)
-                        and (cardinality(agents) = 0 or $3::text = any(agents)) limit 1)
+          where id = (select id from agent_skills where workspace_id = $1 and enabled and lower(name) = lower($2) limit 1)
           returning name, description, steps",
     )
     .bind(ws)
     .bind(name)
-    .bind(agent)
     .fetch_optional(db)
     .await?
     .ok_or_else(|| anyhow!("no skill called {name:?} here; use a name from the <skills> list"))?;

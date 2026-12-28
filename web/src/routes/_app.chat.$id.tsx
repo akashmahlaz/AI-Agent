@@ -28,8 +28,13 @@ const WorkspacePanel = lazy(() => import('@/components/workspace-panel'))
 const preload = () => void import('@/components/workspace-panel')
 // The shared thread room is its own chunk.
 const Room = lazy(() => import('@/app/delta/room').then((m) => ({ default: m.Room })))
+/** Each task has its own page state: the canvas of one never shows in another. */
 function TaskPage() {
   const { id } = Route.useParams()
+  return <Task key={id} id={id} />
+}
+
+function Task({ id }: { id: string }) {
   const { run, design: linked, view } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { data } = useSuspenseQuery(conversationQuery(id))
@@ -45,6 +50,8 @@ function TaskPage() {
     id,
     busy,
     linked,
+    asked: data.messages.findLast((m) => m.role === 'user')?.content,
+    running: !!run,
     onEnter: (slug) => {
       setPanel(null)
       void navigate({ search: (s) => ({ ...s, design: slug ?? 'new' }), replace: true })

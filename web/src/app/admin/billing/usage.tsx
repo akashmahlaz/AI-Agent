@@ -38,7 +38,7 @@ export function Usage({ B, mode }: { B: Budgets; mode: 'filled' | 'loading' | 'e
   const ph = Ht - TOP - BOT
   const pw = W - LEFT - 4
   const tot = Array.from({ length: DAYS }, (_, i) => (i < TODAY ? S.reduce((a, s) => a + s.d[i]!, 0) : S.reduce((a, s) => a + s.v / TODAY, 0)))
-  const mx = Math.ceil(Math.max(...tot) / 100) * 100
+  const mx = Math.max(4, Math.ceil(Math.max(...tot) / 100) * 100)
   const cw = pw / DAYS
   const bw = Math.min(22, cw - 4)
   const y = (v: number) => TOP + ph - (v / mx) * ph

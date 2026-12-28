@@ -897,13 +897,13 @@ async fn oidc_test_sign_in_shows_claims_then_members_sign_in() {
     sqlx::query("update workspace_domains set verified_at = now() where workspace_id = $1").bind(ws).execute(&st.db).await.unwrap();
     // The members here are on kirana.example addresses.
     sso::enable(State(st.clone()), h(&admin.token), Path(ws), Json(json!({ "enabled": true }))).await.unwrap();
-    let r = sso::start(State(st.clone()), Path(slug.clone())).await.unwrap().into_response();
+    let r = sso::start(State(st.clone()), Path(slug.clone()), Query(serde_json::from_value(json!({})).unwrap())).await.unwrap().into_response();
     let loc = r.headers().get("location").unwrap().to_str().unwrap().to_owned();
     let r = cb("good", &state_of(&loc)).await.unwrap().into_response();
     let to = r.headers().get("location").unwrap().to_str().unwrap().to_owned();
     assert!(to.contains("/auth/callback?token="), "{to}");
     // A wrong code goes back to log in, and the log has why.
-    let r = sso::start(State(st.clone()), Path(slug.clone())).await.unwrap().into_response();
+    let r = sso::start(State(st.clone()), Path(slug.clone()), Query(serde_json::from_value(json!({})).unwrap())).await.unwrap().into_response();
     let loc = r.headers().get("location").unwrap().to_str().unwrap().to_owned();
     let r = cb("bad", &state_of(&loc)).await.unwrap().into_response();
     assert!(r.headers().get("location").unwrap().to_str().unwrap().contains("sso=error"));

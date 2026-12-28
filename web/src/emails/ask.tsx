@@ -1,7 +1,7 @@
-import { MONO, Agent, Body, Card, Foot, H2, In, Logo, P, Sent, theme, type EmailOptions } from './parts'
+import { MONO, Body, Card, Foot, H2, In, Logo, P, Sent, theme, type EmailOptions } from './parts'
 
 export const askMeta = {
-  subject: 'The Coder has a question about Upgrade to React 19',
+  subject: 'A question about Upgrade to React 19',
   preview: 'The test library in dukaan-web is too old for React 19. Pick an answer below, or just reply to this email.',
 }
 
@@ -13,7 +13,7 @@ export interface AskProps extends EmailOptions {
   onAnswer?: (answer: string) => void
 }
 
-/** "The Coder has a question": an agent needs a decision. */
+/** A question from a task: it needs a decision. */
 export function AskEmail({ answered, onAnswer, ...o }: AskProps) {
   const t = theme(o)
   const answers: { n: number; label: string; value?: string; small?: string; to?: string }[] = [
@@ -27,8 +27,7 @@ export function AskEmail({ answered, onAnswer, ...o }: AskProps) {
       <Card t={t}>
         <In t={t} top={28}>
           <div style={{ fontSize: 13, lineHeight: '24px', color: t.c.faint, marginBottom: 12 }}>
-            <Agent t={t} k="p2" />
-            <span style={{ marginLeft: 8, verticalAlign: 'middle' }}>Coder · Upgrade to React 19 · dukaan-web</span>
+            <span>Upgrade to React 19 · dukaan-web</span>
           </div>
           <H2 t={t} style={{ marginBottom: 14 }}>
             One decision and I can keep going
@@ -41,7 +40,7 @@ export function AskEmail({ answered, onAnswer, ...o }: AskProps) {
             <Sent t={t}>
               <b style={{ fontWeight: 500 }}>Sent: “{answered}”.</b>
               <br />
-              The Coder picked it up 2 seconds later and resumed from checkpoint 3. You'll get one more email when it's ready for review.
+              The task picked it up 2 seconds later and resumed from checkpoint 3. You'll get one more email when it's ready for review.
             </Sent>
           ) : (
             <div style={{ margin: '0 0 16px' }}>
@@ -85,7 +84,7 @@ export function AskEmail({ answered, onAnswer, ...o }: AskProps) {
 }
 
 export const askText = () => `One decision and I can keep going
-Coder · Upgrade to React 19 · dukaan-web
+Upgrade to React 19 · dukaan-web
 
 > Three tests in CartDrawer fail because @testing-library/react 13
 > calls an API that React 19 removed. Should I move to version 16,

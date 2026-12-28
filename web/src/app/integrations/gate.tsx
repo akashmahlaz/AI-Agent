@@ -1,9 +1,10 @@
+import { Logo } from '@/components/logo'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { NAME } from '@/lib/brand'
 import { route } from '@/app/org/routes'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
-import { AGN, CLOCK0, GATE_IDLE, GATE_TOOLS, INT, REQ, SEED_LOG, type LogLine } from './integrations.data'
+import { CLOCK0, GATE_IDLE, GATE_TOOLS, INT, REQ, SEED_LOG, type LogLine } from './integrations.data'
 import { CHECK, CROSS13, Gl } from './glyphs'
 
 // The page's special moment: every request an agent makes travels from the
@@ -18,9 +19,10 @@ export type GateReq = (typeof REQ)[number]
 
 /**
  * `script` and `seed`: the workspace's own requests (newest first) and log,
- * once the server has some; the design's script plays until then.
+ * once the server has some; the design's script plays until then. `on`: the
+ * tools that are connected (all of them in the design).
  */
-export function Gate({ script, seed }: { script?: GateReq[]; seed?: LogLine[] } = {}) {
+export function Gate({ script, seed, on }: { script?: GateReq[]; seed?: LogLine[]; on?: Set<string> } = {}) {
   const [playing, setPlaying] = useState(() => !reducedMotion())
   // Outside development only the workspace's own requests are replayed; with none, the gate waits.
   const scriptRef = useRef<GateReq[]>(script?.length ? script : import.meta.env.DEV ? REQ : [])
@@ -82,7 +84,7 @@ export function Gate({ script, seed }: { script?: GateReq[]; seed?: LogLine[] } 
         const q = S[gi++ % S.length]!
         const p = pillRef.current
         if (!p || !sbx.current || !gate.current) return
-        setPill({ who: `${AGN[q.a] ?? q.a} → ${byId(q.to)?.n ?? q.to}`, txt: q.txt, no: false })
+        setPill({ who: `${NAME} → ${byId(q.to)?.n ?? q.to}`, txt: q.txt, no: false })
         p.style.transition = 'none'
         place(pos(sbx.current, true), true)
         void p.offsetWidth
@@ -134,7 +136,7 @@ export function Gate({ script, seed }: { script?: GateReq[]; seed?: LogLine[] } 
       <div className="gh2">
         <div className="rl">
           <b id="ig-gTitle">Every request passes one gate</b>
-          <small>Live from Kirana Labs, slowed down so you can follow it.</small>
+          <small>{real && !log.length ? 'Requests show here as the agent makes them.' : 'Real requests, slowed down so you can follow them.'}</small>
         </div>
         <span className="sp" />
         <button type="button" className="btn sm" aria-pressed={playing} onClick={() => setPlaying((p) => !p)}>
@@ -165,11 +167,7 @@ export function Gate({ script, seed }: { script?: GateReq[]; seed?: LogLine[] } 
           </b>
           <small>{real ? 'Offline. Every task runs in its own' : 'Offline. “Add UPI payments at checkout” · kirana-app'}</small>
           <span className="ags">
-            {(['P', 'C', 'T', 'R'] as const).map((k, i) => (
-              <span key={k} className={'ag p' + (i + 1)} title={AGN[k]}>
-                {k}
-              </span>
-            ))}
+            <Logo size={20} />
           </span>
         </div>
         <div className="track" />
@@ -198,7 +196,7 @@ export function Gate({ script, seed }: { script?: GateReq[]; seed?: LogLine[] } 
               >
                 <Gl id={x.gl} size={15} />
                 {x.n}
-                <small>Connected</small>
+                <small>{!on || on.has(id) ? 'Connected' : 'Not connected'}</small>
               </div>
             )
           })}
@@ -210,8 +208,7 @@ export function Gate({ script, seed }: { script?: GateReq[]; seed?: LogLine[] } 
       </div>
       <div className="glog" aria-live="polite">
         {!log.length && (
-          <div>
-            <span className="ts" />
+          <div className="none">
             <span>No requests yet. Each one the agents make to a tool shows up here, allowed or refused.</span>
           </div>
         )}

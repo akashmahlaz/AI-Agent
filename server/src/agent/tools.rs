@@ -26,7 +26,6 @@ use regex::Regex;
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use similar::TextDiff;
 use sqlx::{Pool, Postgres, Row};
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 use tokio::sync::RwLock;
@@ -129,7 +128,6 @@ static RE_STYLE:  LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<style[^>
 static RE_TAGS:   LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").unwrap());
 static RE_SPACE:  LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
 static RE_DDG:    LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"class="result__a"[^>]*href="([^"]+)"[^>]*>([^<]+)"#).unwrap());
-const MAX_EXEC_OUTPUT_BYTES: usize = 200_000;
 const MAX_LIST_ENTRIES: usize = 500;
 const MAX_SEARCH_RESULTS: usize = 200;
 
@@ -332,10 +330,23 @@ impl AgentContext {
 /// memory, HTTP, scraping) stays out of the prompt until `tool_search`
 /// finds one, which saves their tokens on every step of every task.
 const CORE_TOOLS: &[&str] = &[
-    "read_file", "write_file", "apply_patch", "create_file", "list_dir", "search", "tool_search", "exec",
-    "publish_changes", "spawn_subagent", "try_in_parallel", "web_search", "web_fetch",
-    "spawn_background_task", "list_background_tasks", "get_background_task_output", "kill_background_task",
+    "read_file", "edit_file", "write_file", "apply_patch", "list_dir", "search", "tool_search", "exec",
+    "publish_changes", "spawn_subagent", "try_in_parallel", "web_search", "web_fetch", "spawn_background_task",
 ];
+
+/// Tools that go with one just used: a background task brings the tools
+/// that read and stop it.
+pub fn follow_ups(name: &str) -> &'static [&'static str] {
+    match name {
+        "spawn_background_task" => &["list_background_tasks", "get_background_task_output", "kill_background_task"],
+        _ => &[],
+    }
+}
+
+/// Tools that only look: several in one step run at the same time.
+pub fn only_reads(name: &str) -> bool {
+    matches!(name, "read_file" | "list_dir" | "search" | "web_search" | "web_fetch" | "design_system") || (name.starts_with("github_") && !name.starts_with("github_create"))
+}
 
 /// A catalog tool that waits for `tool_search` (unless the server sends the
 /// whole catalog: `OPERON_LEAN_TOOLS=off`).
@@ -374,19 +385,36 @@ fn all_tool_definitions() -> Vec<Value> {
     vec![
         tool_def(
             "read_file",
-            "Read a UTF-8 text file from the workspace.",
+            "Read a text file. Up to 2,000 lines come at once; use offset and limit for a part of a longer file.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["path"],
                 "properties": {
-                    "path": { "type": "string", "description": "Workspace-relative file path." }
+                    "path": { "type": "string", "description": "Workspace-relative file path." },
+                    "offset": { "type": "integer", "minimum": 1, "description": "First line to read, from 1." },
+                    "limit": { "type": "integer", "minimum": 1, "description": "How many lines." }
+                }
+            }),
+        ),
+        tool_def(
+            "edit_file",
+            "Replace exact text in a file. The best tool for a small change. old_text must match the file, spaces included, in one place only: include a line or two around it.",
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "old_text", "new_text"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "old_text": { "type": "string" },
+                    "new_text": { "type": "string" },
+                    "replace_all": { "type": "boolean", "description": "Replace every match." }
                 }
             }),
         ),
         tool_def(
             "write_file",
-            "Create or overwrite a UTF-8 text file in the workspace.",
+            "Create a file, or replace all of its contents.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -399,37 +427,42 @@ fn all_tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "apply_patch",
-            "Apply a unified diff against the workspace. Each hunk header must use file paths relative to the workspace root.",
+            "Apply a unified diff: for several changes at once, over one or more files. Hunks are placed by their context lines, so copy those from the file. All of it applies, or none.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["diff"],
                 "properties": {
-                    "diff": { "type": "string", "description": "Unified diff text." }
+                    "diff": { "type": "string", "description": "Unified diff with workspace-relative paths." }
                 }
             }),
         ),
         tool_def(
             "list_dir",
-            "List a directory (gitignore-aware, max 500 entries).",
+            "List a folder. Skips files ignored by git.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "path": { "type": "string", "default": "." }
+                    "path": { "type": "string", "default": "." },
+                    "depth": { "type": "integer", "minimum": 1, "maximum": 5, "default": 1 }
                 }
             }),
         ),
         tool_def(
             "search",
-            "Substring search across the workspace. Honors .gitignore.",
+            "Search file contents, or file names with `names`. Skips files ignored by git.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["query"],
                 "properties": {
                     "query": { "type": "string" },
-                    "path":  { "type": "string", "description": "Subdirectory to scope search to." }
+                    "regex": { "type": "boolean", "description": "query is a regular expression." },
+                    "ignore_case": { "type": "boolean" },
+                    "names": { "type": "boolean", "description": "Match file paths instead of contents." },
+                    "path":  { "type": "string", "description": "Folder or file to search in." },
+                    "glob":  { "type": "string", "description": "Only these files, like *.ts or src/**/*.rs." }
                 }
             }),
         ),
@@ -460,13 +493,13 @@ fn all_tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "exec",
-            "Run a shell command in the workspace. Captures stdout/stderr and exit code.",
+            "Run a shell command in the workspace and wait for it. Long output keeps its start and end.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["command"],
                 "properties": {
-                    "command":      { "type": "string", "description": "Full command line, parsed with shell-words." },
+                    "command":      { "type": "string", "description": "Shell command; pipes and && work." },
                     "cwd":          { "type": "string", "description": "Workspace-relative cwd." },
                     "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 1800 }
                 }
@@ -900,10 +933,11 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
     match tool_name {
         // Workspace-bounded tools
         "read_file" => read_file(ws, input).await,
+        "edit_file" => edit_file(ws, input).await,
         "write_file" => write_file(ws, input).await,
         "apply_patch" => apply_patch(ws, input).await,
-        "list_dir" => list_dir(ws, input),
-        "search" => search(ws, input),
+        "list_dir" => off_thread(ws, input, list_dir).await,
+        "search" => off_thread(ws, input, search).await,
         "tool_search" => tool_search(ctx, input),
         "exec" => exec(ws, input).await,
         "publish_changes" => {
@@ -1244,24 +1278,114 @@ async fn dispatch_github(client: &Client, token: &str, tool: &str, input: &Value
     }
 }
 
+/// Walking a big repository is blocking work: it leaves the async threads free.
+async fn off_thread(ws: &Workspace, input: &Value, f: fn(&Workspace, &Value) -> Result<Value>) -> Result<Value> {
+    let (ws, input) = (ws.clone(), input.clone());
+    tokio::task::spawn_blocking(move || f(&ws, &input)).await.context("the search stopped")?
+}
+
+const READ_LINES: usize = 2_000;
+const READ_BYTES: usize = 50_000;
+const READ_LINE: usize = 2_000;
+
 async fn read_file(ws: &Workspace, input: &Value) -> Result<Value> {
     #[derive(Deserialize)]
     struct Args {
         path: String,
+        #[serde(default)]
+        offset: Option<usize>,
+        #[serde(default)]
+        limit: Option<usize>,
     }
     let args: Args = serde_json::from_value(input.clone())?;
     let path = ws.resolve(&args.path)?;
-    let bytes = tokio::fs::read(&path)
-        .await
-        .with_context(|| format!("reading {}", path.display()))?;
-    if bytes.len() > MAX_FILE_BYTES {
-        bail!(
-            "file too large ({} bytes, max {MAX_FILE_BYTES})",
-            bytes.len()
-        );
+    if path.is_dir() {
+        bail!("{} is a folder; use list_dir", args.path);
     }
-    let contents = String::from_utf8(bytes).context("file is not valid UTF-8")?;
-    Ok(json!({ "path": args.path, "contents": contents }))
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let near = same_name(ws, &args.path).await;
+            if near.is_empty() {
+                bail!("{} doesn't exist", args.path);
+            }
+            bail!("{} doesn't exist. Files with that name: {}", args.path, near.join(", "));
+        }
+        Err(e) => return Err(e).with_context(|| format!("reading {}", args.path)),
+    };
+    if bytes.len() > MAX_FILE_BYTES {
+        bail!("file too large ({} bytes, max {MAX_FILE_BYTES})", bytes.len());
+    }
+    let text = String::from_utf8(bytes).context("this isn't a text file")?;
+    let total = text.lines().count();
+    let from = args.offset.unwrap_or(1).max(1);
+    if from > total && total > 0 {
+        bail!("{} has {total} lines; offset {from} is past the end", args.path);
+    }
+    let mut out = String::new();
+    let mut to = from.saturating_sub(1);
+    for line in text.split_inclusive('\n').skip(from - 1).take(args.limit.unwrap_or(READ_LINES).clamp(1, READ_LINES)) {
+        if !out.is_empty() && out.len() + line.len().min(READ_LINE) > READ_BYTES {
+            break;
+        }
+        if line.len() > READ_LINE {
+            out.push_str(&line[..floor_char_boundary(line, READ_LINE)]);
+            out.push_str(" [… long line cut]\n");
+        } else {
+            out.push_str(line);
+        }
+        to += 1;
+    }
+    Ok(json!({ "path": args.path, "contents": out, "start_line": from, "end_line": to, "total_lines": total }))
+}
+
+/// Files with the same name elsewhere in the workspace.
+async fn same_name(ws: &Workspace, rel: &str) -> Vec<String> {
+    let Some(name) = Path::new(rel).file_name().and_then(|n| n.to_str()).map(str::to_owned) else { return vec![] };
+    let ws = ws.clone();
+    tokio::task::spawn_blocking(move || {
+        walk(ws.root())
+            .build()
+            .flatten()
+            .filter(|e| e.file_type().is_some_and(|t| t.is_file()) && e.file_name().to_str() == Some(&name))
+            .take(5)
+            .map(|e| rel_path(&ws, e.path()))
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// The workspace's own files: what git ignores and git's folder are left out.
+fn walk(dir: &Path) -> WalkBuilder {
+    let mut w = WalkBuilder::new(dir);
+    w.hidden(false).git_ignore(true).require_git(false).filter_entry(|e| e.file_name() != ".git");
+    w
+}
+
+fn rel_path(ws: &Workspace, path: &Path) -> String {
+    path.strip_prefix(ws.root()).unwrap_or(path).to_string_lossy().replace('\\', "/")
+}
+
+async fn edit_file(ws: &Workspace, input: &Value) -> Result<Value> {
+    #[derive(Deserialize)]
+    struct Args {
+        path: String,
+        old_text: String,
+        new_text: String,
+        #[serde(default)]
+        replace_all: bool,
+    }
+    let args: Args = serde_json::from_value(input.clone())?;
+    let c = super::edit::replace(ws, &args.path, &args.old_text, &args.new_text, args.replace_all).await?;
+    Ok(changes_json(vec![c]))
+}
+
+/// What an edit changed, with the diff people see.
+fn changes_json(changes: Vec<super::edit::Change>) -> Value {
+    let diff = changes.iter().map(|c| c.diff.as_str()).collect::<String>();
+    let list: Vec<Value> = changes.iter().map(|c| json!({ "path": c.path, "added": c.added, "removed": c.removed })).collect();
+    json!({ "changes": list, "diff": diff })
 }
 
 async fn write_file(ws: &Workspace, input: &Value) -> Result<Value> {
@@ -1277,11 +1401,15 @@ async fn write_file(ws: &Workspace, input: &Value) -> Result<Value> {
             .await
             .with_context(|| format!("creating parent of {}", path.display()))?;
     }
-    let byte_count = args.contents.len();
+    // A binary or missing file counts as empty: everything written is new.
+    let before = tokio::fs::read_to_string(&path).await.unwrap_or_default();
     tokio::fs::write(&path, args.contents.as_bytes())
         .await
         .with_context(|| format!("writing {}", path.display()))?;
-    Ok(json!({ "path": args.path, "bytes": byte_count }))
+    let mut out = changes_json(vec![super::edit::change(&args.path, &before, &args.contents)]);
+    out["path"] = json!(args.path);
+    out["bytes"] = json!(args.contents.len());
+    Ok(out)
 }
 
 async fn apply_patch(ws: &Workspace, input: &Value) -> Result<Value> {
@@ -1290,8 +1418,7 @@ async fn apply_patch(ws: &Workspace, input: &Value) -> Result<Value> {
         diff: String,
     }
     let args: Args = serde_json::from_value(input.clone())?;
-    let summary = patch::apply_unified_diff(ws, &args.diff).await?;
-    Ok(json!({ "files_changed": summary.files_changed, "summary": summary.summary }))
+    Ok(changes_json(super::edit::apply_patch(ws, &args.diff).await?))
 }
 
 fn list_dir(ws: &Workspace, input: &Value) -> Result<Value> {
@@ -1299,44 +1426,31 @@ fn list_dir(ws: &Workspace, input: &Value) -> Result<Value> {
     struct Args {
         #[serde(default)]
         path: Option<String>,
+        #[serde(default)]
+        depth: Option<usize>,
     }
     let args: Args = serde_json::from_value(input.clone()).unwrap_or_default();
     let rel = args.path.unwrap_or_else(|| ".".to_owned());
     let target = ws.resolve(&rel)?;
-
+    if !target.is_dir() {
+        bail!("{rel} isn't a folder");
+    }
     let mut entries = Vec::new();
-    let walker = WalkBuilder::new(&target)
-        .max_depth(Some(1))
-        .hidden(false)
-        .git_ignore(true)
-        .build();
-
-    for entry in walker {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
+    let mut truncated = false;
+    let mut w = walk(&target);
+    w.max_depth(Some(args.depth.unwrap_or(1).clamp(1, 5))).sort_by_file_name(|a, b| a.cmp(b));
+    for entry in w.build().flatten() {
         if entry.path() == target {
             continue;
         }
-        let rel_path = entry
-            .path()
-            .strip_prefix(ws.root())
-            .unwrap_or(entry.path())
-            .to_string_lossy()
-            .replace('\\', "/");
-        let kind = if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-            "dir"
-        } else {
-            "file"
-        };
-        entries.push(json!({ "path": rel_path, "type": kind }));
         if entries.len() >= MAX_LIST_ENTRIES {
+            truncated = true;
             break;
         }
+        let kind = if entry.file_type().is_some_and(|t| t.is_dir()) { "dir" } else { "file" };
+        entries.push(json!({ "path": rel_path(ws, entry.path()), "type": kind }));
     }
-
-    Ok(json!({ "path": rel, "entries": entries }))
+    Ok(json!({ "path": rel, "entries": entries, "truncated": truncated }))
 }
 
 fn search(ws: &Workspace, input: &Value) -> Result<Value> {
@@ -1345,58 +1459,130 @@ fn search(ws: &Workspace, input: &Value) -> Result<Value> {
         query: String,
         #[serde(default)]
         path: Option<String>,
+        #[serde(default)]
+        glob: Option<String>,
+        #[serde(default)]
+        regex: bool,
+        #[serde(default)]
+        ignore_case: bool,
+        #[serde(default)]
+        names: bool,
     }
     let args: Args = serde_json::from_value(input.clone())?;
-    let needle = args.query;
-    if needle.is_empty() {
+    if args.query.is_empty() {
         bail!("search query must not be empty");
     }
+    let pattern = if args.regex { args.query.clone() } else { regex::escape(&args.query) };
+    let re = regex::RegexBuilder::new(&pattern).case_insensitive(args.ignore_case).build().map_err(|e| anyhow!("that isn't a valid regular expression: {e}"))?;
     let scope = ws.resolve(args.path.as_deref().unwrap_or("."))?;
-
-    let mut hits = Vec::new();
-    let walker = WalkBuilder::new(&scope)
-        .hidden(false)
-        .git_ignore(true)
-        .build();
-
-    'outer: for entry in walker {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-            continue;
-        }
-        let bytes = match std::fs::read(entry.path()) {
-            Ok(b) if b.len() <= MAX_FILE_BYTES => b,
-            _ => continue,
-        };
-        let text = match std::str::from_utf8(&bytes) {
-            Ok(t) => t,
-            Err(_) => continue,
-        };
-        let rel_path = entry
-            .path()
-            .strip_prefix(ws.root())
-            .unwrap_or(entry.path())
-            .to_string_lossy()
-            .replace('\\', "/");
-
-        for (lineno, line) in text.lines().enumerate() {
-            if line.contains(&needle) {
-                hits.push(json!({
-                    "path": rel_path,
-                    "line": lineno + 1,
-                    "preview": line.chars().take(240).collect::<String>(),
-                }));
-                if hits.len() >= MAX_SEARCH_RESULTS {
-                    break 'outer;
-                }
-            }
-        }
+    if !scope.exists() {
+        bail!("{} doesn't exist", args.path.as_deref().unwrap_or("."));
+    }
+    let mut w = walk(&scope);
+    if let Some(glob) = args.glob.as_deref().map(str::trim).filter(|g| !g.is_empty()) {
+        let mut o = ignore::overrides::OverrideBuilder::new(ws.root());
+        o.add(glob).map_err(|e| anyhow!("that isn't a valid glob: {e}"))?;
+        w.overrides(o.build()?);
     }
 
-    Ok(json!({ "query": needle, "hits": hits }))
+    // Files are read on several threads; the matches are put in order after.
+    const GATHER: usize = 4_000;
+    let found: std::sync::Mutex<Vec<(String, usize, String)>> = std::sync::Mutex::new(Vec::new());
+    w.build_parallel().run(|| {
+        let (re, found, ws) = (&re, &found, &ws);
+        Box::new(move |entry| {
+            use ignore::WalkState::{Continue, Quit};
+            let Ok(entry) = entry else { return Continue };
+            if !entry.file_type().is_some_and(|t| t.is_file()) {
+                return Continue;
+            }
+            let rel = rel_path(ws, entry.path());
+            let mut mine = Vec::new();
+            if args.names {
+                if re.is_match(&rel) {
+                    mine.push((rel, 0, String::new()));
+                }
+            } else {
+                if entry.metadata().map(|m| m.len() > MAX_FILE_BYTES as u64).unwrap_or(true) {
+                    return Continue;
+                }
+                let Ok(text) = std::fs::read(entry.path()).map_err(|_| ()).and_then(|b| String::from_utf8(b).map_err(|_| ())) else { return Continue };
+                if !re.is_match(&text) {
+                    return Continue;
+                }
+                for (i, line) in text.lines().enumerate() {
+                    if let Some(m) = re.find(line) {
+                        // Around the match, so a long line still shows it.
+                        let from = floor_char_boundary(line, m.start().saturating_sub(80));
+                        mine.push((rel.clone(), i + 1, line[from..].chars().take(240).collect()));
+                        if mine.len() > MAX_SEARCH_RESULTS {
+                            break;
+                        }
+                    }
+                }
+            }
+            if mine.is_empty() {
+                return Continue;
+            }
+            let mut all = found.lock().unwrap_or_else(|e| e.into_inner());
+            all.extend(mine);
+            if all.len() >= GATHER { Quit } else { Continue }
+        })
+    });
+    let mut found = found.into_inner().unwrap_or_else(|e| e.into_inner());
+    found.sort();
+    let truncated = found.len() > MAX_SEARCH_RESULTS;
+    found.truncate(MAX_SEARCH_RESULTS);
+    if args.names {
+        return Ok(json!({ "query": args.query, "files": found.into_iter().map(|f| f.0).collect::<Vec<_>>(), "truncated": truncated }));
+    }
+    let hits: Vec<Value> = found.into_iter().map(|(path, line, preview)| json!({ "path": path, "line": line, "preview": preview })).collect();
+    Ok(json!({ "query": args.query, "hits": hits, "truncated": truncated }))
+}
+
+/// A stream's start and end, however long it runs: the pipe is always read
+/// to its end, so a noisy command never blocks on a full one.
+#[derive(Default)]
+struct Kept {
+    head: Vec<u8>,
+    tail: VecDeque<u8>,
+    total: usize,
+}
+
+const KEEP_HEAD: usize = 8_000;
+const KEEP_TAIL: usize = 16_000;
+
+impl Kept {
+    fn push(&mut self, bytes: &[u8]) {
+        self.total += bytes.len();
+        let room = KEEP_HEAD.saturating_sub(self.head.len()).min(bytes.len());
+        self.head.extend_from_slice(&bytes[..room]);
+        self.tail.extend(&bytes[room..]);
+        let over = self.tail.len().saturating_sub(KEEP_TAIL);
+        self.tail.drain(..over);
+    }
+
+    fn text(&self) -> String {
+        let tail: Vec<u8> = self.tail.iter().copied().collect();
+        let cut = self.total - self.head.len() - tail.len();
+        if cut == 0 {
+            let all = [self.head.as_slice(), &tail].concat();
+            return String::from_utf8_lossy(&all).into_owned();
+        }
+        format!("{}\n[… {cut} bytes left out …]\n{}", String::from_utf8_lossy(&self.head), String::from_utf8_lossy(&tail))
+    }
+}
+
+fn keep<R: tokio::io::AsyncRead + Unpin + Send + 'static>(mut from: R, into: Arc<std::sync::Mutex<Kept>>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut chunk = [0u8; 16_384];
+        while let Ok(n) = from.read(&mut chunk).await {
+            if n == 0 {
+                break;
+            }
+            into.lock().unwrap_or_else(|e| e.into_inner()).push(&chunk[..n]);
+        }
+    })
 }
 
 async fn exec(ws: &Workspace, input: &Value) -> Result<Value> {
@@ -1424,66 +1610,51 @@ async fn exec(ws: &Workspace, input: &Value) -> Result<Value> {
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
 
+    // Its own process group, so what it started stops with it.
+    command.process_group(0);
+    let started = std::time::Instant::now();
     let mut child = command
         .spawn()
         .with_context(|| format!("spawning `{}`", args.command))?;
+    let group = Group(child.id());
 
-    let stdout_handle = child.stdout.take().unwrap();
-    let stderr_handle = child.stderr.take().unwrap();
-
-    let read_stream = |mut h: tokio::process::ChildStdout| async move {
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 4096];
-        loop {
-            let n = h.read(&mut chunk).await.unwrap_or(0);
-            if n == 0 {
-                break;
-            }
-            buf.extend_from_slice(&chunk[..n]);
-            if buf.len() >= MAX_EXEC_OUTPUT_BYTES {
-                buf.truncate(MAX_EXEC_OUTPUT_BYTES);
-                break;
-            }
-        }
-        buf
+    let (out, err) = (Arc::new(std::sync::Mutex::new(Kept::default())), Arc::new(std::sync::Mutex::new(Kept::default())));
+    let readers = [
+        child.stdout.take().map(|h| keep(h, out.clone())),
+        child.stderr.take().map(|h| keep(h, err.clone())),
+    ];
+    let status = match timeout(Duration::from_secs(timeout_secs), child.wait()).await {
+        Ok(result) => Some(result.context("waiting on child process")?),
+        Err(_) => None,
     };
-    let read_err = |mut h: tokio::process::ChildStderr| async move {
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 4096];
-        loop {
-            let n = h.read(&mut chunk).await.unwrap_or(0);
-            if n == 0 {
-                break;
-            }
-            buf.extend_from_slice(&chunk[..n]);
-            if buf.len() >= MAX_EXEC_OUTPUT_BYTES {
-                buf.truncate(MAX_EXEC_OUTPUT_BYTES);
-                break;
-            }
-        }
-        buf
-    };
-
-    let stdout_task = tokio::spawn(read_stream(stdout_handle));
-    let stderr_task = tokio::spawn(read_err(stderr_handle));
-
-    let wait = child.wait();
-    let exit = match timeout(Duration::from_secs(timeout_secs), wait).await {
-        Ok(result) => result.context("waiting on child process")?,
-        Err(_) => {
-            bail!("command timed out after {timeout_secs}s");
-        }
-    };
-
-    let stdout_bytes = stdout_task.await.unwrap_or_default();
-    let stderr_bytes = stderr_task.await.unwrap_or_default();
-
-    Ok(json!({
+    drop(group);
+    // Something it left running can hold the pipe open: don't wait for that.
+    let _ = timeout(Duration::from_secs(2), futures::future::join_all(readers.into_iter().flatten())).await;
+    let text = |k: &std::sync::Mutex<Kept>| k.lock().unwrap_or_else(|e| e.into_inner()).text();
+    let mut result = json!({
         "command": args.command,
-        "exit_code": exit.code(),
-        "stdout": String::from_utf8_lossy(&stdout_bytes),
-        "stderr": String::from_utf8_lossy(&stderr_bytes),
-    }))
+        "exit_code": status.and_then(|s| s.code()),
+        "stdout": text(&out),
+        "stderr": text(&err),
+        "duration_ms": started.elapsed().as_millis() as u64,
+    });
+    if status.is_none() {
+        result["timed_out"] = json!(true);
+        result["timeout_secs"] = json!(timeout_secs);
+    }
+    Ok(result)
+}
+
+/// A command's process group, ended when the call is over or cancelled.
+struct Group(Option<u32>);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0.and_then(|p| i32::try_from(p).ok()).filter(|p| *p > 1) {
+            // SAFETY: a plain signal to the group this process just made.
+            unsafe { libc::kill(-pid, libc::SIGKILL) };
+        }
+    }
 }
 
 async fn publish_changes(ctx: &AgentContext, input: &Value) -> Result<Value> {
@@ -2133,225 +2304,6 @@ async fn web_scrape(_ctx: &AgentContext, input: &Value) -> Result<Value> {
         "content_length": text.len(),
         "selectors_applied": args.selectors.is_some()
     }))
-}
-
-mod patch {
-    //! Minimal unified-diff applier: parses one or more file diffs and writes
-    //! the result back. Supports new file, delete, and in-place edits.
-    use super::*;
-
-    pub struct PatchSummary {
-        pub files_changed: usize,
-        pub summary: Vec<String>,
-    }
-
-    pub async fn apply_unified_diff(ws: &Workspace, diff: &str) -> Result<PatchSummary> {
-        let files = parse(diff)?;
-        let mut summary = Vec::new();
-        for file in &files {
-            apply_one(ws, file).await?;
-            summary.push(format!(
-                "{} ({} hunks)",
-                file.target_path.as_deref().unwrap_or("unknown"),
-                file.hunks.len()
-            ));
-        }
-        Ok(PatchSummary {
-            files_changed: files.len(),
-            summary,
-        })
-    }
-
-    struct FileDiff {
-        target_path: Option<String>,
-        is_new: bool,
-        is_delete: bool,
-        hunks: Vec<Hunk>,
-    }
-
-    struct Hunk {
-        old_start: usize,
-        lines: Vec<HunkLine>,
-    }
-
-    enum HunkLine {
-        Context(String),
-        Add(String),
-        Remove,
-    }
-
-    fn parse(diff: &str) -> Result<Vec<FileDiff>> {
-        let mut files = Vec::new();
-        let mut current: Option<FileDiff> = None;
-        let mut current_hunk: Option<Hunk> = None;
-
-        for raw in diff.split('\n') {
-            let line = raw.strip_suffix('\r').unwrap_or(raw);
-            if let Some(rest) = line.strip_prefix("--- ") {
-                if let Some(file) = current.take() {
-                    if let Some(h) = current_hunk.take() {
-                        files.push(close_file(file, Some(h)));
-                    } else {
-                        files.push(file);
-                    }
-                }
-                current = Some(FileDiff {
-                    target_path: None,
-                    is_new: rest.contains("/dev/null"),
-                    is_delete: false,
-                    hunks: Vec::new(),
-                });
-            } else if let Some(rest) = line.strip_prefix("+++ ") {
-                if let Some(file) = current.as_mut() {
-                    if rest.contains("/dev/null") {
-                        file.is_delete = true;
-                    } else {
-                        file.target_path = Some(strip_prefix(rest));
-                    }
-                }
-            } else if let Some(rest) = line.strip_prefix("@@") {
-                if let Some(h) = current_hunk.take() {
-                    if let Some(file) = current.as_mut() {
-                        file.hunks.push(h);
-                    }
-                }
-                let old_start = parse_hunk_header(rest)?;
-                current_hunk = Some(Hunk {
-                    old_start,
-                    lines: Vec::new(),
-                });
-            } else if let Some(h) = current_hunk.as_mut() {
-                if let Some(rest) = line.strip_prefix('+') {
-                    h.lines.push(HunkLine::Add(rest.to_owned()));
-                } else if let Some(rest) = line.strip_prefix('-') {
-                    let _ = rest;
-                    h.lines.push(HunkLine::Remove);
-                } else if let Some(rest) = line.strip_prefix(' ') {
-                    h.lines.push(HunkLine::Context(rest.to_owned()));
-                } else if line.is_empty() {
-                    h.lines.push(HunkLine::Context(String::new()));
-                }
-            }
-        }
-
-        if let Some(file) = current {
-            files.push(close_file(file, current_hunk));
-        }
-
-        if files.is_empty() {
-            bail!("no file diffs found in patch");
-        }
-        Ok(files)
-    }
-
-    fn close_file(mut file: FileDiff, last_hunk: Option<Hunk>) -> FileDiff {
-        if let Some(h) = last_hunk {
-            file.hunks.push(h);
-        }
-        file
-    }
-
-    fn strip_prefix(path: &str) -> String {
-        let path = path.split('\t').next().unwrap_or(path).trim().to_owned();
-        if let Some(rest) = path.strip_prefix("a/") {
-            rest.to_owned()
-        } else if let Some(rest) = path.strip_prefix("b/") {
-            rest.to_owned()
-        } else {
-            path
-        }
-    }
-
-    fn parse_hunk_header(rest: &str) -> Result<usize> {
-        // expected: " -OLD,COUNT +NEW,COUNT @@"
-        let inside = rest.trim().trim_end_matches("@@").trim();
-        let mut parts = inside.split_whitespace();
-        let old = parts
-            .next()
-            .ok_or_else(|| anyhow!("malformed hunk header"))?;
-        let old = old.trim_start_matches('-');
-        let start: usize = old.split(',').next().unwrap_or("1").parse().unwrap_or(1);
-        Ok(start.max(1))
-    }
-
-    async fn apply_one(ws: &Workspace, file: &FileDiff) -> Result<()> {
-        let target = file
-            .target_path
-            .as_deref()
-            .ok_or_else(|| anyhow!("patch missing target path"))?;
-        let path = ws.resolve(target)?;
-
-        if file.is_delete {
-            tokio::fs::remove_file(&path)
-                .await
-                .with_context(|| format!("removing {}", path.display()))?;
-            return Ok(());
-        }
-
-        let original = if file.is_new {
-            String::new()
-        } else {
-            tokio::fs::read_to_string(&path)
-                .await
-                .with_context(|| format!("reading {}", path.display()))?
-        };
-
-        let updated = apply_hunks(&original, &file.hunks)?;
-        if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent).await.ok();
-        }
-        tokio::fs::write(&path, updated.as_bytes())
-            .await
-            .with_context(|| format!("writing {}", path.display()))?;
-
-        // sanity: ensure diff actually changed something
-        let _ = TextDiff::from_lines(&original, &updated);
-        Ok(())
-    }
-
-    fn apply_hunks(original: &str, hunks: &[Hunk]) -> Result<String> {
-        let original_lines: Vec<&str> = original.split_inclusive('\n').collect();
-        let mut output: Vec<String> = Vec::new();
-        let mut cursor = 0usize; // index into original_lines
-
-        for hunk in hunks {
-            let target_idx = hunk.old_start.saturating_sub(1);
-            // copy any unchanged lines between cursor and the hunk start
-            while cursor < target_idx && cursor < original_lines.len() {
-                output.push(original_lines[cursor].to_owned());
-                cursor += 1;
-            }
-
-            for line in &hunk.lines {
-                match line {
-                    HunkLine::Context(text) => {
-                        if cursor < original_lines.len() {
-                            output.push(original_lines[cursor].to_owned());
-                            cursor += 1;
-                        } else {
-                            output.push(format!("{text}\n"));
-                        }
-                    }
-                    HunkLine::Remove => {
-                        if cursor < original_lines.len() {
-                            cursor += 1;
-                        }
-                    }
-                    HunkLine::Add(text) => {
-                        output.push(format!("{text}\n"));
-                    }
-                }
-            }
-        }
-
-        // append the remainder of the original
-        while cursor < original_lines.len() {
-            output.push(original_lines[cursor].to_owned());
-            cursor += 1;
-        }
-
-        Ok(output.join(""))
-    }
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+import { Logo } from '@/components/logo'
 import { useEffect, useRef, useState, type ComponentType } from 'react'
 import { NAME } from '@/lib/brand'
 import { highlight } from '../docs/code'
@@ -12,10 +13,10 @@ const Line = ({ n, cls, children }: { n: number; cls?: 'a' | 'd'; children: stri
 
 function ReviewVisual() {
   return (
-    <div className="card glass" role="img" aria-label="A diff with a blocking comment from the Reviewer">
+    <div className="card glass" role="img" aria-label="A diff with a review note on a line">
       <div className="block">
         <b>billing/rounding.ts</b>
-        <span className="tag">Blocked · 1 comment</span>
+        <span className="tag">1 note</span>
       </div>
       <Line n={18}>{'export function lineTotal(qty, price) {'}</Line>
       <Line n={19} cls="d">
@@ -25,9 +26,9 @@ function ReviewVisual() {
         {'+  return Math.round(qty * price * 100) / 100'}
       </Line>
       <div className="cmt">
-        <span className="agent a-review">R</span>
+        <Logo size={20} />
         <div>
-          <b style={{ fontWeight: 500 }}>Reviewer</b> · This still rounds each line. Invoices total the lines first, so a 40-line order can drift by a cent. Round once at the end.
+          <b style={{ fontWeight: 500 }}>{NAME}</b> · This still rounds each line. Invoices total the lines first, so a 40-line order can drift by a cent. Round once at the end.
         </div>
       </div>
       <Line n={20}>{'}'}</Line>
@@ -45,7 +46,7 @@ function PhoneVisual() {
             <i />
             <span>{NAME}</span> · now
           </div>
-          <b>Add UPI payments needs you</b>Planner: keep cards first for returning users outside India?
+          <b>Add UPI payments needs you</b>Keep cards first for returning users outside India?
           <div className="rep">
             <span>Yes, keep cards first</span>
             <span>↑</span>
@@ -83,7 +84,7 @@ function ProvidersVisual() {
   return (
     <div className="card glass" role="img" aria-label="A three-way choice of Auto, Fast and Deep with two connected providers">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <b style={{ fontWeight: 500 }}>Reviewer runs on</b>
+        <b style={{ fontWeight: 500 }}>Tasks run on</b>
         <span className="seg3">
           <span>Auto</span>
           <span>Fast</span>
@@ -108,33 +109,23 @@ function ProvidersVisual() {
   )
 }
 
+const LIVE_STEPS = [
+  ['Read 23 files and made a plan', 'done'],
+  ['Writing the VPA validation', ''],
+  ['Run the tests and add the missing cases', 'next'],
+  ['Read the whole change again', 'next'],
+] as const
+
 function TeamVisual() {
   return (
-    <div className="card glass" role="img" aria-label="Four agents and what each is doing">
-      <div className="ag">
-        <span className="agent a-plan">P</span>
-        <span>Planner · split the work into 3 parts</span>
-        <small>done</small>
-      </div>
-      <div className="ag">
-        <span className="agent a-code">C</span>
-        <span>Coder · writing the VPA validation</span>
-        <small>
-          <span className="spin" />
-        </small>
-      </div>
-      <div className="ag">
-        <span className="agent a-test">T</span>
-        <span>Tester · 14 tests, 2 edge cases found</span>
-        <small>
-          <span className="spin" style={{ borderTopColor: '#ff5c8a' }} />
-        </small>
-      </div>
-      <div className="ag">
-        <span className="agent a-review">R</span>
-        <span>Reviewer · waiting for the first draft</span>
-        <small>queued</small>
-      </div>
+    <div className="card glass" role="img" aria-label="The live steps of one task">
+      {LIVE_STEPS.map(([t, st], i) => (
+        <div className="ag" key={t}>
+          <span className="agent">{i + 1}</span>
+          <span>{t}</span>
+          <small>{st || <span className="spin" />}</small>
+        </div>
+      ))}
     </div>
   )
 }

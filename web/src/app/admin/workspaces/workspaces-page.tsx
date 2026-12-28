@@ -350,7 +350,7 @@ export function WorkspacesPage() {
             <path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z" />
             <path d="M5.8 8l1.6 1.6 3-3.2" />
           </Svg>
-          {(live ? (world.wss.find((w) => w.you)?.n ?? oneWs?.n) : undefined) ?? 'Kirana Labs'} admin
+          {(live ? liveWorld?.wss.find((w) => w.you)?.n ?? oneWs?.n : undefined) ?? 'Workspace'} admin
         </Link>
       </nav>
 

@@ -1,14 +1,12 @@
+import { Logo } from '@/components/logo'
 import type { Motif } from './blog.data'
 
-/** The product detail on a post's cover: four agent badges, or a few lines of mono text. */
+/** The product detail on a post's cover: the product mark, or a few lines of mono text. */
 export function MotifView({ motif }: { motif: Motif }) {
   if (motif === 'agents')
     return (
       <div className="motif agents">
-        <span className="agent a-plan">P</span>
-        <span className="agent a-code">C</span>
-        <span className="agent a-test">T</span>
-        <span className="agent a-review">R</span>
+        <Logo size={34} />
       </div>
     )
   return (

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { AgentSet, IconId } from './automations.data'
+import type { IconId } from './automations.data'
 
 // The source glyphs (GitHub, comment, CI, Slack, Linear, Jira, clock) and
 // the agent marks as the Automations design draws them.
@@ -49,21 +49,6 @@ export const SRC_ICON: Record<IconId, ReactNode> = {
       <path d="M8 4.8V8l2.2 1.6" />
     </svg>
   ),
-}
-
-const AG: Record<string, [string, string]> = { P: ['Planner', 'p1'], C: ['Coder', 'p2'], T: ['Tester', 'p3'], R: ['Reviewer', 'p4'] }
-
-/** The overlapped agent marks for an agent set; `lit` lights the first n (the dry run). */
-export function Ags({ set, lit }: { set: AgentSet; lit?: number }) {
-  return (
-    <span className="ags">
-      {set.split('').map((k, i) => (
-        <span key={k} className={'ag ' + AG[k]![1] + (lit != null && i < lit ? ' lit' : '')} title={AG[k]![0]}>
-          {k}
-        </span>
-      ))}
-    </span>
-  )
 }
 
 export const Check = () => (

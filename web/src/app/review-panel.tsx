@@ -8,7 +8,6 @@ import { api } from '@/lib/api'
 import { diffLines, splitDiff, type DiffLine } from '@/lib/diff'
 import type { Message } from '@/lib/queries'
 import { ReviewLink } from './review-link'
-import { AgentTag } from './turn'
 import { lastSummary, lastTest } from './reply'
 import { threadCommentsQuery } from './delta/api'
 import { LineThread } from './delta/comments'
@@ -62,7 +61,7 @@ export function ReviewPanel(props: {
   }, [props.focus])
   const current = files.find((f) => f.path === sel) ?? files[0]
   const summary = useMemo(() => lastSummary(props.messages), [props.messages])
-  // The team's own record: the Reviewer's line notes and verdict, the Tester's checks.
+  // The task's own record: the review's line notes and verdict, and the test runs.
   const notesQ = useQuery({
     queryKey: ['review-notes', id],
     queryFn: () => api<{ comments: PanelNote[] }>(`/agent/conversations/${id}/review-comments`).then((r) => r.comments),
@@ -257,9 +256,8 @@ function FileDiff({ conversationId, file, note, lineNotes = [] }: { conversation
           )}
           {i === at && note && (
             <div className="note">
-              <AgentTag role="reviewer" />
               <div>
-                <b style={{ fontWeight: 500 }}>Reviewer</b> · {note}
+                <b style={{ fontWeight: 500 }}>lovecode</b> · {note}
               </div>
             </div>
           )}
@@ -271,9 +269,8 @@ function FileDiff({ conversationId, file, note, lineNotes = [] }: { conversation
               .filter((x) => x.line === l.n && (x.side === 'LEFT') === (l.kind === 'del'))
               .map((x, k) => (
                 <div key={k} className="note">
-                  <AgentTag role="reviewer" />
                   <div>
-                    <b style={{ fontWeight: 500 }}>Reviewer</b> · {x.body}
+                    <b style={{ fontWeight: 500 }}>lovecode</b> · {x.body}
                   </div>
                 </div>
               ))}

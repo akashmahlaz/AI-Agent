@@ -91,7 +91,7 @@ export function useLiveBoard() {
         cur.map((x) => (x === k ? { ...x, st: 'ready' } : x)),
         { ...order, [k.g]: [...lane, k.id] },
       )
-      say([{ b: k.t }, ` is ready for review. The Reviewer agent signed off; it waits for ${first(k.by)}.`])
+      say([{ b: k.t }, ` is ready for review. It waits for ${first(k.by)}.`])
     } else if (s % 3 === 2) {
       const readies = cur.filter((k) => k.st === 'ready')
       const k = readies[(s * 5) % readies.length]

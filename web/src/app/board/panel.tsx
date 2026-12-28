@@ -1,33 +1,22 @@
 // The side panel a card opens: the task's state, the question waiting on
-// a person (with its answers), owner (reassign), agents, thread summary,
-// files, and comments with @mentions of teammates and agents.
+// a person (with its answers), owner (reassign), thread summary, files, and
+// comments with @mentions of teammates and agents.
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { route } from '@/app/org/routes'
 import { Check, CloseIc, Svg } from './team-base'
-import { Ag, Av, Diff, Mentions, StateTag } from './bits'
-import { AG, AGENT_KEYS, ME, PEOPLE, ago, type Activity, type AgentKey, type Comment, type Task } from './board.data'
-
-function agState(t: Task, k: AgentKey) {
-  const v = t.ag[k]
-  if (v === 'off') return 'Not on this task'
-  if (v === 'busy') {
-    if (t.s === 'need' && t.q?.[0] === k) return 'Waiting for your answer'
-    const s = t.steps?.[t.si ?? 0]
-    return s && s.startsWith(AG[k].name) ? 'Working · ' + s.split(' · ')[1] : 'Working'
-  }
-  return 'Done'
-}
-
-const isAgent = (w: string): w is AgentKey => w in AG
+import { Ag, Av, Diff, isAgent, Mentions, StateTag } from './bits'
+import { NAME } from '@/lib/brand'
+import { agentOfKey, ownAgents } from '@/app/team'
+import { ME, PEOPLE, ago, type Activity, type Comment, type Task } from './board.data'
 
 function CommentRow({ c, fresh }: { c: Comment; fresh: boolean }) {
   const [w, text, when] = c
   return (
     <div className={'cm' + (fresh ? ' new' : '')}>
-      <div>{isAgent(w) ? <Ag k={w} style={{ width: 24, height: 24 }} /> : <Av k={w} size="sm" />}</div>
+      <div>{isAgent(w) ? <Ag k={w} size={24} /> : <Av k={w} size="sm" />}</div>
       <div className="body">
-        <b>{isAgent(w) ? AG[w].name : PEOPLE[w]!.name}</b>
+        <b>{isAgent(w) ? agentOfKey(w).name : PEOPLE[w]!.name}</b>
         <small>{when}</small>
         <div>
           <Mentions text={text} />
@@ -53,7 +42,8 @@ function ActivityRow({ a }: { a: Activity }) {
 type Mentionable = ['agent' | 'person', string, string]
 // Read when typed: the live board swaps in the workspace's people.
 const all = (): Mentionable[] => [
-  ...AGENT_KEYS.map((k): Mentionable => ['agent', k, AG[k].name]),
+  ['agent', 'main', NAME],
+  ...ownAgents().map((a): Mentionable => ['agent', a.key, a.name]),
   ...Object.keys(PEOPLE).map((k): Mentionable => ['person', k, PEOPLE[k]!.name]),
 ]
 const AT = /@([\wá ]{0,20})$/
@@ -126,7 +116,7 @@ function CommentBox({ onSend }: { onSend: (text: string) => void }) {
       <textarea
         ref={ta}
         rows={1}
-        placeholder="Comment, or @mention a teammate or an agent"
+        placeholder="Comment, or @mention a teammate or lovecode"
         aria-label="Comment"
         value={text}
         onChange={(e) => {
@@ -140,7 +130,7 @@ function CommentBox({ onSend }: { onSend: (text: string) => void }) {
         onKeyDown={onKey}
       />
       <div className="crow">
-        <span>Agents read comments that mention them</span>
+        <span>{NAME} reads comments that mention it</span>
         <button type="button" className="btn pri sm" onClick={send}>
           Comment
         </button>
@@ -151,7 +141,7 @@ function CommentBox({ onSend }: { onSend: (text: string) => void }) {
             <div className="lab">Mention</div>
             {items.map((i, x) => (
               <button key={i[1]} type="button" className={'opt' + (x === cur ? ' kb' : '')} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(x)}>
-                {i[0] === 'agent' ? <span className={`ag ${AG[i[1] as AgentKey].tone}`}>{i[1]}</span> : <Av k={i[1]} />}
+                {i[0] === 'agent' ? <Ag k={i[1]} /> : <Av k={i[1]} />}
                 <span>{i[2]}</span>
                 <span className="end">{i[0] === 'agent' ? 'agent' : PEOPLE[i[1]]!.group}</span>
               </button>
@@ -240,8 +230,8 @@ export function Panel({
                 <h3>Waiting on a person</h3>
                 <div className="ask">
                   <div className="awho">
-                    <span className={`ag ${AG[t.q[0]].tone}`}>{t.q[0]}</span>
-                    {AG[t.q[0]].name} asked {ago(t.min)} ago
+                    <Ag k={t.q[0]} />
+                    {agentOfKey(t.q[0]).name} asked {ago(t.min)} ago
                   </div>
                   <p>{t.q[1]}</p>
                   <div className="opts">
@@ -287,23 +277,6 @@ export function Panel({
                   </>
                 )}
               </dl>
-            </div>
-            <div className="psec">
-              <h3>Agents</h3>
-              {AGENT_KEYS.map((k) => (
-                <div key={k} className={'agrow' + (t.ag[k] === 'off' ? ' off' : '')}>
-                  <span className={`ag ${AG[k].tone}`}>{k}</span>
-                  <b>{AG[k].name}</b>
-                  <span className="s">{agState(t, k)}</span>
-                  {t.ag[k] === 'busy' ? (
-                    <span className="spin" />
-                  ) : t.ag[k] === 'done' ? (
-                    <span style={{ color: 'var(--add)' }}>
-                      <Check />
-                    </span>
-                  ) : null}
-                </div>
-              ))}
             </div>
             <div className="psec">
               <h3>

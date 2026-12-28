@@ -21,27 +21,31 @@
 @keyframes dz-pop { from { opacity: 0; transform: translateY(4px); } }
 
 /* The switch (screen 5): the chat narrows into the designer's column with
-   the box under it, and the canvas opens beside it. Your task list stays
-   where it is; Design off gives the chat its width back. */
+   the box under it, and the canvas opens beside it. The column folds away for
+   a canvas as wide as the window; Design off gives the chat its width back. */
 .lcw .dsbay { position: absolute; inset: 56px 0 0; }
-.lcw .col.designing:not(:where(.kit *)) { --dzw: 380px; }
+.lcw .col.designing:not(:where(.kit *)) { --dzw: 360px; }
 .lcw .col.designing .dsbay { left: var(--dzw); border-left: 1px solid var(--line); }
 .lcw .col.designing > .scroll:not(:where(.kit *)), .lcw .col.designing > .dz-files, .lcw .col.designing > .dz-tabs { width: var(--dzw); flex-shrink: 0; }
 .lcw .col.designing > .scroll.away:not(:where(.kit *)) { display: none; }
 .lcw .col.designing .dock:not(:where(.kit *)) { right: auto; width: var(--dzw); padding: 0 12px 12px; z-index: 2; }
+.lcw .col.designing.folded > .scroll:not(:where(.kit *)), .lcw .col.designing.folded > .dz-files, .lcw .col.designing.folded > .dz-tabs, .lcw .col.designing.folded .dock:not(:where(.kit *)) { display: none; }
+.lcw .col.designing.folded .dsbay { left: 0; border-left: 0; }
 .lcw .col.designing .thread:not(:where(.kit *)) { padding: 0 16px; }
 .lcw .col.designing .u:not(:where(.kit *)) { max-width: 88%; font-size: 13.5px; }
 .lcw .col.designing .hint:not(:where(.kit *)) { display: none; }
-.lcw .col.designing .composer .chip.agents:not(:where(.kit *)), .lcw .col.designing .composer .chip.effort:not(:where(.kit *)) { display: none; }
+.lcw .col.designing .composer .chip.effort:not(:where(.kit *)) { display: none; }
 .lcw .col.designing .dz-ideas { justify-content: flex-start; }
 .lcw .col.designing .dz-buildbar { flex-wrap: wrap; }
 @container (max-width: 900px) {
   .lcw .col.designing:not(:where(.kit *)) { --dzw: 100%; }
   .lcw .col.designing .dsbay { left: 0; bottom: auto; height: 52vh; border-left: 0; border-bottom: 1px solid var(--line); }
   .lcw .col.designing > .dz-tabs { margin-top: 52vh; }
+  .lcw .col.designing.folded .dsbay { bottom: 0; height: auto; }
 }
 .lcw .dz-tabs { display: flex; gap: 2px; padding: 10px 12px 4px; }
 .lcw .dz-tabs button { height: 30px; padding: 0 11px; border-radius: 8px; color: var(--soft); font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+.lcw .dz-tabs .fold { margin-left: auto; width: 30px; padding: 0; justify-content: center; }
 .lcw .dz-tabs button:hover { color: var(--ink); }
 .lcw .dz-tabs button[aria-selected="true"] { background: var(--sel, var(--hover)); color: var(--ink); }
 .lcw .dz-tabs span { font: 11px var(--mono); color: var(--faint); }
@@ -73,10 +77,25 @@
 .lcw .dz-frame0 i { position: absolute; inset: 18%; border-radius: 50%; background: radial-gradient(closest-side, #ffd9c7aa, #ffd1e255 60%, transparent); filter: blur(18px); opacity: 0; transition: opacity .4s; }
 .lcw .dz-frame0.typing i { opacity: 1; }
 .lcw .dz-frame0 span { position: relative; font: 12.5px var(--mono); color: var(--faint); }
-.lcw .dz-ghost { width: 300px; height: 420px; border-radius: 12px; border: 2px dashed var(--line2); padding: 40px 22px; display: flex; flex-direction: column; gap: 14px; }
-.lcw .dz-ghost i { height: 14px; border-radius: 7px; background: var(--line); animation: dz-pulse 1.4s ease-in-out infinite; }
-.lcw .dz-ghost i:nth-child(2) { width: 70%; } .lcw .dz-ghost i:nth-child(3) { height: 120px; border-radius: 14px; } .lcw .dz-ghost i:nth-child(4) { width: 50%; }
-@keyframes dz-pulse { 50% { opacity: .45; } }
+/* the designer planning: a screen's lines sketched one after another */
+.lcw .dz-sketch { position: relative; width: min(560px, 70%); aspect-ratio: 16 / 10; padding: 34px 30px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 30px 60px -40px #2a1a4a66; display: flex; flex-direction: column; gap: 14px; overflow: hidden; }
+.lcw .dz-sketch.phone { width: min(230px, 40%); aspect-ratio: 9 / 19; border-radius: 34px; padding: 40px 20px; }
+.lcw .dz-sketch.poster { width: min(330px, 46%); aspect-ratio: 3 / 4; }
+.lcw .dz-sketch i, .dz-under i { display: block; height: 14px; border-radius: 7px; background: var(--chip); transform-origin: 0 50%; animation: dz-line 5s cubic-bezier(.3,.7,.2,1) infinite both; }
+.lcw .dz-sketch i:nth-child(1) { width: 46%; } .lcw .dz-sketch i:nth-child(2) { width: 78%; animation-delay: .5s; }
+.lcw .dz-sketch i:nth-child(3) { height: 26%; border-radius: 14px; animation-delay: 1s; } .lcw .dz-sketch i:nth-child(4) { width: 62%; animation-delay: 1.5s; }
+.lcw .dz-sketch i:nth-child(5) { height: 34px; border-radius: 12px; margin-top: auto; animation-delay: 2s; }
+@keyframes dz-line { 0% { transform: scaleX(0); opacity: 0; } 16%, 82% { transform: none; opacity: 1; } 100% { transform: none; opacity: 0; } }
+.lcw .dz-sketch b { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(from 200deg, #ff8a5c, #ff5c8a, #7a8cff, #ffb35c, #ff8a5c); box-shadow: 0 0 0 5px #ff8a5c22; animation: dz-hand 5s ease-in-out infinite; }
+@keyframes dz-hand { 0% { left: 14%; top: 11%; } 14% { left: 48%; top: 11%; } 26% { left: 76%; top: 18%; } 38% { left: 80%; top: 38%; } 50% { left: 60%; top: 55%; } 64%, 82% { left: 80%; top: 88%; } 100% { left: 14%; top: 11%; } }
+.lcw .dz-wait p.dz-doing { animation: lc-sh 1.6s linear infinite; font-size: 14px; }
+/* arriving from the New task page: the canvas is already there, so it only
+   makes room while the column slides in beside it */
+.lcw .col.arriving .dz { animation: none; }
+.lcw .col.arriving .dsbay { animation: dz-room .42s cubic-bezier(.22, .8, .24, 1) both; }
+@keyframes dz-room { from { left: 0; } }
+.lcw .col.arriving > .scroll:not(:where(.kit *)), .lcw .col.arriving > .dz-tabs { animation: dz-col .42s cubic-bezier(.22, .8, .24, 1) both; }
+@keyframes dz-col { from { opacity: 0; transform: translateX(-24px); } }
 /* the New task page: with Design on, the box goes to the bottom like in a
    task and the canvas fills the page above it */
 .lcw .col.newdesign .empty h1:not(:where(.kit *)), .lcw .col.newdesign .empty .lead:not(:where(.kit *)), .lcw .col.newdesign .empty .ideas:not(:where(.kit *)) { display: none; }
@@ -89,6 +108,9 @@
 .lcw .dz-bar { max-width: 780px; margin: 0 auto 10px; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 6px 4px 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 10px 26px -16px #2a1a4a44; font-size: 13.5px; color: var(--soft); animation: dz-pop .3s ease; }
 .lcw .dz-bar b { color: var(--ink); font-weight: 500; }
 .lcw .dz-bar > span:nth-child(2) { flex: 1; }
+.lcw .dz-bar.run { background: none; border-color: transparent; box-shadow: none; min-height: 32px; padding: 0 2px 0 6px; }
+.lcw .dz-bar.run > span:first-child { flex: 1; }
+.lcw .dz-bar.run b:not(:where(.kit *)) { color: inherit; }
 .lcw .dz-bar .ok { color: var(--add); font-weight: 600; }
 .lcw .dz-bar button { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; color: var(--soft); }
 .lcw .dz-bar button:hover { background: var(--hover); color: var(--ink); }
@@ -99,8 +121,6 @@
 .lcw .dz-buildbar > div { flex: 1; }
 .lcw .dz-buildbar b { font-weight: 500; }
 .lcw .dz-buildbar small { display: block; color: var(--faint); font-size: 12.5px; }
-.lcw .dz-buildbar .faces { display: flex; }
-.lcw .dz-buildbar .faces span { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font: 600 10.5px var(--sans); border: 2px solid var(--card); margin-left: -6px; }
 .lcw .dz-btn { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 13px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 10px 26px -16px #2a1a4a44; font-weight: 500; font-size: 13.5px; white-space: nowrap; }
 .lcw .dz-btn:hover:not(:disabled) { background: var(--hover); }
 .lcw .dz-btn:disabled { opacity: .45; }

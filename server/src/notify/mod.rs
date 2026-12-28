@@ -337,13 +337,11 @@ async fn send_push(state: &AppState, user: Uuid, e: Event, payload: &Value) -> u
     ok
 }
 
-const RELAY: [(&str, &str); 4] = [("planner", "Planned"), ("coder", "Wrote"), ("tester", "Tested"), ("reviewer", "Reviewed")];
-
 async fn review_notice(state: &AppState, user: Uuid, conversation: Uuid) -> Result<String> {
     let Some((to, p)) = person(&state.db, user).await? else { return Ok("no person".into()) };
     let c = sqlx::query(
         "select c.title, c.repo, coalesce(c.work_branch, c.branch, '') as branch, c.diff_added, c.diff_removed, c.diff_files, c.changed_files, c.checks, c.review,
-                c.summary, c.team_state, c.task_state, c.workspace_id, coalesce(w.name, '') as ws, coalesce(w.kind, 'personal') as ws_kind
+                c.summary, c.task_state, c.workspace_id, coalesce(w.name, '') as ws, coalesce(w.kind, 'personal') as ws_kind
            from conversations c left join workspaces w on w.id = c.workspace_id where c.id = $1",
     )
     .bind(conversation)
@@ -360,8 +358,6 @@ async fn review_notice(state: &AppState, user: Uuid, conversation: Uuid) -> Resu
     if !p.wants(Event::Review, Channel::Email) {
         return Ok(sent_words(false, phone));
     }
-    let team: Value = c.get("team_state");
-    let relay: Vec<(&str, &str)> = RELAY.iter().copied().filter(|(k, _)| team.get(*k).is_some()).collect();
     let files: Vec<(String, i64, i64)> = c
         .get::<Value, _>("changed_files")
         .as_array()
@@ -388,7 +384,6 @@ async fn review_notice(state: &AppState, user: Uuid, conversation: Uuid) -> Resu
         title: &title,
         repo: repo.as_deref().unwrap_or(""),
         branch: &branch,
-        relay: &relay,
         summary: &summary,
         files: &files,
         total_files: c.get::<i32, _>("diff_files") as i64,
@@ -405,20 +400,9 @@ async fn review_notice(state: &AppState, user: Uuid, conversation: Uuid) -> Resu
     Ok(sent_words(true, phone))
 }
 
-/// The role a question's agent goes by.
-fn agent_name(key: &str) -> &'static str {
-    match key {
-        "planner" => "Planner",
-        "tester" => "Tester",
-        "reviewer" => "Reviewer",
-        "coder" => "Coder",
-        _ => "agent",
-    }
-}
-
 async fn ask_notice(state: &AppState, user: Uuid, question: Uuid) -> Result<String> {
     let q = sqlx::query(
-        "select q.question, q.options, q.agent_key, q.answered_at, q.conversation_id, c.title, c.repo, c.workspace_id, coalesce(w.name, '') as ws, coalesce(w.kind, 'personal') as ws_kind,
+        "select q.question, q.options, coalesce((select a.name from agents a where a.workspace_id = c.workspace_id and a.key = q.agent_key and not a.builtin limit 1), 'lovecode') as agent, q.answered_at, q.conversation_id, c.title, c.repo, c.workspace_id, coalesce(w.name, '') as ws, coalesce(w.kind, 'personal') as ws_kind,
                 exists(select 1 from inbox_items i where i.question_id = q.id and (i.read_at is not null or i.state = 'done')) as seen
            from run_questions q join conversations c on c.id = q.conversation_id left join workspaces w on w.id = c.workspace_id where q.id = $1",
     )
@@ -435,8 +419,7 @@ async fn ask_notice(state: &AppState, user: Uuid, question: Uuid) -> Result<Stri
     let Some((to, p)) = person(&state.db, user).await? else { return Ok("no person".into()) };
     let conversation: Uuid = q.get("conversation_id");
     let text: String = q.get("question");
-    let key: String = q.get::<Option<String>, _>("agent_key").unwrap_or_default();
-    let name = agent_name(&key);
+    let name: String = q.get("agent");
     let title: String = q.get("title");
     // One signed answer link per suggested answer, for the email and the
     // notification's buttons alike; whichever is used first answers.
@@ -457,7 +440,7 @@ async fn ask_notice(state: &AppState, user: Uuid, question: Uuid) -> Result<Stri
         &p,
         Event::Question,
         json!({
-            "title": format!("The {name} needs you · {title}"), "body": text.chars().take(180).collect::<String>(),
+            "title": format!("{name} needs you · {title}"), "body": text.chars().take(180).collect::<String>(),
             "url": format!("/chat/{conversation}"), "tag": format!("ask-{question}"), "actions": actions, "answers": links,
         }),
     )
@@ -473,8 +456,7 @@ async fn ask_notice(state: &AppState, user: Uuid, question: Uuid) -> Result<Stri
     let mail = notices::ask(&notices::Ask {
         to: &to,
         workspace: &ws_name,
-        agent: name,
-        agent_key: &key,
+        agent: &name,
         task: &title,
         repo: repo.as_deref(),
         question: &text,

@@ -8,13 +8,6 @@ import { Lock } from "./icons";
 // The special moment: the last setup replayed on a timeline, with the
 // network pill that closes (and locks) before the agents start.
 
-const AGENTS = [
-  ["P", "Planner", "p1"],
-  ["C", "Coder", "p2"],
-  ["T", "Tester", "p3"],
-  ["R", "Reviewer", "p4"],
-] as const;
-
 export const Replay = forwardRef<
   HTMLElement,
   {
@@ -132,14 +125,7 @@ export const Replay = forwardRef<
                 <Lock size={14} width={1.7} />
                 Sandbox sealed.
               </span>{" "}
-              Agents started with no network.
-              <span className="ags">
-                {AGENTS.map(([k, n, c]) => (
-                  <span key={k} className={"ag " + c} title={n}>
-                    {k}
-                  </span>
-                ))}
-              </span>
+              Work started with no network.
             </span>
             <small className="muted">
               {fmtDur(foot.t)} · {foot.cache}

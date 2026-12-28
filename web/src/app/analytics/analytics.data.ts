@@ -55,12 +55,12 @@ export const PEOPLE_STATS: PersonStats[] = [
   { who: 'tomas', group: 'Data', merged: 10, hours: 81, reviews: 9, shipped: ['Nightly sales rollup', 'Partition the orders table by month'] },
 ]
 
-/** The agents' stages: [stage, agent, tone, letter]. */
+/** The stages of the work: [stage, tone]. */
 export const AGC = [
-  ['Planning', 'Planner', 'p1', 'P'],
-  ['Coding', 'Coder', 'p2', 'C'],
-  ['Testing', 'Tester', 'p3', 'T'],
-  ['Agent review', 'Reviewer', 'p4', 'R'],
+  ['Planning', 'p1'],
+  ['Coding', 'p2'],
+  ['Testing', 'p3'],
+  ['Checking', 'p4'],
 ] as const
 
 /** How a range scales the 30-day numbers, and its name in a sentence. */

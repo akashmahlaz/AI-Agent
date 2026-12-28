@@ -1,3 +1,5 @@
+import { NAME } from '@/lib/brand'
+import { Logo } from '@/components/logo'
 import { useRef, type KeyboardEvent, type Ref } from 'react'
 import { Link } from '@tanstack/react-router'
 import type { GithubRepo } from '@/lib/queries'
@@ -102,9 +104,9 @@ export function StepRepo(p: Props) {
           {p.repo && (
             <>
               <div className="who">
-                <span className="tg">P</span>
+                <Logo size={20} />
                 <span>
-                  <b>Planner</b> {p.look.done ? (p.look.files !== undefined ? `read ${name} · ${p.look.files.toLocaleString('en-US')} files` : `read ${name} · ${p.look.count ?? 0} branches`) : `is reading ${name}`}
+                  <b>{NAME}</b> {p.look.done ? (p.look.files !== undefined ? `read ${name} · ${p.look.files.toLocaleString('en-US')} files` : `read ${name} · ${p.look.count ?? 0} branches`) : `is reading ${name}`}
                 </span>
                 {!p.look.done && <span className="spin" aria-hidden="true" />}
               </div>
@@ -122,7 +124,7 @@ export function StepRepo(p: Props) {
 
       <div className={p.repo ? 'block' : 'block disabled-block'}>
         <div className="lab">
-          Where should the team work? <small>{p.mode === 'new' ? 'Your default branch stays untouched.' : 'Agents add commits on top of this branch.'}</small>
+          Where should the work go? <small>{p.mode === 'new' ? 'Your default branch stays untouched.' : 'Commits go on top of this branch.'}</small>
         </div>
         <div className="seg" role="group" aria-label="Branch choice">
           <button type="button" aria-pressed={p.mode === 'new'} onClick={() => p.onMode('new')}>

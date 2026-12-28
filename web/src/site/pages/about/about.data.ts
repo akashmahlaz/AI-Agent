@@ -1,10 +1,12 @@
 /** Words of the about page. */
 
+import { NAME } from '@/lib/brand'
+
 /** Text with optional inline code, as in a task thread. */
 export type Rich = (string | { code: string })[]
 
 export type Step = {
-  /** 'h' is the people lane, 'a' the agents lane. */
+  /** 'h' is the people lane, 'a' the agent's lane. */
   lane: 'h' | 'a'
   who: string
   cls?: 'a-plan' | 'a-code' | 'a-test' | 'a-review'
@@ -12,7 +14,7 @@ export type Step = {
   title: string
   body: string
   why: string
-  peek: { who: 'you' | 'a-plan' | 'a-code' | 'a-test' | 'a-review'; letter: string; text: Rich }[]
+  peek: { who: 'you' | 'agent'; text: Rich }[]
   ft: [string, string]
 }
 
@@ -24,57 +26,57 @@ export const STEPS: Step[] = [
     title: 'Describe what done looks like',
     body: 'You write the task the way you would brief a colleague: the outcome, the constraints, anything you already know.',
     why: 'Only you know what the work is for. So the first move is always yours.',
-    peek: [{ who: 'you', letter: 'Y', text: ["Upgrade the app to React 19. Keep the bundle under 300 KB and don't touch the payments flow."] }],
+    peek: [{ who: 'you', text: ["Upgrade the app to React 19. Keep the bundle under 300 KB and don't touch the payments flow."] }],
     ft: ['kirana-app', '⑂ lc/react-19'],
   },
   {
     lane: 'a',
-    who: 'Planner',
+    who: NAME,
     cls: 'a-plan',
     label: 'Plan',
-    title: 'The planner splits the work',
-    body: 'It reads the code, finds what the task really touches, and divides it into parts that can run side by side.',
-    why: 'A good plan is written down, so you can read it and change it before anyone writes a line.',
-    peek: [{ who: 'a-plan', letter: 'P', text: ['Read 61 files. Three parts: hooks migration, test renderer, build config. Payments stays untouched.'] }],
+    title: 'It reads, then plans',
+    body: 'It reads the code, finds what the task really touches, and writes down the steps.',
+    why: 'A good plan is written down, so you can read it and change it before a line is written.',
+    peek: [{ who: 'agent', text: ['Read 61 files. Three parts: hooks migration, test renderer, build config. Payments stays untouched.'] }],
     ft: ['plan', '3 parts'],
   },
   {
     lane: 'a',
-    who: 'Coders',
+    who: NAME,
     cls: 'a-code',
     label: 'Write',
-    title: 'Coders take a part each',
-    body: 'Several coders work in parallel inside the sandbox, each on its own slice, running your build as they go.',
-    why: "They can't reach the internet or your other repositories. They can only work on this task.",
+    title: 'It writes the change',
+    body: 'It works through the plan inside the sandbox, running your build as it goes.',
+    why: "It can't reach the internet or your other repositories. It can only work on this task.",
     peek: [
-      { who: 'a-code', letter: 'C', text: ['Moved 14 components off ', { code: 'defaultProps' }, '. Build passes.'] },
-      { who: 'a-code', letter: 'C', text: ['Updated the test renderer and 3 config files.'] },
+      { who: 'agent', text: ['Moved 14 components off ', { code: 'defaultProps' }, '. Build passes.'] },
+      { who: 'agent', text: ['Updated the test renderer and 3 config files.'] },
     ],
     ft: ['sandbox', 'no network'],
   },
   {
     lane: 'a',
-    who: 'Tester',
+    who: NAME,
     cls: 'a-test',
     label: 'Break',
-    title: 'The tester breaks it on purpose',
-    body: 'It runs your full test suite, then writes new cases aimed at the edges the coders might have missed.',
-    why: 'Work that is only checked by the one who wrote it always looks fine. So a different agent does the checking.',
+    title: 'It breaks it on purpose',
+    body: 'It runs your full test suite, then writes new cases aimed at the edges the change might have missed.',
+    why: 'Work that is only checked by the one who wrote it always looks fine. So it goes looking for the case that fails.',
     peek: [
-      { who: 'a-test', letter: 'T', text: ['Found one: a ref callback fired twice in strict mode. Sent it back to the coder.'] },
-      { who: 'a-test', letter: 'T', text: [{ code: '412 passed, 0 failed' }] },
+      { who: 'agent', text: ['Found one: a ref callback fired twice in strict mode. Fixed it and kept the case as a test.'] },
+      { who: 'agent', text: [{ code: '412 passed, 0 failed' }] },
     ],
     ft: ['tests', '412 passed'],
   },
   {
     lane: 'a',
-    who: 'Reviewer',
+    who: NAME,
     cls: 'a-review',
     label: 'Review',
-    title: 'The reviewer reads every line',
-    body: 'It reads the full diff the way a careful colleague would, leaves comments, and asks for changes before you ever see it.',
+    title: 'It reads every line again',
+    body: 'It reads the full diff the way a careful colleague would, fixes what it finds, and notes what is worth your eyes.',
     why: 'By the time the work reaches you, it has already had one honest review.',
-    peek: [{ who: 'a-review', letter: 'R', text: ['Read all 23 files. One rename suggested. Bundle is 288 KB. Ready for you.'] }],
+    peek: [{ who: 'agent', text: ['Read all 23 files. One rename suggested. Bundle is 288 KB. Ready for you.'] }],
     ft: ['review', '23 files'],
   },
   {
@@ -85,8 +87,8 @@ export const STEPS: Step[] = [
     body: 'Our server pushes the branch and opens the pull request. You read the summary and the diff, and steer if something is off.',
     why: 'A pull request is the only way the work reaches your repository, and only you decide whether it merges.',
     peek: [
-      { who: 'a-review', letter: 'R', text: ['Pull request #418 opened on ', { code: 'lc/react-19' }, '.'] },
-      { who: 'you', letter: 'Y', text: ['Looks good. Approving it.'] },
+      { who: 'agent', text: ['Pull request #418 opened on ', { code: 'lc/react-19' }, '.'] },
+      { who: 'you', text: ['Looks good. Approving it.'] },
     ],
     ft: ['pull request', '+1,204 −966'],
   },
@@ -97,7 +99,7 @@ export const STEPS: Step[] = [
     title: 'Your team merges, as always',
     body: "Your CI runs, your teammates review, your branch rules apply. The pull request follows the same path as anyone else's.",
     why: 'We fit into how your team already ships. We never go around it.',
-    peek: [{ who: 'you', letter: 'Y', text: ['CI green. Approved by a teammate. Merged into ', { code: 'main' }, '.'] }],
+    peek: [{ who: 'you', text: ['CI green. Approved by a teammate. Merged into ', { code: 'main' }, '.'] }],
     ft: ['main', 'merged'],
   },
 ]
@@ -127,9 +129,9 @@ export const BELIEFS: Belief[] = [
     more: 'Leaving should be as easy as arriving: export everything, delete everything.',
   },
   {
-    title: 'A team beats a genius.',
-    text: 'One agent that writes and grades its own homework will always pass. Splitting the roles, so a tester tries to break the work and a reviewer reads every line, catches what a single pass misses.',
-    more: 'It is how good human teams work too. We just made it the default.',
+    title: 'Checking is part of the work.',
+    text: 'Writing the change is half the job. The other half is trying to break it, then reading every line again with the task in hand. A change is not done until both have happened.',
+    more: 'And for the areas you care most about, you can add a review agent of your own.',
   },
   {
     title: 'Calm is a feature.',

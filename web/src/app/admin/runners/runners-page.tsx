@@ -202,7 +202,7 @@ export function RunnersPage() {
         <div className="tx">
           <h1>Runners and data region</h1>
           <p>
-            Run the agents' sandboxes inside Kirana Labs' own cloud. While a task runs on a company runner, your code never leaves it: the runner clones from GitHub, works, and
+            Run the agents' sandboxes inside your company's own cloud. While a task runs on a company runner, your code never leaves it: the runner clones from GitHub, works, and
             pushes back to GitHub itself.
           </p>
         </div>
