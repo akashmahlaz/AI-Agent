@@ -594,7 +594,7 @@ pub fn evaluate(pol: &Policy, xs: &[Exception], who: &Who, act: &str, obj: &str)
                         cond = Some(json!({ "b": ["Allowed after review."], "s": [format!("The pull request opens once it has {}. The request waits in their ", label("review", &lvr)), link("/inbox", "inbox"), "."] }));
                     } else {
                         steps.push(step("na", "Review", json!([mono(repo), " asks for no person to sign off."])));
-                        why = json!({ "b": ["Allowed right away."], "s": ["Only the Reviewer agent checks it. Consider requiring a teammate\u{2019}s approval here."] });
+                        why = json!({ "b": ["Allowed right away."], "s": ["No one else checks it first. Consider requiring a teammate\u{2019}s approval here."] });
                     }
                 }
             }

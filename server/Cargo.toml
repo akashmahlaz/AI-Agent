@@ -42,6 +42,7 @@ url = "2.5.4"
 urlencoding = "2.1"
 regex = "1"
 html-escape = "0.2"
+libc = "0.2"
 
 # Small, fast release binary: whole-program optimisation, one codegen unit
 # so LLVM can inline across crates, and no debug symbols.

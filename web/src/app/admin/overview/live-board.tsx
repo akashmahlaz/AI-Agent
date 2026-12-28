@@ -252,8 +252,6 @@ function SandboxTip({ tip, on, groups }: { tip: { k: LiveTask; rect: DOMRect } |
               <span>{k.by}</span>
               <span>Group</span>
               <span>{groups.find((g) => g.id === k.g)?.n ?? 'No group'}</span>
-              <span>Agents</span>
-              <span>Planner, Coder, Tester, Reviewer</span>
             </div>
             <div className="lockline">
               <Lock />

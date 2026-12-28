@@ -27,8 +27,8 @@ export const PLANS: readonly Plan[] = [
     billed: { m: 'No card needed', y: 'No card needed' },
     cta: { label: 'Start for free', to: '/signup', ghost: true },
     team: ['P', 'C'],
-    teamLabel: 'Agents included: Planner and Coder',
-    features: ['1 task at a time', 'Planner and Coder', '20 workspace hours a month', 'Public and private repositories', '7 days of task history'],
+    teamLabel: 'The whole agent, on every plan',
+    features: ['1 task at a time', '20 workspace hours a month', 'Public and private repositories', '7 days of task history'],
   },
   {
     name: 'Pro',
@@ -41,7 +41,7 @@ export const PLANS: readonly Plan[] = [
     team: ['P', 'C', 'T', 'R'],
     teamLabel: 'Agents included: the full team',
     leadIn: 'Everything in Free, plus',
-    features: ['3 tasks in parallel', 'The full team: Tester and Reviewer', '150 workspace hours a month', 'Phone and Mac apps', '30 days of task history'],
+    features: ['3 tasks in parallel', 'Agents of your own', '150 workspace hours a month', 'Phone and Mac apps', '30 days of task history'],
   },
   {
     name: 'Team',
@@ -93,7 +93,7 @@ export function estimate(people: number, tasksPerPerson: number, minutes: number
       cost: 0,
       incl: 20,
       hours,
-      why: 'A few tasks a week fits inside the free hours. Upgrade when you want the Tester and Reviewer, or more than one task at a time.',
+      why: 'A few tasks a week fits inside the free hours. Upgrade when you want more than one task at a time.',
     }
   if (people === 1) {
     const incl = PRICES.pro.hrs
@@ -105,7 +105,7 @@ export function estimate(people: number, tasksPerPerson: number, minutes: number
       why:
         hours > incl
           ? `Includes ${incl} hours. About ${hours - incl} extra hours at $0.30 each are added.`
-          : 'The full team, three tasks in parallel, and room to grow inside the included hours.',
+          : 'Everything the agent can do, three tasks in parallel, and room to grow inside the included hours.',
     }
   }
   const incl = PRICES.team.hrs * people
@@ -129,7 +129,6 @@ export const COMPARE: readonly [string, readonly [string, Cell, Cell, Cell, Cell
   [
     'Agents and tasks',
     [
-      ['Agents on each task', 'Planner, Coder', 'All four', 'All four', 'All four'],
       ['Tasks in parallel', '1', '3', '6 per member', 'Set by you'],
       ['Auto, Fast and Deep modes', true, true, true, true],
       ['Steer from the phone app', false, true, true, true],
@@ -184,7 +183,7 @@ export const COMPARE: readonly [string, readonly [string, Cell, Cell, Cell, Cell
 export const FAQ: readonly { q: string; a: string }[] = [
   {
     q: 'What is a workspace hour?',
-    a: "The time a task's private workspace is running, counted by the minute. A task with four agents still runs in one workspace, so it counts once. A typical task takes 10 to 20 minutes. Workspaces stop when a task is waiting for you, so idle time isn't counted.",
+    a: "The time a task's private workspace is running, counted by the minute. A task runs in one workspace even when your own agents join, so it counts once. A typical task takes 10 to 20 minutes. Workspaces stop when a task is waiting for you, so idle time isn't counted.",
   },
   {
     q: 'Why do I bring my own model keys?',

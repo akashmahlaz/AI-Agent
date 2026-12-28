@@ -453,7 +453,7 @@ export function ProvidersPage() {
         <div className="shead">
           <div className="tx">
             <h2 id="hKeys">Company keys</h2>
-            <p>Write-only. Once a key is saved it is sealed: nobody, admins included, can read it again. Spend is billed to Kirana Labs by each provider, not by {NAME}.</p>
+            <p>Write-only. Once a key is saved it is sealed: nobody, admins included, can read it again. Spend is billed to your company by each provider, not by {NAME}.</p>
           </div>
         </div>
         <KeyList mode={mode} keys={keys} failed={failed} newId={newId} onAdd={() => setAddOpen(Date.now())} onRotate={setRotId} onRemove={setRmId} />

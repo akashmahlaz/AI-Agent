@@ -4,7 +4,7 @@ import './palette.css'
 // repositories, people and settings, run commands, or describe new work.
 // If nothing matches, a sentence becomes a task: it guesses the repository
 // from the words and names the branch. Scopes (Tab), prefixes (> commands,
-// @ people, # pull requests), nested pages (switch workspace, stop agents,
+// @ people, # pull requests), nested pages (switch workspace, stop the task,
 // start a task in a repository), arrows and Enter, ⌘↵ to start a task.
 //
 // The person's real workspace from the server (live.ts): its tasks,
@@ -103,7 +103,6 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
           b: '',
           o: name,
           g: '',
-          ag: '',
           pr: null,
           d: [0, 0],
           sum: 'One of your tasks. Open it to see the thread and the work so far.',
@@ -206,10 +205,10 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
         toast(
           g.full ? (
             <span>
-              Started in <b>{g.repo}</b> on <span className="mono">{branch}</span>. The Planner is reading the code.
+              Started in <b>{g.repo}</b> on <span className="mono">{branch}</span>. lovecode is reading the code.
             </span>
           ) : (
-            'Started. The Planner is reading your words.'
+            'Started. lovecode is on it.'
           ),
           4200,
         )
@@ -261,24 +260,23 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
     if (r.type === 'cmd') {
       if (r.act === 'compose') return compose(r.repo!)
       if (r.act === 'ws') return pushPage({ kind: 'ws', label: 'Switch workspace', icon: 'ws', ph: 'Find a workspace' })
-      if (r.act === 'stop') return pushPage({ kind: 'stop', label: 'Stop agents', icon: 'stop', ph: 'Confirm below' })
+      if (r.act === 'stop') return pushPage({ kind: 'stop', label: 'Stop this task', icon: 'stop', ph: 'Confirm below' })
       if (r.act === 'pop') return popPage()
       if (r.act === 'new') return go('/chat')
       if (r.act === 'dostop') {
-        const who = pack.stop?.agents.length ? pack.stop.agents.join(' and ').replace(/ and (?=.* and )/g, ', ') : 'agents'
         onClose()
         setPage(null)
-        if (sample || !live.stopRun) return toast(`Stopped the ${who}. Work so far is kept.`)
+        if (sample || !live.stopRun) return toast('Stopped. Work so far is kept.')
         const id = live.taskId
         void cancelRun(live.stopRun)
           .then(() => {
-            toast(`Stopped the ${who}. Work so far is kept.`)
+            toast('Stopped. Work so far is kept.')
             if (id) {
               void qc.invalidateQueries({ queryKey: ['team', id] })
               void qc.invalidateQueries({ queryKey: ['conversation', id] })
             }
           })
-          .catch(() => toast('Couldn’t stop the agents. Try again.'))
+          .catch(() => toast('Couldn’t stop the task. Try again.'))
         return
       }
       if (r.act === 'share') return shareTask(live.taskId)

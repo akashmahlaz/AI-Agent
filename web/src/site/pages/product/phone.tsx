@@ -1,12 +1,13 @@
+import { NAME } from '@/lib/brand'
 import { useEffect, useRef, useState } from 'react'
 import { WhoTag } from './bits'
 import { PHONE_STEPS } from './product.data'
 
-type Bubble = { key: string; kind: 'coder' | 'tester' | 'me' | 'reply'; text: string }
+type Bubble = { key: string; kind: 'note' | 'ask' | 'me' | 'reply'; text: string }
 
 const START: Bubble[] = [
-  { key: 'c', kind: 'coder', text: 'Checkout now sorts payment methods by shipping country.' },
-  { key: 't', kind: 'tester', text: 'Customers without a shipping country yet see cards first and no UPI. Should UPI show for them too?' },
+  { key: 'c', kind: 'note', text: 'Checkout now sorts payment methods by shipping country.' },
+  { key: 't', kind: 'ask', text: 'Customers without a shipping country yet see cards first and no UPI. Should UPI show for them too?' },
 ]
 
 const ANSWERS = [
@@ -14,7 +15,7 @@ const ANSWERS = [
   { label: 'Leave it hidden', answer: 'Leave it hidden', reply: 'Understood. Leaving it as it is and noting it in the summary.' },
 ]
 
-/** A phone with the Tester's question: answer it with a tap and the Coder replies. */
+/** A phone with a question from the task: answer it with a tap and the work goes on. */
 function PhoneScreen() {
   const [bubbles, setBubbles] = useState(START)
   const [answered, setAnswered] = useState(false)
@@ -37,7 +38,7 @@ function PhoneScreen() {
         </div>
         <div className="shead">
           <b>Add UPI payments</b>
-          <small>kirana-app · Tester is asking</small>
+          <small>kirana-app · needs one answer</small>
         </div>
         <div className="sfeed">
           {bubbles.map((b) =>
@@ -48,11 +49,11 @@ function PhoneScreen() {
             ) : (
               <div key={b.key} className="bub">
                 <div className="who">
-                  <WhoTag k={b.kind === 'tester' ? 'test' : 'code'} l={b.kind === 'tester' ? 'T' : 'C'} />
-                  {b.kind === 'tester' ? 'Tester' : 'Coder'}
+                  <WhoTag />
+                  {NAME}
                 </div>
                 {b.text}
-                {b.kind === 'tester' && (
+                {b.kind === 'ask' && (
                   <div className="qbtns">
                     {ANSWERS.map((a) => (
                       <button key={a.label} className={a.primary ? 'pri' : undefined} disabled={answered} onClick={() => answer(a)}>
@@ -66,7 +67,7 @@ function PhoneScreen() {
           )}
         </div>
         <div className="sinput" aria-hidden="true">
-          Reply to the team…<i>↑</i>
+          Reply…<i>↑</i>
         </div>
       </div>
     </div>

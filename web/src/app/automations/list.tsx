@@ -4,7 +4,7 @@ import { NAME } from '@/lib/brand'
 import { route } from '@/app/org/routes'
 import { cx } from '@/app/ui-kit/cx'
 import { ANY, APPR, AGS, RES, TRIG, cap, type Automation, type RunResult } from './automations.data'
-import { Ags, SRC_ICON } from './icons'
+import { SRC_ICON } from './icons'
 
 // One automation in the list: its header (source, title, the sentence, the
 // repository, agents and approver, the last runs, the switch) and, when
@@ -13,7 +13,7 @@ import { Ags, SRC_ICON } from './icons'
 const mono = (s: string) => <span className="mono">{s}</span>
 const isRef = (b: string) => b === 'main' || b === 'develop' || b.startsWith('release')
 
-/** "When an issue gets the label agent:fix in kirana-app, the whole team starts from main, and Meera Iyer approves it…" */
+/** "When an issue gets the label agent:fix in kirana-app, lovecode makes the change from main, and Meera Iyer approves it…" */
 function Sentence({ a }: { a: Automation }) {
   const [pre, code, post] = TRIG[a.trig].plain(a.p, NAME)
   const G = AGS[a.ag]
@@ -21,7 +21,7 @@ function Sentence({ a }: { a: Automation }) {
     <span className="sent">
       {pre}
       <code>{code}</code>
-      {post} in {a.repo === ANY ? 'any repository' : mono(a.repo)}, {G[0]} {G[1]} from {isRef(a.br) ? mono(a.br) : a.br}, and{' '}
+      {post} in {a.repo === ANY ? 'any repository' : mono(a.repo)}, {NAME} {G[1]} from {isRef(a.br) ? mono(a.br) : a.br}, and{' '}
       {APPR[a.appr].t} approves it before the pull request opens.
     </span>
   )
@@ -109,7 +109,7 @@ export function AutoCard({
           <span className="am">
             {a.repo === ANY ? 'All repositories' : mono(a.repo)}
             <span className="dot" />
-            <Ags set={a.ag} />
+            {AGS[a.ag][0]}
             <span className="dot" />
             <span className="appr">
               <span className={'av ' + A.g}>{A.av}</span>

@@ -2,8 +2,9 @@
 // table grouped by column. Both open a task in the side panel.
 import type { KeyboardEvent, RefObject } from 'react'
 import { Check } from './team-base'
-import { Av, ColIcon, Diff, Team } from './bits'
-import { AG, COLS, PEOPLE, ago, first, n, type Task } from './board.data'
+import { Av, ColIcon, Diff, Ag } from './bits'
+import { agentOfKey } from '@/app/team'
+import { COLS, PEOPLE, ago, first, n, type Task } from './board.data'
 
 const openOnEnter = (open: () => void) => (e: KeyboardEvent) => {
   if (e.key === 'Enter') open()
@@ -38,7 +39,7 @@ function Card({ t, picked, onOpen }: { t: Task; picked: boolean; onOpen: (id: nu
       )}
       {t.s === 'need' && t.q && (
         <div className="q">
-          <span className={`ag ${AG[t.q[0]].tone}`}>{t.q[0]}</span>
+          <Ag k={t.q[0]} />
           <span>{t.q[1]}</span>
         </div>
       )}
@@ -55,7 +56,6 @@ function Card({ t, picked, onOpen }: { t: Task; picked: boolean; onOpen: (id: nu
           <Av k={t.own} />
           {first(t.own)}
         </span>
-        {t.s !== 'done' && <Team t={t} />}
         <span className="sp" />
         <span className="df">{t.s === 'done' ? '#' + t.pr : <Diff t={t} />}</span>
       </div>
@@ -94,7 +94,7 @@ export function Columns({
               {ts.map((t) => (
                 <Card key={t.id} t={t} picked={t.id === selId} onOpen={onOpen} />
               ))}
-              {!ts.length && <div className="cempty">{k === 'need' ? 'Nobody is blocking an agent right now' : 'Nothing here'}</div>}
+              {!ts.length && <div className="cempty">{k === 'need' ? 'Nothing is waiting on a person' : 'Nothing here'}</div>}
             </div>
           </section>
         )
@@ -147,7 +147,7 @@ function Now({ t }: { t: Task }) {
     return (
       <>
         <span className="sdot need" />
-        {AG[t.q[0]].name} asked a question
+        {agentOfKey(t.q[0]).name} asked a question
       </>
     )
   if (t.s === 'rev') return <>{`PR #${t.pr} · ${t.ok}`}</>
@@ -164,7 +164,6 @@ export function ListView({ tasks, selId, onOpen }: { tasks: Task[]; selId: numbe
             <th>Owner</th>
             <th className="hm">Group</th>
             <th className="hm">Now</th>
-            <th className="hm">Agents</th>
             <th className="num">Changes</th>
             <th className="num">Updated</th>
           </tr>
@@ -175,7 +174,7 @@ export function ListView({ tasks, selId, onOpen }: { tasks: Task[]; selId: numbe
             if (!ts.length) return null
             return [
               <tr key={k} className="gh" data-col={k}>
-                <td colSpan={7}>
+                <td colSpan={6}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                     <ColIcon k={k} />
                     {label}
@@ -202,9 +201,6 @@ export function ListView({ tasks, selId, onOpen }: { tasks: Task[]; selId: numbe
                     <span className="st">
                       <Now t={t} />
                     </span>
-                  </td>
-                  <td className="hm">
-                    <Team t={t} />
                   </td>
                   <td className="num">
                     {t.s === 'done' ? (

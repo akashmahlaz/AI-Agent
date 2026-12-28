@@ -43,16 +43,6 @@ const ICON: Record<ItemIcon, ReactNode> = {
   ),
 }
 
-/** The four agents as the design's small marks. */
-const Agents = () => (
-  <span className="ag">
-    <i className="p1">P</i>
-    <i className="p2">C</i>
-    <i className="p3">T</i>
-    <i className="p4">R</i>
-  </span>
-)
-
 const sealedCount = (c: CaseFile) => (c.log ?? []).flat().filter((p) => typeof p === 'object' && 'sealed' in p).length
 
 /** The case file: lines arrive one by one; each can be left out. */
@@ -115,8 +105,6 @@ function CaseFileView({ c, off, setOff }: { c: CaseFile | null; off: number[]; s
               >
                 {log ? 'Hide' : 'Preview'}
               </button>
-            ) : it.x === 'agents' ? (
-              <Agents />
             ) : (
               it.x
             )}
@@ -183,7 +171,7 @@ export function Composer({ sev, onSev, onSend, live }: { sev: Sev; onSev: (s: Se
 
   const [c, setC] = useState<CaseFile | null>(CASES.gst)
   // "Nothing specific" keeps the last placeholder, as the design does.
-  const [placeholder, setPlaceholder] = useState('The Coder agent has been installing for 18 minutes')
+  const [placeholder, setPlaceholder] = useState('The task has been installing for 18 minutes')
   useEffect(() => {
     setOff([])
     if (live) {
@@ -203,7 +191,7 @@ export function Composer({ sev, onSev, onSend, live }: { sev: Sev; onSev: (s: Se
     }
     const next = aff === 'repo' ? repoCase(repo) : aff === 'none' ? null : CASES[aff as keyof typeof CASES]
     setC(next)
-    if (next) setPlaceholder(aff === 'gst' ? 'The Coder agent has been installing for 18 minutes' : aff === 'repo' ? 'Something is off in ' + next.t : 'What went wrong with “' + next.t + '”')
+    if (next) setPlaceholder(aff === 'gst' ? 'The task has been installing for 18 minutes' : aff === 'repo' ? 'Something is off in ' + next.t : 'What went wrong with “' + next.t + '”')
   }, [aff, repo, live])
 
   const p = PROMISES[sev]

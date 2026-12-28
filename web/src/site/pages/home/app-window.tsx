@@ -1,16 +1,16 @@
 import { Check } from './icons'
-import { AGENT_COLOR, type Agent, READY, RUNNING } from './home.data'
+import { READY, RUNNING, type Step, STEP_COLOR } from './home.data'
 import { Ticks } from './ticks'
-import { type FeedItem, useTeamFeed } from './use-team-feed'
+import { type FeedItem, useTrace } from './use-trace'
 
-/** The large live app window in the hero: tasks, a conversation and the team feed. */
+/** The large live app window in the hero: tasks, a conversation and the live trace. */
 export function AppWindow() {
-  const { items, progress, minutes } = useTeamFeed()
+  const { items, progress, minutes } = useTrace()
   return (
     <div
       className="win"
       role="img"
-      aria-label="The app: four tasks running, an agent conversation with a summary of 9 edited files, and a team of agents planning, coding, testing and reviewing together"
+      aria-label="The app: three tasks running, a conversation with a summary of 9 edited files, and the live steps of the work: reading, writing, testing and checking"
     >
       <div className="bar">
         <div className="dots" aria-hidden="true">
@@ -24,7 +24,7 @@ export function AppWindow() {
         <div className="r">
           <span className="chip">⑂ main</span>
           <span className="chip live">
-            <i />4 agents working
+            <i />Working
           </span>
         </div>
       </div>
@@ -36,7 +36,7 @@ export function AppWindow() {
         <Conversation />
         <aside className="team">
           <div className="th">
-            <b>Team</b>
+            <b>Live steps</b>
             <span className="chip live">
               <i />
               Live
@@ -88,7 +88,7 @@ function Conversation() {
           </li>
           <li>
             <Check />
-            Split the work across 4 agents
+            Planned it in 3 parts
           </li>
           <li>
             <span className="spin" />
@@ -134,11 +134,11 @@ function Conversation() {
         </div>
       </div>
       <div className="composer">
-        <p>Ask for a change, @mention an agent…</p>
+        <p>Ask for a change</p>
         <div className="row">
           <span className="chip">kirana-app</span>
           <span className="chip">⑂ main</span>
-          <span className="chip">Team · 4 agents</span>
+          <span className="chip">Auto</span>
           <span className="send" aria-hidden="true">
             ↑
           </span>
@@ -148,10 +148,10 @@ function Conversation() {
   )
 }
 
-function Avatar({ who }: { who: Agent }) {
+function Mark({ who }: { who: Step }) {
   return (
-    <span className="av" style={{ background: AGENT_COLOR[who] }}>
-      {who.charAt(0).toUpperCase()}
+    <span className="av" style={{ background: STEP_COLOR[who] }}>
+      {who.charAt(0)}
     </span>
   )
 }
@@ -159,10 +159,10 @@ function Avatar({ who }: { who: Agent }) {
 function FeedPost({ item }: { item: FeedItem }) {
   return (
     <div className="post">
-      <Avatar who={item.who} />
+      <Mark who={item.who} />
       <div>
         <div className="who">
-          <b>@{item.who}</b>
+          <b>{item.who}</b>
           {item.time && <small>{item.time}</small>}
         </div>
         {item.text === undefined ? (

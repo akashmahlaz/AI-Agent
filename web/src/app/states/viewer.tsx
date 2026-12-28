@@ -1,7 +1,7 @@
 // 13. A viewer without permission: they can read the task, but the composer
 // is locked. They can ask the group's admin for Member access.
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { cx, DiffCard, Dock, Icon, Plan, s, Section, Status, team, Thread, TopBar, Turn, You, useTimers, type StateProps } from './parts'
+import { cx, DiffCard, Dock, Icon, Plan, s, Section, Status, Thread, TopBar, Turn, You, useTimers, type StateProps } from './parts'
 
 export function ViewerState({ onMenu }: StateProps) {
   const { later } = useTimers()
@@ -56,13 +56,12 @@ export function ViewerState({ onMenu }: StateProps) {
         repo="billing-api"
         extra="started by Meera Iyer"
         status={<Status tone="ok">Ready for review</Status>}
-        team={team('', '', '', '')}
         review={[24, 6]}
         pr="Members can open pull requests"
       />
       <Thread>
         <You>Rotate the payments webhook secret without dropping events. Accept both secrets for one hour, then only the new one.</You>
-        <Turn a="p">
+        <Turn>
           <Plan
             items={[
               ['ok', 'Read the new secret from the vault, never from code'],
@@ -71,7 +70,7 @@ export function ViewerState({ onMenu }: StateProps) {
             ]}
           />
         </Turn>
-        <Turn a="r">
+        <Turn>
           <p>The overlap window is covered by a test that sends events signed with each secret. Ready for Meera's review.</p>
           <DiffCard
             title="Edited 3 files"

@@ -54,7 +54,7 @@ export const WORKSPACES: Workspace[] = [
     id: 'labs', ab: 'K', n: WORKSPACE.name, sub: 'India · Bengaluru', q: 'q1', c: 'wc1', owner: 'Akashdeep', members: MEMBERS.length, hours: 8254, cc: 'IN-ENG-01', you: true,
     groups: ['Payments', 'Storefront', 'Platform', 'Mobile', 'Data', 'Security'], repos: ['kirana-app', 'dukaan-web', 'billing-api', 'ride-share-server', 'design-system', 'data-pipelines'],
     eff: { parallel: 6, time: 120, review: 'one teammate' },
-    d: { review: { dir: 'up', t: 'Two repositories skip the human approval step', p: 'design-system and data-pipelines open a pull request with no person signing off after the Reviewer agent.', why: 'Set in Kirana Labs on November 12, before the company baseline was turned on.', fix: 'Require a teammate’s approval' } },
+    d: { review: { dir: 'up', t: 'Two repositories skip the human approval step', p: 'design-system and data-pipelines open a pull request with no person signing off.', why: 'Set in Kirana Labs on November 12, before the company baseline was turned on.', fix: 'Require a teammate’s approval' } },
   },
   {
     id: 'gulf', ab: 'G', n: 'Kirana Labs Gulf', sub: 'UAE · Dubai', q: 'q2', c: 'wc2', owner: 'Yousef Al-Amiri', members: 21, hours: 2940, cc: 'AE-ENG-02',
@@ -95,14 +95,14 @@ export interface Rule {
 export const RULES: Rule[] = [
   { k: 'signin', short: 'Sign-in', s: ['Everyone signs in through ', { em: 'Okta' }, '.'], h: 'Set in single sign-on. GitHub sign-in is off for every workspace.', mode: 'locked' },
   { k: 'protected', short: 'Protected branches', s: ['Agents never push to ', { em: 'main', mono: true }, ' or ', { em: 'release/*', mono: true }, '.'], h: 'Workspaces may add more branches, never remove these.', mode: 'tighten' },
-  { k: 'review', short: 'Human review', s: ['At least ', { em: 'one teammate' }, ' approves before a pull request opens.'], h: 'After the Reviewer agent, a person signs off.', mode: 'tighten' },
+  { k: 'review', short: 'Human review', s: ['At least ', { em: 'one teammate' }, ' approves before a pull request opens.'], h: 'A person signs off on the change.', mode: 'tighten' },
   { k: 'network', short: 'Network', s: ['The sandbox network is ', { em: 'closed' }, ', except package registries.'], h: 'npm, PyPI, crates.io, the Go proxy and Maven Central.', mode: 'tighten' },
   { k: 'time', short: 'Task time', s: ['A task works up to ', { em: '120 minutes' }, ', then asks.'], h: 'It stops and asks the person who started it before going on.', mode: 'free' },
   { k: 'parallel', short: 'Tasks at once', s: ['Each person may run up to ', { em: '6 tasks' }, ' at once.'], h: 'Extra tasks wait in line and start on their own.', mode: 'free' },
   { k: 'keys', short: 'Model keys', s: ['Model calls use the ', { em: 'company key vault' }, ', route ', { em: 'Auto' }, ' by default.'], h: 'Keys never enter a sandbox. Routes: Auto, Deep, Balanced, Fast or your provider key.', mode: 'tighten' },
   { k: 'audit', short: 'Audit log', s: ['Every workspace keeps its audit log for ', { em: '1 year' }, '.'], h: 'And streams it to the company Datadog site.', mode: 'locked' },
   { k: 'secrets', short: 'Secrets', s: ['Secrets are shown ', { em: 'once' }, ', then sealed.'], h: 'Nobody can read a secret back, owners included.', mode: 'locked' },
-  { k: 'share', short: 'Share links', s: ['Shared task links open ', { em: 'inside the company' }, ' only.'], h: 'People must sign in with a kirana.example account.', mode: 'tighten' },
+  { k: 'share', short: 'Share links', s: ['Shared task links open ', { em: 'inside the company' }, ' only.'], h: 'People must sign in with a company account.', mode: 'tighten' },
 ]
 
 export const MODES: Record<Mode, string> = { locked: 'Locked', tighten: 'May only tighten', free: 'May change' }

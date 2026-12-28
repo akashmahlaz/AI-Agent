@@ -107,7 +107,7 @@ export function GitHubSection() {
                   ? `Installed on @${login} · choose its repositories on GitHub`
                   : gh?.app === false
                     ? "The GitHub App isn't set up on this server yet."
-                    : 'Install it on the repositories the agents may work on.'}
+                    : 'Install it on the repositories lovecode may work on.'}
             </small>
           </div>
           {gh?.connected ? (
@@ -221,11 +221,11 @@ export function GitHubSection() {
           </div>
           <div className={s.row}>
             <div className={s.rl}>
-              <b>Keep agents on open pull requests</b>
-              <small>When CI fails or a reviewer asks for changes on GitHub, the agents push a fix to the same branch.</small>
+              <b>Keep working on open pull requests</b>
+              <small>When CI fails or someone asks for changes on GitHub, lovecode pushes a fix to the same branch.</small>
             </div>
             <div className={s.rc}>
-              <input type="checkbox" className={s.sw} aria-label="Keep agents on pull requests" checked={opts.keepAgentsOnPrs} onChange={(e) => flip('keepAgentsOnPrs', e.target.checked, 'Agents on open pull requests')} />
+              <input type="checkbox" className={s.sw} aria-label="Keep working on open pull requests" checked={opts.keepAgentsOnPrs} onChange={(e) => flip('keepAgentsOnPrs', e.target.checked, 'Agents on open pull requests')} />
             </div>
           </div>
           <div className={s.row}>

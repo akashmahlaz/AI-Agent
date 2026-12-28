@@ -44,13 +44,6 @@ const DARK: typeof LIGHT = {
 }
 export type Palette = typeof LIGHT
 
-// The four agents. In the dark palette only the background changes, as in
-// the design.
-const AGENT_COLOR = { p1: '#c2552e', p2: '#3a54c9', p3: '#c23b6c', p4: '#2d8a52' }
-const AGENT_BG = { p1: '#ffe3d6', p2: '#dfe6ff', p3: '#ffdeea', p4: '#e2f3e8' }
-const AGENT_BG_DARK = { p1: '#3a2219', p2: '#1d2340', p3: '#3a1a27', p4: '#16301f' }
-export type AgentKey = keyof typeof AGENT_COLOR
-
 /** Everything an email part needs: colours, layout and how to make a link. */
 export interface Theme {
   c: Palette
@@ -262,21 +255,6 @@ export function Rows({ t, rows, total, fontSize = 14 }: { t: Theme; rows: [React
         )
       })}
     </T>
-  )
-}
-
-/** An agent's round letter mark. */
-export function Agent({ t, k, size = 24, font = 10.5 }: { t: Theme; k: AgentKey; size?: number; font?: number }) {
-  return (
-    <span
-      style={{
-        display: 'inline-block', width: size, height: size, lineHeight: size + 'px', borderRadius: '50%', textAlign: 'center',
-        font: `600 ${font}px/${size}px ${SANS}`, verticalAlign: 'middle',
-        background: (t.dark ? AGENT_BG_DARK : AGENT_BG)[k], color: AGENT_COLOR[k],
-      }}
-    >
-      {{ p1: 'P', p2: 'C', p3: 'T', p4: 'R' }[k]}
-    </span>
   )
 }
 

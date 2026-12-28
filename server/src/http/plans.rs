@@ -1,15 +1,15 @@
 //! What each plan includes, enforced when a task starts: tasks at once,
-//! workspace hours, which agents work, and members on a trial. The same
+//! workspace hours, and members on a trial. Every plan has the same agent. The same
 //! numbers as the pricing page's plan cards and compare table and the
 //! docs' workspace limits table.
 //!
-//! | Plan       | Tasks at once    | Hours a month          | Agents             | Members   |
-//! |------------|------------------|------------------------|--------------------|-----------|
-//! | Free       | 1                | 20, then wait for the 1st | Planner and Coder | 1         |
-//! | Pro        | 3                | 150, then extra hours  | the full team      | 1         |
-//! | Team       | 6 per member     | 250 per member, pooled | the full team      | any       |
-//! | Team trial | 6 per member     | 250 per member, pooled | the full team      | up to 10  |
-//! | Enterprise | set by policies  | sized to the agreement | the full team      | any       |
+//! | Plan       | Tasks at once    | Hours a month          | Members   |
+//! |------------|------------------|------------------------|-----------|
+//! | Free       | 1                | 20, then wait for the 1st | 1         |
+//! | Pro        | 3                | 150, then extra hours  | 1         |
+//! | Team       | 6 per member     | 250 per member, pooled | any       |
+//! | Team trial | 6 per member     | 250 per member, pooled | up to 10  |
+//! | Enterprise | set by policies  | sized to the agreement | any       |
 //!
 //! A trial that has ended counts as Free until someone picks a plan.
 //! Workspaces in a company (enterprise) account count as Enterprise.
@@ -74,11 +74,6 @@ impl Plan {
 
     /// Past the included hours, tasks keep going as extra hours (Free waits).
     pub fn extra_hours(self) -> bool {
-        !matches!(self, Plan::Free)
-    }
-
-    /// The Tester and Reviewer work on this plan (Free has the Planner and Coder).
-    pub fn full_team(self) -> bool {
         !matches!(self, Plan::Free)
     }
 
@@ -188,7 +183,7 @@ async fn list() -> Json<Value> {
                 "key": p.key(), "name": p.name(),
                 "tasksAtOnce": p.tasks_at_once().map(|(n, per)| json!({ "count": n, "perMember": per })),
                 "hours": p.hours().map(|(n, per)| json!({ "count": n, "perMember": per })),
-                "extraHours": p.extra_hours(), "fullTeam": p.full_team(),
+                "extraHours": p.extra_hours(),
                 "maxMembers": p.max_members(), "historyDays": p.history_days(),
             })
         })

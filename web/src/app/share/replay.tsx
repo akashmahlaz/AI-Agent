@@ -3,6 +3,7 @@
 // on screen below it. Playing speeds through the gaps between steps and
 // rests 1.7 seconds on each one, as the design does.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { Logo } from '@/components/logo'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { ACTOR, END, STEPS, VIEW, clock, stepAt, type Actor } from './share.data'
 import { Runs, Term } from './runs'
@@ -19,10 +20,11 @@ const PauseIc = () => (
   </svg>
 )
 
-/** An actor's round mark: an agent's letter, or the person's avatar. */
+/** An actor's mark: the logo, an own agent's letter, or the person's avatar. */
 export function ActorMark({ a, big }: { a: Actor; big?: boolean }) {
   if (a === 'U') return <span className="av" style={big ? { width: 28, height: 28, fontSize: 11 } : undefined}>{VIEW.initial}</span>
-  return <span className={'ag ' + ACTOR[a].cls}>{a}</span>
+  if (a === 'G') return <Logo size={big ? 24 : 20} />
+  return <span className={'ag ' + ACTOR[a].cls}>{ACTOR[a].name[0]}</span>
 }
 
 /**
@@ -149,7 +151,7 @@ export function Replay({ autoplay, run }: { autoplay: boolean; run: number }) {
               data-i={i}
               style={{ left: (st.t / END) * 100 + '%' }}
             >
-              {st.a === 'U' ? 'A' : st.a}
+              {st.a === 'U' ? 'A' : ''}
             </span>
           ))}
           <span className="knob" style={{ left: pct + '%' }} />

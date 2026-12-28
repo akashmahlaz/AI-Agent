@@ -218,28 +218,19 @@ pub(crate) async fn start_run(
             return Err(AppError::Forbidden(format!("none of your groups can open {r}; an admin can add it to one")));
         }
     }
-    // Who works it: the team led by the Planner, the one agent @mentioned,
-    // or (the workspace's single-agent setting) one agent alone.
-    let team = super::team::config(&state, member.workspace_id, user_id).await?;
+    // Who works it: the main agent, or the workspace's own agent the person
+    // @mentioned. An unattended run (the benchmark) takes no workspace rules
+    // that would stop it to ask.
     let mention = payload.agent.as_deref().map(str::trim).filter(|a| !a.is_empty());
-    let (agent, team) = match (team, mention) {
-        (Some(t), None) => (crate::agent::team::AgentSlot::built_in("P"), Some(t)),
-        (Some(t), Some(who)) => {
-            let slot = t.agent(who).cloned().ok_or_else(|| AppError::BadRequest(format!("no agent called {who} on this team")))?;
-            (Some(slot), Some(t))
-        }
-        (None, Some(who)) => {
-            let t = super::team::config_any(&state, member.workspace_id, user_id).await?;
-            let slot = t.agent(who).cloned().ok_or_else(|| AppError::BadRequest(format!("no agent called {who} on this team")))?;
-            (Some(slot), Some(t))
-        }
-        (None, None) => (None, None),
+    let team = match payload.solo {
+        Some(true) if mention.is_none() => None,
+        // Drawing screens follows the design's own rules.
+        _ if mention.is_none() && payload.design.as_ref().is_some_and(|d| d.solo()) => None,
+        _ => Some(super::team::config(&state, member.workspace_id, user_id).await?),
     };
-    // Drawing design options is one designer's job, not the whole team's.
-    let (agent, team) = match (&payload.design, mention) {
-        (Some(d), None) if d.solo() => (None, None),
-        _ if payload.solo == Some(true) && mention.is_none() => (None, None),
-        _ => (agent, team),
+    let agent = match mention {
+        Some(who) => Some(team.as_ref().and_then(|t| t.agent(who)).cloned().ok_or_else(|| AppError::BadRequest(format!("this workspace has no agent called {who}")))?),
+        None => None,
     };
     // An agent with its own route thinks with it.
     let (provider, model_id, access, reasoning_level) = match agent.as_ref().and_then(|a| team.as_ref()?.routes.get(&a.key)) {
@@ -297,7 +288,22 @@ pub(crate) async fn start_run(
         .bind(gate.wait.as_ref().map(|_| serde_json::to_value(RunRequest { conversation_id: Some(conversation_id), ..payload.clone() }).unwrap_or_default()))
         .execute(&state.db)
         .await?;
-        // persist the initial user message
+        // persist the initial user message (including any attachments so
+        // follow-up turns and reloads preserve images/sketches/files)
+        let mut user_parts = vec![
+            json!({ "type": "text-delta", "text": prompt }),
+            json!({ "type": "text-end", "text": "" }),
+        ];
+        if let Some(atts) = &payload.attachments {
+            for att in atts {
+                user_parts.push(json!({
+                    "type": "attachment",
+                    "url": att.url,
+                    "mimeType": att.mime_type,
+                    "name": att.name,
+                }));
+            }
+        }
         sqlx::query(
             "insert into messages (id, conversation_id, user_id, role, content, parts) values ($1, $2, $3, 'user', $4, $5)",
         )
@@ -305,7 +311,7 @@ pub(crate) async fn start_run(
         .bind(conversation_id)
         .bind(user_id)
         .bind(prompt)
-        .bind(json!([{ "type": "text-delta", "text": prompt }, { "type": "text-end", "text": "" }]))
+        .bind(Value::Array(user_parts))
         .execute(&state.db)
         .await?;
     } else {
@@ -399,6 +405,7 @@ pub(crate) async fn start_run(
         allowed_repos,
         workspace_id: Some(member.workspace_id),
         agent,
+        plan_only: payload.plan_only == Some(true),
         team,
         brief: None,
         parent_run_id: None,
@@ -625,10 +632,12 @@ pub async fn cancel_run(
     // Its starter, an admin, or someone who may stop tasks in their groups.
     let task = super::perm::task(&state, &auth, conversation, super::perm::TaskAccess::Stop).await?;
 
+    // Signal cooperative cancellation; the runner task flushes final events and
+    // removes itself from `state.agents` once finished so reconnecting SSE
+    // clients don't miss cleanup frames.
     if let Some(handle) = state.agents.get(&run_id) {
         handle.cancel();
     }
-    state.agents.remove(&run_id);
 
     sqlx::query(
         "update runs set status = 'cancelled', completed_at = $2, updated_at = now()

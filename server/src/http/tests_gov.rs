@@ -426,7 +426,7 @@ async fn company_keys_relay_drill_and_rules() {
     assert_eq!(o["tiles"]["handovers"], 1);
     assert_eq!(o["tiles"]["longestPauseMs"], 1400);
     // Requests are recorded with their cost from the key's prices.
-    relay::record(&st.db, Some(&gov), Some(c.ws), r, "openai", 200, std::time::Duration::from_millis(840), Some((1_000_000, 100_000))).await;
+    relay::record(&st.db, Some(&gov), Some(c.ws), Some(r), c.member.id, "openai", "m2", 200, std::time::Duration::from_millis(840), Some((1_000_000, 100_000)), None).await;
     let cost: i64 = sqlx::query_scalar("select cost_micros from provider_requests where run_id = $1 and status = 200").bind(r).fetch_one(&st.db).await.unwrap();
     assert_eq!(cost, 4_500_000);
     let Json(hl) = org_providers::health(State(st.clone()), h(&c.admin.token), Path(c.ws), Query(serde_json::from_value(json!({ "days": 30 })).unwrap())).await.unwrap();
@@ -642,7 +642,7 @@ async fn support_tickets_with_case_files_and_both_sides() {
     assert!(support::overview(State(st.clone()), h(&c.member.token), Path(c.ws)).await.is_err(), "admins only");
     let e = support::open_ticket(State(st.clone()), h(&c.admin.token), Path(c.ws), body(json!({ "sev": 2, "subject": " " }))).await.unwrap_err();
     assert!(e.to_string().contains("few words"));
-    let Json(t) = support::open_ticket(State(st.clone()), h(&c.admin.token), Path(c.ws), body(json!({ "sev": 2, "subject": "The Coder agent has been installing for 18 minutes", "task": conv, "items": ["task", "log"] }))).await.unwrap();
+    let Json(t) = support::open_ticket(State(st.clone()), h(&c.admin.token), Path(c.ws), body(json!({ "sev": 2, "subject": "The agent has been installing for 18 minutes", "task": conv, "items": ["task", "log"] }))).await.unwrap();
     let tid: Uuid = t["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(t["messages"][0]["attachment"]["items"], 2);
     assert!(t["promise"]["who"].as_str().unwrap().contains("Lena"));

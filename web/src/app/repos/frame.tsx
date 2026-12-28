@@ -181,7 +181,7 @@ export function ReposFrame({ home, children }: { home?: string; children: (api: 
             onInstall={() => {
               const url = S.live?.manageUrl
               if (url) window.open(url, '_blank', 'noopener')
-              else toast(S.live ? 'The GitHub App isn’t set up on this server yet' : 'Opens GitHub to install the app on kirana-labs')
+              else toast(S.live ? 'The GitHub App isn’t set up on this server yet' : 'Opens GitHub to install the app')
             }}
           />
         ) : (
@@ -275,7 +275,7 @@ function NoRepos({ onInstall }: { onInstall: () => void }) {
           </small>
           <ol>
             <li>
-              Install the app on <span className="mono">kirana-labs</span>
+              Install the app on your GitHub organization or account
             </li>
             <li>Pick the repositories, or start with one or two</li>
             <li>Choose which groups can start tasks in each</li>

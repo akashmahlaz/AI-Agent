@@ -147,6 +147,7 @@ async fn one(spec: &RunnerSpec, handle: &runner::RunHandle, ctx: &AgentContext, 
         workspace_id: spec.workspace_id,
         agent: None,
         team: None,
+        plan_only: false,
         brief: Some(brief),
         parent_run_id: Some(spec.run_id),
         gov: spec.gov.as_ref().map(|g| Arc::new(g.fork())),
@@ -176,7 +177,7 @@ async fn one(spec: &RunnerSpec, handle: &runner::RunHandle, ctx: &AgentContext, 
                     "tool-call-start" => {
                         answer.clear();
                         let name = data.and_then(|d| d.get("toolName")).and_then(Value::as_str).unwrap_or("").to_owned();
-                        if matches!(name.as_str(), "write_file" | "apply_patch" | "create_file") {
+                        if matches!(name.as_str(), "write_file" | "edit_file" | "apply_patch") {
                             edited = true;
                             checked_after_edit = false;
                             last_exit = None;

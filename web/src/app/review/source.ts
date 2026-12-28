@@ -1,5 +1,6 @@
 // Builds what the review screen shows, either from the sample data or from
 // a real task: its messages, its diff and its new files.
+import { agentOfKey, isMain } from '@/app/team'
 import { NAME } from '@/lib/brand'
 import { applyParts, emptyStream, type Block } from '@/lib/stream'
 import type { ConversationDetail, Message } from '@/lib/queries'
@@ -88,13 +89,13 @@ export interface TeamView {
   checkRuns: { command: string; status: string; passed: number; failed: number; durationMs: number | null; summary: string }[]
   review: { verdict?: string; summary?: string; attention?: { title: string; detail?: string; path?: string; line?: number }[]; by?: string } | null
   summary: string[] | null
-  /** The Tester's attempts to break the change. */
+  /** The attempts to break the change. */
   breaks?: { title: string; how: string; test: string | null; broke: boolean; fixed: boolean }[]
   /** The task's runs: the top-level ones' time is how long the agents worked. */
   runs?: { parentRunId: string | null; ms: number | null }[]
 }
 
-/** A line note from the Reviewer or a person (GET …/review-comments). */
+/** A line note from the review or a person (GET …/review-comments). */
 export interface ApiNote {
   id: string
   path: string
@@ -108,8 +109,8 @@ export interface ApiNote {
   name: string | null
 }
 
-const AGENT_NAMES: Record<string, string> = { P: 'Planner', C: 'Coder', T: 'Tester', R: 'Reviewer' }
-const whoOf = (key: string | null | undefined): Who => (key && key in AGENT_NAMES ? (key as Who) : 'G')
+/** lovecode, or the workspace's own agent with its name. */
+const whoOf = (key: string | null | undefined): { who: Who; name?: string } => (isMain(key) ? { who: 'G' } : { who: 'O', name: agentOfKey(key).name })
 
 /** The diff line a note sits on: the new line, or the removed one on the left. */
 function lineFor(files: DiffFile[], path: string, line: number, side: string) {
@@ -187,18 +188,17 @@ export function buildReal(
   const replies = msgs.filter((m) => m.role === 'assistant')
   const relay: ReviewModel['relay'] = []
   if (ask) relay.push({ who: 'A', time: clock(ask.createdAt), text: firstParagraph(ask.content) })
-  // Each agent's turn says what it did (its steps in a row are one entry);
-  // replies from before the team read as the agent.
+  // Each reply says what it did; an own agent's replies in a row are one entry.
   for (const m of replies) {
     const text = firstParagraph(replyText(m))
     if (!text) continue
     const who = whoOf(m.agentKey)
     const prev = relay[relay.length - 1]
-    if (prev && prev.who === who && who !== 'G') {
+    if (prev && who.who === 'O' && prev.name === who.name) {
       prev.text = text
       continue
     }
-    relay.push({ who, name: who === 'G' ? (m.agentKey ? m.agentKey : 'Agent') : AGENT_NAMES[who], time: clock(m.createdAt), text })
+    relay.push({ ...who, time: clock(m.createdAt), text })
   }
   const files = changes?.repo ? parseGitDiff(changes.diff) : []
   for (const p of changes?.untracked ?? []) {
@@ -212,7 +212,7 @@ export function buildReal(
   for (const m of replies) opened = findPullUrl(replyText(m)) ?? opened
   const base = conv.branch ?? branches?.default ?? 'main'
   const last = replies.at(-1)
-  // What the Tester recorded, newest first per command.
+  // The test runs recorded, newest first per command.
   const runs = team?.checkRuns ?? []
   const byCommand = new Map<string, TeamView['checkRuns'][number]>()
   for (const c of runs) if (!byCommand.has(c.command)) byCommand.set(c.command, c)
@@ -222,23 +222,23 @@ export function buildReal(
     ok: c.status === 'passed',
   }))
   const tests = recorded.length ? [...byCommand.values()].reduce((n, c) => n + c.passed, 0) : null
-  // The Reviewer's verdict: what deserves a person's eyes, linked to its line.
+  // The review's verdict: what deserves a person's eyes, linked to its line.
   const attention: ReviewModel['attention'] = (team?.review?.attention ?? []).map((a, i) => {
     const l = a.path && a.line ? lineFor(files, a.path, a.line, 'RIGHT') : undefined
     return { key: 'r' + i, text: a.title, where: a.detail ?? (a.path ? `${a.path}${a.line ? ':' + a.line : ''}` : ''), go: l ? 'Go to line' : '', lineId: l?.id }
   })
-  // Line notes from the Reviewer and from people, on the lines they name.
+  // Line notes from the review and from people, on the lines they name.
   const notes: Note[] = []
   for (const n of apiNotes) {
     const l = lineFor(files, n.path, n.line, n.side)
     if (!l) continue
-    const who: Who = n.author === 'person' ? 'A' : whoOf(n.agent ?? 'R')
+    const who = n.author === 'person' ? { who: 'A' as const } : whoOf(n.agent)
     const state: Note['state'] = n.state === 'resolved' ? 'resolved' : n.state === 'fixed' ? 'fixed' : n.author === 'person' ? 'pending' : n.severity === 'note' ? 'info' : 'open'
     notes.push({
       id: n.id,
       lineId: l.id,
       state,
-      msgs: [{ who, text: n.body }],
+      msgs: [{ ...who, text: n.body }],
       actions:
         n.author === 'agent' && state !== 'resolved' && state !== 'fixed'
           ? [

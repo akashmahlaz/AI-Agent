@@ -1,3 +1,5 @@
+import { NAME } from '@/lib/brand'
+import { Logo } from '@/components/logo'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ATTEMPTS, type Attempt, type LogLine, type Target } from './security.data'
 
@@ -169,16 +171,8 @@ export function EscapeLab() {
               </div>
               <div className="crew">
                 <div>
-                  <span className="agent a-plan">P</span>Planner
-                </div>
-                <div>
-                  <span className="agent a-code">C</span>Coder
-                </div>
-                <div>
-                  <span className="agent a-test">T</span>Tester
-                </div>
-                <div>
-                  <span className="agent a-review">R</span>Reviewer
+                  <Logo size={18} />
+                  {NAME}
                 </div>
               </div>
             </div>

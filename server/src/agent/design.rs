@@ -1,6 +1,6 @@
 //! Design mode: the agents draw UI options as artboards on a canvas
 //! instead of changing the app's code, and the picked option is saved in
-//! the repository so the build (and the Reviewer) work from it.
+//! the repository so the build works from it.
 //!
 //! Everything lives in the task's workspace under `.lovecode/`:
 //!
@@ -492,7 +492,7 @@ fn write_handoff(ws: &Workspace, m: &Manifest, id: &str) -> Result<()> {
          - Build this screen in the app's own stack and components (see `.lovecode/design-system.json`), not by pasting the HTML.\n\
          - Match layout, spacing, type and color exactly; reuse existing tokens before adding new ones.\n\
          - Keep every state the artboard shows (empty, hover, error) and make it responsive.\n\
-         - The Reviewer compares the result with this artboard.\n",
+         - Compare the result with this artboard before you finish.\n",
     );
     std::fs::write(dir(ws, &m.slug)?.join("HANDOFF.md"), text)?;
     Ok(())
@@ -640,7 +640,16 @@ fn canvas(ws: &Workspace, input: &Value) -> Result<Value> {
         if a.html.len() > MAX_ARTBOARD_BYTES {
             bail!("artboard {} is too large ({} bytes, max {MAX_ARTBOARD_BYTES})", a.name, a.html.len());
         }
-        if a.html.to_ascii_lowercase().contains("<script") {
+        if !a.html.contains('<') || a.html.contains(super::runner::CUT_FROM_HISTORY) {
+            bail!("artboard {} needs its complete HTML: read its saved file first, then send the whole page", a.name);
+        }
+        let html_lower = a.html.to_ascii_lowercase();
+        if html_lower.contains("<script>")
+            || html_lower.contains("<script ")
+            || html_lower.contains("<script\t")
+            || html_lower.contains("<script\n")
+            || html_lower.contains("<script/")
+        {
             bail!("artboard {} has a <script>; artboards are static HTML and CSS", a.name);
         }
         let id = match a.id.as_deref().map(slugify) {
@@ -699,8 +708,13 @@ fn canvas(ws: &Workspace, input: &Value) -> Result<Value> {
         "slug": slug,
         "path": format!("{ROOT}/{slug}"),
         "artboards": written,
+        "totalArtboards": m.artboards.len(),
         "version": m.version,
-        "note": "The canvas is open for the person. Tell them in one or two lines what each option does differently and which you'd pick."
+        "note": format!(
+            "Saved {} artboard(s) to canvas `{slug}` ({} total on canvas). If you have more planned screens or options left to draw, keep calling `design_canvas` with mode \"merge\" and slug \"{slug}\" right now. Only write your final 2-3 sentence summary once every planned screen is drawn.",
+            written.len(),
+            m.artboards.len()
+        )
     }))
 }
 
@@ -754,7 +768,7 @@ pub fn prompt(req: &DesignReq, ws: &Workspace, has_repo: bool) -> String {
                 "The person picked screens to build. Read `{ROOT}/{slug}/HANDOFF.md` and these artboards first: {}. \
                  Build them in the app's real code with its own components and tokens (`{SYSTEM_FILE}`), matching each artboard's layout, spacing, type and color exactly, responsive, with every state it shows, \
                  and wire the flow between them where the artboards link (`data-go`). \
-                 Don't paste the artboards' HTML into the app. The Reviewer checks the result against each artboard and lists any visible differences.",
+                 Don't paste the artboards' HTML into the app. Before you finish, check the result against each artboard and fix any visible difference.",
                 list.join(", ")
             ));
         }
@@ -766,7 +780,7 @@ pub fn prompt(req: &DesignReq, ws: &Workspace, has_repo: bool) -> String {
                  Give each element meaningful class names. Device: {device}.\n\
                  The person watches the canvas while you draw, so call `design_canvas` once per artboard, in the order a person meets the screens, with mode merge and the same slug every time. \
                  Put each artboard in a `group` (a canvas row such as \"Flow\" or \"Options for Pay\"), and set `links` to the screens it leads to so the canvas draws the flow. \
-                 On every element that leads to another screen (a button, a card, a tab), add `data-go=\"<artboard id>\"` so the person can tap through it when they press Play. Use real <input> and <button> elements so fields take typing, and put `data-go` on a form too when submitting it moves on. \
+                 On every element that leads to another screen (a button, a card, a tab), add `data-go=\"<artboard id>\"` so the person can tap through it when they press Play. Everything fits its screen: no text overlaps, is cut off or runs past the edge, and a fixed bottom bar leaves room above it. Use real <input> and <button> elements so fields take typing, and put `data-go` on a form too when submitting it moves on. \
                  Keep each artboard compact, under about 12,000 characters of HTML, so one call always fits in a reply: one short <style> block, no repeated inline styles, no long SVG paths. If a call is cut off or fails, draw that artboard again, shorter, and go on with the rest. \
                  {kind}\n"
             ));
@@ -981,10 +995,14 @@ struct DraftCall {
     sent: Vec<usize>,
 }
 
+/// How much more of a page is written before the canvas is sent the rest: a
+/// line or two, so the person sees it being drawn rather than arriving whole.
+const DRAFT_EVERY: usize = 240;
+
 impl Drafts {
     pub fn feed(&mut self, id: &str, args: &str) -> Vec<Value> {
         let call = self.calls.entry(id.to_owned()).or_default();
-        if call.seen != 0 && args.len() < call.seen + 1_500 {
+        if call.seen != 0 && args.len() < call.seen + DRAFT_EVERY {
             return Vec::new();
         }
         call.seen = args.len();
@@ -998,6 +1016,11 @@ impl Drafts {
             while call.sent.len() <= i {
                 call.sent.push(usize::MAX);
             }
+            // Nothing to show until its page starts: the frame's size and name
+            // are known by then, so it never opens at the wrong size.
+            if html.is_empty() {
+                continue;
+            }
             let from = if call.sent[i] == usize::MAX { 0 } else { call.sent[i] };
             if call.sent[i] != usize::MAX && html.len() <= from {
                 continue;
@@ -1006,11 +1029,13 @@ impl Drafts {
             while !html.is_char_boundary(start) {
                 start -= 1;
             }
+            let (w, h) = device_size(a.get("device").and_then(Value::as_str).unwrap_or("desktop"));
             out.push(json!({ "type": "data-design-draft", "data": {
                 "toolCallId": id, "slug": slug, "title": title, "i": i,
                 "id": a.get("id").and_then(Value::as_str).map(slugify),
                 "name": a.get("name"), "device": a.get("device"), "group": a.get("group"),
-                "width": a.get("width"), "height": a.get("height"),
+                "width": a.get("width").and_then(Value::as_u64).unwrap_or(w.into()),
+                "height": a.get("height").and_then(Value::as_u64).unwrap_or(h.into()),
                 "from": start, "append": &html[start..],
             } }));
             call.sent[i] = html.len();

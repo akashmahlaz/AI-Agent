@@ -20,7 +20,9 @@ import { MenuButton, StateMenu, Svg, WarnIc, useRichToast } from './team-base'
 import { Columns, ListView, SkeletonColumns } from './columns'
 import { FilterBar, NO_FILTERS, filterCount, passes, type Filters } from './filters'
 import { Panel } from './panel'
-import { ACTIVITY, AG, COLS, COMMENTS, PEOPLE, SCRIPT, TASKS, ME, first, setDirectory, type Activity, type Col, type Comment, type Task } from './board.data'
+import { NAME } from '@/lib/brand'
+import { agentOfKey } from '@/app/team'
+import { ACTIVITY, COLS, COMMENTS, PEOPLE, SCRIPT, TASKS, ME, first, setDirectory, type Activity, type Col, type Comment, type Task } from './board.data'
 
 const STATES = [
   ['live', 'Live board'],
@@ -172,7 +174,7 @@ export function BoardPage() {
         <>
           <span className="dotg" />
           <span>
-            Tester finished <b>{m.t}</b>. It moved to Ready for review.
+            <b>{m.t}</b> is finished. It moved to Ready for review.
           </span>
         </>,
         3600,
@@ -182,7 +184,7 @@ export function BoardPage() {
         <>
           <span className="sdot" />
           <span>
-            {AG[m.q[0]].name} on <b>{m.t}</b> has a question for {first(m.own)}.
+            {agentOfKey(m.q[0]).name} on <b>{m.t}</b> has a question for {first(m.own)}.
           </span>
         </>,
         3600,
@@ -275,14 +277,14 @@ export function BoardPage() {
               <>
                 <span className="dotg" />
                 <span>
-                  Tester finished <b>Fix the flaky login test</b>. It moved to Ready for review.
+                  <b>Fix the flaky login test</b> is finished. It moved to Ready for review.
                 </span>
               </>
             ) : (
               <>
                 <span className="sdot" />
                 <span>
-                  Planner on <b>Retry failed webhooks</b> has a question for Priya.
+                  {NAME} on <b>Retry failed webhooks</b> has a question for Priya.
                 </span>
               </>
             ),
@@ -338,11 +340,11 @@ export function BoardPage() {
       flip(
         () =>
           setTasks((ts) =>
-            ts.map((x) => (x.id === t.id ? { ...x, s: 'run', q: undefined, ag: { ...x.ag, [who]: 'busy' }, steps: [AG[who].name + ' · picking the task back up'], si: 0 } : x)),
+            ts.map((x) => (x.id === t.id ? { ...x, s: 'run', q: undefined, steps: ['Picking the task back up'], si: 0 } : x)),
           ),
         t.id,
       )
-      toast(`${AG[who].name} got your answer and is working again`)
+      toast(`${agentOfKey(who).name} got your answer and is working again`)
       return
     }
     const next = [...(comments[t.id] ?? []), [ME, a, 'now'] as Comment, [who, 'Thanks. Carrying on with that.', 'now'] as Comment]
@@ -351,11 +353,11 @@ export function BoardPage() {
     flip(
       () =>
         setTasks((ts) =>
-          ts.map((x) => (x.id === t.id ? { ...x, s: 'run', ag: { ...x.ag, [who]: 'busy' }, steps: [AG[who].name + ' · picking the task back up', ...(x.steps ?? [])], si: 0 } : x)),
+          ts.map((x) => (x.id === t.id ? { ...x, s: 'run', steps: ['Picking the task back up', ...(x.steps ?? [])], si: 0 } : x)),
         ),
       t.id,
     )
-    toast(`${AG[who].name} got your answer and is working again`)
+    toast(`${agentOfKey(who).name} got your answer and is working again`)
   }
   const comment = (v: string) => {
     const t = shown
@@ -367,7 +369,7 @@ export function BoardPage() {
         (r) => {
           setComments((c) => ({ ...c, [t.id]: [...(c[t.id] ?? []).slice(0, -1), toComment(r.comment)] }))
           if (r.mentioned.length) toast(`${PEOPLE[r.mentioned[0]!]?.name ?? 'They'} will see this in their inbox`)
-          else if (r.agentAsked) toast(`${AG[r.agentAsked.agent as keyof typeof AG]?.name ?? 'The agent'} will reply here`)
+          else if (r.agentAsked) toast(`${agentOfKey(r.agentAsked.agent).name} will reply here`)
         },
         (e: unknown) => {
           setComments((c) => ({ ...c, [t.id]: (c[t.id] ?? []).slice(0, -1) }))
@@ -376,11 +378,10 @@ export function BoardPage() {
       )
       return
     }
-    const ag = v.match(/@(Planner|Coder|Tester|Reviewer)/)
+    const ag = v.includes('@' + NAME)
     const ppl = v.match(/@([A-Z][a-zá]+(?: [A-Z][a-z]+)?)/g)
     if (ag) {
-      const k = ag[1]![0] as keyof typeof AG
-      later(() => setComments((c) => ({ ...c, [t.id]: [...(c[t.id] ?? []), [k, 'On it. I\u2019ll reply here when it\u2019s done.', 'now']] })), 1100)
+      later(() => setComments((c) => ({ ...c, [t.id]: [...(c[t.id] ?? []), ['main', 'On it. I\u2019ll reply here when it\u2019s done.', 'now']] })), 1100)
     } else if (ppl) toast(`${ppl[0]!.slice(1)} will see this in their inbox`)
   }
 
@@ -423,9 +424,9 @@ export function BoardPage() {
           <b>Board</b>
           <small>{sub}</small>
         </div>
-        <span className="live" title="The board updates itself as agents work">
+        <span className="live" title="The board updates itself as work moves">
           <i />
-          <span className="lt">Live · cards move when the agents do</span>
+          <span className="lt">Live · cards move as the work does</span>
         </span>
         <div className="seg" role="group" aria-label="View">
           <button type="button" aria-pressed={view === 'board'} onClick={() => setView('board')}>
@@ -520,7 +521,7 @@ export function BoardPage() {
             </div>
             <h2>Your team's work will show up here</h2>
             <p>
-              When anyone in {wsName} starts a task, its card appears and moves on its own: from Running, to Needs you when an agent has a question, to Ready for review, to Merged.
+              When anyone in {wsName} starts a task, its card appears and moves on its own: from Running, to Needs you when there is a question for you, to Ready for review, to Merged.
             </p>
             <div className="acts">
               <Link className="btn pri" to="/chat">

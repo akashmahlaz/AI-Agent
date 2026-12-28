@@ -12,39 +12,6 @@ import s from './states.module.css'
 
 export { s, cx, Icon, route }
 
-/* ---------- agents ---------- */
-
-export type Agent = 'p' | 'c' | 't' | 'r'
-export const AGENTS: Record<Agent, { letter: string; name: string; cls: string }> = {
-  p: { letter: 'P', name: 'Planner', cls: s.p1! },
-  c: { letter: 'C', name: 'Coder', cls: s.p2! },
-  t: { letter: 'T', name: 'Tester', cls: s.p3! },
-  r: { letter: 'R', name: 'Reviewer', cls: s.p4! },
-}
-const ORDER: Agent[] = ['p', 'c', 't', 'r']
-
-/** An agent's round mark, as used in turns, steps and queues. */
-export function AgentTag({ a, className }: { a: Agent; className?: string }) {
-  return <span className={cx(s.tag, AGENTS[a].cls, className)}>{AGENTS[a].letter}</span>
-}
-
-export type Seat = '' | 'busy' | 'off'
-export type TeamState = Record<Agent, Seat>
-export const team = (p: Seat, c: Seat, t: Seat, r: Seat): TeamState => ({ p, c, t, r })
-
-/** The overlapped team in the top bar: busy agents pulse, idle ones are grey. */
-export function Team({ state }: { state: TeamState }) {
-  return (
-    <div className={s.team}>
-      {ORDER.map((a) => (
-        <span key={a} className={cx(AGENTS[a].cls, state[a] === 'busy' && s.busy, state[a] === 'off' && s.off)}>
-          {AGENTS[a].letter}
-        </span>
-      ))}
-    </div>
-  )
-}
-
 /* ---------- small things ---------- */
 
 export function Spin({ still, className, style }: { still?: boolean; className?: string; style?: CSSProperties }) {
@@ -108,7 +75,6 @@ export function TopBar({
   branch,
   extra,
   status,
-  team: seats,
   review,
   pr,
   right,
@@ -122,7 +88,6 @@ export function TopBar({
   /** A second plain part instead of a branch ("started by Meera Iyer"). */
   extra?: string
   status?: ReactNode
-  team?: TeamState
   review?: [add: number, del: number]
   /** Open PR: `false` greyed out, a string is its tooltip while greyed out, `true` live. */
   pr?: boolean | string
@@ -148,7 +113,6 @@ export function TopBar({
           {status && <>·{status}</>}
         </small>
       </div>
-      {seats && <Team state={seats} />}
       {review && (
         <Link className={s.review} to="/review/$id" params={{ id: 'sample' }}>
           <span className={s.lbl}>Review</span>
@@ -199,16 +163,8 @@ export function You({ children, className }: { children: ReactNode; className?: 
   return <div className={cx(s.u, className)}>{children}</div>
 }
 
-export function Turn({ a, children, appear }: { a: Agent; children: ReactNode; appear?: boolean }) {
-  return (
-    <div className={cx(s.turn, appear && s.appear)}>
-      <div className={s.who}>
-        <AgentTag a={a} />
-        {AGENTS[a].name}
-      </div>
-      {children}
-    </div>
-  )
+export function Turn({ children, appear }: { children: ReactNode; appear?: boolean }) {
+  return <div className={cx(s.turn, appear && s.appear)}>{children}</div>
 }
 
 export type Mark = 'ok' | 'no' | 'wait'
@@ -443,7 +399,7 @@ export function Composer({
       <textarea
         ref={ta}
         rows={1}
-        placeholder={mode === 'empty' ? 'Describe a task for the team' : 'Ask for a change, or @mention an agent'}
+        placeholder={mode === 'empty' ? 'Describe a task' : 'Ask for a change'}
         aria-label="Message"
         value={value}
         onChange={(e) => {
@@ -462,10 +418,6 @@ export function Composer({
           <span className={s.mono} style={{ fontSize: '12.5px' }}>
             {branch}
           </span>
-        </button>
-        <button type="button" className={cx(s.chip, s.agents)}>
-          <Icon n="team" />
-          Team · 4
         </button>
         <span className={s.sp} />
         <button type="button" className={cx(s.chip, s.effort)}>

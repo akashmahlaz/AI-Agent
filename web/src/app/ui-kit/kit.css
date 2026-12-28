@@ -141,19 +141,11 @@
 @keyframes kit-sp { to { transform: rotate(1turn); } }
 .kit .dotg { width: 8px; height: 8px; border-radius: 50%; background: var(--add); margin: 0 auto; }
 
-/* the four agents: P Planner, C Coder, T Tester, R Reviewer. The colour
-   classes are the designs' own; the mark is .kit-ag (pages use .ag for other
-   things, like the overview's agent dots). */
+/* soft tints for letter marks: the workspace's own agents, groups and roles */
 .kit .p1 { background: #ffe3d6; color: #c2552e; } .kit .p2 { background: #dfe6ff; color: #3a54c9; }
 .kit .p3 { background: #ffdeea; color: #c23b6c; } .kit .p4 { background: #e2f3e8; color: #2d8a52; }
 .dark .kit .p1 { background: #3a2219; color: #ff9b73; } .dark .kit .p2 { background: #1d2340; color: #8fa6ff; }
 .dark .kit .p3 { background: #3a1a27; color: #ff8fb8; } .dark .kit .p4 { background: #16301f; color: #6ee0a0; }
-.kit .kit-ag { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font: 600 9.5px var(--sans); flex: none; }
-.kit .kit-team { display: flex; padding-left: 7px; }
-.kit .kit-team .kit-ag { border: 2px solid var(--card); margin-left: -7px; position: relative; width: 22px; height: 22px; }
-.kit .kit-team .kit-ag.busy::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid currentColor; opacity: .5; animation: kit-pulse 1.8s ease-out infinite; }
-.kit .kit-team .kit-ag.off { opacity: .35; }
-@keyframes kit-pulse { from { transform: scale(.85); opacity: .6; } to { transform: scale(1.25); opacity: 0; } }
 /* a sealed secret: only its last characters are ever shown */
 .kit .sealed { font: 12.5px var(--mono); color: var(--faint); letter-spacing: .04em; }
 

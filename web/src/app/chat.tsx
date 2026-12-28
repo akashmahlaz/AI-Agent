@@ -1,6 +1,7 @@
 // The main column of the main window: the top bar, then the New task page
 // or the task thread with the composer docked under it. Holds the run: it
 // starts runs, follows their event stream and stops them.
+import { useFullWidth } from '@/lib/sidebar'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
@@ -14,15 +15,17 @@ import { reasoningFor, type ReasoningLevel } from '@/lib/reasoning'
 import { Composer, type Attachment } from './composer'
 import { EmptyState } from './empty-state'
 import { ChatList, liveTurns, type AnswerFn, type ChatActions } from './thread'
-import { learnAgent, mentionedAgent, type Role } from './team'
+import { learnAgent, mentionedAgent } from './team'
 import { RunStateCard } from './run-state'
 import { TopBar, type ChangeCounts } from './top-bar'
 import { REPO_RE } from './pickers'
+import { arriveNext, takeArrival } from './arrive'
+import { shapeOf, Sketching } from './design/sketching'
 import { findPr } from './reply'
 import { savePref } from '@/lib/prefs'
 import type { DesignRun } from '@/lib/design'
 import type { DesignMode } from './composer'
-import { ThreadDock, submitDrafts } from './delta/dock'
+import { steer, ThreadDock, submitDrafts } from './delta/dock'
 import { SelectionComment } from './delta/comments'
 import { useThread } from './delta/use-thread'
 
@@ -41,7 +44,7 @@ export interface ChatProps {
   outbox?: { prompt: string; design?: DesignRun; n: number }
   /** The task's designs, for the composer's Design option. */
   designs?: { slug: string; title: string }[]
-  /** Whether the team is working, for the design canvas. */
+  /** Whether the agent is working, for the design canvas. */
   onBusy?: (busy: boolean) => void
   /** Every event of the run, as it arrives (the canvas draws from them). */
   onEvents?: (events: MessagePart[]) => void
@@ -57,11 +60,11 @@ export interface ChatProps {
   /** Design mode's line above the box (what the designer is doing, ideas,
    * the build bar), given the run's stop and a way to fill the box. */
   designAbove?: (api: { busy: boolean; stop: () => void; seed: (text: string) => void }) => ReactNode
-  /** Shown at the end of the conversation (the design handed to the team). */
+  /** Shown at the end of the conversation (the design being built). */
   afterThread?: ReactNode
   /** Design mode's column beside the canvas: its Chat and Design files
    * tabs, and the files list when that tab is open. */
-  designSide?: { tabs: ReactNode; files: ReactNode | null }
+  designSide?: { tabs: ReactNode; files: ReactNode | null; folded: boolean }
 }
 
 interface TeamView {
@@ -82,7 +85,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
   const conversationId = conversation?._id
   const messages = useMemo(() => conversation?.messages ?? [], [conversation])
   const navigate = useNavigate()
-  const [pending, setPending] = useState<{ prompt: string } | null>(null)
+  const [pending, setPending] = useState<{ prompt: string; design?: DesignRun } | null>(null)
   const [stream, setStream] = useState<StreamState | null>(null)
   const [activeRun, setActiveRun] = useState<string | null>(runId ?? null)
   // When the current run started, for "Working 12s". A run joined on load
@@ -93,6 +96,10 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
   })
   const [error, setError] = useState<string | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
+  // What was sent last, so Retry asks the same way: a design stays a design.
+  const lastSent = useRef<{ prompt: string; design?: DesignRun } | null>(null)
+  // Coming from the New task page with Design on: the column slides in.
+  const [arriving] = useState(() => !!conversationId && takeArrival())
   const { data: providers } = useQuery(providersQuery)
   const models = useMemo(() => (providers?.profiles ?? []).flatMap((p) => p.models.map((m) => `${p.provider}/${m}`)), [providers])
   const [model, setModel] = useState('')
@@ -207,7 +214,8 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
 
   async function send(prompt: string, design?: DesignRun) {
     setError(null)
-    setPending({ prompt })
+    setPending({ prompt, design })
+    lastSent.current = { prompt, design }
     setRunStart(Date.now())
     const attached = files.filter((f) => f.url)
     try {
@@ -224,13 +232,14 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
         branch: chosenRepo ? base || undefined : undefined,
         work_branch: chosenRepo ? workBranch || undefined : undefined,
         channel: 'coding',
-        // "@Tester run the suite again" asks that agent alone.
+        // "@Name …" asks an agent the workspace made, alone.
         agent: conversationId ? mentionedAgent(prompt) : undefined,
         design,
         attachments: attached.length ? attached.map((f) => ({ url: f.url!, mimeType: f.type || undefined, name: f.name })) : undefined,
       })
       setFiles([])
       if (!conversationId) {
+        if (design) arriveNext()
         // A design run opens Design mode on the new task.
         await navigate({ to: '/chat/$id', params: { id: run.conversation_id }, search: { run: run.run_id, design: design ? 'new' : undefined } })
         return
@@ -238,6 +247,8 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
       setActiveRun(run.run_id)
     } catch (e) {
       setPending(null)
+      // Nothing was sent: the words go back in the box.
+      setSeed((s) => ({ text: prompt, n: (s?.n ?? 0) + 1 }))
       setError(e instanceof Error ? e.message : 'Could not start the run')
     }
   }
@@ -263,22 +274,31 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
     // send reads the current state when called.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [outbox, busy])
+  const drawing = !!designing
+  const drawingSlug = designing?.slug ?? null
   const actions = useMemo<ChatActions | undefined>(() => {
     if (!conversationId) return undefined
     const lastPrompt = messages.findLast((m) => m.role === 'user')?.content
+    // In Design mode the designer goes on, never the coding agent.
+    const again = (prompt: string) => {
+      const sent = lastSent.current
+      if (sent?.prompt === prompt && sent.design) return sent.design
+      if (!drawing) return undefined
+      return drawingSlug ? ({ action: 'refine', slug: drawingSlug } as const) : ({ action: 'explore', kind: 'flow', options: 1, device: 'auto' } as const)
+    }
     return {
       confirm: (id, choice) => {
         void post(`/agent/conversations/${conversationId}/confirm`, { confirmationId: id, choice })
           .then(() => {
-            if (choice.toLowerCase() === 'continue') void send('Continue from where you stopped.')
+            if (choice.toLowerCase() === 'continue') void send('Continue from where you stopped.', again(''))
           })
           .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not send your choice'))
       },
-      retry: () => lastPrompt && void send(lastPrompt),
+      retry: () => lastPrompt && void send(lastPrompt, again(lastPrompt)),
     }
     // send is recreated each render but only reads current state when called.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationId, messages])
+  }, [conversationId, messages, drawing, drawingSlug])
   // Escape stops the running reply, even while typing the next message.
   // A menu or panel that handles Escape first marks the event as used.
   useEffect(() => {
@@ -288,25 +308,16 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
     return () => document.removeEventListener('keydown', onKey)
   }, [activeRun])
 
-  const empty = messages.length === 0 && !pending && !stream
+  // A new design keeps its canvas on screen until the task opens on it.
+  const starting = !conversationId && !!pending?.design
+  const empty = messages.length === 0 && (!pending || starting) && !stream
 
   const pr = useMemo(() => findPr(messages), [messages])
   const live = useMemo(() => {
     if (stream) return liveTurns(stream, busy)
-    // Sent, and the run is starting: the Planner picks it up.
+    // Sent, and the run is starting.
     return busy ? liveTurns(emptyStream(), true) : null
   }, [stream, busy])
-  // Who works now: every agent the server says is busy (several at once),
-  // or, for a reply without agent tags, whoever is speaking.
-  const working = useMemo<Role[] | null>(() => {
-    if (!busy) return null
-    const tagged = Object.entries(stream?.agents ?? {})
-      .filter(([, st]) => st === 'busy')
-      .map(([r]) => r as Role)
-    if (tagged.length) return tagged
-    return [live?.[live.length - 1]?.role ?? 'planner']
-  }, [busy, stream, live])
-
   // The task's team state: a question still waiting after a reload, and
   // while the team works on without this page following its stream, the
   // thread refreshes as the agents save their steps.
@@ -335,10 +346,12 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
   // New task page: Design on shows the canvas around the box.
   const [newDesign, setNewDesign] = useState<{ on: boolean; text: string }>({ on: false, text: '' })
 
+  useFullWidth(!!designing || (empty && newDesign.on))
+
   const composer = (
     <Composer
       busy={busy}
-      placeholder={designing ? (designing.slug ? 'Ask the designer for a change' : 'Describe what to design') : empty ? 'Describe a task for the team' : 'Ask for a change, or @mention an agent'}
+      placeholder={designing ? (designing.slug ? 'Ask the designer for a change' : 'Describe what to design') : empty ? 'Describe a task' : 'Ask for a change'}
       seed={seed}
       models={models}
       model={model}
@@ -375,6 +388,15 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
       onRemoveFile={(key) => setFiles((f) => f.filter((x) => x.key !== key))}
       onSend={(p, d) => void send(p, d)}
       onStop={() => activeRun && void cancelRun(activeRun)}
+      onSteer={
+        conversationId && activeRun
+          ? (text) =>
+              steer(conversationId, text).catch((e: unknown) => {
+                setError(e instanceof Error ? e.message : 'Could not send')
+                throw e
+              })
+          : undefined
+      }
       designs={designs}
       designing={designing}
       onDesignMode={onDesignMode}
@@ -383,7 +405,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
   )
 
   return (
-    <div className={designing && !empty ? 'col designing' : empty && newDesign.on ? 'col newdesign' : 'col'}>
+    <div className={designing && !empty ? `col designing${designSide?.folded ? ' folded' : ''}${arriving ? ' arriving' : ''}` : empty && newDesign.on ? 'col newdesign' : 'col'}>
       <TopBar
         extra={extra}
         task={
@@ -393,7 +415,6 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
                 busy,
                 runStart,
                 pr,
-                working,
                 counts,
                 panelOpen: !!panel?.open,
                 onReview: () => panel?.onReview(),
@@ -403,7 +424,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
             : null
         }
       />
-      {empty && newDesign.on && <NewCanvas text={newDesign.text} />}
+      {empty && newDesign.on && <NewCanvas text={pending?.prompt ?? newDesign.text} busy={starting} />}
       {empty ? (
         <EmptyState
           composer={composer}
@@ -441,7 +462,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
                 stop: () => activeRun && void cancelRun(activeRun),
                 seed: (text) => setSeed((x) => ({ text, n: (x?.n ?? 0) + 1 })),
               })}
-            {conversationId && !designing && <ThreadDock id={conversationId} busy={busy || !!shared.data?.running} />}
+            {conversationId && <ThreadDock id={conversationId} busy={busy || !!shared.data?.running} />}
             {isOwner && composer}
             <p className={designing ? 'hint hidden' : 'hint'}>
               Agents work in a private cloud workspace for each task. Nothing reaches your repository until you open the pull request.
@@ -455,16 +476,20 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
 
 /** The canvas the New task page shows with Design on: one frame waiting,
  * shaped like what you describe. The real canvas opens with the task. */
-function NewCanvas({ text }: { text: string }) {
-  const shape = /\b(poster|flyer|story|instagram)\b/i.test(text) ? 'poster' : /\b(app|mobile|phone|ios|android|onboarding)\b/i.test(text) ? 'phone' : 'wide'
+function NewCanvas({ text, busy }: { text: string; busy: boolean }) {
+  const shape = shapeOf(text)
   return (
     <div className="dsbay" aria-hidden>
       <div className="dz">
         <div className="dz-wait">
-          <div className={`dz-frame0 ${shape}${text.trim() ? ' typing' : ''}`}>
-            <i />
-            <span>{shape === 'phone' ? '390 × 844' : shape === 'poster' ? '1080 × 1440' : '1440 × 900'}</span>
-          </div>
+          {busy ? (
+            <Sketching shape={shape} label="Starting" />
+          ) : (
+            <div className={`dz-frame0 ${shape}${text.trim() ? ' typing' : ''}`}>
+              <i />
+              <span>{shape === 'phone' ? '390 × 844' : shape === 'poster' ? '1080 × 1440' : '1440 × 900'}</span>
+            </div>
+          )}
         </div>
       </div>
     </div>

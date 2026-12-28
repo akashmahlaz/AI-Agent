@@ -34,11 +34,11 @@ export function MacSection() {
             <div className="lab">Running</div>
             <div className="row">
               <span className="spin" />
-              Add UPI payments<small>Tester · 12m</small>
+              Add UPI payments<small>Working · 12m</small>
             </div>
             <div className="row">
               <span className="spin" style={{ animationDelay: '-.4s' }} />
-              Upgrade to React 19<small>Coder · 21m</small>
+              Upgrade to React 19<small>Working · 21m</small>
             </div>
             <hr />
             <div className="lab">Ready for review</div>
@@ -93,7 +93,7 @@ export function PhoneSection() {
                 <span>{NAME}</span>
                 <small>now</small>
               </div>
-              <b>Tester has a question</b>Customers with no shipping country yet: show UPI last, or hide it?
+              <b>One question for you</b>Customers with no shipping country yet: show UPI last, or hide it?
               <div className="acts">
                 <span>Show it last</span>
                 <span>Hide it</span>

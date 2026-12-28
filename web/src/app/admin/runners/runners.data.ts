@@ -112,9 +112,9 @@ export const traceSteps = (mode: Mode): Step[] => {
     : ['Model requests, 38 of them', 'to Anthropic. They contain the code the agents read.', 2.4e6]
   return [
     { t: 'Cloning kirana-app at main', n: ['gh', 'sb'], w: 'w1', d: 'go', in: ['Repository clone', 'straight from GitHub to mum-07', 182e6] },
-    { t: 'Planner reads 41 files and writes a plan', n: ['sb', mode === 'in' ? 'md' : 'op'], w: mode === 'in' ? undefined : 'w2', d: 'go', [mode === 'in' ? 'in' : 'out']: model },
+    { t: 'The agent reads 41 files and writes a plan', n: ['sb', mode === 'in' ? 'md' : 'op'], w: mode === 'in' ? undefined : 'w2', d: 'go', [mode === 'in' ? 'in' : 'out']: model },
     { t: `Status to ${NAME}: “Planning”, “Coding”, timings`, n: ['sb', 'lc'], w: 'w2', d: 'go', out: ['Status updates, 64 of them', 'step names, timings, line counts. No code.', 18e3] },
-    { t: 'Coder edits 9 files, Tester runs the suite 3 times', n: ['sb'], in: ['Builds and 3 test runs', 'in a sandbox with no network', 0, '412 tests'] },
+    { t: 'It edits 9 files and runs the suite 3 times', n: ['sb'], in: ['Builds and 3 test runs', 'in a sandbox with no network', 0, '412 tests'] },
     { t: 'Saving the diff and transcript to your bucket', n: ['sb', 's3'], in: ['Diff and transcript', 's3://kirana-lc-artifacts, ap-south-1', 1.1e6] },
     { t: 'Meera reads the diff in the app', n: ['s3'], in: ['Meera reviews +186 −12', 'through a link mum-07 signs, valid 15 min', 0, 'link'] },
     { t: 'Pushing branch lc/hindi-menu to GitHub', n: ['sb', 'gh'], w: 'w1', d: 'back', in: ['Branch pushed', 'from the runner to GitHub, never through us', 46e3] },

@@ -1,4 +1,4 @@
-//! What setup shows while "the Planner reads" a repository: its languages,
+//! What setup shows while "the agent reads" a repository: its languages,
 //! how many files and test files it has, its test runner and CI, and four
 //! first-task ideas drawn from those files. Read through GitHub with the
 //! person's own installation; nothing is cloned.

@@ -1,16 +1,17 @@
+import { Logo } from '@/components/logo'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { CAUGHT, LOOP } from './reviewer.data'
+import { CAUGHT, LOOP } from './second-reader.data'
 
-/** Figure 1: work moves right through the team; the Tester and the Reviewer can send it back. */
+/** Figure 1: the work, a second reader, then you; the reader's notes go back. */
 export function LoopFigure() {
   return (
     <figure className="wide">
-      <div className="figbox paint p3" role="img" aria-label="Work moves from Planner to Coder to Tester to Reviewer to you. The Tester and the Reviewer can each send work back to the Coder.">
+      <div className="figbox paint p3" role="img" aria-label="The work moves from the agent to a second reader to you. The reader's notes go back to the agent.">
         <div className="loop">
           <span className="packet" aria-hidden="true" />
           {LOOP.map((n) => (
             <div className="node" key={n.name}>
-              <span className={`agent a-${n.agent}`}>{n.letter}</span>
+              {n.agent === 'main' ? <Logo size={34} /> : <span className="agent a-review">R</span>}
               <b>{n.name}</b>
               <small>{n.note}</small>
             </div>
@@ -20,25 +21,17 @@ export function LoopFigure() {
             <b>You</b>
             <small>Decide what ships</small>
           </div>
-          <div className="returns" aria-hidden="true">
-            <svg viewBox="0 0 1000 90" preserveAspectRatio="none">
-              <path className="ret" d="M500 2 C 500 44, 300 44, 300 2" />
-              <path className="ret2" d="M700 2 C 700 92, 300 92, 300 6" />
-            </svg>
-            <span className="rl r1">test failed</span>
-            <span className="rl r2">review comment</span>
-          </div>
         </div>
       </div>
       <figcaption>
-        <b>Figure 1.</b> The loop. Work only moves right when the next role is satisfied. The Tester and the Reviewer can each send it back to the Coder, as many times as it takes.
+        <b>Figure 1.</b> One agent does the work, a second one reads it with fresh eyes, and you decide.
       </figcaption>
     </figure>
   )
 }
 
-/** Figure 2: the same change with the Reviewer on and off. */
-export function ReviewerSwitch() {
+/** Figure 2: the same change with the second reader on and off. */
+export function ReaderSwitch() {
   const [on, setOn] = useState(true)
   return (
     <figure>
@@ -48,7 +41,7 @@ export function ReviewerSwitch() {
           <label className="switch">
             <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} />
             <span className="tr" aria-hidden="true" />
-            <span>{on ? 'Reviewer on' : 'Reviewer off'}</span>
+            <span>{on ? 'Second reader on' : 'Second reader off'}</span>
           </label>
         </div>
         <div className="cols">
@@ -68,7 +61,7 @@ export function ReviewerSwitch() {
             <div className="cm">
               <span className="agent a-review">R</span>
               <div>
-                <b style={{ fontWeight: 500 }}>Reviewer</b> · Blocking. This rounds each line, but <code>invoiceTotal</code> sums the rounded lines. Long orders will drift from the quote. Sum raw values and round once.
+                <b style={{ fontWeight: 500 }}>Billing reader</b> · This rounds each line, but <code>invoiceTotal</code> sums the rounded lines. Long orders will drift from the quote. Sum raw values and round once.
               </div>
             </div>
             <div className="ln">
@@ -77,7 +70,7 @@ export function ReviewerSwitch() {
             </div>
           </div>
           <div className="out" aria-live="polite">
-            <span className="stamp ok good">Blocked, then fixed in 3m 10s</span>
+            <span className="stamp ok good">Caught, then fixed</span>
             <span className="stamp no bad">Merged without comments</span>
             <div className="inv">
               <div className="r">
@@ -95,7 +88,7 @@ export function ReviewerSwitch() {
             </div>
             <div className="verdict good">
               <span aria-hidden="true">✓</span>
-              <span>Totals match the quote. The Coder added a test with 40 lines at awkward prices that fails on the old code.</span>
+              <span>Totals match the quote. A new test has 40 lines at awkward prices and fails on the old code.</span>
             </div>
             <div className="verdict bad">
               <span aria-hidden="true">!</span>
@@ -105,7 +98,7 @@ export function ReviewerSwitch() {
         </div>
       </div>
       <figcaption>
-        <b>Figure 2.</b> The same change with and without the Reviewer. Example built from the case in this post; numbers are illustrative.
+        <b>Figure 2.</b> The same change with and without a second reader. Example built from the case in this post; numbers are illustrative.
       </figcaption>
     </figure>
   )
@@ -138,7 +131,7 @@ export function CaughtChart() {
     <figure>
       <div className="figbox panel">
         <span className="tag sample">Sample data, internal testing, for illustration</span>
-        <div ref={chart} className={seen ? 'chart in' : 'chart'} role="img" aria-label="Of 100 problems found, the Tester caught 46, the Reviewer 31, the Coder's own checks 15, and the human reviewer 8.">
+        <div ref={chart} className={seen ? 'chart in' : 'chart'} role="img" aria-label="Of 100 problems found, running tests caught 46, a second reader 31, the agent's own last look 15, and the human reviewer 8.">
           {CAUGHT.map((c) => (
             <div className="bar" key={c.who}>
               <span className="who">
@@ -156,7 +149,7 @@ export function CaughtChart() {
         </div>
       </div>
       <figcaption>
-        <b>Figure 3.</b> Where problems were caught, out of every 100 found. The Reviewer's share is mostly problems with tests that pass: wrong behaviour, missed callers, changes that do not match the task.
+        <b>Figure 3.</b> Where problems were caught, out of every 100 found. The second reader's share is mostly problems with tests that pass: wrong behaviour, missed callers, changes that do not match the task.
       </figcaption>
     </figure>
   )

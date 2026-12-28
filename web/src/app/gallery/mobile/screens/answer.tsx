@@ -4,7 +4,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { ANSWER_OPTIONS } from '../mobile.data'
-import { AgentTag, c, Del, Mic, Nav, Screen, Shield, Team, Tool, Turn, Add } from '../parts'
+import { c, Del, Mic, Nav, Screen, Shield, Tool, Turn, Add } from '../parts'
 import s from '../mobile.module.css'
 
 export interface AnswerHandle {
@@ -43,16 +43,15 @@ export function AnswerScreen({ ref, onSend }: { ref?: Ref<AnswerHandle>; onSend?
       <Nav
         title="Upgrade to React 19"
         sub={resumed ? <>dukaan-web · <span style={{ color: 'var(--soft)' }}>working again</span></> : 'dukaan-web · paused · needs you'}
-        team={<Team busy={resumed ? ['c'] : []} />}
       />
       <div className={s.body}>
         <div className={s.thread}>
-          <Turn a="c">
+          <Turn>
             <Tool icon="edit" end="18m">
               Upgraded <b>31 files</b> <Add>+640</Add> <Del>−512</Del>
             </Tool>
           </Turn>
-          <Turn a="t">
+          <Turn>
             <div className={s.fail}>
               <svg className={s.x} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M4 4l8 8M12 4l-8 8" />
@@ -63,12 +62,12 @@ export function AnswerScreen({ ref, onSend }: { ref?: Ref<AnswerHandle>; onSend?
               <Del>3 failed</Del>
             </div>
           </Turn>
-          <Turn a="c">
+          <Turn>
             <p>The failures come from the test library, not our code. I stopped instead of guessing.</p>
           </Turn>
           {sent && <div className={c('ub', 'in35')}>{sent}</div>}
           {resumed && (
-            <Turn a="c" className="in35">
+            <Turn className="in35">
               <p>Got it. Resuming from checkpoint 3, so the 31 upgraded files stay as they are.</p>
               <Tool spin style={{ marginTop: 8 }}>
                 Installing <b>@testing-library/react@16</b>
@@ -81,8 +80,7 @@ export function AnswerScreen({ ref, onSend }: { ref?: Ref<AnswerHandle>; onSend?
       <div className={c('sheet', sent && 'away')}>
         <div className={s.grab} />
         <div className={s.who}>
-          <AgentTag a="c" />
-          The Coder is waiting on you
+          Waiting on you
         </div>
         <h3>Move dukaan-web to test library 16?</h3>
         <p className={s.qq}>Version 13 calls an API that React 19 removed, so 3 tests in CartDrawer fail. Version 16 supports React 19.</p>

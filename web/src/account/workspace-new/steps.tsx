@@ -494,7 +494,7 @@ export function StepPlan(p: {
 export function StepRules(p: { s: WsState; onRules: (r: Partial<Rules>) => void; onBudgetBlur: () => void; back: () => void; create: () => void }) {
   const r = p.s.rules
   const warn = [
-    !r.review && 'Without a teammate’s approval, pull requests open after the Reviewer agent alone.',
+    !r.review && 'Without a teammate’s approval, pull requests open with no person reading them first.',
     !r.net && 'With the network open, agents can reach any site from the sandbox.',
   ].filter(Boolean)
   return (
@@ -513,7 +513,7 @@ export function StepRules(p: { s: WsState; onRules: (r: Partial<Rules>) => void;
           </div>
           <div className="rule">
             <p>
-              A teammate approves before a pull request opens.<small>After the Reviewer agent, a person reads the change.</small>
+              A teammate approves before a pull request opens.<small>A person reads the change first.</small>
             </p>
             <input
               type="checkbox"

@@ -277,7 +277,7 @@ export function CompliancePage() {
         <div className="tx">
           <h1>Compliance</h1>
           <p>
-            Take out everything Kirana Labs keeps with us, delete what someone asks you to delete, and freeze deletion when a legal matter says keep it. Every step lands in the{' '}
+            Take out everything your workspace keeps with us, delete what someone asks you to delete, and freeze deletion when a legal matter says keep it. Every step lands in the{' '}
             <Link to={route('/admin/audit')} style={ul}>
               audit log
             </Link>

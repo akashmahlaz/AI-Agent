@@ -1,29 +1,27 @@
-// The board's filter bar: Person, Group, Repository and Agent menus,
+// The board's filter bar: Person, Group and Repository menus,
 // "Only mine", Clear filters and the title or branch search.
 import type { ReactNode } from 'react'
 import { Svg, usePop } from './team-base'
 import { Av } from './bits'
-import { AG, AGENT_KEYS, GROUP_NAMES, ME, PEOPLE, REPO_NAMES, type Task } from './board.data'
+import { GROUP_NAMES, ME, PEOPLE, REPO_NAMES, type Task } from './board.data'
 
-export type FilterKey = 'person' | 'group' | 'repo' | 'agent'
+export type FilterKey = 'person' | 'group' | 'repo'
 export interface Filters {
   person: string[]
   group: string[]
   repo: string[]
-  agent: string[]
   mine: boolean
   q: string
 }
-export const NO_FILTERS: Filters = { person: [], group: [], repo: [], agent: [], mine: false, q: '' }
+export const NO_FILTERS: Filters = { person: [], group: [], repo: [], mine: false, q: '' }
 
-export const filterCount = (f: Filters) => f.person.length + f.group.length + f.repo.length + f.agent.length + (f.mine ? 1 : 0) + (f.q.trim() ? 1 : 0)
+export const filterCount = (f: Filters) => f.person.length + f.group.length + f.repo.length + (f.mine ? 1 : 0) + (f.q.trim() ? 1 : 0)
 
 export function passes(f: Filters, t: Task) {
   if (f.mine && t.own !== ME) return false
   if (f.person.length && !f.person.includes(t.own)) return false
   if (f.group.length && !f.group.includes(t.g)) return false
   if (f.repo.length && !f.repo.includes(t.repo)) return false
-  if (f.agent.length && !f.agent.some((a) => t.ag[a as keyof Task['ag']] === 'busy')) return false
   const q = f.q.trim().toLowerCase()
   if (q && !(t.t + ' ' + t.br + ' ' + t.repo).toLowerCase().includes(q)) return false
   return true
@@ -61,16 +59,6 @@ const BTN: Record<FilterKey, { label: string; lab: string; icon: ReactNode }> = 
       </Svg>
     ),
   },
-  agent: {
-    label: 'Agent',
-    lab: 'Agent working on it',
-    icon: (
-      <Svg s={13} w={1.5}>
-        <rect x="3" y="4.5" width="10" height="8" rx="2.5" />
-        <path d="M8 2v2.5M6 8.5h.01M10 8.5h.01" />
-      </Svg>
-    ),
-  },
 }
 
 /** The choices in one filter menu: value, what it shows, how many tasks. */
@@ -93,17 +81,7 @@ function options(f: FilterKey, tasks: Task[]): [string, ReactNode, number][] {
       tasks.filter((t) => t.own === k).length,
     ])
   if (f === 'group') return GROUP_NAMES.map((g) => [g, <span>{g}</span>, tasks.filter((t) => t.g === g).length])
-  if (f === 'repo') return REPO_NAMES.map((r) => [r, <span className="mono">{r}</span>, tasks.filter((t) => t.repo === r).length])
-  return AGENT_KEYS.map((k) => [
-    k,
-    <>
-      <span className={`ag ${AG[k].tone}`}>{k}</span>
-      <span>
-        {AG[k].name} <small>working now</small>
-      </span>
-    </>,
-    tasks.filter((t) => t.ag[k] === 'busy').length,
-  ])
+  return REPO_NAMES.map((r) => [r, <span className="mono">{r}</span>, tasks.filter((t) => t.repo === r).length])
 }
 
 function FilterMenu({ f, filters, tasks, onToggle }: { f: FilterKey; filters: Filters; tasks: Task[]; onToggle: (f: FilterKey, v: string, on: boolean) => void }) {
@@ -145,7 +123,7 @@ export function FilterBar({ filters, setFilters, tasks }: { filters: Filters; se
     setFilters({ ...filters, [f]: on ? [...filters[f], v] : filters[f].filter((x) => x !== v) })
   return (
     <div className="bar">
-      {(['person', 'group', 'repo', 'agent'] as const).map((f) => (
+      {(['person', 'group', 'repo'] as const).map((f) => (
         <FilterMenu key={f} f={f} filters={filters} tasks={tasks} onToggle={toggle} />
       ))}
       <button type="button" className="mine" aria-pressed={filters.mine} onClick={() => setFilters({ ...filters, mine: !filters.mine })}>

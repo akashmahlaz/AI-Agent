@@ -103,7 +103,7 @@ export function OnboardingPage() {
   const branchList = branches.data?.branches ?? (branches.isError && repo ? [repo.default_branch] : [])
   const defaultBranch = branches.data?.default ?? repo?.default_branch ?? 'main'
   const branchesKnown = branches.isSuccess || branches.isError
-  // The Planner's reading: languages, files, tests and CI from the repository itself.
+  // The first look: languages, files, tests and CI from the repository itself.
   const profile = useQuery({
     queryKey: ['repo-profile', repo?.full_name],
     queryFn: () => api<RepoProfile>(`/integrations/github/profile?repo=${encodeURIComponent(repo!.full_name)}`),
@@ -273,7 +273,7 @@ export function OnboardingPage() {
       ? 'GitHub is connected. Now pick a repository.'
       : scanned
         ? 'Ready when you are.'
-        : `The Planner is getting to know ${name}.`
+        : `Getting to know ${name}.`
   // The preview lists three repositories for "Only the ones I pick", five for "All".
   const repoList = useMemo(() => repos.data?.repos.slice(0, access === 'all' ? 5 : 3).map((r) => ({ name: repoName(r), language: r.language })), [repos.data, access])
 
@@ -420,7 +420,7 @@ export function OnboardingPage() {
           repos={repoList}
           repo={name}
           tool={repo ? { done: scanned, count, defaultBranch, files: prof?.files, stack: prof?.stack } : null}
-          heading={done >= 3 && name ? `What should the team build in ${name}?` : 'What should the team build today?'}
+          heading={done >= 3 && name ? `What are we building in ${name}?` : 'What are we building today?'}
           line={line}
           branch={branch}
           mode={mode}

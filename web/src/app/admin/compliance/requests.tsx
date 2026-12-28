@@ -131,7 +131,7 @@ export function Requests({ reqs, arming, flashing, actions }: { reqs: DeletionRe
             <path d="M20 11v9l6 4" stroke="var(--faint)" strokeWidth="1.6" strokeLinecap="round" />
           </svg>
           <b>No deletion requests</b>
-          <p>When someone asks Kirana Labs to delete their data, log it here. The clock starts on the day you got it, and you'll see how long is left at a glance.</p>
+          <p>When someone asks your company to delete their data, log it here. The clock starts on the day you got it, and you'll see how long is left at a glance.</p>
         </div>
       )}
     </div>

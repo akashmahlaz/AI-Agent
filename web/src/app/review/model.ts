@@ -2,8 +2,8 @@
 // notes pinned to lines, and the parsers that build them from the sample
 // source or from real `git diff` output.
 
-/** P Planner, C Coder, T Tester, R Reviewer, A you, G the app's agent. */
-export type Who = 'P' | 'C' | 'T' | 'R' | 'A' | 'G'
+/** A you, G lovecode, O one of the workspace's own agents (named beside it). */
+export type Who = 'A' | 'G' | 'O'
 
 export interface Line {
   id: string
@@ -35,6 +35,8 @@ export interface DiffFile {
 
 export interface Msg {
   who: Who
+  /** The own agent's name. */
+  name?: string
   text?: string
   /** Shown with the shimmer while the agent works. */
   working?: string

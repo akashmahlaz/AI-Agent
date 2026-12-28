@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
-  Badge, BusyLabel, Composer, cx, Dock, Icon, Kept, Lnk, route, s, Section, Spin, StateCard, Status, team, Thread, Tool, TopBar, Turn, You,
+  Badge, BusyLabel, Composer, cx, Dock, Icon, Kept, Lnk, route, s, Section, Spin, StateCard, Status, Thread, Tool, TopBar, Turn, You,
   useTimers, type StateProps,
 } from './parts'
 import { POOL_GROUPS, RESUMED } from './states.data'
@@ -42,17 +42,16 @@ export function HoursState({ onMenu }: StateProps) {
         repo="kirana-app"
         branch="lc/login-flake"
         status={live ? <Status>Working</Status> : <Status tone="warn">Paused · out of hours</Status>}
-        team={live ? team('', '', 'busy', '') : team('off', 'off', 'off', 'off')}
       />
       <Thread scroller={scroller}>
         <You>The login test fails about one run in ten on CI. Find out why and fix it properly, no retries.</You>
-        <Turn a="p">
+        <Turn>
           <p>
             It fails when the session cookie is set after the redirect starts. The test waits a fixed 500 ms instead of waiting for the cookie. Plan:
             wait on the real signal, then prove it by running the test 50 times.
           </p>
         </Turn>
-        <Turn a="t">
+        <Turn>
           <Tool
             icon={<Spin still={!live} />}
             name={

@@ -42,7 +42,7 @@ export function HomeScreen({ ref, badge, onGo, onTab }: { ref?: Ref<HomeHandle>;
         <div className={s.need}>
           <div className={s.tx}>
             <b>Upgrade to React 19</b>
-            <small>The Coder asked a question · 1m</small>
+            <small>One question for you · 1m</small>
           </div>
           <button type="button" className={s.go} onClick={() => onGo?.(4)}>
             Answer

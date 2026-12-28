@@ -1,14 +1,16 @@
-//! The team that works a task: a Planner that leads the run and writes the
-//! plan, Coders that change the code, a Tester that runs the checks in the
-//! sandbox and a Reviewer that reads the diff. Each is its own run (a child
-//! of the Planner's, `runs.parent_run_id`) with its own prompt, tools,
-//! model route and effort; several can work at once. Custom agents from
-//! the Agents page join the same way.
+//! Who works a task. One agent does, from the first read to the commit.
+//! A workspace can add agents of its own (a security check, an
+//! accessibility check) on the Agents page: one works a message that
+//! @mentions it, or the main agent hands it a part with `hand_off` when the
+//! workspace said it joins. Each such agent is its own run (a child of the
+//! main one, `runs.parent_run_id`) with its own instructions, tools and
+//! model.
 //!
-//! This module holds who the agents are, what each may do, the tools only
-//! the team has (`update_plan`, `hand_off`, `ask_user`, `report_checks`,
-//! `read_diff`, `add_review_note`, `submit_review`) and the task's stored
-//! state (`conversations.task_state`, plan, checks, review, change totals).
+//! This module holds the workspace's agents and guards, what each may do,
+//! the tools about the task itself (`update_plan`, `ask_user`, `hand_off`,
+//! `report_checks`, `read_diff`, `add_review_note`, `submit_review`) and the
+//! task's stored state (`conversations.task_state`, plan, checks, review,
+//! change totals).
 
 use std::{collections::HashMap, path::Path, sync::LazyLock, time::Duration};
 
@@ -20,30 +22,30 @@ use sqlx::{PgPool, Row};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-/// The four built-in agents, in hand-off order: key, role, name, tone.
-pub const BUILT_IN: [(&str, &str, &str, &str); 4] = [
-    ("P", "planner", "Planner", "p1"),
-    ("C", "coder", "Coder", "p2"),
-    ("T", "tester", "Tester", "p3"),
-    ("R", "reviewer", "Reviewer", "p4"),
-];
+/// The key the main agent's work is stored under.
+pub const MAIN: &str = "main";
 
-/// One agent on the team.
+/// Keys tasks from before stored for the main agent's work, when it was
+/// split into parts. No workspace agent may take them.
+pub const OLD_KEYS: [&str; 4] = ["P", "C", "T", "R"];
+
+/// The key belongs to the main agent (today's or an old task's).
+pub fn is_main(key: &str) -> bool {
+    key.is_empty() || key == MAIN || OLD_KEYS.contains(&key)
+}
+
+/// An agent the workspace made.
 #[derive(Clone, Debug, Serialize)]
 pub struct AgentSlot {
-    /// P, C, T, R, or a custom agent's letter.
+    /// Its letter.
     pub key: String,
-    /// planner, coder, tester or reviewer: what it may do. A custom agent
-    /// gets the role of its kind.
+    /// What it does, and so what it may use: plan, code, test or review.
     pub role: String,
     pub name: String,
     pub tone: String,
     #[serde(skip)]
-    pub custom: bool,
-    /// A custom agent's instructions, or a built-in's extra rule.
-    #[serde(skip)]
     pub instructions: String,
-    /// When a custom agent joins: all, glob or mention.
+    /// When it joins: all, glob or mention.
     #[serde(skip)]
     pub when: String,
     #[serde(skip)]
@@ -51,32 +53,14 @@ pub struct AgentSlot {
 }
 
 impl AgentSlot {
-    pub fn built_in(key: &str) -> Option<AgentSlot> {
-        BUILT_IN.iter().find(|b| b.0 == key).map(|b| AgentSlot {
-            key: b.0.into(),
-            role: b.1.into(),
-            name: b.2.into(),
-            tone: b.3.into(),
-            custom: false,
-            instructions: String::new(),
-            when: "all".into(),
-            globs: String::new(),
-        })
-    }
-
     /// The tag every event of this agent carries.
     pub fn tag(&self, run_id: Uuid) -> Value {
         json!({ "id": run_id.to_string(), "key": self.key, "role": self.role, "name": self.name, "tone": self.tone })
     }
-}
 
-/// The role a custom agent's kind gives it.
-pub fn role_of_kind(kind: &str) -> &'static str {
-    match kind {
-        "plan" => "planner",
-        "test" => "tester",
-        "review" => "reviewer",
-        _ => "coder",
+    /// The main agent may hand it work (else only an @mention reaches it).
+    pub fn joins(&self) -> bool {
+        matches!(self.when.as_str(), "all" | "glob")
     }
 }
 
@@ -91,48 +75,43 @@ pub struct Route {
     pub reasoning: Option<String>,
 }
 
-/// The guards from the Agents page.
-#[derive(Clone, Debug, Default)]
+/// The limits a workspace sets on the main agent. Off until someone turns
+/// one on: the agent finishes what it was asked without stopping.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Guards {
     /// Ask a person to approve the plan when the change is over this many lines.
     pub plan_lines: Option<u32>,
-    /// Stop and ask when a change touches more than this many files.
+    /// Ask before committing a change to more than this many files.
     pub max_files: Option<u32>,
     /// Run the whole test suite, not only tests near the change.
     pub full_suite: bool,
-    /// The Reviewer must approve before a person can open the pull request.
-    pub reviewer_must_approve: bool,
 }
 
-/// Everything a team run needs about its team, resolved when it starts.
+/// What a workspace set for its agents, resolved when a run starts.
 #[derive(Clone, Debug, Default)]
 pub struct TeamConfig {
+    /// The workspace's own agents.
     pub agents: Vec<AgentSlot>,
-    /// Routes by agent key; an agent without one thinks like the lead.
+    /// Routes by agent key; an agent without one thinks like the task.
     pub routes: HashMap<String, Route>,
     /// Effort by agent key, for agents that keep the task's model.
     pub efforts: HashMap<String, String>,
     pub guards: Guards,
+    /// The workspace's rule for the main agent.
+    pub rule: String,
     /// The workspace policy every agent follows.
     pub policy: Vec<String>,
 }
 
 impl TeamConfig {
-    /// The team has an agent in this role.
-    pub fn has(&self, role: &str) -> bool {
-        self.agents.iter().any(|a| a.role == role)
-    }
-
-    /// With no Reviewer (the Free plan's team), the Coder pushes the branch.
-    pub fn coder_publishes(&self) -> bool {
-        !self.has("reviewer")
+    /// The main agent has someone to hand work to.
+    pub fn can_hand_off(&self) -> bool {
+        self.agents.iter().any(AgentSlot::joins)
     }
 
     pub fn agent(&self, who: &str) -> Option<&AgentSlot> {
         let w = who.trim().trim_start_matches('@').to_ascii_lowercase();
-        self.agents.iter().find(|a| {
-            a.key.eq_ignore_ascii_case(&w) || a.name.eq_ignore_ascii_case(&w) || handle(&a.name) == w || (!a.custom && a.role == w)
-        })
+        self.agents.iter().find(|a| a.key.eq_ignore_ascii_case(&w) || a.name.eq_ignore_ascii_case(&w) || handle(&a.name) == w)
     }
 }
 
@@ -149,107 +128,70 @@ pub fn handle(name: &str) -> String {
     out.trim_end_matches('-').to_owned()
 }
 
-/// What each role says about itself in its system prompt.
-pub fn role_prompt(slot: &AgentSlot, team: Option<&TeamConfig>, has_repo: bool) -> String {
-    let others = team
-        .map(|t| {
-            t.agents
-                .iter()
-                .filter(|a| a.key != "P")
-                .map(|a| {
-                    let joins = match (a.custom, a.when.as_str()) {
-                        (false, _) => String::new(),
-                        (true, "all") => " Include it on every task.".into(),
-                        (true, "glob") => format!(" Hand to it when the change touches files matching {}.", a.globs),
-                        _ => " Only when the person mentions it.".into(),
-                    };
-                    format!("- {} (key {}): {}{}", a.name, a.key, does(a), joins)
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default();
-    let full = team.is_none_or(|t| t.has("tester") && t.has("reviewer"));
-    let order = if full {
-        "Usual order: Coder, then Tester, then Reviewer. When the Tester reports failures and asks to hand back, send \
-         exactly what failed back to the Coder, then to the Tester again. Always finish with the Reviewer when code changed."
-    } else {
-        "This team has no Tester or Reviewer: hand the work to the Coder, who also runs the checks and pushes the \
-         task's branch when the change is done."
-    };
-    let mut text = match slot.role.as_str() {
-        "planner" => format!(
-            "You are the Planner, leading a team of agents on this task. Read the task and the code first \
-             (read_file, list_dir, search). Then call update_plan with a short plan: one step per piece of work, each \
-             naming the agent who does it. Then hand the work out with hand_off, giving each agent a clear brief with the \
-             files involved. You can hand off several parts in one step when they don't touch the same files; they work \
-             at the same time. Your team:\n{others}\n{order} Keep the plan current: call update_plan to mark \
-             steps active and done. Use ask_user only for a decision that is the person's (the run waits for the \
-             answer). You don't edit files yourself. End with a short summary for the person: what changed, how it was \
-             tested, and anything that needs them."
-        ),
-        "coder" if team.is_some_and(TeamConfig::coder_publishes) => {
-            let publish = if has_repo {
-                " When the change is done and the checks pass, call publish_changes once with a short commit message to push the task's branch (it never opens a pull request; the person does)."
-            } else {
-                ""
-            };
-            format!(
-                "You are the Coder on a team of agents. The Planner gives you one part of the work. Make the change \
-                 with the workspace tools, in small careful edits that follow the code's existing style. There is no \
-                 Tester on this team, so run the build and the tests near the change yourself with exec.{publish} Use \
-                 ask_user only when you can't go on without a person's decision. End with a short reply: the files you \
-                 changed and how you checked them."
-            )
-        }
-        "coder" => "You are the Coder on a team of agents. The Planner gives you one part of the work. Make the change \
-             with the workspace tools, in small careful edits that follow the code's existing style, and run a quick \
-             build or the nearest tests when it helps you. The Tester runs the full checks after you. Use ask_user only \
-             when you can't go on without a person's decision. End with a short reply: the files you changed and what \
-             the Tester should check."
-            .to_owned(),
-        "tester" => {
-            let scope = if team.is_some_and(|t| t.guards.full_suite) {
-                "Run the whole test suite, not only the tests near the change."
-            } else {
-                "Run the tests near the change, and the build or type check."
-            };
-            format!(
-                "You are the Tester on a team of agents. Prove the change works and try to break it. {scope} Commands run \
-                 with exec in a sandbox with no network. Write a missing test when the change has none. After each check \
-                 call report_checks with the command, passed and failed counts and a one-line summary. For each way you \
-                 try to break the change (edge cases, bad input, failure paths), call record_break_attempt. When something \
-                 fails because of the change, set hand_back so the Planner sends it back to the Coder, and say exactly \
-                 what fails. End with a short reply: what you ran and the result."
-            )
-        }
-        "reviewer" => {
-            let publish = if has_repo {
-                " When you approve, call publish_changes once with a short commit message to push the task's branch (it never opens a pull request; the person does)."
-            } else {
-                ""
-            };
-            format!(
-                "You are the Reviewer on a team of agents. Call read_diff and read the change like a senior engineer: \
-                 correctness, edge cases, security, tests, naming. For each line that needs a person's eye, call \
-                 add_review_note with the file, the line in the new file and one or two sentences. Then call submit_review \
-                 once with your verdict (approve or changes), a short summary, at most five items worth the person's \
-                 attention and three summary bullets of what the team did.{publish} End with a short reply."
-            )
-        }
-        _ => String::new(),
-    };
-    if slot.custom && !slot.instructions.is_empty() {
-        text = format!("You are {}, a specialist agent on the team. {}\n\nYour instructions:\n{}", slot.name, text, slot.instructions);
-    } else if !slot.instructions.is_empty() {
-        text.push_str(&format!("\n\nThe workspace adds this rule for you: {}", slot.instructions));
+/// What the workspace adds to the main agent's prompt: its guards, rule,
+/// policy, and the agents it can hand work to. Empty when it set nothing,
+/// so a plain workspace pays no tokens for it.
+pub fn main_prompt(cfg: &TeamConfig) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    if cfg.guards.full_suite {
+        lines.push("Before you finish, run the whole test suite, not only the tests near the change.".into());
     }
-    if let Some(t) = team {
-        if !t.policy.is_empty() {
-            text.push_str("\n\nWorkspace policy (always follow):\n");
-            for p in &t.policy {
-                text.push_str(&format!("- {p}\n"));
-            }
+    if let Some(n) = cfg.guards.plan_lines {
+        lines.push(format!("When a change will be over {n} lines, write the plan with update_plan (with estimated_lines) and get the person's approval with ask_user before you edit."));
+    }
+    if let Some(n) = cfg.guards.max_files {
+        lines.push(format!("Ask the person with ask_user before you commit a change to more than {n} files."));
+    }
+    if !cfg.rule.trim().is_empty() {
+        lines.push(cfg.rule.trim().to_owned());
+    }
+    lines.extend(cfg.policy.iter().cloned());
+    let mut text = String::new();
+    if !lines.is_empty() {
+        text.push_str("\n\n<workspaceRules>\n");
+        for l in &lines {
+            text.push_str(&format!("- {l}\n"));
+        }
+        text.push_str("</workspaceRules>");
+    }
+    if cfg.can_hand_off() {
+        text.push_str("\n\n<agents>\nYou do the work yourself. This workspace also has agents of its own; call hand_off with a clear brief when one joins:\n");
+        for a in cfg.agents.iter().filter(|a| a.joins()) {
+            let when = if a.when == "all" { "on every change, before you finish".to_owned() } else { format!("when the change touches files matching {}", a.globs) };
+            text.push_str(&format!("- {} (key {}): {}, {when}\n", a.name, a.key, does(a)));
+        }
+        text.push_str("</agents>");
+    }
+    text
+}
+
+/// What the main agent is told when it should only plan.
+pub const PLAN_ONLY: &str = "\n\n<planOnly>\nWrite a plan and change nothing. Read the code the task touches, then call update_plan with short steps, each naming the files involved, and reply with the plan, its risks and what you would test.\n</planOnly>";
+
+/// The prompt of an agent the workspace made.
+pub fn role_prompt(slot: &AgentSlot, cfg: Option<&TeamConfig>) -> String {
+    let work = match slot.role.as_str() {
+        "plan" => "Read the task and the code, then call update_plan with short steps, each naming the files involved. You don't edit files.",
+        "test" => {
+            "Prove the change works and try to break it: run the tests with exec, and write a missing one. After each check call \
+             report_checks with the command, the counts and a one-line summary. For each way you try to break the change, call \
+             record_break_attempt. When the change is at fault, set hand_back and say exactly what fails."
+        }
+        "review" => {
+            "Call read_diff and read the change with care. For each line that needs a person's eye, call add_review_note with the \
+             file, the line in the new file and one or two sentences. Then call submit_review once with your verdict and a short \
+             summary. You don't edit files."
+        }
+        _ => "Make the part of the change you are given with the workspace tools, in small edits that follow the code's style, and run the nearest tests.",
+    };
+    let mut text = format!("You are {}, a specialist agent in this workspace. {work} End with a short reply: what you did and what you found.", slot.name);
+    if !slot.instructions.is_empty() {
+        text.push_str(&format!("\n\nYour instructions:\n{}", slot.instructions));
+    }
+    if let Some(t) = cfg.filter(|t| !t.policy.is_empty()) {
+        text.push_str("\n\nWorkspace policy (always follow):\n");
+        for p in &t.policy {
+            text.push_str(&format!("- {p}\n"));
         }
     }
     text
@@ -257,32 +199,34 @@ pub fn role_prompt(slot: &AgentSlot, team: Option<&TeamConfig>, has_repo: bool) 
 
 fn does(a: &AgentSlot) -> &'static str {
     match a.role.as_str() {
-        "coder" => "writes the change",
-        "tester" => "runs the checks and tries to break the change",
-        "reviewer" => "reads the diff, leaves line notes and gives the verdict",
+        "code" => "writes a part of the change",
+        "test" => "tests the change",
+        "review" => "reads the change and leaves notes",
         _ => "plans",
     }
 }
 
-/// The tools an agent may use, from the server's full list.
+/// The tools an agent may use, from the server's full list. `main` is the
+/// main agent; the rest are kinds of agents a workspace makes.
 pub fn allowed(role: &str, tool: &str) -> bool {
-    const READ: &[&str] = &["read_file", "list_dir", "search", "tool_search", "design_system"];
-    if READ.contains(&tool) || tool == "ask_user" || tool == "reply_comment" {
+    const READ: &[&str] = &["read_file", "list_dir", "search", "tool_search", "design_system", "ask_user", "reply_comment"];
+    if READ.contains(&tool) {
         return true;
     }
     match role {
-        "planner" => {
-            matches!(tool, "update_plan" | "hand_off" | "web_search" | "web_fetch" | "memory_recall" | "memory_store")
+        "plan" => {
+            matches!(tool, "update_plan" | "web_search" | "web_fetch" | "memory_recall" | "memory_store")
                 || (tool.starts_with("github_") && !tool.starts_with("github_create"))
         }
-        "coder" => matches!(tool, "write_file" | "apply_patch" | "exec" | "create_file" | "web_search" | "web_fetch" | "design_canvas"),
-        "tester" => matches!(
+        "code" => matches!(tool, "write_file" | "edit_file" | "apply_patch" | "exec" | "create_file" | "web_search" | "web_fetch" | "design_canvas"),
+        "test" => matches!(
             tool,
-            "exec" | "write_file" | "apply_patch" | "report_checks" | "record_break_attempt" | "spawn_background_task" | "list_background_tasks" | "get_background_task_output" | "kill_background_task"
+            "exec" | "write_file" | "edit_file" | "apply_patch" | "report_checks" | "record_break_attempt" | "spawn_background_task" | "list_background_tasks" | "get_background_task_output" | "kill_background_task"
         ),
-        "reviewer" => matches!(tool, "read_diff" | "exec" | "add_review_note" | "submit_review" | "publish_changes"),
-        // One agent alone: everything, plus a plan and questions.
-        _ => !matches!(tool, "hand_off" | "report_checks" | "record_break_attempt" | "read_diff" | "add_review_note" | "submit_review"),
+        "review" => matches!(tool, "read_diff" | "exec" | "add_review_note" | "submit_review"),
+        // The main agent: everything but the tools that report to it. Its
+        // own test runs are recorded without a call (agent/checks.rs).
+        _ => !matches!(tool, "report_checks" | "record_break_attempt" | "read_diff" | "add_review_note" | "submit_review"),
     }
 }
 
@@ -290,20 +234,19 @@ fn def(name: &str, description: &str, parameters: Value) -> Value {
     json!({ "type": "function", "function": { "name": name, "description": description, "parameters": parameters } })
 }
 
-/// Definitions of the team's own tools.
+/// Definitions of the tools about the task itself.
 pub fn tool_definitions() -> Vec<Value> {
     vec![
         def(
             "update_plan",
-            "Write or update the plan the person sees live: short steps in order, each naming the agent (key) who does it, with its status.",
+            "Write or update the plan the person sees live: short steps in order, each with its status.",
             json!({
                 "type": "object",
                 "properties": {
                     "steps": { "type": "array", "items": { "type": "object", "properties": {
                         "text": { "type": "string" },
-                        "agent": { "type": "string", "description": "The agent's key: P, C, T, R or a custom agent's key" },
                         "status": { "type": "string", "enum": ["pending", "active", "done"] }
-                    }, "required": ["text", "agent", "status"] } },
+                    }, "required": ["text", "status"] } },
                     "estimated_lines": { "type": "integer", "description": "About how many lines the change will add and remove" }
                 },
                 "required": ["steps"]
@@ -311,11 +254,11 @@ pub fn tool_definitions() -> Vec<Value> {
         ),
         def(
             "hand_off",
-            "Hand a part of the work to another agent on the team. It works in its own run and replies with what it did. Several hand_offs in one step run at the same time.",
+            "Hand a part of the work to one of the workspace's own agents. It works in its own run and replies with what it did. Several hand_offs in one step run at the same time.",
             json!({
                 "type": "object",
                 "properties": {
-                    "agent": { "type": "string", "description": "The agent's key or name, e.g. C or Coder" },
+                    "agent": { "type": "string", "description": "The agent's key or name" },
                     "brief": { "type": "string", "description": "What to do, the files involved and anything it must know" }
                 },
                 "required": ["agent", "brief"]
@@ -347,7 +290,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     "duration_ms": { "type": "integer" },
                     "summary": { "type": "string" },
                     "output_tail": { "type": "string", "description": "The last lines of output" },
-                    "hand_back": { "type": "boolean", "description": "True when the Coder must fix something" },
+                    "hand_back": { "type": "boolean", "description": "True when the change must be fixed" },
                     "fix": { "type": "string", "description": "When it failed: the one change most likely to fix it, in a sentence (shown to the person as the retry option)" }
                 },
                 "required": ["command", "status", "summary"]
@@ -475,21 +418,13 @@ pub async fn set_agent(db: &PgPool, conversation: Uuid, key: &str, state: &str) 
     Ok(())
 }
 
-/// A new team run starts: the Planner is busy, the others haven't started.
-pub async fn start_team(db: &PgPool, conversation: Uuid, team: &TeamConfig) -> Result<()> {
-    let mut agents = serde_json::Map::new();
-    for a in &team.agents {
-        agents.insert(a.key.clone(), json!(if a.key == "P" { "busy" } else { "off" }));
-    }
-    sqlx::query("update conversations set team_state = $2 where id = $1")
-        .bind(conversation)
-        .bind(Value::Object(agents))
-        .execute(db)
-        .await?;
+/// A new run starts: none of the workspace's agents has joined yet.
+pub async fn clear_agents(db: &PgPool, conversation: Uuid) -> Result<()> {
+    sqlx::query("update conversations set team_state = '{}'::jsonb where id = $1 and team_state <> '{}'::jsonb").bind(conversation).execute(db).await?;
     Ok(())
 }
 
-/// The current step line ("Coder · editing src/a.rs").
+/// The current step line ("Editing src/a.rs").
 pub async fn set_step(db: &PgPool, conversation: Uuid, workspace: Option<Uuid>, line: &str) {
     let line: String = line.chars().take(160).collect();
     let _ = sqlx::query("update conversations set current_step = $2 where id = $1")
@@ -551,7 +486,7 @@ pub async fn finish(db: &PgPool, conversation: Uuid, root: &Path, has_repo: bool
             let owner: Uuid = row.try_get("user_id")?;
             let title: String = row.try_get("title")?;
             let repo: String = row.try_get::<Option<String>, _>("repo")?.map(|r| r.rsplit('/').next().unwrap_or(&r).to_owned()).unwrap_or_default();
-            // The facts under the item: tests, the Reviewer's outcome, the change.
+            // The facts under the item: tests, a review agent's outcome, the change.
             let checks: Value = row.try_get::<Option<Value>, _>("checks")?.unwrap_or(Value::Null);
             let review: Value = row.try_get::<Option<Value>, _>("review")?.unwrap_or(Value::Null);
             let mut facts: Vec<Value> = Vec::new();
@@ -562,9 +497,9 @@ pub async fn finish(db: &PgPool, conversation: Uuid, root: &Path, has_repo: bool
             match review.get("verdict").and_then(Value::as_str) {
                 Some("approve") => {
                     let n = review.get("attention").and_then(Value::as_array).map(Vec::len).unwrap_or(0);
-                    facts.push(json!({ "ok": if n > 0 { format!("Reviewer approved, {n} {}", if n == 1 { "note" } else { "notes" }) } else { "Reviewer approved".to_owned() } }));
+                    facts.push(json!({ "ok": if n > 0 { format!("Review passed, {n} {}", if n == 1 { "note" } else { "notes" }) } else { "Review passed".to_owned() } }));
                 }
-                Some(_) => facts.push(json!({ "text": "Reviewer asked for changes" })),
+                Some(_) => facts.push(json!({ "text": "Review asked for changes" })),
                 None => {}
             }
             let files: i32 = row.try_get("diff_files")?;
@@ -577,13 +512,13 @@ pub async fn finish(db: &PgPool, conversation: Uuid, root: &Path, has_repo: bool
                 let id = Uuid::now_v7();
                 sqlx::query(
                     "insert into inbox_items (id, workspace_id, user_id, kind, conversation_id, agent_key, body, options, context)
-                     values ($1, $2, $3, 'review', $4, 'R', $5, $6, $7)",
+                     values ($1, $2, $3, 'review', $4, 'main', $5, $6, $7)",
                 )
                 .bind(id)
                 .bind(ws)
                 .bind(owner)
                 .bind(conversation)
-                .bind(format!("The team finished “{title}”. The pull request is ready for you to open."))
+                .bind(format!("“{title}” is done. The pull request is ready for you to open."))
                 .bind(json!([
                     { "label": "Review changes", "say": null, "to": format!("/review/{conversation}") },
                     { "label": "Open pull request", "say": format!("Opened the pull request on {repo}") },
@@ -794,7 +729,7 @@ pub async fn record_answer(db: &PgPool, question: Uuid, answer: &str, by: Option
     Ok(done)
 }
 
-// ── The team's own tools ───────────────────────────────────────────────
+// ── The task's own tools ───────────────────────────────────────────────
 
 /// Who is calling a team tool, in which task.
 pub struct Caller<'a> {
@@ -826,7 +761,7 @@ pub async fn dispatch(c: &Caller<'_>, tool: &str, input: &Value) -> Result<(Valu
                         "active" | "done" => str_of(s, "status"),
                         _ => "pending",
                     };
-                    json!({ "text": str_of(s, "text").chars().take(300).collect::<String>(), "agent": str_of(s, "agent"), "status": status })
+                    json!({ "text": str_of(s, "text").chars().take(300).collect::<String>(), "status": status })
                 })
                 .filter(|s| !s["text"].as_str().unwrap_or("").is_empty())
                 .collect();
@@ -1013,40 +948,33 @@ pub async fn dispatch(c: &Caller<'_>, tool: &str, input: &Value) -> Result<(Valu
 mod tests {
     use super::*;
 
-    #[test]
-    fn roles_get_only_their_tools() {
-        assert!(allowed("planner", "hand_off") && allowed("planner", "update_plan") && !allowed("planner", "write_file"));
-        assert!(allowed("coder", "apply_patch") && !allowed("coder", "hand_off") && !allowed("coder", "publish_changes"));
-        assert!(allowed("tester", "report_checks") && allowed("tester", "exec") && !allowed("tester", "submit_review"));
-        assert!(allowed("reviewer", "read_diff") && allowed("reviewer", "publish_changes") && !allowed("reviewer", "write_file"));
-        // One agent alone keeps every tool, gets questions and a plan, but no team tools.
-        assert!(allowed("solo", "write_file") && allowed("solo", "ask_user") && allowed("solo", "update_plan") && !allowed("solo", "hand_off"));
-        assert!(allowed("planner", "github_read_file") && !allowed("planner", "github_create_repo"));
+    fn slot(key: &str, role: &str, name: &str, when: &str) -> AgentSlot {
+        AgentSlot { key: key.into(), role: role.into(), name: name.into(), tone: "p5".into(), instructions: "Check labels".into(), when: when.into(), globs: "src/**/*.tsx".into() }
     }
 
     #[test]
-    fn agents_are_found_by_key_name_role_or_handle() {
-        let mut team = TeamConfig::default();
-        for k in ["P", "C", "T", "R"] {
-            team.agents.push(AgentSlot::built_in(k).unwrap());
+    fn each_kind_gets_only_its_tools() {
+        // The main agent does everything itself.
+        for t in ["write_file", "edit_file", "exec", "ask_user", "update_plan", "publish_changes", "hand_off"] {
+            assert!(allowed("main", t), "{t}");
         }
-        team.agents.push(AgentSlot {
-            key: "A".into(),
-            role: "reviewer".into(),
-            name: "Accessibility checker".into(),
-            tone: "p5".into(),
-            custom: true,
-            instructions: "Check labels".into(),
-            when: "mention".into(),
-            globs: String::new(),
-        });
-        assert_eq!(team.agent("C").unwrap().name, "Coder");
-        assert_eq!(team.agent("coder").unwrap().key, "C");
-        assert_eq!(team.agent("@accessibility-checker").unwrap().key, "A");
-        // A custom reviewer is not "the" reviewer.
-        assert_eq!(team.agent("reviewer").unwrap().key, "R");
-        assert!(team.agent("nobody").is_none());
+        assert!(!allowed("main", "report_checks") && !allowed("main", "submit_review"));
+        assert!(allowed("plan", "update_plan") && !allowed("plan", "write_file") && !allowed("plan", "exec") && !allowed("plan", "hand_off"));
+        assert!(allowed("plan", "github_read_file") && !allowed("plan", "github_create_repo"));
+        assert!(allowed("code", "apply_patch") && !allowed("code", "hand_off") && !allowed("code", "publish_changes"));
+        assert!(allowed("test", "report_checks") && allowed("test", "exec") && !allowed("test", "submit_review"));
+        assert!(allowed("review", "read_diff") && !allowed("review", "publish_changes") && !allowed("review", "write_file"));
+    }
+
+    #[test]
+    fn agents_are_found_by_key_name_or_handle() {
+        let cfg = TeamConfig { agents: vec![slot("A", "review", "Accessibility checker", "mention")], ..Default::default() };
+        assert_eq!(cfg.agent("@accessibility-checker").unwrap().key, "A");
+        assert_eq!(cfg.agent("a").unwrap().name, "Accessibility checker");
+        assert!(cfg.agent("coder").is_none() && cfg.agent("nobody").is_none());
+        assert!(!cfg.can_hand_off(), "an agent that waits for a mention is not handed work");
         assert_eq!(handle("Accessibility checker!"), "accessibility-checker");
+        assert!(is_main("") && is_main("main") && is_main("C") && !is_main("A"));
     }
 
     #[test]
@@ -1058,29 +986,17 @@ mod tests {
     }
 
     #[test]
-    fn prompts_name_the_team_and_the_policy() {
-        let mut team = TeamConfig::default();
-        for k in ["P", "C", "T", "R"] {
-            team.agents.push(AgentSlot::built_in(k).unwrap());
+    fn a_workspace_that_set_nothing_adds_nothing() {
+        assert_eq!(main_prompt(&TeamConfig::default()), "");
+        let mut cfg = TeamConfig { policy: vec!["Never commit secrets.".into()], rule: "Reply in Hindi.".into(), ..Default::default() };
+        cfg.guards = Guards { plan_lines: Some(400), max_files: Some(40), full_suite: true };
+        cfg.agents.push(slot("A", "review", "Accessibility checker", "glob"));
+        let p = main_prompt(&cfg);
+        for want in ["whole test suite", "over 400 lines", "more than 40 files", "Never commit secrets.", "Reply in Hindi.", "Accessibility checker (key A)", "src/**/*.tsx"] {
+            assert!(p.contains(want), "{want}: {p}");
         }
-        team.policy.push("Never commit secrets.".into());
-        team.guards.full_suite = true;
-        let p = role_prompt(&team.agents[0], Some(&team), true);
-        assert!(p.contains("Coder (key C)") && p.contains("Never commit secrets."));
-        assert!(role_prompt(&team.agents[2], Some(&team), true).contains("whole test suite"));
-        assert!(role_prompt(&team.agents[3], Some(&team), true).contains("publish_changes"));
-        assert!(!role_prompt(&team.agents[3], Some(&team), false).contains("publish_changes"));
-    }
-
-    #[test]
-    fn each_agent_reads_its_own_agents_md_sections() {
-        let md = "# billing-api\n\n## All agents\n- Use pnpm\n\n## Coder\n- Prefer small modules\n\n## Tester\n- Run pnpm test\n";
-        let coder = crate::agent::runner::agents_md_for(md, Some("Coder"));
-        assert!(coder.contains("Use pnpm") && coder.contains("small modules") && !coder.contains("pnpm test"));
-        let tester = crate::agent::runner::agents_md_for(md, Some("Tester"));
-        assert!(tester.contains("pnpm test") && !tester.contains("small modules"));
-        // A file without per-agent sections is read whole.
-        assert_eq!(crate::agent::runner::agents_md_for("Keep it simple.", Some("Coder")), "Keep it simple.");
+        let own = role_prompt(&cfg.agents[0], Some(&cfg));
+        assert!(own.contains("read_diff") && own.contains("Check labels") && own.contains("Never commit secrets."));
     }
 
     #[tokio::test]

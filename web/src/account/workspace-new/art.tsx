@@ -1,3 +1,5 @@
+import { NAME } from '@/lib/brand'
+import { Logo } from '@/components/logo'
 import { cx } from '@/app/ui-kit/cx'
 import { AV_TONES, HOST, emails, n0, validE, type GroupOpt } from './workspace-new.data'
 import { Check, RepoIcon, Shield } from './icons'
@@ -100,7 +102,7 @@ export function Art(p: ArtProps) {
                 <div className="me">
                   <span className="av">A</span>
                   <div>
-                    Akashdeep<small>Owner</small>
+                    You<small>Owner</small>
                   </div>
                 </div>
               </div>
@@ -145,12 +147,8 @@ export function Art(p: ArtProps) {
                   })}
                 </div>
                 <div className="agents">
-                  {['P', 'C', 'T', 'R'].map((l) => (
-                    <span key={l} className="ag">
-                      {l}
-                    </span>
-                  ))}
-                  <span className="agtx">{p.lights ? 'Planner, Coder, Tester and Reviewer are ready' : 'Agents wait for the lights'}</span>
+                  <Logo size={20} />
+                  <span className="agtx">{p.lights ? `${NAME} is ready` : `${NAME} waits for the lights`}</span>
                 </div>
               </div>
             </div>

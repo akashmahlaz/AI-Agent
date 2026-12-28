@@ -54,14 +54,17 @@ pub struct RunRequest {
     /// publishes. Empty: the agent picks `operon/<chat id>`.
     #[serde(default)]
     pub work_branch: Option<String>,
-    /// An agent @mentioned in the composer (key, name or handle): it works
-    /// this message alone instead of the whole team.
+    /// One of the workspace's own agents, @mentioned in the composer (key,
+    /// name or handle): it works this message instead of the main agent.
     #[serde(default)]
     pub agent: Option<String>,
-    /// One agent alone, even where the workspace works with the team (the
-    /// benchmark's solo mode).
+    /// Unattended (the benchmark): no workspace rules that would stop the
+    /// agent to ask a person.
     #[serde(default)]
     pub solo: Option<bool>,
+    /// Write a plan and change nothing (an automation that only plans).
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "planOnly")]
+    pub plan_only: Option<bool>,
     /// `baseline`: the agent as it was before the short prompt, tools on
     /// demand and the finish check, for the benchmark to compare.
     #[serde(default)]

@@ -28,9 +28,15 @@ Rust server to `dist/client`: one binary serves the API and the app.
 
 - Anything a route `loader` imports ends up in the main bundle, so loaders
   use only `src/lib/queries.ts` (plain Query options).
-- TanStack DB was measured and replaced with plain Query: it was 48 KB of
-  the chat page for one list. Deleting a chat is an optimistic Query
-  mutation that rolls back if the server refuses.
+- TanStack DB was measured and left out, twice. Dec 2026, `1.0.0-rc.1.10`
+  with `query-db-collection` 1.5.5: 84 KB brotli extra, still a release
+  candidate, and slower for lists of our size (one row changed in 200:
+  0.05 ms against 0.02 ms with the Query cache; it wins from about a
+  thousand rows). Deleting a chat is an optimistic Query mutation that
+  rolls back if the server refuses. Look again when 1.0 is out and a
+  screen holds thousands of live rows.
+- One live listener per task (`src/app/delta/use-thread.ts`), however many
+  components read it. Never poll for what the run's stream already says.
 - TanStack Redact replaces React DOM (vite.config.ts). Activity and
   fragment refs are turned off; portals are on for the Radix dialog and
   select on the providers page.

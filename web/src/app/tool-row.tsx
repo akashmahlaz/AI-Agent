@@ -5,8 +5,9 @@ import { Markdown } from '@/components/markdown'
 import * as Ic from '@/components/icons'
 import { patchFiles } from '@/lib/diff'
 import { duration } from '@/lib/time'
+import { Step } from './cards'
 import { Elapsed } from './elapsed'
-import { argsOf, outputText, readPath, tailOf, type ToolBlock } from './reply'
+import { argsOf, changesOf, exitOf, outputText, readPath, tailOf, type ToolBlock } from './reply'
 import { agentOfKey } from './team'
 
 // How long a tool took is known only while it streams; kept for the visit.
@@ -23,16 +24,26 @@ function fenced(lang: string, body: string) {
   return `${fence}${lang}\n${body.length > 20_000 ? body.slice(0, 20_000) + '\n… (cut for display)' : body}\n${fence}`
 }
 
-/** A file edit as highlighted code: a patch as a diff, a written file in its own language. */
+/** A file as highlighted code: an edit as its diff, a written or read file in its own language. */
 function editAsCode(b: ToolBlock): string | null {
   const a = argsOf(b)
+  const ext = typeof a.path === 'string' ? (a.path.split('.').pop() ?? '').toLowerCase() : ''
+  const diff = changesOf(b)?.diff
+  if (diff) return fenced('diff', diff)
   if (b.name === 'apply_patch' && typeof a.diff === 'string') return fenced('diff', a.diff)
-  if ((b.name === 'write_file' || b.name === 'create_file') && typeof a.contents === 'string') {
-    const ext = typeof a.path === 'string' ? (a.path.split('.').pop() ?? '').toLowerCase() : ''
-    return fenced(EXT_LANG[ext] ?? '', a.contents)
+  if (b.name === 'edit_file' && typeof a.old_text === 'string' && typeof a.new_text === 'string') {
+    const mark = (text: string, sign: string) => text.split('\n').map((l) => sign + l)
+    return fenced('diff', [...mark(a.old_text, '-'), ...mark(a.new_text, '+')].join('\n'))
   }
+  if ((b.name === 'write_file' || b.name === 'create_file') && typeof a.contents === 'string') return fenced(EXT_LANG[ext] ?? '', a.contents)
+  const read = b.name === 'read_file' && b.result && typeof b.result === 'object' ? (b.result as { contents?: unknown }).contents : null
+  if (typeof read === 'string' && read) return fenced(EXT_LANG[ext] ?? '', read)
   return null
 }
+
+const EDITS = new Set(['edit_file', 'apply_patch', 'write_file'])
+
+const FAILED: Record<string, string> = { Running: 'Could not run', Reading: 'Could not read', Writing: 'Could not write', Editing: 'Could not edit', Searching: 'Could not search', Listing: 'Could not list', Creating: 'Could not create' }
 
 /** "Ran `npm test`" with the code part in bold, as the design writes it. */
 function labelOf(b: ToolBlock): ReactNode {
@@ -42,7 +53,7 @@ function labelOf(b: ToolBlock): ReactNode {
   switch (b.name) {
     case 'hand_off': {
       const who = s(a.agent)
-      const name = agentOfKey(who).name !== who ? agentOfKey(who).name : who
+      const name = agentOfKey(who).name
       return (
         <>
           {run ? 'Handing' : 'Handed'} work to <b>{name || 'an agent'}</b>
@@ -55,6 +66,15 @@ function labelOf(b: ToolBlock): ReactNode {
           Ran <b>{s(a.command) || 'the checks'}</b>
         </>
       )
+    case 'design_canvas': {
+      const names = (Array.isArray(a.artboards) ? a.artboards : []).map((x) => s((x as { name?: unknown } | null)?.name)).filter(Boolean)
+      if (run || !names.length) return run ? 'Drawing on the canvas' : 'Drew on the canvas'
+      return (
+        <>
+          Drew <b>{names.join(', ')}</b>
+        </>
+      )
+    }
     case 'read_diff':
       return run ? 'Reading the change' : 'Read the change'
     case 'add_review_note':
@@ -66,17 +86,36 @@ function labelOf(b: ToolBlock): ReactNode {
     case 'submit_review':
       return a.verdict === 'approve' ? 'Approved the change' : 'Asked for changes'
   }
-  if (b.name === 'apply_patch') {
-    const files = typeof a.diff === 'string' ? patchFiles(a.diff) : []
-    if (files.length)
+  if (EDITS.has(b.name) && b.state !== 'error') {
+    const made = changesOf(b)?.files
+    const files = made ?? (typeof a.diff === 'string' ? patchFiles(a.diff) : [])
+    if (files.length) {
+      const sum = (k: 'added' | 'removed') => files.reduce((n, f) => n + (f[k] ?? 0), 0)
       return (
         <>
-          {b.state === 'running' ? 'Editing' : 'Edited'} <b>{files[0]!.path}</b>
+          {run ? 'Editing' : b.name === 'write_file' ? 'Wrote' : 'Edited'} <b>{files[0]!.path}</b>
           {files.length > 1 && ` and ${files.length - 1} more`}
+          {!run && (
+            <>
+              {' '}
+              {sum('added') > 0 && <span className="add">+{sum('added')}</span>}
+              {sum('removed') > 0 && <span className="del"> −{sum('removed')}</span>}
+            </>
+          )}
         </>
       )
+    }
   }
-  return (b.label || b.name).split(/`([^`]+)`/).map((p, i) => (i % 2 ? <b key={i}>{p}</b> : p))
+  if (b.name === 'list_dir' && (!s(a.path) || a.path === '.')) return run ? 'Listing the folder' : 'Listed the folder'
+  // A failed call never got its past tense from the server.
+  const exit = exitOf(b)
+  const label = b.state === 'error' ? (b.label || b.name).replace(/^(\w+ing)\b/, (w) => FAILED[w] ?? `Failed: ${w.toLowerCase()}`) : b.label || b.name
+  return (
+    <>
+      {label.split(/`([^`]+)`/).map((p, i) => (i % 2 ? <b key={i}>{p}</b> : p))}
+      {exit !== null && <span className="del"> exit {exit}</span>}
+    </>
+  )
 }
 
 /** A command's tail with its passes in green, as the design colours "✓" and "Tests 212 passed". */
@@ -101,6 +140,8 @@ function Row(props: {
   open: boolean
   onToggle: () => void
   icon: ReactNode
+  /** Working now: its words shimmer. */
+  running?: boolean
   label: ReactNode
   dur: ReactNode
   tail?: ReactNode
@@ -108,35 +149,35 @@ function Row(props: {
   children?: ReactNode
 }) {
   return (
-    <div className={'tool' + (props.open ? ' open' : '')}>
+    <Step icon={props.icon} live={props.running}>
+      <div className={'tool' + (props.open ? ' open' : '')}>
       <button type="button" aria-expanded={props.open} onClick={props.onToggle}>
-        {props.icon}
-        <span className="name">{props.label}</span>
+        <span className={props.running ? 'name shimmer' : 'name'}>{props.label}</span>
         {props.dur && <span className="dur">{props.dur}</span>}
         <Ic.ChevR className="chev" />
       </button>
       {!props.open && props.error && <div className="tail err">{props.error}</div>}
       {!props.open && props.tail && <div className="tail">{typeof props.tail === 'string' ? <PassTail text={props.tail} /> : props.tail}</div>}
       {props.open && props.children}
-    </div>
+      </div>
+    </Step>
   )
 }
-
-const spinner = <span className="spin" role="img" aria-label="Running" />
 
 export function ToolRow({ block, live }: { block: ToolBlock; live?: boolean }) {
   const [open, setOpen] = useState(false)
   if (live && block.ms !== undefined) toolMs.set(block.id, block.ms)
-  const ms = live ? block.ms : toolMs.get(block.id)
+  const ms = live ? block.ms : (toolMs.get(block.id) ?? block.ms)
   const code = open ? editAsCode(block) : null
   const full = open && !code ? outputText(block.result) || (block.args !== undefined ? JSON.stringify(block.args, null, 2) : '') : ''
   return (
     <Row
       open={open}
       onToggle={() => setOpen((o) => !o)}
-      icon={block.state === 'running' ? spinner : block.state === 'error' ? <Ic.Alert className="ic err" /> : <ToolIcon name={block.name} />}
+      running={live && block.state === 'running'}
+      icon={block.state === 'error' ? <Ic.Alert className="ic err" /> : <ToolIcon name={block.name} />}
       label={labelOf(block)}
-      dur={live && block.state === 'running' ? <Elapsed since={block.start} /> : ms !== undefined && duration(ms)}
+      dur={live && block.state === 'running' ? <Elapsed since={block.start} /> : ms !== undefined && ms >= 1000 && duration(ms)}
       tail={block.state === 'error' ? '' : tailOf(block)}
       error={block.state === 'error' ? block.error : undefined}
     >
@@ -174,7 +215,7 @@ export function ReadsRow({ blocks, live }: { blocks: ToolBlock[]; live?: boolean
   const running = blocks.find((b) => b.state === 'running')
   for (const b of blocks) if (live && b.ms !== undefined) toolMs.set(b.id, b.ms)
   // The reads run one after another: the row took as long as all of them.
-  const times = blocks.map((b) => (live ? b.ms : toolMs.get(b.id)))
+  const times = blocks.map((b) => (live ? b.ms : (toolMs.get(b.id) ?? b.ms)))
   const ms = times.every((t) => t !== undefined) ? times.reduce<number>((s, t) => s + (t ?? 0), 0) : undefined
   const dir = commonDir(paths)
   const more = paths.length - 4
@@ -183,14 +224,15 @@ export function ReadsRow({ blocks, live }: { blocks: ToolBlock[]; live?: boolean
     <Row
       open={open}
       onToggle={() => setOpen((o) => !o)}
-      icon={running ? spinner : <Ic.Doc className="ic" />}
+      running={live && !!running}
+      icon={<Ic.Doc className="ic" />}
       label={
         <>
           {running ? 'Reading' : 'Read'} <b>{blocks.length} files</b>
           {dir && ` in ${dir}`}
         </>
       }
-      dur={live && running ? <Elapsed since={blocks[0]!.start} /> : ms !== undefined && duration(ms)}
+      dur={live && running ? <Elapsed since={blocks[0]!.start} /> : ms !== undefined && ms >= 1000 && duration(ms)}
       tail={[pair(0), pair(2) + (more > 0 ? `  +${more} more` : '')].filter(Boolean).join('\n')}
     >
       <div className="full">{paths.join('\n')}</div>

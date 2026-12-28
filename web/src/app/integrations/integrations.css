@@ -31,6 +31,7 @@
 .pg-integrations .glog { margin: 0 18px; border-top: 1px dashed var(--line2); padding: 10px 0 14px; display: flex; flex-direction: column; gap: 2px; min-height: 96px; }
 .pg-integrations .glog div { display: grid; grid-template-columns: 52px 18px 1fr auto; gap: 8px; align-items: center; font-size: 12.5px; color: var(--soft); animation: integrations-ln .25s ease-out; }
 @keyframes integrations-ln { from{opacity:0;transform:translateY(3px)} }
+.pg-integrations .glog div.none { grid-template-columns: 1fr; }
 .pg-integrations .glog .ts { font: 11.5px var(--mono); color: var(--faint); }
 .pg-integrations .glog .v { font-size: 12px; }
 .pg-integrations .glog .v.ok { color: var(--add); }
@@ -174,6 +175,7 @@
 @container (max-width: 640px) {
   .pg-integrations .tools .find { width: 100%; margin-left: 0; order: -1; }
   .pg-integrations .glog div { grid-template-columns: 44px 16px 1fr; }
+  .pg-integrations .glog div.none { grid-template-columns: 1fr; }
   .pg-integrations .glog .v { display: none; }
   .pg-integrations .perm { grid-template-columns: minmax(0,1fr) 54px auto; gap: 10px; }
 }

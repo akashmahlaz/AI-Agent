@@ -1,10 +1,10 @@
-//! The team's settings and the endpoints that talk to running agents.
+//! The agent's settings and the endpoints that talk to running agents.
 //!
-//!   GET    /agents                     the team, custom agents, policy, mode
-//!   POST   /agents                     add a custom agent
-//!   PUT    /agents/{key}               change an agent (route, effort, guard…)
-//!   DELETE /agents/{key}               remove a custom agent
-//!   POST   /agents/mode                team or one agent alone
+//!   GET    /agents                     the main agent's limits, the workspace's own agents, policy
+//!   POST   /agents                     add an agent
+//!   PUT    /agents/main                the main agent's limits and rule
+//!   PUT    /agents/{key}               change an agent (route, effort, when it joins…)
+//!   DELETE /agents/{key}               remove an agent
 //!   POST   /agent/runs/{id}/respond    answer an agent's question
 //!   GET    /agent/conversations/{id}/team          plan, agents, checks, review, PR
 //!   PUT    /agent/conversations/{id}/plan          the person edits the plan
@@ -43,15 +43,20 @@ const DEFAULT_POLICY: [&str; 2] = [
     "Every change needs a test, or a sentence in the pull request saying why not.",
 ];
 
-/// A built-in agent's settings before anyone changes them: route, effort,
-/// guard (on, number).
-fn built_in_defaults(key: &str) -> (&'static str, &'static str, bool, Option<i64>) {
-    match key {
-        "P" => ("Auto", "High", true, Some(400)),
-        "C" => ("Auto", "High", true, Some(40)),
-        "T" => ("Balanced", "Medium", false, None),
-        _ => ("Deep", "High", true, None),
-    }
+/// The main agent's limits as stored: each off until someone turns it on,
+/// with the number it suggests.
+fn guards_json(stored: &Value) -> Value {
+    let one = |k: &str, num: Option<i64>| {
+        let g = &stored[k];
+        json!({ "on": g["on"].as_bool().unwrap_or(false), "num": g["num"].as_i64().or(num) })
+    };
+    json!({ "plan": one("plan", Some(400)), "files": one("files", Some(40)), "tests": one("tests", None) })
+}
+
+fn guards(stored: &Value) -> Guards {
+    let g = guards_json(stored);
+    let limit = |k: &str| g[k]["on"].as_bool().unwrap_or(false).then(|| g[k]["num"].as_i64().unwrap_or(1).max(1) as u32);
+    Guards { plan_lines: limit("plan"), max_files: limit("files"), full_suite: g["tests"]["on"].as_bool().unwrap_or(false) }
 }
 
 const ROUTES: [&str; 5] = ["Auto", "Deep", "Balanced", "Fast", "Your provider key"];
@@ -119,14 +124,6 @@ async fn rows(state: &AppState, ws: Uuid) -> AppResult<Vec<Row_>> {
         .collect()
 }
 
-async fn mode(state: &AppState, ws: Uuid) -> AppResult<String> {
-    Ok(sqlx::query_scalar("select agent_mode from workspaces where id = $1")
-        .bind(ws)
-        .fetch_optional(&state.db)
-        .await?
-        .unwrap_or_else(|| "single".to_owned()))
-}
-
 async fn policy(state: &AppState, ws: Uuid) -> AppResult<Vec<String>> {
     let rules: Option<Value> = sqlx::query_scalar("select rules->'agentPolicy' from workspaces where id = $1")
         .bind(ws)
@@ -139,61 +136,28 @@ async fn policy(state: &AppState, ws: Uuid) -> AppResult<Vec<String>> {
     })
 }
 
-/// The team for a run in this workspace, or None when the workspace has
-/// one agent work alone.
-pub async fn config(state: &AppState, ws: Uuid, user_id: Uuid) -> AppResult<Option<TeamConfig>> {
-    if mode(state, ws).await? == "single" {
-        return Ok(None);
-    }
-    config_any(state, ws, user_id).await.map(Some)
-}
-
-/// The team whatever the mode (an @mention reaches one agent even when the
-/// workspace has one agent work alone).
-pub async fn config_any(state: &AppState, ws: Uuid, user_id: Uuid) -> AppResult<TeamConfig> {
+/// What a workspace set for its agents: the main agent's limits and rule,
+/// the policy, and its own agents with their routes.
+pub async fn config(state: &AppState, ws: Uuid, user_id: Uuid) -> AppResult<TeamConfig> {
     let rows = rows(state, ws).await?;
     let mut cfg = TeamConfig { policy: policy(state, ws).await?, ..Default::default() };
-    let mut guards = Guards::default();
-    let mut settings: Vec<(String, String, String, Option<String>)> = Vec::new();
-    for (key, _, _, _) in team::BUILT_IN {
-        let (route, effort, on, num) = built_in_defaults(key);
-        let row = rows.iter().find(|r| r.builtin && r.key == key);
-        let mut slot = AgentSlot::built_in(key).expect("built-in agent");
-        let guard_on = row.and_then(|r| r.guard.get("on").and_then(Value::as_bool)).unwrap_or(on);
-        let guard_num = row.and_then(|r| r.guard.get("num").and_then(Value::as_i64)).or(num);
-        if guard_on {
-            match key {
-                "P" => guards.plan_lines = guard_num.map(|n| n.max(1) as u32),
-                "C" => guards.max_files = guard_num.map(|n| n.max(1) as u32),
-                "T" => guards.full_suite = true,
-                _ => guards.reviewer_must_approve = true,
-            }
-        }
-        if let Some(r) = row {
-            slot.instructions = r.extra.clone();
-        }
-        settings.push((
-            key.to_owned(),
-            row.map(|r| r.route.clone()).unwrap_or_else(|| route.into()),
-            row.map(|r| r.effort.clone()).unwrap_or_else(|| effort.into()),
-            row.and_then(|r| r.provider.clone()),
-        ));
-        cfg.agents.push(slot);
+    if let Some(r) = rows.iter().find(|r| r.builtin && r.key == team::MAIN) {
+        cfg.guards = guards(&r.guard);
+        cfg.rule = r.extra.clone();
     }
+    let mut settings: Vec<(String, String, String, Option<String>)> = Vec::new();
     for r in rows.iter().filter(|r| !r.builtin && r.enabled && !r.key.is_empty()) {
         cfg.agents.push(AgentSlot {
             key: r.key.clone(),
-            role: team::role_of_kind(r.kind.as_deref().unwrap_or("code")).to_owned(),
+            role: r.kind.clone().unwrap_or_else(|| "code".into()),
             name: r.name.clone(),
             tone: r.colour.clone().unwrap_or_else(|| "p5".into()),
-            custom: true,
             instructions: r.instructions.clone(),
             when: r.when.clone(),
             globs: r.globs.clone(),
         });
         settings.push((r.key.clone(), r.route.clone(), r.effort.clone(), r.provider.clone()));
     }
-    cfg.guards = guards;
     // Routes: an agent wired to a provider thinks with that provider's
     // model; the rest keep the task's own model at their effort.
     let mut keys: HashMap<String, Option<(String, String, bool, String)>> = HashMap::new();
@@ -231,12 +195,6 @@ pub async fn config_any(state: &AppState, ws: Uuid, user_id: Uuid) -> AppResult<
             );
         }
     }
-    // Free has the Planner and Coder; the Tester and Reviewer come with Pro.
-    if !super::plans::of(&state.db, ws).await?.full_team() {
-        cfg.agents.retain(|a| !matches!(a.role.as_str(), "tester" | "reviewer"));
-        cfg.guards.full_suite = false;
-        cfg.guards.reviewer_must_approve = false;
-    }
     Ok(cfg)
 }
 
@@ -259,9 +217,10 @@ async fn provider_model(state: &AppState, user_id: Uuid, provider: &str) -> AppR
 /// Tasks each agent worked on this month.
 async fn task_counts(state: &AppState, ws: Uuid) -> AppResult<HashMap<String, i64>> {
     let rows = sqlx::query(
-        "select agent_key, count(distinct conversation_id) as n from runs
-          where workspace_id = $1 and created_at >= date_trunc('month', now()) and agent_key is not null
-          group by agent_key",
+        "select case when agent_key is null or agent_key in ('P', 'C', 'T', 'R') then 'main' else agent_key end as agent_key,
+                count(distinct conversation_id) as n from runs
+          where workspace_id = $1 and created_at >= date_trunc('month', now())
+          group by 1",
     )
     .bind(ws)
     .fetch_all(&state.db)
@@ -276,25 +235,12 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
     m.require(Perm::TaskRead)?;
     let rows = rows(&state, m.workspace_id).await?;
     let counts = task_counts(&state, m.workspace_id).await?;
-    let team: Vec<Value> = team::BUILT_IN
-        .iter()
-        .map(|(key, role, name, tone)| {
-            let (route, effort, on, num) = built_in_defaults(key);
-            let row = rows.iter().find(|r| r.builtin && r.key == *key);
-            json!({
-                "k": key, "n": name, "c": tone, "roleKey": role,
-                "route": row.map(|r| r.route.as_str()).unwrap_or(route),
-                "eff": row.map(|r| r.effort.as_str()).unwrap_or(effort),
-                "provider": row.and_then(|r| r.provider.clone()),
-                "tasks": counts.get(*key).copied().unwrap_or(0),
-                "opt": {
-                    "on": row.and_then(|r| r.guard.get("on").and_then(Value::as_bool)).unwrap_or(on),
-                    "num": row.and_then(|r| r.guard.get("num").and_then(Value::as_i64)).or(num),
-                },
-                "extra": row.map(|r| r.extra.as_str()).unwrap_or(""),
-            })
-        })
-        .collect();
+    let own = rows.iter().find(|r| r.builtin && r.key == team::MAIN);
+    let main = json!({
+        "guards": guards_json(own.map(|r| &r.guard).unwrap_or(&Value::Null)),
+        "rule": own.map(|r| r.extra.as_str()).unwrap_or(""),
+        "tasks": counts.get(team::MAIN).copied().unwrap_or(0),
+    });
     let customs: Vec<Value> = rows
         .iter()
         .filter(|r| !r.builtin)
@@ -311,8 +257,7 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
         })
         .collect();
     Ok(Json(json!({
-        "mode": mode(&state, m.workspace_id).await?,
-        "team": team,
+        "main": main,
         "customs": customs,
         "policy": policy(&state, m.workspace_id).await?,
         "canEdit": m.can(Perm::PolicyEdit),
@@ -342,8 +287,9 @@ pub struct AgentBody {
     pub effort: Option<String>,
     #[serde(default)]
     pub on: Option<bool>,
+    /// The main agent's limits: plan, files, tests, each { on, num }.
     #[serde(default)]
-    pub opt: Option<Value>,
+    pub guards: Option<Value>,
     #[serde(default)]
     pub extra: Option<String>,
     #[serde(default)]
@@ -396,34 +342,27 @@ async fn editor(state: &AppState, headers: &HeaderMap) -> AppResult<perm::Member
 pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(key): Path<String>, Json(b): Json<AgentBody>) -> AppResult<Json<Value>> {
     let m = editor(&state, &headers).await?;
     check(&b)?;
-    let builtin = team::BUILT_IN.iter().find(|x| x.0 == key);
-    if let Some((k, _, name, tone)) = builtin {
-        let (route, effort, on, num) = built_in_defaults(k);
-        let guard = b.opt.clone().map(|o| json!({ "on": o.get("on").and_then(Value::as_bool).unwrap_or(on), "num": o.get("num").and_then(Value::as_i64).or(num) }));
+    if key == team::MAIN {
+        // Only what was sent changes; the rest keeps its value.
+        let guards = b.guards.as_ref().map(|g| {
+            let mut out = serde_json::Map::new();
+            for k in ["plan", "files", "tests"] {
+                if let Some(v) = g.get(k) {
+                    out.insert(k.into(), json!({ "on": v["on"].as_bool().unwrap_or(false), "num": v["num"].as_i64().map(|n| n.clamp(1, 100_000)) }));
+                }
+            }
+            Value::Object(out)
+        });
         sqlx::query(
-            "insert into agents (id, user_id, workspace_id, key, builtin, name, colour, route, provider, effort, guard, extra, created_by)
-             values ($1, $2, $3, $4, true, $5, $6, coalesce($7, $8), nullif($9, ''), coalesce($10, $11), coalesce($12, $13), coalesce($14, ''), $2)
+            "insert into agents (id, user_id, workspace_id, key, builtin, name, guard, extra, created_by)
+             values ($1, $2, $3, 'main', true, 'Main agent', coalesce($4, '{}'::jsonb), coalesce($5, ''), $2)
              on conflict (workspace_id, key) where workspace_id is not null do update set
-                route = coalesce($7, agents.route),
-                provider = case when $9::text is null then agents.provider else nullif($9, '') end,
-                effort = coalesce($10, agents.effort),
-                guard = coalesce($12, agents.guard),
-                extra = coalesce($14, agents.extra),
-                updated_at = now()",
+                guard = agents.guard || coalesce($4, '{}'::jsonb), extra = coalesce($5, agents.extra), updated_at = now()",
         )
         .bind(Uuid::now_v7())
         .bind(m.user_id)
         .bind(m.workspace_id)
-        .bind(k)
-        .bind(name)
-        .bind(tone)
-        .bind(b.route.as_deref())
-        .bind(route)
-        .bind(b.provider.as_deref())
-        .bind(b.effort.as_deref())
-        .bind(effort)
-        .bind(guard)
-        .bind(json!({ "on": on, "num": num }))
+        .bind(guards)
         .bind(b.extra.as_deref())
         .execute(&state.db)
         .await?;
@@ -456,7 +395,7 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(key)
             return Err(AppError::NotFound("no such agent".into()));
         }
     }
-    audit::write(&state.db, Audit::person(m.user_id, "agent.changed").workspace(m.workspace_id).target_named("agent", &key).after(json!({ "route": b.route, "effort": b.effort, "provider": b.provider, "on": b.on, "opt": b.opt })).req(&headers)).await?;
+    audit::write(&state.db, Audit::person(m.user_id, "agent.changed").workspace(m.workspace_id).target_named("agent", &key).after(json!({ "route": b.route, "effort": b.effort, "provider": b.provider, "on": b.on, "guards": b.guards })).req(&headers)).await?;
     Ok(Json(json!({ "ok": true, "key": key })))
 }
 
@@ -481,7 +420,7 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(b): 
         .bind(m.workspace_id)
         .fetch_all(&state.db)
         .await?;
-    taken.extend(team::BUILT_IN.iter().map(|b| b.0.to_owned()));
+    taken.extend(team::OLD_KEYS.iter().map(|k| (*k).to_owned()));
     let key = free_letter(name, &taken).ok_or_else(|| AppError::Conflict("every letter is taken; remove an agent first".into()))?;
     sqlx::query(
         "insert into agents (id, user_id, workspace_id, key, builtin, name, kind, colour, when_mode, globs, repos, route, provider, effort, system_prompt, enabled, created_by)
@@ -521,26 +460,6 @@ pub async fn remove(State(state): State<AppState>, headers: HeaderMap, Path(key)
     }
     audit::write(&state.db, Audit::person(m.user_id, "agent.removed").workspace(m.workspace_id).target_named("agent", &key).req(&headers)).await?;
     Ok(Json(json!({ "ok": true })))
-}
-
-#[derive(Deserialize)]
-pub struct ModeBody {
-    pub mode: String,
-}
-
-/// POST /agents/mode
-pub async fn set_mode(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<ModeBody>) -> AppResult<Json<Value>> {
-    let m = editor(&state, &headers).await?;
-    if !matches!(b.mode.as_str(), "team" | "single") {
-        return Err(AppError::BadRequest("mode must be team or single".into()));
-    }
-    sqlx::query("update workspaces set agent_mode = $2, updated_at = now() where id = $1")
-        .bind(m.workspace_id)
-        .bind(&b.mode)
-        .execute(&state.db)
-        .await?;
-    audit::write(&state.db, Audit::person(m.user_id, "agent.mode_changed").workspace(m.workspace_id).after(json!({ "mode": b.mode })).req(&headers)).await?;
-    Ok(Json(json!({ "ok": true, "mode": b.mode })))
 }
 
 // ── Questions ──────────────────────────────────────────────────────────
@@ -728,7 +647,7 @@ pub struct PlanBody {
 }
 
 /// PUT /agent/conversations/{id}/plan — the person edits the plan. The
-/// Planner reads the edit the next time an agent reports back.
+/// agent reads the edit at its next step.
 pub async fn edit_plan(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Json(b): Json<PlanBody>) -> AppResult<Json<Value>> {
     let auth = perm::authed(&state, &headers).await?;
     let task = may_answer(&state, &auth, id).await?;
@@ -744,7 +663,7 @@ pub async fn edit_plan(State(state): State<AppState>, headers: HeaderMap, Path(i
                     Some("done") => "done",
                     _ => "pending",
                 };
-                json!({ "text": text.chars().take(300).collect::<String>(), "agent": s.get("agent").and_then(Value::as_str).unwrap_or("C"), "status": status })
+                json!({ "text": text.chars().take(300).collect::<String>(), "status": status })
             })
         })
         .collect();
@@ -766,7 +685,7 @@ pub async fn edit_plan(State(state): State<AppState>, headers: HeaderMap, Path(i
 }
 
 /// POST /agent/conversations/{id}/plan/approve — also answers the
-/// Planner's approval question when one waits.
+/// agent's approval question when one waits.
 pub async fn approve_plan(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     let auth = perm::authed(&state, &headers).await?;
     let task = may_answer(&state, &auth, id).await?;
@@ -781,7 +700,7 @@ pub async fn approve_plan(State(state): State<AppState>, headers: HeaderMap, Pat
     crate::live::publish_task(&state.db, task.workspace_id, id, "task.plan", json!({ "id": id, "plan": plan })).await;
     // A waiting approval question gets the answer.
     let waiting: Option<Uuid> = sqlx::query_scalar(
-        "select id from run_questions where conversation_id = $1 and answered_at is null and agent_key = 'P' order by created_at desc limit 1",
+        "select id from run_questions where conversation_id = $1 and answered_at is null and question ilike '%plan%' order by created_at desc limit 1",
     )
     .bind(id)
     .fetch_optional(&state.db)

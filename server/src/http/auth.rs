@@ -816,7 +816,7 @@ fn validate_email(email: &str) -> AppResult<()> {
     Ok(())
 }
 
-fn hash_password(password: &str) -> AppResult<String> {
+pub(crate) fn hash_password(password: &str) -> AppResult<String> {
     // argon2 0.6 draws a fresh random salt from the OS for every hash.
     Ok(Argon2::default()
         .hash_password(password.as_bytes())?

@@ -16,7 +16,7 @@ export function useBumps<K extends string>() {
 }
 
 /**
- * The Planner "reading" a picked repository: its tags appear one by one,
+ * "Reading" a picked repository: its tags appear one by one,
  * then it's done. Starts again whenever `key` changes.
  */
 export function useScan(key: string | null, tags: number) {

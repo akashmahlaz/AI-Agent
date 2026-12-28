@@ -1,5 +1,7 @@
 /** Content and example data for the enterprise page. */
 
+import { NAME } from '@/lib/brand'
+
 export type Region = 'us' | 'eu' | 'in'
 export type History = '30' | '90' | '365'
 
@@ -106,8 +108,8 @@ export const KIND_LABEL: Record<Kind, string> = { task: 'Task', pr: 'PR', access
 
 export const AUDIT: readonly [string, Kind, string, string, string][] = [
   ['2026-12-24 10:42:18', 'pr', 'pull_request.opened', 'priya.n', 'kirana-app #128 · lc/upi-checkout → main'],
-  ['2026-12-24 10:41:02', 'task', 'task.review_ready', 'Reviewer agent', 'Add UPI payments · 9 files, 212 tests passed'],
-  ['2026-12-24 10:33:51', 'task', 'workspace.command', 'Tester agent', 'pnpm test checkout · exit 0'],
+  ['2026-12-24 10:41:02', 'task', 'task.review_ready', NAME, 'Add UPI payments · 9 files, 212 tests passed'],
+  ['2026-12-24 10:33:51', 'task', 'workspace.command', NAME, 'pnpm test checkout · exit 0'],
   ['2026-12-24 10:28:40', 'task', 'task.started', 'priya.n', 'kirana-app · new branch lc/upi-checkout'],
   ['2026-12-24 09:30:41', 'access', 'member.added', 'SCIM', 'arjun.k joined group platform-eng'],
   ['2026-12-24 09:12:04', 'policy', 'policy.updated', 'admin.r', 'limits.parallel_tasks_per_member 4 → 6'],

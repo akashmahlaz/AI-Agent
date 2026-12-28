@@ -2,7 +2,6 @@
 // draws each kind. On a phone it shows only for "start a task".
 import { Link } from '@tanstack/react-router'
 import { route } from '@/app/org/routes'
-import { AG } from '@/app/board/board.data'
 import { useStatusSummary, type Level } from '@/site/live'
 import { I } from './icons'
 import { ST, type Entry, type TaskEntry } from './palette.data'
@@ -41,46 +40,6 @@ function SandboxTag() {
   const { data } = useStatusSummary()
   const lvl = data?.components.find((c) => c.key === 'sandbox')?.state
   return lvl ? <Tag cls={SANDBOX[lvl][0]} t={SANDBOX[lvl][1]} /> : <Tag cls="tag" t="Checking…" />
-}
-
-/** The agents on a task and what each is doing, from the design's rule. */
-function Agents({ t }: { t: TaskEntry }) {
-  const lastStarted = t.wait ?? [...t.ag].reverse().find((x) => x === x.toUpperCase())
-  return (
-    <div className="pv-team">
-      {[...t.ag].map((c) => {
-        const k = c.toUpperCase() as keyof typeof AG
-        const on = c === k
-        const run = t.live?.[k]
-        const state = !on
-          ? 'Not started'
-          : t.s === 'need' && k === lastStarted
-            ? 'Waiting for an answer'
-            : run
-              ? run === 'busy'
-                ? 'Working'
-                : 'Done'
-          : t.s === 'done'
-            ? 'Done'
-            : t.s === 'run' && 'CT'.includes(k) && (k === 'C' ? true : t.ag.includes('T'))
-              ? 'Working'
-              : t.s === 'need' && k === lastStarted
-                ? 'Waiting for an answer'
-                : 'Done'
-        return (
-          <div key={c} className={'st' + (state === 'Working' ? ' on' : '')} style={{ paddingBottom: 8 }}>
-            <span className={'ag ' + AG[k].tone} style={on ? undefined : { opacity: 0.35 }}>
-              {k}
-            </span>
-            <div>
-              <b>{AG[k].name}</b>
-              {state}
-            </div>
-          </div>
-        )
-      })}
-    </div>
-  )
 }
 
 export function Preview({ r, loading, onRun, onCompose, onNavigate, tasks, onShare }: Props) {
@@ -137,32 +96,6 @@ export function Preview({ r, loading, onRun, onCompose, onNavigate, tasks, onSha
             Start task <Kbd k="⌘↵" />
           </button>
           <span style={{ fontSize: 12, color: 'var(--faint)', alignSelf: 'center' }}>or keep typing</span>
-        </div>
-        <div className="pv-team">
-          <div className="st on">
-            <span className="ag p1">P</span>
-            <div>
-              <b>Planner</b>Reads {repo} and splits the work
-            </div>
-          </div>
-          <div className="st">
-            <span className="ag p2">C</span>
-            <div>
-              <b>Coder</b>Makes the change in a private sandbox
-            </div>
-          </div>
-          <div className="st">
-            <span className="ag p3">T</span>
-            <div>
-              <b>Tester</b>Runs the tests and tries to break it
-            </div>
-          </div>
-          <div className="st">
-            <span className="ag p4">R</span>
-            <div>
-              <b>Reviewer</b>Reads every line before you see it
-            </div>
-          </div>
         </div>
         <p style={{ fontSize: 12, color: 'var(--faint)' }}>Nothing reaches {repo} until you open the pull request.</p>
       </>
@@ -232,7 +165,6 @@ export function Preview({ r, loading, onRun, onCompose, onNavigate, tasks, onSha
             </>
           )}
         </dl>
-        <Agents t={r} />
         <div className="pv-act">
           <button type="button" className="btn sm pri" onClick={onRun}>
             {r.s === 'rev' ? 'Open the review' : 'Open task'} <Kbd k="↵" />
@@ -275,7 +207,7 @@ export function Preview({ r, loading, onRun, onCompose, onNavigate, tasks, onSha
         </dl>
         <div className="pv-box">
           <span>
-            Merged by agents, last 6 weeks{!r.full && <span style={{ color: 'var(--faint)' }}> (sample)</span>}
+            Merged, last 6 weeks{!r.full && <span style={{ color: 'var(--faint)' }}> (sample)</span>}
           </span>
           <div className="spark">
             {r.wk.map((v, i) => (
@@ -380,7 +312,7 @@ export function Preview({ r, loading, onRun, onCompose, onNavigate, tasks, onSha
             <span className="l">1,180 of 12,000 hours used this month</span>
           </div>
         ) : (
-          <div className="pv-box">Your own tasks and repositories. Nothing here is shared with Kirana Labs.</div>
+          <div className="pv-box">Your own tasks and repositories. Nothing here is shared with your team workspaces.</div>
         )}
       </>
     )

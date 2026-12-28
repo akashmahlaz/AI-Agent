@@ -10,7 +10,10 @@
 //!
 //! bubblewrap needs no daemon and adds almost nothing per command, which is
 //! why it was chosen over a container runtime. `OPERON_SANDBOX=off` turns it
-//! off; without a working `bwrap` the agent gets no shell at all.
+//! off; without a working sandbox the agent gets no shell at all.
+//!
+//! On macOS, where there is no bubblewrap, the system's own sandbox does the
+//! job (`seatbelt` below), so the agent can run checks on a developer's Mac.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -18,6 +21,7 @@ use std::sync::LazyLock;
 
 use tokio::process::Command;
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const BWRAP: &str = "/usr/bin/bwrap";
 
 /// True when `bwrap` exists and can create the namespaces it needs here.
@@ -28,9 +32,15 @@ pub fn available() -> bool {
             tracing::info!("sandbox turned off by OPERON_SANDBOX");
             return false;
         }
-        let ok = std::process::Command::new(BWRAP)
-            .args(base_args())
-            .args(["--", "/usr/bin/true"])
+        #[cfg(target_os = "macos")]
+        let mut test = seatbelt::probe();
+        #[cfg(not(target_os = "macos"))]
+        let mut test = {
+            let mut c = std::process::Command::new(BWRAP);
+            c.args(base_args()).args(["--", "/usr/bin/true"]);
+            c
+        };
+        let ok = test
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -38,15 +48,16 @@ pub fn available() -> bool {
             .map(|s| s.success())
             .unwrap_or(false);
         if ok {
-            tracing::info!("bubblewrap sandbox available: agent shell commands enabled");
+            tracing::info!("sandbox available: agent shell commands enabled");
         } else {
-            tracing::warn!("bubblewrap sandbox not available: agent shell commands disabled");
+            tracing::warn!("sandbox not available: agent shell commands disabled");
         }
         ok
     });
     *AVAILABLE
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn base_args() -> Vec<&'static str> {
     vec![
         "--die-with-parent",
@@ -88,7 +99,9 @@ pub struct Extra {
 
 /// Where the relay listens inside the sandbox, for HTTPS_PROXY.
 pub const RELAY_ADDR: &str = "127.0.0.1:3128";
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const RELAY_BIN: &str = "/run/operon-relay";
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const RELAY_SOCK: &str = "/run/operon-proxy.sock";
 
 /// A shell command (`sh -c`, so pipes and `&&` work) run in the sandbox,
@@ -99,6 +112,14 @@ pub fn shell(command: &str, root: &Path, cwd: &Path) -> Command {
 
 /// [`shell`] with a repository environment's additions.
 pub fn shell_in(command: &str, root: &Path, cwd: &Path, extra: &Extra) -> Command {
+    #[cfg(target_os = "macos")]
+    return seatbelt::shell_in(command, root, cwd, extra);
+    #[cfg(not(target_os = "macos"))]
+    bwrap_in(command, root, cwd, extra)
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn bwrap_in(command: &str, root: &Path, cwd: &Path, extra: &Extra) -> Command {
     let root = root.to_string_lossy().into_owned();
     let cwd = cwd.to_string_lossy().into_owned();
     let mut cmd = Command::new(BWRAP);
@@ -178,6 +199,204 @@ const CACHE_ENV: [(&str, &str); 10] = [
     ("GOPATH", "/cache/go"),
 ];
 
+/// macOS: `sandbox-exec` with a profile that starts from nothing allowed.
+/// A command can write only to its workspace and a temporary folder of its
+/// own, can't read anything in people's home folders but the workspace and
+/// the language toolchains, and has no network, this Mac's own ports
+/// included (the API and the database listen there).
+#[cfg(target_os = "macos")]
+mod seatbelt {
+    use super::*;
+    use std::path::PathBuf;
+
+    const EXEC: &str = "/usr/bin/sandbox-exec";
+
+    /// Toolchains people install in their home folder: read, never written.
+    const TOOLCHAINS: &[&str] = &[
+        ".cargo/bin", ".cargo/registry", ".cargo/git", ".rustup", ".nvm/versions", ".bun/bin", ".bun/install", ".deno/bin", ".volta", ".pyenv",
+        ".rbenv", ".sdkman/candidates", ".local/share/uv", ".local/share/mise", ".local/bin", ".asdf", "go", "Library/pnpm",
+    ];
+
+    const BASE: &str = r#"(version 1)
+(deny default)
+(allow process-exec process-fork)
+(allow signal process-info* (target same-sandbox))
+(allow sysctl-read)
+(allow ipc-posix-sem)
+(allow iokit-open (iokit-registry-entry-class "RootDomainUserClient"))
+(allow mach-lookup
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.PowerManagement.control")
+  (global-name "com.apple.logd")
+  (global-name "com.apple.system.notification_center"))
+(allow file-read-metadata)
+(allow file-read* (require-not (require-any (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var"))))
+(allow file-read* (subpath "/private/var/db/timezone") (subpath "/private/var/select") (literal "/private/var/db/xcode_select_link"))
+(allow file-read* file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (subpath "/dev/fd"))
+(allow file-ioctl (literal "/dev/null") (literal "/dev/tty"))
+(allow pseudo-tty)
+(allow file-read* file-write* file-ioctl (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$"))
+"#;
+
+    fn real(p: &Path) -> PathBuf {
+        p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
+    }
+
+    fn home() -> Option<PathBuf> {
+        std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute())
+    }
+
+    pub fn probe() -> std::process::Command {
+        let mut c = std::process::Command::new(EXEC);
+        c.args(["-p", BASE, "/usr/bin/true"]);
+        c
+    }
+
+    /// The server's own PATH, without what the profile keeps out.
+    fn path(home: Option<&Path>) -> String {
+        let mut dirs: Vec<String> = vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()];
+        for d in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+            let ok = match home.and_then(|h| d.strip_prefix(h).ok()) {
+                Some(rel) => TOOLCHAINS.iter().any(|t| rel.starts_with(t)),
+                None => d.is_absolute() && !d.starts_with("/Users"),
+            };
+            let d = d.to_string_lossy().into_owned();
+            if ok && !dirs.contains(&d) {
+                dirs.push(d);
+            }
+        }
+        for d in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
+            if !dirs.iter().any(|x| x == d) {
+                dirs.push(d.into());
+            }
+        }
+        dirs.join(":")
+    }
+
+    pub fn shell_in(command: &str, root: &Path, cwd: &Path, extra: &Extra) -> Command {
+        let (root, cwd, home) = (real(root), real(cwd), home());
+        // One temporary folder per workspace, next to the system's others.
+        let tmp = {
+            use sha2::Digest;
+            let id: String = sha2::Sha256::digest(root.to_string_lossy().as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+            let dir = std::env::temp_dir().join(format!("lovecode-{id}"));
+            std::fs::create_dir_all(&dir).ok();
+            real(&dir)
+        };
+
+        let mut profile = BASE.to_owned();
+        let mut params: Vec<(String, PathBuf)> = vec![("ROOT".into(), root.clone()), ("TMP".into(), tmp.clone())];
+        profile.push_str("(allow file-read* file-write* (subpath (param \"ROOT\")) (subpath (param \"TMP\")))\n");
+        if let Some(h) = &home {
+            for (i, t) in TOOLCHAINS.iter().enumerate() {
+                let dir = h.join(t);
+                if dir.exists() {
+                    params.push((format!("TOOL{i}"), real(&dir)));
+                    profile.push_str(&format!("(allow file-read* (subpath (param \"TOOL{i}\")))\n"));
+                }
+            }
+        }
+        if let Some(cache) = &extra.cache {
+            params.push(("CACHE".into(), real(cache)));
+            let how = if extra.cache_writable { "file-read* file-write*" } else { "file-read*" };
+            profile.push_str(&format!("(allow {how} (subpath (param \"CACHE\")))\n"));
+        }
+        let relay = extra.proxy_socket.as_ref().and_then(|s| relay_exe().ok().map(|exe| (real(s), real(&exe))));
+        if let Some((sock, exe)) = &relay {
+            params.push(("SOCK".into(), sock.clone()));
+            params.push(("RELAY".into(), exe.clone()));
+            profile.push_str(
+                "(allow file-read* (literal (param \"RELAY\")) (literal (param \"SOCK\")))\n\
+                 (allow network-outbound (literal (param \"SOCK\")) (remote ip \"localhost:3128\"))\n\
+                 (allow network-bind network-inbound (local ip \"localhost:3128\"))\n\
+                 (allow system-socket)\n",
+            );
+        }
+
+        let mut cmd = Command::new(EXEC);
+        for (k, v) in &params {
+            let mut d = std::ffi::OsString::from(format!("{k}="));
+            d.push(v);
+            cmd.arg("-D").arg(d);
+        }
+        cmd.arg("-p").arg(profile);
+        if let Some((sock, exe)) = &relay {
+            cmd.arg(exe).arg(crate::env::proxy::RELAY_ARG).arg(sock);
+        }
+        cmd.args(["/bin/sh", "-c"]).arg(command);
+        cmd.current_dir(&cwd)
+            .env_clear()
+            .env("PATH", path(home.as_deref()))
+            .env("HOME", &root)
+            .env("TMPDIR", &tmp)
+            .env("LANG", "en_US.UTF-8")
+            .env("TERM", "dumb")
+            .env("CI", "1")
+            .env("GIT_TERMINAL_PROMPT", "0");
+        if let Some(h) = &home {
+            // Rust finds its toolchain and the crates already downloaded.
+            if h.join(".rustup").exists() {
+                cmd.env("RUSTUP_HOME", h.join(".rustup"));
+            }
+            if extra.cache.is_none() && h.join(".cargo").exists() {
+                cmd.env("CARGO_HOME", h.join(".cargo")).env("CARGO_NET_OFFLINE", "true");
+            }
+        }
+        if let Some(cache) = &extra.cache {
+            let cache = real(cache);
+            for (k, v) in CACHE_ENV {
+                cmd.env(k, v.replacen("/cache", &cache.to_string_lossy(), 1));
+            }
+        }
+        for (k, v) in &extra.env {
+            cmd.env(k, v);
+        }
+        if relay.is_some() {
+            let proxy = format!("http://{RELAY_ADDR}");
+            for k in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY"] {
+                cmd.env(k, &proxy);
+            }
+            cmd.env("NO_PROXY", "localhost,127.0.0.1");
+        }
+        cmd
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::super::*;
+
+        #[tokio::test]
+        async fn a_command_on_a_mac_stays_in_its_workspace() {
+            if !available() {
+                eprintln!("sandbox-exec not available; skipping");
+                return;
+            }
+            let base = std::env::temp_dir().join(format!("sbx-{}", uuid::Uuid::now_v7()));
+            let (ws, other) = (base.join("ws"), base.join("other"));
+            std::fs::create_dir_all(&ws).unwrap();
+            std::fs::create_dir_all(&other).unwrap();
+            std::fs::write(other.join("secret"), "s3cret").unwrap();
+            let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let home = std::env::var("HOME").unwrap();
+            let script = format!(
+                "echo ok > made.txt && echo wrote; echo t > \"$TMPDIR/t\" && echo tmp; \
+                 cat {other}/secret 2>/dev/null; echo x > {other}/new 2>/dev/null; echo x > {home}/.lovecode-escape 2>/dev/null; \
+                 ls {home} >/dev/null 2>&1 || echo nohome; test -z \"$DATABASE_URL\" && echo noenv; \
+                 /usr/bin/nc -z -w 2 127.0.0.1 {port} 2>/dev/null || echo nolocal; \
+                 /usr/bin/curl -sS -m 3 https://example.com >/dev/null 2>&1 || echo nonet; \
+                 echo hi | tr a-z A-Z; git --version | cut -c1-3",
+                other = other.display(),
+                port = port.local_addr().unwrap().port(),
+            );
+            let out = shell(&script, &ws, &ws).output().await.unwrap();
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert_eq!(text, "wrote\ntmp\nnohome\nnoenv\nnolocal\nnonet\nHI\ngit\n", "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(!other.join("new").exists() && !Path::new(&home).join(".lovecode-escape").exists());
+            std::fs::remove_dir_all(&base).ok();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +430,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn sandbox_isolates_files_env_and_network() {
         if !available() {
@@ -241,9 +461,15 @@ pub async fn probe() -> bool {
     if !available() {
         return false;
     }
-    Command::new(BWRAP)
-        .args(base_args())
-        .args(["--", "/usr/bin/true"])
+    #[cfg(target_os = "macos")]
+    let mut test = Command::from(seatbelt::probe());
+    #[cfg(not(target_os = "macos"))]
+    let mut test = {
+        let mut c = Command::new(BWRAP);
+        c.args(base_args()).args(["--", "/usr/bin/true"]);
+        c
+    };
+    test
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

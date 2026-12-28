@@ -158,7 +158,7 @@ export function evaluate(pol: Policy, X: Exception[], person: string, groupsOver
           cond = { b: ['Allowed after review.'], s: [`The pull request opens once it has ${R.review.labels![lv]}. The request waits in their `, { to: '/inbox', text: 'inbox' }, '.'] }
         } else {
           S.push({ st: 'na', k: 'Review', d: [m(repo), ' asks for no person to sign off.'] })
-          why = { b: ['Allowed right away.'], s: ['Only the Reviewer agent checks it. Consider requiring a teammate\u2019s approval here.'] }
+          why = { b: ['Allowed right away.'], s: ['No person checks it first. Consider requiring a teammate\u2019s approval here.'] }
         }
       }
     }

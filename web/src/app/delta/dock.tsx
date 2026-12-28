@@ -1,7 +1,7 @@
 // The thread's part of the dock, over the composer: teammates' drafts as
 // they type, what waits for the agent's next step (and taking it back),
-// and the box to write to the agent while it works (the owner) or at any
-// time (editors). Viewers read and comment.
+// and the editors' box to write to the agent. The owner writes in the
+// message box, also while the agent works. Viewers read and comment.
 import { useEffect, useRef, useState } from 'react'
 import * as Ic from '@/components/icons'
 import { queryClient } from '@/lib/query'
@@ -14,6 +14,12 @@ export async function submitDrafts(id: string) {
   const view = queryClient.getQueryData<{ drafts: { userId: string }[]; me: { userId: string } }>(['thread', id])
   if (!view || !view.drafts.some((d) => d.userId !== view.me.userId)) return
   await thread.send(id, null, true).catch(() => undefined)
+}
+
+/** The owner's message to a working agent: it reads it after this step. */
+export async function steer(id: string, text: string) {
+  await thread.send(id, text, true)
+  void queryClient.invalidateQueries({ queryKey: ['thread', id] })
 }
 
 export function ThreadDock({ id, busy }: { id: string; busy: boolean }) {
@@ -39,7 +45,8 @@ export function ThreadDock({ id, busy }: { id: string; busy: boolean }) {
   if (!data || !me) return null
   const owner = me.role === 'owner'
   const drafts = data.drafts.filter((d) => d.userId !== me.userId)
-  const showBox = me.canSend && (!owner || busy)
+  // The owner writes to a working agent in the message box itself.
+  const showBox = me.canSend && !owner
   const others = data.people.length > 1
   if (!showBox && !drafts.length && !data.queued.length && owner && !others) return null
 
@@ -100,11 +107,9 @@ export function ThreadDock({ id, busy }: { id: string; busy: boolean }) {
             }}
             placeholder={
               busy
-                ? owner
-                  ? 'Steer the agent: it reads this when its current step ends'
-                  : me.steers
-                    ? 'Write to the agent: it reads this when its current step ends'
-                    : 'Suggest something: the agent weighs it against the owner’s ask'
+                ? me.steers
+                  ? 'Write to the agent: it reads this when its current step ends'
+                  : 'Suggest something: the agent weighs it against the owner’s ask'
                 : 'Write to the agent: it reads this at the owner’s next run'
             }
             aria-label="Write to the agent"

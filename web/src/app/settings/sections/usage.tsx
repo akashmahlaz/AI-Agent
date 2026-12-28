@@ -1,4 +1,4 @@
-// Usage: agent hours this month and last from the workspace's own runs
+// Usage: workspace hours this month and last from the workspace's own runs
 // (GET /me/usage), a bar chart per day with a tooltip and a table view,
 // splits by agent and repository, and limits. Prices and the included pool
 // follow the plan. Limits and alerts are the workspace's (PUT /billing/cap,
@@ -6,7 +6,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '@/lib/api'
-import { AGENT_SHARES, PERIODS, PLANS, REPO_SHARES, sum, tasksOn, type Period, type PeriodId } from '../settings.data'
+import { NAME } from '@/lib/brand'
+import { PERIODS, PLANS, REPO_SHARES, sum, tasksOn, type Period, type PeriodId } from '../settings.data'
 import s from '../settings.module.css'
 import { cx, fmt, money, n0, Sec, useActive, useStore } from '../store'
 
@@ -14,7 +15,6 @@ const dayName = (month: number, d: number, year = new Date().getFullYear() - (mo
 
 type LiveUsage = { days: number[]; daysInMonth: number; tasks: number; prs: number; tokens: number; byRepo: [string, number][]; byAgent: [string, number][] }
 const compact = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(n))
-const AGENT_ROW: Record<string, [string, string, string]> = { planner: ['P', 'Planner', 'p1'], coder: ['C', 'Coder', 'p2'], tester: ['T', 'Tester', 'p3'], reviewer: ['R', 'Reviewer', 'p4'] }
 
 /** The two months from the server, in the page's shapes; the design's sample until they load. */
 function useLivePeriods() {
@@ -62,10 +62,11 @@ export function Usage() {
   const Pd = periods[period]
   // Shares by agent and by repository, from the runs when known.
   const total = cur ? Math.max(1e-9, sum(cur.byAgent.map((x) => x[1]))) : 1
-  const agentShares: [string, string, string, number][] = cur ? cur.byAgent.map(([k, h]) => [...(AGENT_ROW[k] ?? [k[0]!.toUpperCase(), k, 'p2']), h / total] as [string, string, string, number]) : sample ? AGENT_SHARES : []
+  // Only worth showing once the workspace's own agents did some of the work.
+  const agentShares: [string, number][] = cur && cur.byAgent.length > 1 ? cur.byAgent.map(([k, h]) => [k === 'lovecode' ? NAME : k, h / total]) : []
   const repoTotal = cur ? Math.max(1e-9, sum(cur.byRepo.map((x) => x[1]))) : 1
   const repoShares: [string, number][] = cur ? cur.byRepo.map(([n, h]) => [n, h / repoTotal]) : sample ? REPO_SHARES : []
-  const maxAgent = Math.max(1e-9, ...agentShares.map((x) => x[3]))
+  const maxAgent = Math.max(1e-9, ...agentShares.map((x) => x[1]))
   const maxRepo = Math.max(1e-9, ...repoShares.map((x) => x[1]))
   const used = sum(Pd.data)
   const incl = Pd.incl ?? store.includedHours
@@ -107,7 +108,7 @@ export function Usage() {
   }
 
   return (
-    <Sec id="usage" desc="A workspace hour is the time a task's private workspace is running, counted by the minute. A task with four agents still counts once, and waiting for you costs nothing.">
+    <Sec id="usage" desc="A workspace hour is the time a task's private workspace is running, counted by the minute. Waiting for you costs nothing.">
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <div className={s.seg} role="group" aria-label="Billing period">
           {(['dec', 'nov'] as const).map((p) => (
@@ -161,25 +162,17 @@ export function Usage() {
           </div>
         )}
       </div>
-      <div className={s.two}>
-        <div className={s.card}>
-          <h3>By agent</h3>
-          <div className={s.hbars}>
-            {agentShares.map(([k, n, c, share]) => (
-              <HBar
-                key={k}
-                label={
-                  <>
-                    <span className={cx(s.ag, s[c])}>{k}</span>
-                    {n}
-                  </>
-                }
-                width={(share / maxAgent) * 100}
-                value={`${fmt(used * share)} h`}
-              />
-            ))}
+      <div className={agentShares.length ? s.two : undefined}>
+        {agentShares.length > 0 && (
+          <div className={s.card}>
+            <h3>By agent</h3>
+            <div className={s.hbars}>
+              {agentShares.map(([n, share]) => (
+                <HBar key={n} label={n} width={(share / maxAgent) * 100} value={`${fmt(used * share)} h`} />
+              ))}
+            </div>
           </div>
-        </div>
+        )}
         <div className={s.card}>
           <h3>By repository</h3>
           <div className={s.hbars}>

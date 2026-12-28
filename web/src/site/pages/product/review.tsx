@@ -1,3 +1,4 @@
+import { NAME } from '@/lib/brand'
 import { Link } from '@tanstack/react-router'
 import { Ck, Delta, Lock, WhoTag } from './bits'
 import { REVIEW_POINTS } from './product.data'
@@ -17,7 +18,7 @@ export function ReviewSection() {
         <span className="eyebrow">Review</span>
         <h2 className="h2">Read it like a teammate's work</h2>
         <p className="lead">
-          Every change arrives with what was done in plain words, what was tested, and what the Reviewer thought. You read, you ask for changes, or you open the
+          Every change arrives with what was done in plain words, what was tested, and what is worth a second look. You read, you ask for changes, or you open the
           pull request.
         </p>
       </div>
@@ -73,9 +74,9 @@ export function ReviewSection() {
               <DiffLine n={43} sign="+" kind="add" code="    ? [upi, card, netbanking]" />
               <DiffLine n={44} sign="+" kind="add" code="    : [card, netbanking, upi]" />
               <div className="note">
-                <WhoTag k="rev" l="R" />
+                <WhoTag />
                 <div>
-                  <b style={{ fontWeight: 500 }}>Reviewer</b> · Checked that saved cards still show first for returning customers outside India. Renamed{' '}
+                  <b style={{ fontWeight: 500 }}>{NAME}</b> · Checked that saved cards still show first for returning customers outside India. Renamed{' '}
                   <code className="mono-s">isIN</code> to <code className="mono-s">inIndia</code> to match the rest of the file.
                 </div>
               </div>

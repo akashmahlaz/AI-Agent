@@ -95,19 +95,17 @@ export function toList(r: IntsResponse, repos: string[]): Integration[] {
 
 /** The gate's real requests, for its replay, and its log. */
 export function toGate(rows: GateRow[]): { script: GateReq[]; seed: LogLine[] } {
-  const AG: Record<string, string> = { P: 'Planner', C: 'Coder', T: 'Tester', R: 'Reviewer' }
   const script = rows.slice(0, 5).reverse().map((r) => ({
-    a: (r.agent ?? 'C') as GateReq['a'],
     to: r.provider,
     txt: r.text,
     ok: r.ok,
     why: r.why,
-    log: `${AG[r.agent ?? ''] ?? 'An agent'} ${r.ok ? '' : 'asked to '}${r.text.charAt(0).toLowerCase()}${r.text.slice(1)}`,
+    log: r.ok ? r.text : `Asked to ${r.text.charAt(0).toLowerCase()}${r.text.slice(1)}`,
   }))
   const seed = rows.slice(0, 4).map((r, i) => ({
     ts: new Date(r.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false }),
     ok: r.ok,
-    text: `${AG[r.agent ?? ''] ?? 'An agent'}: ${r.text}`,
+    text: r.text,
     key: -(i + 1),
   }))
   return { script, seed }

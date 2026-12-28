@@ -104,7 +104,7 @@ export function RuleList({ pol, scope, dirty, ed, hl, onToken, onReset }: ListPr
               if (r.type === 'review') {
                 sent = ws ? (
                   <>
-                    After the Reviewer agent, a person signs off before a pull request opens.
+                    A person signs off before a pull request opens.
                     <span className="rlines">
                       {(pol.WS.repos as string[]).map((rp) => [
                         <span className="rn" key={rp + 'n'}>

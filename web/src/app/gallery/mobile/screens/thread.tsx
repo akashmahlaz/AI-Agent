@@ -1,9 +1,9 @@
-// 3 · A task's live thread: the team reports in the same thread as on the
+// 3 · A task's live thread: the work shows in the same thread as on the
 // desktop, and new steps keep streaming in (then the story starts over).
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { reducedMotion } from '@/app/ui-kit/cx'
 import { THREAD_FEED, THREAD_LIVE, type FeedStep } from '../mobile.data'
-import { Add, c, Check, Del, Nav, Screen, Team, Tool, Turn, Up } from '../parts'
+import { Add, c, Check, Del, Nav, Screen, Tool, Turn, Up } from '../parts'
 import s from '../mobile.module.css'
 
 export interface ThreadHandle {
@@ -21,7 +21,7 @@ function Step({ f }: { f: FeedStep }) {
           <Tool icon="read" end="41s">
             Read <b>the diff</b> · 6 files
           </Tool>
-          <p style={{ marginTop: 8 }}>One note: the VPA check allows spaces. Asking the Coder to trim input first.</p>
+          <p style={{ marginTop: 8 }}>One note: the VPA check allows spaces. I’ll trim the input first.</p>
         </>
       )
     case 'edit':
@@ -88,12 +88,11 @@ export function ThreadScreen({ ref }: { ref?: Ref<ThreadHandle> }) {
       <Nav
         title="Add UPI payments at checkout"
         sub={<>kirana-app · {done ? <span style={{ color: 'var(--add)' }}>Ready for review</span> : 'Working 14m'}</>}
-        team={<Team busy={last?.a === 'r' ? ['c', 't', 'r'] : ['c', 't']} />}
       />
       <div className={s.body} ref={body}>
         <div className={s.thread}>
           <div className={s.ub}>Add UPI at checkout. Show it first for customers in India, keep cards first everywhere else.</div>
-          <Turn a="p">
+          <Turn>
             <p>The country is already on the session from the shipping step, so ordering can use that instead of the IP.</p>
             <ul className={s.plan}>
               {['Order methods by shipping country', 'UPI field with VPA validation', 'Accept UPI in the order API'].map((x) => (
@@ -104,23 +103,23 @@ export function ThreadScreen({ ref }: { ref?: Ref<ThreadHandle> }) {
               ))}
             </ul>
           </Turn>
-          <Turn a="c">
+          <Turn>
             <Tool icon="edit" end="3m">
               Edited <b>6 files</b> <Add>+214</Add> <Del>−31</Del>
             </Tool>
           </Turn>
-          <Turn a="t">
+          <Turn>
             <Tool icon="run" end="212 passed" endStyle={{ color: 'var(--add)' }}>
               Ran <b>pnpm test checkout</b>
             </Tool>
           </Turn>
           {shown.map((f, i) => (
-            <Turn key={i} a={f.a} className="new in4">
+            <Turn key={i} className="new in4">
               <Step f={f} />
             </Turn>
           ))}
           {!done && (
-            <Turn a="r">
+            <Turn>
               <span className={s.shimmer} style={{ fontSize: 14.5 }}>
                 {THREAD_LIVE[n]}
               </span>
@@ -129,7 +128,7 @@ export function ThreadScreen({ ref }: { ref?: Ref<ThreadHandle> }) {
         </div>
       </div>
       <div className={s.composer}>
-        <input placeholder="Ask for a change, or @mention an agent" aria-label="Message" />
+        <input placeholder="Ask for a change" aria-label="Message" />
         <button type="button" className={c('round', 'ink')} aria-label="Send">
           <Up />
         </button>

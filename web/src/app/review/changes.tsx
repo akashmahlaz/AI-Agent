@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { NAME } from '@/lib/brand'
 import { Chevron, PlusIc } from './icons'
 import { nameOf, splitRows, type DiffFile, type Line, type Note } from './model'
-import { AGENTS } from './review.data'
+import { WhoMark, whoName } from './who'
 import s from './review.module.css'
 import type { ReviewModel } from './source'
 import { highlight, inline } from './text'
@@ -240,13 +240,12 @@ function Notes({ lineId, notes = [], composing, st }: { lineId: string; notes?: 
         return (
           <div key={n.id} className={cx(s.note, n.state === 'resolved' && s.resolved)} data-note-key={n.key}>
             {n.msgs.map((m, j) => {
-              const who = AGENTS[m.who]
               return (
                 <div key={j} className={cx(s.msg, j > 0 && s.rest)}>
-                  <span className={cx(s.tag, s[who.cls])}>{m.who === 'G' ? NAME.slice(0, 1).toUpperCase() : m.who}</span>
+                  <WhoMark who={m.who} name={m.name} />
                   <div>
                     <div className={s.hd}>
-                      <b>{who.name}</b>
+                      <b>{whoName(m.who, m.name)}</b>
                       <small>{m.time ?? 'just now'}</small>
                       {j === 0 && pill && <span className={cx(s.pillst, pill[1] && s[pill[1]])}>{pill[0]}</span>}
                     </div>

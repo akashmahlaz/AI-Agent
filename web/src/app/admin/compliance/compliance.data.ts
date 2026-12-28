@@ -93,7 +93,7 @@ export const LIFE: Lifespan[] = [
   { n: 'Exports', d: 'Files you build on this page', days: 7, v: '7 days', note: 'Link works once, for 24h', holdable: false },
   { n: 'Repository secrets', d: 'Sealed values, never shown again', days: -1, v: 'Until you remove them', note: 'Never in transcripts', to: '/environments', holdable: false },
   { n: 'Diffs and pull requests', d: 'Live in your GitHub, not with us', days: -2, v: 'In GitHub', note: 'GitHub’s rules apply', holdable: false },
-  { n: 'Invoices', d: 'Billing records for Kirana Labs', days: -1, v: 'As long as tax law asks', note: 'Not personal data', to: '/admin/billing', holdable: false },
+  { n: 'Invoices', d: 'Your workspace’s billing records', days: -1, v: 'As long as tax law asks', note: 'Not personal data', to: '/admin/billing', holdable: false },
 ]
 
 /** The tick labels over the lifespans: [label, left in %]. */
@@ -115,7 +115,7 @@ export interface Report {
 export const REPORTS: Report[] = [
   { n: 'Access review', d: 'Who has which role and group, and how they sign in. 48 people.', icon: 'access', file: 'access-review' },
   { n: 'Audit summary, last 90 days', d: 'Sign-ins, role changes, policy changes and keys, counted by month.', icon: 'audit', file: 'audit-summary-90-days' },
-  { n: 'Data inventory', d: 'What we keep for Kirana Labs, where it lives and for how long.', icon: 'inventory', file: 'data-inventory' },
+  { n: 'Data inventory', d: 'What we keep for your workspace, where it lives and for how long.', icon: 'inventory', file: 'data-inventory' },
   { n: 'Deletion and hold log', d: 'Every request, hold and deletion receipt this year.', icon: 'holds', file: 'deletion-and-hold-log' },
 ]
 

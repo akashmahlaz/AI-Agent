@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, type Ref } from 'react'
 import { GitHubIcon } from '../icons'
-import { TEAM } from '../team'
+import { STEPS } from '../steps'
 import { IDEAS } from './onboarding.data'
 import { Step } from './parts'
 
@@ -72,10 +72,10 @@ export function StepTask(p: Props) {
           ))}
         </div>
         <div className="flow" aria-label="What happens next">
-          {TEAM.map((a) => (
+          {STEPS.map((a, i) => (
             <Fragment key={a.name}>
               <span className="ag">
-                <i className={a.tone}>{a.letter}</i>
+                <i className={a.tone}>{i + 1}</i>
                 {a.verb}
               </span>
               <span className="ar">→</span>

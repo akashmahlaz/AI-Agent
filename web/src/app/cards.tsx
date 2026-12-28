@@ -1,7 +1,7 @@
 // The cards a turn can hold besides tool rows: thinking, the diff card, the
 // pull request, a question to confirm, the compaction summary, errors and
 // the copy and retry buttons.
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Markdown } from '@/components/markdown'
 import * as Ic from '@/components/icons'
 import type { Block } from '@/lib/stream'
@@ -30,32 +30,70 @@ export function WarnLine({ text }: { text: string }) {
 const reasonMs = new Map<string, number>()
 const reasonKey = (t: string) => `${t.length}:${t.slice(0, 160)}`
 
+/** The end of a thought while it is being written: enough to read along. */
+const recent = (t: string) => {
+  if (t.length <= 900) return t.trim()
+  const cut = t.slice(-900)
+  return cut.slice(cut.search(/\s/) + 1)
+}
+
+/** One step of the trace: a mark on the rail and what happened beside it. */
+export function Step({ icon, live, children }: { icon: ReactNode; live?: boolean; children: ReactNode }) {
+  return (
+    <div className={live ? 'step now' : 'step'}>
+      <span className="mk" aria-hidden>
+        {icon}
+      </span>
+      <div className="bd">{children}</div>
+    </div>
+  )
+}
+
 export function Reasoning({ block, live }: { block: Extract<Block, { kind: 'reasoning' }>; live?: boolean }) {
   const [open, setOpen] = useState(false)
   if (live && !block.done)
     return (
-      <span className="think shimmer">
-        Thinking… <Elapsed since={block.start} />
-      </span>
+      <Step live icon={<Ic.Spark />}>
+        <span className="think shimmer">
+          Thinking <Elapsed since={block.start} />
+        </span>
+        {block.text.trim() && (
+          <div className="reason flow">
+            <div>{recent(block.text)}</div>
+          </div>
+        )}
+      </Step>
     )
   const key = reasonKey(block.text)
   if (live && block.ms !== undefined) reasonMs.set(key, block.ms)
   const ms = live ? block.ms : reasonMs.get(key)
-  if (!block.text.trim()) return ms === undefined ? null : <span className="think">Thought for {duration(ms)}</span>
+  const label = ms === undefined ? 'Thought' : `Thought for ${duration(ms)}`
+  if (!block.text.trim())
+    return ms === undefined ? null : (
+      <Step icon={<Ic.Spark />}>
+        <span className="think">{label}</span>
+      </Step>
+    )
   return (
-    <>
+    <Step icon={<Ic.Spark />}>
       <button type="button" className="think" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        {ms === undefined ? 'Thought' : `Thought for ${duration(ms)}`} <Ic.ChevR />
+        {label} <Ic.ChevR />
       </button>
-      {open && <div className="reason">{block.text}</div>}
-    </>
+      {open ? <div className="reason">{block.text.trim()}</div> : <p className="gist">{block.text.trim().slice(0, 240)}</p>}
+    </Step>
   )
 }
 
-/** "Thinking… 3s" while the agent is at work and nothing else moves. */
+/** The agent is at work and nothing else moves. */
 export function Waiting({ label }: { label?: string | null }) {
   const [since] = useState(Date.now)
-  return <span className="think shimmer">{label ?? <>Thinking… <Elapsed since={since} /></>}</span>
+  return (
+    <Step live icon={<Ic.Spark />}>
+      <span className="think shimmer">
+        {label ?? 'Working'} <Elapsed since={since} />
+      </span>
+    </Step>
+  )
 }
 
 /** "Edited 9 files +412 −88" with the first three files and a Review button. */
@@ -143,7 +181,7 @@ export function ConfirmCard({
   )
 }
 
-/** The Planner's plan: done steps get the green check, the rest are grey. */
+/** The agent's plan: done steps get the green check, the rest are grey. */
 export function PlanList({ block }: { block: Extract<Block, { kind: 'plan' }> }) {
   return (
     <ul className="plan">

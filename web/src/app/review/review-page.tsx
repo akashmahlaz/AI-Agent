@@ -7,7 +7,6 @@ import { ChangesSection } from './changes'
 import { Back, Check, FileIc, Folder, ListIc, Menu, PullIc, SummaryIc } from './icons'
 import { dirOf, lineById, nameOf } from './model'
 import { PullRequest, type Opened, type PrOpened, type PrRequest } from './pull-request'
-import { TEAM } from './review.data'
 import s from './review.module.css'
 import type { ReviewModel } from './source'
 import { Checks, Summary } from './summary'
@@ -126,13 +125,6 @@ export function ReviewPage({
               {model.branch} → <span>{base}</span>
             </span>
           </small>
-        </div>
-        <div className={s.team} aria-label="Agents on this task">
-          {TEAM.map((w, i) => (
-            <span key={w} className={s[`p${i + 1}`]} title={['Planner', 'Coder', 'Tester', 'Reviewer'][i]}>
-              {w}
-            </span>
-          ))}
         </div>
         <button type="button" className={cx(s.ghostbtn, s.tocbtn)} aria-expanded={sheet} aria-controls="toc" onClick={() => setSheet((o) => !o)}>
           <ListIc />

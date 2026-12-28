@@ -1,9 +1,10 @@
 /** Small pieces shared by the product page's mock-ups. */
 
-export type Role = 'plan' | 'code' | 'test' | 'rev'
+import { Logo } from '@/components/logo'
 
-export function WhoTag({ k, l }: { k: Role; l: string }) {
-  return <span className={`who-tag t-${k}`}>{l}</span>
+/** The agent's mark in the mock-ups. */
+export function WhoTag() {
+  return <Logo size={18} />
 }
 
 export function Ck() {

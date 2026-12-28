@@ -3,8 +3,8 @@ import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 
 import { NAME } from '@/lib/brand'
 import { findPost, longDate, topicOf, type Post } from '../blog/blog.data'
 import { useCopy } from '../docs/use-copy'
-import { ReviewerArticle } from './reviewer-article'
-import { CONTENTS } from './reviewer.data'
+import { SecondReader } from './second-reader'
+import { CONTENTS } from './second-reader.data'
 import './blog-post.css'
 
 /** A blog post: the full article where it is written, otherwise a short "being written" page. */
@@ -38,14 +38,8 @@ function Head({ post }: { post: Post }) {
             <i aria-hidden="true" />
             <div>
               <span>The {NAME} team</span>
-              <small>Written by the people who build the agents</small>
+              <small>Written by the people who build it</small>
             </div>
-            <span className="team" aria-hidden="true">
-              <span className="agent a-plan">P</span>
-              <span className="agent a-code">C</span>
-              <span className="agent a-test">T</span>
-              <span className="agent a-review">R</span>
-            </span>
           </div>
         </div>
       </div>
@@ -109,7 +103,7 @@ function FullPost({ post }: { post: Post }) {
             <Link to="/blog">More posts</Link>
           </div>
         </nav>
-        <ReviewerArticle ref={article} />
+        <SecondReader ref={article} />
       </div>
     </>
   )
@@ -129,7 +123,7 @@ function SoonPost({ post }: { post: Post }) {
           </div>
           {lead && (
             <p>
-              Until then, the story behind the Reviewer covers how the team checks its own work:{' '}
+              Until then, here is one on checking an agent’s work:{' '}
               <Link to="/blog/$slug" params={{ slug: lead.slug }}>
                 {lead.title}
               </Link>
@@ -151,7 +145,7 @@ function Related({ current }: { current: string }) {
           <Link className="r paint p1" to="/blog/$slug" params={{ slug: 'why-we-gave-our-agents-a-reviewer' }}>
             <div>
               <small>Engineering · 11 min</small>
-              <b>Why we gave our agents a reviewer</b>
+              <b>What a second reader catches</b>
             </div>
             <span className="link">Read</span>
           </Link>
@@ -181,7 +175,7 @@ function Related({ current }: { current: string }) {
             </Link>
           )}
           <div className="cta">
-            <p>Hand a real task to the team and watch the Reviewer work.</p>
+            <p>Hand over a real task and watch it work.</p>
             <Link className="btn" to="/signup">
               Start building
             </Link>

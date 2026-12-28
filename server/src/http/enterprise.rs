@@ -389,9 +389,9 @@ fn sentence(r: &Rule, sso_name: &str, domain: Option<&str>) -> (Vec<Value>, Stri
         "review" => {
             let w = review_words(v.as_str().unwrap_or("one"));
             if v.as_str() == Some("none") {
-                (vec![json!("A pull request opens "), em("without a person's approval"), json!(".")], "The Reviewer agent still reads every change.".into())
+                (vec![json!("A pull request opens "), em("without a person's approval"), json!(".")], "Whoever started the task reads the change and opens it.".into())
             } else {
-                (vec![json!("At least "), em(w), json!(" approves before a pull request opens.")], "After the Reviewer agent, a person signs off.".into())
+                (vec![json!("At least "), em(w), json!(" approves before a pull request opens.")], "The person who started the task doesn\u{2019}t count.".into())
             }
         }
         "network" => {
@@ -469,7 +469,7 @@ fn drift_words(k: &str, d: Dir, company: &Value, live_v: &Value, ent: &str) -> (
                     _ => "Require a teammate\u{2019}s approval".to_owned(),
                 };
                 let t = if weaker.len() == 1 { "One repository skips the human approval step".to_owned() } else { format!("{} repositories skip the human approval step", capital(&number_word(weaker.len()))) };
-                (t, format!("{} {} a pull request with less sign-off than {} after the Reviewer agent.", list_words(&weaker), if weaker.len() == 1 { "opens" } else { "open" }, review_words(company.as_str().unwrap_or("one"))), fix(label))
+                (t, format!("{} {} a pull request with less sign-off than {}.", list_words(&weaker), if weaker.len() == 1 { "opens" } else { "open" }, review_words(company.as_str().unwrap_or("one"))), fix(label))
             } else {
                 let strictest = live_v.as_object().and_then(|m| m.values().filter_map(Value::as_str).min_by_key(|v| pos(&REVIEW, v)).map(str::to_owned)).unwrap_or_default();
                 (format!("{} approve", capital(review_words(&strictest))), format!("Stricter than the company\u{2019}s {}.", review_words(company.as_str().unwrap_or("one"))), None)

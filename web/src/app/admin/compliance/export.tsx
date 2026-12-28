@@ -35,7 +35,7 @@ export function ExportCard({ toast, live }: { toast: Toast; live?: LiveExport })
 
   const go = () => {
     if (!parts.length) return toast('Pick at least one thing to include.')
-    setRun({ who: mode === 'person' ? person : 'Kirana Labs', person: mode === 'person' })
+    setRun({ who: mode === 'person' ? person : 'the whole workspace', person: mode === 'person' })
     setUsed(false)
     setStep(0)
     setDone(null)
@@ -86,7 +86,7 @@ export function ExportCard({ toast, live }: { toast: Toast; live?: LiveExport })
   }
 
   if (step != null && run) {
-    const name = done?.file ?? (run.person ? run.who.toLowerCase().replace(/[^a-z]+/g, '-') : 'kirana-labs') + '-export-2026-12-25.zip'
+    const name = done?.file ?? (run.person ? run.who.toLowerCase().replace(/[^a-z]+/g, '-') : 'workspace') + '-export-2026-12-25.zip'
     const until = done?.expiresAt ? new Date(done.expiresAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false }) : '10:41'
     return (
       <div className="exp">

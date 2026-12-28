@@ -376,7 +376,7 @@ pub async fn run(db: &PgPool, input: Input, progress: Option<mpsc::UnboundedSend
                     if r > 0 { format!(", {r} refused") } else { String::new() }
                 ),
             );
-            rec.line("k", "Sandbox offline. Starting Planner, Coder, Tester and Reviewer");
+            rec.line("k", "Sandbox offline. The agent is starting");
             rec.end(false, true);
             Outcome { ok: true, total_secs: rec.at(), failed_step: None, failed_host: None, cache }
         }

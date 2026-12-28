@@ -226,7 +226,7 @@ export function EncryptionKey({ loading, fresh, error: sampleError, toast, ws }:
         <div className="tx">
           <h2 id="hKeys">Customer-managed encryption key</h2>
           <p>
-            Bring your own key and Kirana Labs' data is locked with it. We ask your key every time we read your data, so you can see every use in your cloud's logs, and you can stop
+            Bring your own key and your workspace's data is locked with it. We ask your key every time we read your data, so you can see every use in your cloud's logs, and you can stop
             us by turning it off.
           </p>
         </div>
@@ -400,7 +400,7 @@ export function EncryptionKey({ loading, fresh, error: sampleError, toast, ws }:
             </div>
             <div className="cfoot">
               <small>
-                If you disable or delete this key in AWS, we can't read Kirana Labs' data: tasks stop and transcripts stay locked until you turn it back on. That's the point.
+                If you disable or delete this key in AWS, we can't read your workspace's data: tasks stop and transcripts stay locked until you turn it back on. That's the point.
               </small>
               <button
                 type="button"

@@ -271,7 +271,7 @@ export function MembersTable({
                   ))}
                 </div>
                 <b style={{ marginTop: 6 }}>{'It\u2019s just you so far'}</b>
-                <small style={{ maxWidth: '46ch' }}>Invite your team and put them in groups. Each group gets its own repositories, and every person gets the same four agents.</small>
+                <small style={{ maxWidth: '46ch' }}>Invite your team and put them in groups. Each group gets its own repositories, and every person works with the same agent.</small>
                 <button type="button" className="btn pri" style={{ marginTop: 8 }} onClick={() => onInvite([])}>
                   Invite your team
                 </button>

@@ -4,7 +4,7 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
-  Badge, BusyLabel, CauseSeg, Composer, cx, DotOk, DotWarn, Dock, Icon, Kept, NameNode, s, Section, Spin, StateCard, Status, team, Thread, TopBar, Turn,
+  Badge, BusyLabel, CauseSeg, Composer, cx, DotOk, DotWarn, Dock, Icon, Kept, NameNode, s, Section, Spin, StateCard, Status, Thread, TopBar, Turn,
   Code, You, useTimers, type StateProps,
 } from './parts'
 
@@ -64,13 +64,12 @@ export function GithubState({ onMenu }: StateProps) {
         repo="kirana-app"
         branch="lc/upi-checkout"
         status={back ? <Status>Working 13m</Status> : <Status tone="warn">Paused · GitHub disconnected</Status>}
-        team={back ? team('', '', 'busy', '') : team('off', 'off', 'off', 'off')}
         review={[412, 88]}
         pr={back}
       />
       <Thread>
         <You>Add UPI as a payment option at checkout. Show it first for customers in India, keep cards first everywhere else.</You>
-        <Turn a="c">
+        <Turn>
           <p>
             UPI is added with VPA validation, and checkout orders methods by the shipping country. I was pulling the latest <Code>main</Code> before
             the final test run when GitHub stopped answering.

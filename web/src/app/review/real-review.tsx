@@ -28,7 +28,7 @@ export function RealReview({ id }: { id: string }) {
   const conv = useQuery(conversationQuery(id))
   const changes = useQuery({ ...changesQuery(id), enabled: Boolean(conv.data?.repo) })
   const branches = useQuery({ ...githubBranchesQuery(conv.data?.repo ?? ''), enabled: Boolean(conv.data?.repo) })
-  // What the Tester recorded and the Reviewer's verdict and line notes.
+  // The test runs recorded, the review's verdict and its line notes.
   const team = useQuery({ queryKey: ['team', id], queryFn: () => api<TeamView>(`/agent/conversations/${id}/team`) })
   const notes = useQuery({ queryKey: ['review-notes', id], queryFn: () => api<{ comments: ApiNote[] }>(`/agent/conversations/${id}/review-comments`).then((r) => r.comments) })
   const untrackedPaths = useMemo(() => (changes.data?.untracked ?? []).slice(0, MAX_NEW_FILES), [changes.data])

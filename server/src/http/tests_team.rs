@@ -1,11 +1,10 @@
 #![allow(unused_must_use)]
-//! Database tests for the team: a real Planner run that writes a plan and
-//! hands work to a Coder and a Tester at once, a Coder that asks the person
-//! a question and waits, the answer resuming it, and the board, inbox,
-//! comments, shares, agents and analytics endpoints reading what the run
-//! stored. A scripted stand-in for an OpenAI-compatible model answers each
-//! agent by its role. They use the Postgres in TEST_DATABASE_URL and are
-//! skipped when it isn't set.
+//! Database tests for a task's life: a real run that writes a plan, asks
+//! the person a question and waits, hands a check to the workspace's own
+//! agent and finishes; and the board, inbox, comments, shares, agents and
+//! analytics endpoints reading what the run stored. A scripted stand-in for
+//! an OpenAI-compatible model answers. They use the Postgres in
+//! TEST_DATABASE_URL and are skipped when it isn't set.
 
 use std::time::Duration;
 
@@ -48,33 +47,25 @@ async fn model(Json(req): Json<Value>) -> impl IntoResponse {
             json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }] })
         )
     };
-    let body = if system.contains("You are the Planner") {
-        if results.is_empty() {
-            calls(vec![
-                ("update_plan", json!({ "steps": [
-                    { "text": "Write the greeting", "agent": "C", "status": "active" },
-                    { "text": "Check the greeting", "agent": "T", "status": "active" }
-                ], "estimated_lines": 10 })),
-                ("hand_off", json!({ "agent": "C", "brief": "Write hello.txt with a greeting" })),
-                ("hand_off", json!({ "agent": "Tester", "brief": "Check that hello.txt will greet" })),
-            ])
-        } else {
-            text("Done: the Coder wrote the greeting and the Tester checked it.")
-        }
-    } else if system.contains("You are the Coder") {
-        if results.is_empty() {
-            calls(vec![("ask_user", json!({ "question": "Which greeting?", "options": ["Hi", "Hello"], "context": ["The file is new"] }))])
-        } else if results.len() == 1 {
-            let word = if results[0].contains("Hello") { "Hello" } else { "Hi" };
-            calls(vec![("write_file", json!({ "path": "hello.txt", "contents": format!("{word}\n") }))])
-        } else {
-            text("Wrote hello.txt.")
-        }
-    } else if system.contains("You are the Tester") {
+    let asked = msgs.iter().rev().find(|m| m["role"] == "user").map(|m| m["content"].to_string()).unwrap_or_default();
+    let body = if system.contains("You are Greeting checker") {
         if results.is_empty() {
             calls(vec![("report_checks", json!({ "command": "cat hello.txt", "status": "passed", "passed": 3, "failed": 0, "summary": "The greeting reads well" }))])
         } else {
             text("All 3 checks passed.")
+        }
+    } else if asked.contains("Add a greeting file") {
+        match results.len() {
+            0 => calls(vec![
+                ("update_plan", json!({ "steps": [{ "text": "Write the greeting", "status": "active" }, { "text": "Check it", "status": "pending" }], "estimated_lines": 10 })),
+                ("ask_user", json!({ "question": "Which greeting?", "options": ["Hi", "Hello"], "context": ["The file is new"] })),
+            ]),
+            2 => {
+                let word = if results[1].contains("Hello") { "Hello" } else { "Hi" };
+                calls(vec![("write_file", json!({ "path": "hello.txt", "contents": format!("{word}\n") }))])
+            }
+            3 => calls(vec![("hand_off", json!({ "agent": "@greeting-checker", "brief": "Check that hello.txt greets" }))]),
+            _ => text("Done: hello.txt greets, and the check passed."),
         }
     } else {
         text("Hello from one agent.")
@@ -211,52 +202,50 @@ fn j<T: serde::de::DeserializeOwned>(v: Value) -> Json<T> {
     Json(serde_json::from_value(v).unwrap())
 }
 
+fn checker() -> Json<team::AgentBody> {
+    j(json!({ "name": "Greeting checker", "kind": "test", "when": "all", "instructions": "Read the greeting aloud." }))
+}
+
 #[tokio::test]
-async fn the_team_plans_hands_off_asks_and_finishes() {
+async fn a_task_plans_asks_hands_off_and_finishes() {
     let st = st!();
     let akash = person(&st, "Akash Deep").await;
     let ws = personal_ws(&st, &akash).await;
-    // A small plan limit, so the Planner's 10-line plan needs a person's approval.
-    team::update(State(st.clone()), h(&akash.token), Path("P".into()), j(json!({ "opt": { "on": true, "num": 5 } }))).await.unwrap();
+    // A small plan limit, so the 10-line plan needs a person's approval.
+    team::update(State(st.clone()), h(&akash.token), Path("main".into()), j(json!({ "guards": { "plan": { "on": true, "num": 5 } } }))).await.unwrap();
+    let Json(made) = team::create(State(st.clone()), h(&akash.token), checker()).await.unwrap();
+    assert_eq!(made["key"], "G");
     let (run, task) = start(&st, &akash, "Add a greeting file", json!({})).await;
 
-    // The Coder asks; the run waits, and the task needs its person.
-    wait_until("the Coder's question", || async {
-        sqlx::query_scalar::<_, i64>("select count(*) from run_questions where conversation_id = $1").bind(task).fetch_one(&st.db).await.unwrap() == 1
-    })
-    .await;
-    let q = sqlx::query("select id, agent_key, options from run_questions where conversation_id = $1").bind(task).fetch_one(&st.db).await.unwrap();
-    assert_eq!(q.get::<Option<String>, _>("agent_key").as_deref(), Some("C"));
-    assert_eq!(q.get::<Value, _>("options"), json!(["Hi", "Hello"]));
-    wait_until("needs_you", || async {
+    // It asks; the run waits, and the task needs its person.
+    wait_until("the question", || async {
         sqlx::query_scalar::<_, String>("select task_state from conversations where id = $1").bind(task).fetch_one(&st.db).await.unwrap() == "needs_you"
     })
     .await;
+    let q = sqlx::query("select id, agent_key, options from run_questions where conversation_id = $1").bind(task).fetch_one(&st.db).await.unwrap();
+    assert_eq!(q.get::<Option<String>, _>("agent_key").as_deref(), Some("main"));
+    assert_eq!(q.get::<Value, _>("options"), json!(["Hi", "Hello"]));
 
     // The board and the inbox show the question.
     let Json(b) = board::tasks(State(st.clone()), h(&akash.token), Path(ws), Query(Default::default())).await.unwrap();
     let t = b["tasks"].as_array().unwrap().iter().find(|t| t["id"] == json!(task)).unwrap().clone();
     assert_eq!(t["s"], "need");
-    assert_eq!(t["q"][0], "C");
     assert_eq!(t["q"][1], "Which greeting?");
-    assert_eq!(t["ag"]["P"], "busy");
-    assert_eq!(t["ag"]["C"], "busy");
     let Json(inbox) = board::inbox(State(st.clone()), h(&akash.token), Path(ws), Query(Default::default())).await.unwrap();
     let item = inbox["items"].as_array().unwrap().iter().find(|i| i["taskId"] == json!(task)).unwrap().clone();
     assert_eq!(item["kind"], "agent");
-    assert_eq!(item["a"], "C");
     assert_eq!(item["acts"][1]["label"], "Hello");
     let Json(count) = board::inbox_count(State(st.clone()), h(&akash.token), Path(ws)).await.unwrap();
     assert_eq!(count["open"], 1);
 
-    // The plan guard told the Planner to get the plan approved.
+    // The plan guard told it to get the plan approved.
     let results: Vec<Value> = sqlx::query_scalar("select payload from run_events where run_id = $1 and event_type = 'tool-call-output-available'").bind(run).fetch_all(&st.db).await.unwrap();
     let note = results.iter().find_map(|p| p.pointer("/data/result/note").or_else(|| p.pointer("/result/note")).and_then(Value::as_str).map(str::to_owned)).unwrap_or_default();
     assert!(note.contains("over this workspace's limit of 5"), "plan guard note: {note}");
 
-    // The team view shows the plan and the question.
+    // The task's view shows the plan and the question.
     let Json(view) = team::get_team(State(st.clone()), h(&akash.token), Path(task)).await.unwrap();
-    assert_eq!(view["plan"]["steps"][0]["agent"], "C");
+    assert_eq!(view["plan"]["steps"][0]["text"], "Write the greeting");
     assert_eq!(view["question"]["question"], "Which greeting?");
     assert_eq!(view["question"]["runId"], json!(run));
 
@@ -265,52 +254,36 @@ async fn the_team_plans_hands_off_asks_and_finishes() {
     let err = team::respond(State(st.clone()), h(&stranger.token), Path(run), j(json!({ "answer": "Hi" }))).await.unwrap_err();
     assert_eq!(code(&err), StatusCode::NOT_FOUND);
 
-    // The answer resumes the Coder and the run finishes.
+    // The answer resumes the run and it finishes.
     let Json(r) = team::respond(State(st.clone()), h(&akash.token), Path(run), j(json!({ "answer": "Hello" }))).await.unwrap();
     assert_eq!(r["resumed"], true);
     wait_until("the run to finish", || async { run_status(&st, run).await == "completed" }).await;
-    // Answering again is refused.
     let err = team::respond(State(st.clone()), h(&akash.token), Path(run), j(json!({ "questionId": q.get::<Uuid, _>("id"), "answer": "Hi" }))).await.unwrap_err();
     assert_eq!(code(&err), StatusCode::CONFLICT);
 
-    // Real separate agents: a Coder and a Tester ran under the Planner's run.
+    // Two runs: the main one, and the workspace's agent under it.
     let runs = sqlx::query("select agent_key, parent_run_id, status from runs where conversation_id = $1 order by created_at").bind(task).fetch_all(&st.db).await.unwrap();
-    let keys: Vec<String> = runs.iter().map(|r| r.get::<Option<String>, _>("agent_key").unwrap()).collect();
-    assert_eq!(keys[0], "P");
-    assert!(keys.contains(&"C".to_owned()) && keys.contains(&"T".to_owned()));
-    for r in &runs[1..] {
-        assert_eq!(r.get::<Option<Uuid>, _>("parent_run_id"), Some(run));
-        assert_eq!(r.get::<String, _>("status"), "completed");
-    }
-    // The Coder wrote what the person chose.
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].get::<Option<String>, _>("agent_key"), None);
+    assert_eq!(runs[1].get::<Option<String>, _>("agent_key").as_deref(), Some("G"));
+    assert_eq!(runs[1].get::<Option<Uuid>, _>("parent_run_id"), Some(run));
+    assert_eq!(runs[1].get::<String, _>("status"), "completed");
     let root = super::agent::workspace_path_for(&st, &akash.id, &task, None).unwrap();
     assert_eq!(std::fs::read_to_string(root.join("hello.txt")).unwrap(), "Hello\n");
 
-    // Every event of the lead's stream carries its agent; hand-offs start and end.
+    // The main agent's events carry no name; the other agent's do.
     let events = crate::agent::runner::load_events_since(&st.db, run, 0).await.unwrap();
-    assert!(events.iter().all(|e| e.frame.get("agent").is_some()), "every event carries its agent");
     let of = |t: &str| events.iter().filter(|e| e.frame["type"] == t).count();
-    assert_eq!(of("agent-start"), 2);
-    assert_eq!(of("agent-end"), 2);
-    assert_eq!(of("question"), 1);
-    assert_eq!(of("question-answered"), 1);
-    assert_eq!(of("plan"), 1);
-    assert_eq!(of("checks"), 1);
-    assert_eq!(of("message-end"), 1, "only the lead's end ends the stream");
-    assert!(events.iter().any(|e| e.frame["type"] == "tool-call-start" && e.frame["agent"]["key"] == "C"));
-    assert!(events.iter().any(|e| e.frame["type"] == "tool-call-start" && e.frame["agent"]["key"] == "T"));
+    for (t, n) in [("agent-start", 1), ("agent-end", 1), ("question", 1), ("question-answered", 1), ("plan", 1), ("checks", 1), ("message-end", 1)] {
+        assert_eq!(of(t), n, "{t}");
+    }
+    assert!(events.iter().any(|e| e.frame["type"] == "tool-call-start" && e.frame.get("agent").is_none()));
+    assert!(events.iter().any(|e| e.frame["type"] == "tool-call-start" && e.frame["agent"]["key"] == "G"));
 
-    // The messages: each agent's turns are kept, marked by who said them.
-    let msgs = sqlx::query("select agent_key, from_child from messages where conversation_id = $1 and role = 'assistant' order by created_at").bind(task).fetch_all(&st.db).await.unwrap();
-    assert_eq!(msgs[0].get::<Option<String>, _>("agent_key").as_deref(), Some("P"));
-    assert!(!msgs[0].get::<bool, _>("from_child"));
-    assert!(msgs.iter().any(|m| m.get::<Option<String>, _>("agent_key").as_deref() == Some("C") && m.get::<bool, _>("from_child")));
-
-    // The stored state: the Tester's checks, the agents done, the question
-    // answered and its inbox item done.
+    // The stored state: the checks, and the inbox item done.
     let c = sqlx::query("select task_state, team_state, checks from conversations where id = $1").bind(task).fetch_one(&st.db).await.unwrap();
     assert_eq!(c.get::<String, _>("task_state"), "idle", "no repository, so nothing to review");
-    assert_eq!(c.get::<Value, _>("team_state")["C"], "done");
+    assert_eq!(c.get::<Value, _>("team_state"), json!({ "G": "done" }));
     assert_eq!(c.get::<Value, _>("checks")["passed"], 3);
     let Json(count) = board::inbox_count(State(st.clone()), h(&akash.token), Path(ws)).await.unwrap();
     assert_eq!(count["open"], 0);
@@ -321,80 +294,76 @@ async fn the_team_plans_hands_off_asks_and_finishes() {
     let Json(a) = board::analytics(State(st.clone()), h(&akash.token), Path(ws), Query(serde_json::from_value(json!({ "range": 7 })).unwrap())).await.unwrap();
     assert_eq!(a["totals"]["o"], 1);
     assert_eq!(a["totals"]["pass"], json!([1, 0, 0]));
-    assert!(a["agents"]["C"]["runs"].as_i64().unwrap() >= 1);
+    assert_eq!(a["agents"]["main"]["runs"], 1);
+    assert_eq!(a["agents"]["G"]["runs"], 1);
 }
 
 #[tokio::test]
 async fn one_agent_alone_and_a_mentioned_agent() {
     let st = st!();
     let p = person(&st, "Sara Lindqvist").await;
-    // The single-agent setting: no team, no agent tags.
-    team::set_mode(State(st.clone()), h(&p.token), j(json!({ "mode": "single" }))).await.unwrap();
+    // A plain task: one run, no agent names anywhere.
     let (run, task) = start(&st, &p, "Say hello", json!({})).await;
     wait_until("the run", || async { run_status(&st, run).await == "completed" }).await;
-    let key: Option<String> = sqlx::query_scalar("select agent_key from runs where id = $1").bind(run).fetch_one(&st.db).await.unwrap();
-    assert!(key.is_none());
     let events = crate::agent::runner::load_events_since(&st.db, run, 0).await.unwrap();
     assert!(events.iter().all(|e| e.frame.get("agent").is_none()));
-    // @tester in the composer: the Tester works the message alone.
-    let (run2, _) = start(&st, &p, "check it", json!({ "conversation_id": task, "agent": "@tester" })).await;
-    wait_until("the Tester", || async { run_status(&st, run2).await == "completed" }).await;
+    let n: i64 = sqlx::query_scalar("select count(*) from runs where conversation_id = $1").bind(task).fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 1);
+    // @greeting-checker in the composer: that agent works the message.
+    team::create(State(st.clone()), h(&p.token), checker()).await.unwrap();
+    let (run2, _) = start(&st, &p, "check it", json!({ "conversation_id": task, "agent": "@greeting-checker" })).await;
+    wait_until("the mentioned agent", || async { run_status(&st, run2).await == "completed" }).await;
     let key: Option<String> = sqlx::query_scalar("select agent_key from runs where id = $1").bind(run2).fetch_one(&st.db).await.unwrap();
-    assert_eq!(key.as_deref(), Some("T"));
-    let children: i64 = sqlx::query_scalar("select count(*) from runs where parent_run_id = $1").bind(run2).fetch_one(&st.db).await.unwrap();
-    assert_eq!(children, 0);
-    // An unknown agent is refused.
-    let body = serde_json::from_value(json!({ "prompt": "x", "conversation_id": task, "agent": "nobody" })).unwrap();
-    let err = agent::create_run(State(st.clone()), h(&p.token), Json(body)).await.unwrap_err();
-    assert_eq!(code(&err), StatusCode::BAD_REQUEST);
+    assert_eq!(key.as_deref(), Some("G"));
+    // The old roles are nobody.
+    for who in ["nobody", "planner", "@coder", "T", "reviewer"] {
+        let body = serde_json::from_value(json!({ "prompt": "x", "conversation_id": task, "agent": who })).unwrap();
+        let err = agent::create_run(State(st.clone()), h(&p.token), Json(body)).await.unwrap_err();
+        assert_eq!(code(&err), StatusCode::BAD_REQUEST, "{who}");
+    }
 }
 
 #[tokio::test]
-async fn agents_routes_effort_guards_and_custom_agents() {
+async fn the_agents_limits_routes_and_own_agents() {
     let st = st!();
     let p = person(&st, "Chen Wei").await;
-    let Json(list) = team::list(State(st.clone()), h(&p.token)).await.unwrap();
-    assert_eq!(list["mode"], "team");
-    assert_eq!(list["team"][0]["k"], "P");
-    assert_eq!(list["team"][3]["route"], "Deep");
-    assert_eq!(list["team"][0]["opt"], json!({ "on": true, "num": 400 }));
-    assert_eq!(list["policy"].as_array().unwrap().len(), 2);
-    // Change the Tester: route, effort, guard.
-    team::update(State(st.clone()), h(&p.token), Path("T".into()), j(json!({ "route": "Fast", "effort": "Low", "opt": { "on": true } }))).await.unwrap();
     let ws = personal_ws(&st, &p).await;
-    let cfg = team::config_any(&st, ws, p.id).await.unwrap();
-    assert_eq!(cfg.efforts["T"], "low");
-    assert!(cfg.guards.full_suite && cfg.guards.reviewer_must_approve);
-    assert_eq!(cfg.guards.plan_lines, Some(400));
+    // Nothing stops the agent until someone turns a limit on.
     let Json(list) = team::list(State(st.clone()), h(&p.token)).await.unwrap();
-    assert_eq!(list["team"][2]["route"], "Fast");
-    assert_eq!(list["team"][2]["eff"], "Low");
-    // A route to a provider with no key keeps the task's model.
-    team::update(State(st.clone()), h(&p.token), Path("R".into()), j(json!({ "provider": "anthropic" }))).await.unwrap();
-    assert!(!team::config_any(&st, ws, p.id).await.unwrap().routes.contains_key("R"));
-    // A provider with a key routes the Coder to its model.
-    team::update(State(st.clone()), h(&p.token), Path("C".into()), j(json!({ "provider": "openai" }))).await.unwrap();
-    sqlx::query("insert into provider_profiles (id, user_id, provider, models) values ($1, $2, 'openai', '[\"mock-coder\"]')").bind(Uuid::now_v7()).bind(p.id).execute(&st.db).await.unwrap();
-    let cfg = team::config_any(&st, ws, p.id).await.unwrap();
-    assert_eq!(cfg.routes["C"].model, "mock-coder");
-    // "" goes back to the task's model.
-    team::update(State(st.clone()), h(&p.token), Path("C".into()), j(json!({ "provider": "" }))).await.unwrap();
-    assert!(!team::config_any(&st, ws, p.id).await.unwrap().routes.contains_key("C"));
-    // Bad values are refused.
-    let err = team::update(State(st.clone()), h(&p.token), Path("T".into()), j(json!({ "route": "Turbo" }))).await.unwrap_err();
-    assert_eq!(code(&err), StatusCode::BAD_REQUEST);
-    // A custom agent gets a letter, joins the team and is found by handle.
-    let Json(made) = team::create(State(st.clone()), h(&p.token), j(json!({ "name": "Accessibility checker", "kind": "review", "when": "glob", "glob": "src/**/*.tsx", "instructions": "Check every control has a label." }))).await.unwrap();
+    assert_eq!(list["main"]["guards"], json!({ "plan": { "on": false, "num": 400 }, "files": { "on": false, "num": 40 }, "tests": { "on": false, "num": null } }));
+    assert_eq!(list["policy"].as_array().unwrap().len(), 2);
+    assert_eq!(team::config(&st, ws, p.id).await.unwrap().guards, Default::default());
+    // Two changes, one after the other: the second keeps the first.
+    team::update(State(st.clone()), h(&p.token), Path("main".into()), j(json!({ "guards": { "files": { "on": true, "num": 12 } }, "extra": "Reply in Hindi." }))).await.unwrap();
+    team::update(State(st.clone()), h(&p.token), Path("main".into()), j(json!({ "guards": { "tests": { "on": true } } }))).await.unwrap();
+    let cfg = team::config(&st, ws, p.id).await.unwrap();
+    assert_eq!((cfg.guards.plan_lines, cfg.guards.max_files, cfg.guards.full_suite), (None, Some(12), true));
+    assert_eq!(cfg.rule, "Reply in Hindi.");
+    // An agent of its own gets a letter and is found by handle.
+    let Json(made) = team::create(State(st.clone()), h(&p.token), j(json!({ "name": "Accessibility checker", "kind": "review", "when": "glob", "glob": "src/**/*.tsx", "effort": "Low", "instructions": "Check every control has a label." }))).await.unwrap();
     assert_eq!(made["key"], "A");
     assert_eq!(made["handle"], "@accessibility-checker");
-    let cfg = team::config_any(&st, ws, p.id).await.unwrap();
-    assert_eq!(cfg.agent("@accessibility-checker").unwrap().role, "reviewer");
-    assert!(crate::agent::team::role_prompt(&cfg.agents[0], Some(&cfg), false).contains("src/**/*.tsx"));
+    let cfg = team::config(&st, ws, p.id).await.unwrap();
+    assert_eq!(cfg.agent("@accessibility-checker").unwrap().role, "review");
+    assert_eq!(cfg.efforts["A"], "low");
+    assert!(crate::agent::team::main_prompt(&cfg).contains("src/**/*.tsx"));
+    // A route to a provider with no key keeps the task's model; with a
+    // key, it thinks with that provider's model.
+    team::update(State(st.clone()), h(&p.token), Path("A".into()), j(json!({ "provider": "anthropic" }))).await.unwrap();
+    assert!(!team::config(&st, ws, p.id).await.unwrap().routes.contains_key("A"));
+    team::update(State(st.clone()), h(&p.token), Path("A".into()), j(json!({ "provider": "openai" }))).await.unwrap();
+    sqlx::query("insert into provider_profiles (id, user_id, provider, models) values ($1, $2, 'openai', '[\"mock-coder\"]')").bind(Uuid::now_v7()).bind(p.id).execute(&st.db).await.unwrap();
+    assert_eq!(team::config(&st, ws, p.id).await.unwrap().routes["A"].model, "mock-coder");
+    // Bad values and the old roles are refused.
+    let err = team::update(State(st.clone()), h(&p.token), Path("A".into()), j(json!({ "route": "Turbo" }))).await.unwrap_err();
+    assert_eq!(code(&err), StatusCode::BAD_REQUEST);
+    let err = team::update(State(st.clone()), h(&p.token), Path("P".into()), j(json!({ "effort": "Low" }))).await.unwrap_err();
+    assert_eq!(code(&err), StatusCode::NOT_FOUND);
     team::update(State(st.clone()), h(&p.token), Path("A".into()), j(json!({ "on": false }))).await.unwrap();
-    assert!(team::config_any(&st, ws, p.id).await.unwrap().agent("A").is_none());
+    assert!(team::config(&st, ws, p.id).await.unwrap().agent("A").is_none());
     team::remove(State(st.clone()), h(&p.token), Path("A".into())).await.unwrap();
-    let err = team::remove(State(st.clone()), h(&p.token), Path("P".into())).await.unwrap_err();
-    assert_eq!(code(&err), StatusCode::NOT_FOUND, "built-in agents stay");
+    let err = team::remove(State(st.clone()), h(&p.token), Path("main".into())).await.unwrap_err();
+    assert_eq!(code(&err), StatusCode::NOT_FOUND, "the main agent stays");
 }
 
 #[tokio::test]

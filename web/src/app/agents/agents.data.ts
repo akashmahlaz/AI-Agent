@@ -1,7 +1,6 @@
-// Sample data for the Agents page: the built-in team, the custom agents,
-// each repository's AGENTS.md, the workspace policy and the skills. Nothing
-// here comes from the server yet: when it does, these become queries of the
-// same shape.
+// The Agents page's shapes, words and development sample: the main agent's
+// limits, the workspace's own agents, each repository's AGENTS.md, the
+// workspace policy and the skills.
 
 export type Route = 'Auto' | 'Deep' | 'Balanced' | 'Fast' | 'Your provider key'
 export type Effort = 'Low' | 'Medium' | 'High'
@@ -25,35 +24,28 @@ export const EFF: Record<Effort, [number, string]> = {
   High: [6, 'Thinks longer and checks its own work. About 1.5× the hours of Medium.'],
 }
 
-export interface TeamOpt {
-  t: string
-  num?: number
-  unit?: string
+/** A limit on the main agent: off until someone turns it on. */
+export interface Limit {
   on: boolean
+  num: number | null
 }
-
-/** One of the four built-in agents. `c` is its colour class (p1–p6). */
-export interface BuiltIn {
-  k: string
-  n: string
-  c: string
-  role: string
-  route: Route
-  eff: Effort
+export interface MainAgent {
+  guards: { plan: Limit; files: Limit; tests: Limit }
+  /** The workspace's own rule for it. */
+  rule: string
   tasks: number
-  hand: string
-  opt: TeamOpt
-  /** Why the option matters. */
-  optNote: string
-  extra: string
 }
-
-export const TEAM: BuiltIn[] = [
-  { k: 'P', n: 'Planner', c: 'p1', role: 'Reads the task and the code, then writes a short plan the others follow.', route: 'Auto', eff: 'High', tasks: 312, hand: 'Hands the plan to the Coder.', opt: { t: 'Ask a person to approve the plan when a change is over', num: 400, unit: 'lines', on: true }, optNote: 'The task pauses and the plan shows in that person’s inbox.', extra: '' },
-  { k: 'C', n: 'Coder', c: 'p2', role: 'Writes the change on a branch that starts with lc/, in small commits with clear messages.', route: 'Auto', eff: 'High', tasks: 318, hand: 'Hands the branch to the Tester.', opt: { t: 'Stop and ask when a change touches more than', num: 40, unit: 'files', on: true }, optNote: 'Big changes are easier to review in smaller pull requests.', extra: 'Prefer editing existing modules over adding new ones.' },
-  { k: 'T', n: 'Tester', c: 'p3', role: 'Runs the tests, writes the missing ones and sends failures back to the Coder.', route: 'Balanced', eff: 'Medium', tasks: 318, hand: 'Sends failures back to the Coder, or passes to the Reviewer.', opt: { t: 'Run the full test suite, not only tests near the change', on: false }, optNote: 'Slower, but catches breakage far from the change.', extra: '' },
-  { k: 'R', n: 'Reviewer', c: 'p4', role: 'Reads the diff like a senior engineer and writes the summary you review.', route: 'Deep', eff: 'High', tasks: 301, hand: 'Writes the review you read before opening the pull request.', opt: { t: 'Must approve before a person can open the pull request', on: true }, optNote: 'When off, a person can open the pull request even if the Reviewer has concerns.', extra: '' },
-]
+export const MAIN: MainAgent = {
+  guards: { plan: { on: false, num: 400 }, files: { on: false, num: 40 }, tests: { on: false, num: null } },
+  rule: '',
+  tasks: 0,
+}
+/** Each limit in words: [what it does, why, the number's unit]. */
+export const LIMITS: Record<keyof MainAgent['guards'], [string, string, string]> = {
+  plan: ['Ask before a big change', 'It writes the plan first and waits for a person to approve it when the change will be larger than this.', 'lines'],
+  files: ['Ask before touching many files', 'It stops before it commits a change to more files than this.', 'files'],
+  tests: ['Run the whole test suite every time', 'Slower. By default it runs the tests near the change.', ''],
+}
 
 export interface Custom {
   k: string
@@ -72,7 +64,7 @@ export interface Custom {
 }
 
 export const CUSTOMS: Custom[] = [
-  { k: 'S', n: 'Security reviewer', c: 'p5', kind: 'review', when: 'glob', glob: '**/auth/**, **/payments/**, **/*session*', repos: ['kirana-app', 'billing-api', 'ride-share-server'], route: 'Deep', eff: 'High', on: true, by: 'Aisha Bello', tasks: 46,
+  { k: 'S', n: 'Security check', c: 'p5', kind: 'review', when: 'glob', glob: '**/auth/**, **/payments/**, **/*session*', repos: ['kirana-app', 'billing-api', 'ride-share-server'], route: 'Deep', eff: 'High', on: true, by: 'Aisha Bello', tasks: 46,
     extra: 'Check every change to sign-in, sessions and payments. Flag secrets in code or logs, missing authorisation checks and unsafe redirects. Explain each finding with the line and a fix.' },
   { k: 'A', n: 'Accessibility checker', c: 'p6', kind: 'review', when: 'mention', glob: '', repos: ['dukaan-web', 'design-system'], route: 'Balanced', eff: 'Medium', on: false, by: 'Grace Mensah', tasks: 0,
     extra: 'Check new screens for keyboard access, labels, focus order and colour contrast of at least 4.5 to 1. Suggest the smallest fix for each problem.' },
@@ -80,10 +72,10 @@ export const CUSTOMS: Custom[] = [
 
 export const KIND: Record<Kind, string> = { review: 'Reviews changes', code: 'Writes code', test: 'Tests', plan: 'Plans' }
 export const KIND_NOTE: Record<Kind, string> = {
-  review: 'Reads the diff after the Reviewer and adds findings',
-  code: 'Takes over part of the change from the Coder',
-  test: 'Adds its own checks after the Tester',
-  plan: 'Adds to the plan before any code is written',
+  review: 'Reads the diff and leaves notes on its lines',
+  code: 'Takes over a part of the change',
+  test: 'Runs its own checks and tries to break the change',
+  plan: 'Writes a plan and no code',
 }
 export const WHEN_CHOICES: [When, string, string][] = [
   ['glob', 'When changed files match', 'For example, anything under auth or payments'],
@@ -226,19 +218,18 @@ export const VAGUE = /\b(clean|good|properly|nice|best practices|well written|co
 export interface Skill {
   n: string
   d: string
-  who: string
   /** Where it lives; {N} is the product name. */
   src: string
   uses: number
   on: boolean
 }
 export const SKILLS: Skill[] = [
-  { n: 'Write a database migration', d: 'Safe, reversible migrations that can run twice', who: 'PC', src: 'Workspace', uses: 41, on: true },
-  { n: 'Check logs for personal data', d: 'Finds phone numbers, emails and card digits in log lines', who: 'RS', src: 'Workspace', uses: 33, on: true },
-  { n: 'Add a feature flag', d: 'Wraps new behaviour so it can ship turned off', who: 'C', src: 'Workspace', uses: 28, on: true },
-  { n: 'Translate interface text', d: 'Hindi, Tamil and Bengali, with the glossary', who: 'C', src: 'kirana-app/.{N}/skills/translate.md', uses: 17, on: true },
-  { n: 'Profile a slow endpoint', d: 'Measure first, then change one thing at a time', who: 'CT', src: 'Workspace', uses: 9, on: true },
-  { n: 'Release notes from merged work', d: 'Plain-language notes for shop owners', who: 'P', src: 'dukaan-web/.{N}/skills/notes.md', uses: 0, on: false },
+  { n: 'Write a database migration', d: 'Safe, reversible migrations that can run twice', src: 'Workspace', uses: 41, on: true },
+  { n: 'Check logs for personal data', d: 'Finds phone numbers, emails and card digits in log lines', src: 'Workspace', uses: 33, on: true },
+  { n: 'Add a feature flag', d: 'Wraps new behaviour so it can ship turned off', src: 'Workspace', uses: 28, on: true },
+  { n: 'Translate interface text', d: 'Hindi, Tamil and Bengali, with the glossary', src: 'kirana-app/.{N}/skills/translate.md', uses: 17, on: true },
+  { n: 'Profile a slow endpoint', d: 'Measure first, then change one thing at a time', src: 'Workspace', uses: 9, on: true },
+  { n: 'Release notes from merged work', d: 'Plain-language notes for shop owners', src: 'dukaan-web/.{N}/skills/notes.md', uses: 0, on: false },
 ]
 
 const SAMPLE_POLICY = [...POLICY]

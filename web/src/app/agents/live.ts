@@ -1,20 +1,10 @@
-// The Agents page's server data: the workspace's team and custom agents
-// (GET /agents), each repository's AGENTS.md (read through GitHub), and the
-// calls behind saving an agent, adding and removing custom ones and opening
-// the AGENTS.md pull request. Mapped into the page's own shapes
-// (agents.data.ts); the built-in agents keep the design's words.
+// The Agents page's server data: the main agent's limits and the
+// workspace's own agents (GET /agents), each repository's AGENTS.md (read
+// through GitHub), and the calls behind saving them, adding and removing
+// agents and opening the AGENTS.md pull request.
 import { api, post } from '@/lib/api'
-import { TEAM, type BuiltIn, type Custom, type Effort, type Kind, type MdState, type Route, type When, type Skill } from './agents.data'
+import type { Custom, Effort, Kind, MainAgent, MdState, Route, Skill, When } from './agents.data'
 
-interface ApiBuiltIn {
-  k: string
-  route: Route
-  eff: Effort
-  provider: string | null
-  tasks: number
-  opt: { on: boolean; num: number | null }
-  extra: string
-}
 interface ApiCustom {
   k: string
   n: string
@@ -25,14 +15,14 @@ interface ApiCustom {
   repos: string[]
   route: Route
   eff: Effort
+  provider: string | null
   on: boolean
   by: string
   tasks: number
   ins: string
 }
 export interface AgentsResponse {
-  mode: 'team' | 'single'
-  team: ApiBuiltIn[]
+  main: MainAgent
   customs: ApiCustom[]
   policy: string[]
   canEdit: boolean
@@ -43,14 +33,6 @@ export const agentsQuery = (ws: string) => ({
   queryFn: () => api<AgentsResponse>('/agents'),
 })
 
-export function toTeam(r: AgentsResponse): BuiltIn[] {
-  return TEAM.map((a) => {
-    const s = r.team.find((x) => x.k === a.k)
-    if (!s) return structuredClone(a)
-    return { ...structuredClone(a), route: s.route, eff: s.eff, tasks: s.tasks, extra: s.extra, opt: { ...a.opt, on: s.opt.on, ...(s.opt.num != null ? { num: s.opt.num } : {}) } }
-  })
-}
-
 export const toCustoms = (r: AgentsResponse): Custom[] =>
   r.customs.map((c) => ({ k: c.k, n: c.n, c: c.c, kind: c.kind, when: c.when, glob: c.glob, repos: c.repos, route: c.route, eff: c.eff, on: c.on, by: c.by, tasks: c.tasks, extra: c.ins }))
 
@@ -60,7 +42,6 @@ export interface ApiSkill {
   name: string
   trigger: string
   steps: string[]
-  agents: string[]
   enabled: boolean
   uses: number
 }
@@ -68,19 +49,15 @@ export const skillsQuery = (ws: string) => ({
   queryKey: ['skills', ws] as const,
   queryFn: () => api<{ skills: ApiSkill[] }>('/skills').then((r) => r.skills),
 })
-export const toSkill = (s: ApiSkill): Skill & { id: string } => ({ id: s.id, n: s.name, d: s.trigger, who: s.agents.join('') || 'C', src: 'Workspace', uses: s.uses, on: s.enabled })
+export const toSkill = (s: ApiSkill): Skill & { id: string } => ({ id: s.id, n: s.name, d: s.trigger, src: 'Workspace', uses: s.uses, on: s.enabled })
 export const skillsApi = {
-  add: (s: { n: string; d: string; who: string; steps: string[] }) =>
-    api<ApiSkill>('/skills', { method: 'POST', body: JSON.stringify({ name: s.n, trigger: s.d, steps: s.steps, agents: [...s.who] }) }),
+  add: (s: { n: string; d: string; steps: string[] }) =>
+    api<ApiSkill>('/skills', { method: 'POST', body: JSON.stringify({ name: s.n, trigger: s.d, steps: s.steps }) }),
   enable: (id: string, enabled: boolean) => api('/skills/' + id, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
 }
 
 export const agentsApi = {
-  saveBuiltIn: (k: string, v: { route: Route; eff: Effort; extra: string; num?: number; on?: boolean }) =>
-    api(`/agents/${k}`, {
-      method: 'PUT',
-      body: JSON.stringify({ route: v.route, effort: v.eff, extra: v.extra, opt: v.num != null || v.on != null ? { num: v.num, on: v.on } : undefined }),
-    }),
+  saveMain: (v: { guards: MainAgent['guards']; rule: string }) => api('/agents/main', { method: 'PUT', body: JSON.stringify({ guards: v.guards, extra: v.rule }) }),
   saveCustom: (k: string, v: { route?: Route; eff?: Effort; extra?: string; on?: boolean }) =>
     api(`/agents/${k}`, { method: 'PUT', body: JSON.stringify({ route: v.route, effort: v.eff, instructions: v.extra, on: v.on }) }),
   add: (a: Omit<Custom, 'k' | 'on' | 'by' | 'tasks'>, repos: Record<string, string>) =>

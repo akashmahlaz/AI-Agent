@@ -9,7 +9,7 @@ export const Route = createFileRoute('/_site/customers')({
       {
         name: 'description',
         content:
-          'Example stories of how different teams hand work to a team of agents: a small product team, a platform team, a freelancer and an open source maintainer. Illustrative examples, not testimonials.',
+          'Example stories of how different teams hand work to an agent: a small product team, a platform team, a freelancer and an open source maintainer. Illustrative examples, not testimonials.',
       },
     ],
   }),

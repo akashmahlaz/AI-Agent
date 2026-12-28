@@ -3,6 +3,7 @@
 // generated from a fixed seed so every visit shows the same log, plus the
 // events the admin overview quotes in the same words. The live workspace's
 // events come from the server (audit.api.ts); these stay for the previews.
+import { NAME } from '@/lib/brand'
 import { GROUPS, MEMBERS, type GroupId, type Member } from '@/app/org/data'
 
 // ---------- event types (the legend is also the filter) ----------
@@ -121,7 +122,7 @@ const SYS = {
   sso: { kind: 'sys', n: 'Okta', tag: 'SSO', sub: 'Single sign-on' },
   gh: { kind: 'sys', n: 'GitHub', tag: 'GH', sub: 'GitHub App webhook' },
 } satisfies Record<string, Actor>
-const AG = { R: { kind: 'agent', n: 'Reviewer agent', cls: 'p4', l: 'R' } } satisfies Record<string, Actor>
+const AG = { R: { kind: 'agent', n: NAME, cls: 'p2', l: 'L' } } satisfies Record<string, Actor>
 
 const CITY = ['Bengaluru, India', 'Mumbai, India', 'Pune, India', 'Hyderabad, India', 'Delhi, India', 'Chennai, India', 'Lisbon, Portugal', 'Berlin, Germany', 'Nairobi, Kenya', 'Singapore']
 const DEV = ['Chrome on macOS', 'Safari on macOS', 'Firefox on Ubuntu', 'Edge on Windows', 'Phone app on iPhone', 'Phone app on Android']
@@ -245,7 +246,7 @@ export function seedLog(now = NOW0): Log {
   add({ t: ago(95), type: 'task', actor: AG.R, on: 'Wei Chen', s: s`signed off on ${b(q2(RL))} after 188 tests passed`, repo: 'ride-share-server', th, via: 'Agent, on behalf of Wei Chen' })
   add({ t: ago(84), type: 'task', actor: person('Kwame Asante'), s: s`approved ${b(q2(RL))} as the Platform reviewer`, repo: 'ride-share-server', th, via: 'Inbox' })
   add({ t: ago(60), type: 'pr', actor: person('Wei Chen'), s: s`opened pull request ${b('#482')} in ${code('ride-share-server')} from ${q2(RL)}`, repo: 'ride-share-server', th, pr: 482, via: 'Web app', ip: '198.51.100.71', city: 'Singapore', dev: 'Chrome on macOS' })
-  add({ t: ago(180), type: 'policy', actor: person('Akashdeep'), s: s`turned on ${b('Require a human approval')} for ${code('billing-api')}`, repo: 'billing-api', via: 'Admin console', why: 'Card and UPI code should never merge on the Reviewer agent alone.', ip: '203.0.113.12', city: 'Bengaluru, India', dev: 'Safari on macOS', ch: [['Review before a pull request', 'An approval from a teammate', 'An approval from a group lead']] })
+  add({ t: ago(180), type: 'policy', actor: person('Akashdeep'), s: s`turned on ${b('Require a human approval')} for ${code('billing-api')}`, repo: 'billing-api', via: 'Admin console', why: 'Card and UPI code should never merge with no person reading it.', ip: '203.0.113.12', city: 'Bengaluru, India', dev: 'Safari on macOS', ch: [['Review before a pull request', 'An approval from a teammate', 'An approval from a group lead']] })
   add({ t: ago(300), type: 'policy', actor: person('Aisha Bello'), s: s`added ${code('api.razorpay.example')} to the network allowlist of ${code('billing-api')} setup`, repo: 'billing-api', via: 'Environments', ch: [['Allowlist', 'registry.npmjs.org, github.com', 'registry.npmjs.org, github.com, api.razorpay.example']] })
   add({ t: ago(360), type: 'signin', actor: SYS.sso, s: s`blocked a GitHub sign-in for ${b('tomas.n@kirana.example')}: company sign-in is required for Platform`, fail: true, via: 'Okta single sign-on', ip: '192.0.2.144', city: 'Berlin, Germany', dev: 'Firefox on Ubuntu' })
   add({ t: Date.UTC(2026, 11, 22, 10, 40), type: 'policy', actor: person('Akashdeep'), s: s`gave ${b('Meera Iyer')} an exception: 5 tasks at once until January 10`, via: 'Policies', why: 'UPI launch week', ch: [['Tasks at once', '3 (Payments)', '5 until Jan 10']] })

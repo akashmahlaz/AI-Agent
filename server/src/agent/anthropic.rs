@@ -1,4 +1,4 @@
-﻿//! Anthropic Messages streaming client.
+//! Anthropic Messages streaming client.
 //!
 //! Anthropic's `/v1/messages` API differs from OpenAI in several ways:
 //!   - Request: `{model, max_tokens, system, messages, tools, stream}`
@@ -30,19 +30,42 @@ struct AnthropicRetryInfo {
 }
 
 fn to_anthropic_messages(messages: &[ChatMessage]) -> Value {
-    let mut out = Vec::new();
+    let mut out: Vec<Value> = Vec::new();
     for msg in messages {
         match msg.role.as_str() {
             "system" => continue,
             "tool" => {
-                out.push(json!({
-                    "role": "user",
-                    "content": [{
-                        "type": "tool_result",
-                        "tool_use_id": msg.tool_call_id,
-                        "content": msg.text_content().unwrap_or(""),
-                    }]
-                }));
+                let block = json!({
+                    "type": "tool_result",
+                    "tool_use_id": msg.tool_call_id,
+                    "content": msg.text_content().unwrap_or(""),
+                });
+                // Merge consecutive tool_result blocks into a single user turn
+                // (Anthropic rejects consecutive user messages for parallel tool calls).
+                let merged = if let Some(last) = out.last_mut() {
+                    if last.get("role").and_then(Value::as_str) == Some("user") {
+                        if let Some(arr) = last.get_mut("content").and_then(Value::as_array_mut) {
+                            if arr.first().and_then(|b| b.get("type")).and_then(Value::as_str) == Some("tool_result") {
+                                arr.push(block.clone());
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if !merged {
+                    out.push(json!({
+                        "role": "user",
+                        "content": [block]
+                    }));
+                }
             }
             "assistant" => {
                 let mut content: Vec<Value> = Vec::new();
@@ -159,9 +182,18 @@ pub async fn stream_chat_at(
         "anthropic_stream_start"
     );
 
+    let thinking_budget = anthropic_thinking_budget(reasoning_level);
+    let mut max_tokens = super::openai::claude_max_tokens(model, super::openai::draws_pages(tools));
+    if let Some(budget) = thinking_budget {
+        // Anthropic requires max_tokens > thinking.budget_tokens.
+        let min_for_thinking = u64::from(budget) + 4_096;
+        if max_tokens < min_for_thinking {
+            max_tokens = min_for_thinking;
+        }
+    }
     let mut body = json!({
         "model": model,
-        "max_tokens": super::openai::claude_max_tokens(model, super::openai::draws_pages(tools)),
+        "max_tokens": max_tokens,
         "stream": true,
         "system": system_text,
         "messages": to_anthropic_messages(messages),
@@ -171,7 +203,7 @@ pub async fn stream_chat_at(
         body["tools"] = to_anthropic_tools(tools);
         body["tool_choice"] = json!({ "type": "auto" });
     }
-    if let Some(budget) = anthropic_thinking_budget(reasoning_level) {
+    if let Some(budget) = thinking_budget {
         body["thinking"] = json!({ "type": "enabled", "budget_tokens": budget });
     }
 
@@ -293,6 +325,7 @@ fn parse_anthropic_sse(
         let mut tool_blocks: HashMap<usize, (String, String, String)> = HashMap::new();
         let mut current_block_index: usize = 0;
         let mut emitted_content = false;
+        let mut pending_stop_reason: Option<String> = None;
 
         while let Some(chunk_result) = upstream.next().await {
             let chunk = match chunk_result {
@@ -419,6 +452,13 @@ fn parse_anthropic_sse(
                         }
                     }
                     "message_delta" => {
+                        if let Some(reason) = data.pointer("/delta/stop_reason").and_then(Value::as_str) {
+                            pending_stop_reason = Some(match reason {
+                                "max_tokens" => "length".to_owned(),
+                                "tool_use" => "tool_calls".to_owned(),
+                                other => other.to_owned(),
+                            });
+                        }
                         if let Some(usage) = data.get("usage") {
                             let cache_creation = usage.get("cache_creation_input_tokens").and_then(Value::as_u64).unwrap_or(0);
                             let cache_read = usage.get("cache_read_input_tokens").and_then(Value::as_u64).unwrap_or(0);
@@ -457,9 +497,11 @@ fn parse_anthropic_sse(
                                 });
                             }
                         }
-                        let finish_reason = if tool_calls.is_empty() { "stop" } else { "tool_calls" };
+                        let finish_reason = pending_stop_reason.take().unwrap_or_else(|| {
+                            if tool_calls.is_empty() { "stop".to_owned() } else { "tool_calls".to_owned() }
+                        });
                         yield Ok(OpenAiEvent::Finished {
-                            finish_reason: finish_reason.to_owned(),
+                            finish_reason,
                             tool_calls,
                         });
                         return;

@@ -1,7 +1,6 @@
 // Everything waiting on Akashdeep in Kirana Labs (design: inbox.html), until
-// the server has an inbox. People and agents are the board's, so names and
+// the server has an inbox. People are the board's, so names and
 // avatar colours agree across the team pages.
-import type { AgentKey } from '@/app/board/board.data'
 
 export type Kind = 'agent' | 'review' | 'approval' | 'alert'
 
@@ -31,7 +30,7 @@ export type Item = {
   id: string
   kind: Kind
   /** The agent asking (agent items). */
-  a?: AgentKey
+  a?: string
   /** The person asking (a key of the board's PEOPLE). */
   p?: string
   /** A system item's mark: its tone and icon. */
@@ -57,7 +56,7 @@ const ok = (t: string): Fact => ({ ok: t })
 
 export const ITEMS: Item[] = [
   {
-    id: 'upi', kind: 'agent', a: 'C', task: 'Add UPI payments at checkout', repo: 'kirana-app', when: '2m', unread: true, wait: 2,
+    id: 'upi', kind: 'agent', a: 'main', task: 'Add UPI payments at checkout', repo: 'kirana-app', when: '2m', unread: true, wait: 2,
     text: 'Orders paid before today have no UPI reference. On the success page, should I hide the row for them or show “Not available”?',
     ctx: [
       { code: [[{ faint: 'src/order/Success.tsx' }], ['  <Row label="UPI reference">', { hl: '{order.upiRef ?? ???}' }, '</Row>']] },
@@ -67,10 +66,10 @@ export const ITEMS: Item[] = [
       { label: 'Hide the row', say: 'Hide the row for older orders' },
       { label: 'Show “Not available”', say: 'Show “Not available” for older orders' },
     ],
-    reply: 'Tell the Coder what to do', open: { label: 'Open task', to: '/chat' },
+    reply: 'Say what to do', open: { label: 'Open task', to: '/chat' },
   },
   {
-    id: 'react', kind: 'agent', a: 'T', task: 'Upgrade to React 19', repo: 'dukaan-web', when: '9m', unread: true, wait: 9,
+    id: 'react', kind: 'agent', a: 'main', task: 'Upgrade to React 19', repo: 'dukaan-web', when: '9m', unread: true, wait: 9,
     text: '3 snapshot tests changed because React 19 no longer renders an extra wrapper div. The pages look the same. Update the snapshots, or leave them failing for you to check?',
     ctx: [
       { code: [[{ del: '−   <div class="forward-ref">' }], [{ faint: '      <button class="btn primary">Pay now</button>' }], [{ del: '−   </div>' }]] },
@@ -80,12 +79,12 @@ export const ITEMS: Item[] = [
       { label: 'Update the snapshots', say: 'Update the 3 snapshots' },
       { label: 'Leave for me', say: 'Leave the 3 snapshots for you to check' },
     ],
-    reply: 'Tell the Tester what to do', open: { label: 'Open task', to: '/chat' },
+    reply: 'Say what to do', open: { label: 'Open task', to: '/chat' },
   },
   {
     id: 'hindi', kind: 'review', lead: { tone: 'pr', cls: 'sys pr' }, who: 'Ready for review', task: 'Hindi language menu', repo: 'kirana-app', when: '2h',
-    text: 'The team finished. 212 tests pass and the Reviewer approved. The pull request is ready for you to open.',
-    ctx: [{ facts: [ok('212 tests passed'), ok('Reviewer approved, 1 note'), ok('No conflicts with main'), { diff: [186, 12], post: ' · 7 files', mono: 'all' }] }],
+    text: 'The work is finished. 212 tests pass and the review passed. The pull request is ready for you to open.',
+    ctx: [{ facts: [ok('212 tests passed'), ok('Review passed, 1 note'), ok('No conflicts with main'), { diff: [186, 12], post: ' · 7 files', mono: 'all' }] }],
     acts: [
       { label: 'Review changes', say: null, to: '/review/sample' },
       { label: 'Open pull request', say: 'Opened pull request #248 on kirana-app' },
@@ -95,7 +94,7 @@ export const ITEMS: Item[] = [
   {
     id: 'gst', kind: 'review', p: 'meera', who: 'Meera Iyer asked you to review', task: 'Invoice GST rounding', repo: 'billing-api', when: '3h',
     text: 'Can you check the rounding on inter-state invoices? I’m not sure about the half-paisa case when IGST splits across lines.',
-    ctx: [{ facts: [ok('96 tests passed'), ok('Reviewer approved'), { pre: 'Pull request #247 · ', diff: [41, 9], mono: 'diff' }] }],
+    ctx: [{ facts: [ok('96 tests passed'), ok('Review passed'), { pre: 'Pull request #247 · ', diff: [41, 9], mono: 'diff' }] }],
     acts: [
       { label: 'Review', say: null, to: '/review/sample' },
       { label: 'Pass to someone', say: null, ask: 'pass' },
@@ -104,25 +103,25 @@ export const ITEMS: Item[] = [
   },
   {
     id: 'net', kind: 'approval', lead: { tone: 'net', cls: 'sys' }, who: 'Network access', task: 'Add a tokens page to the design system', repo: 'design-system', when: '8m', unread: true,
-    text: 'Chen Wei’s task wants to reach fonts.googleapis.com so the Tester can run visual tests with the real fonts.',
+    text: 'Chen Wei’s task wants to reach fonts.googleapis.com to run visual tests with the real fonts.',
     ctx: [{ grant: [
       ['Domain', { mono: 'fonts.googleapis.com, fonts.gstatic.com · 443' }],
       ['For', 'This task only. The sandbox closes when it finishes'],
-      ['Asked by', 'Tester, on behalf of Chen Wei'],
+      ['Asked by', 'lovecode, on behalf of Chen Wei'],
       ['Policy', 'New domains need an owner or admin'],
     ] }],
     acts: [
       { label: 'Allow for this task', say: 'Allowed fonts.googleapis.com for this task' },
-      { label: 'Decline', say: 'Declined. Chen and the Tester got your reason', ask: 'reason' },
+      { label: 'Decline', say: 'Declined. Chen got your reason', ask: 'reason' },
     ],
     pri: 0, open: { label: 'Open task', to: '/chat' },
   },
   {
     id: 'repo', kind: 'approval', p: 'rohan', who: 'Rohan Das requests a repository', task: 'ride-share-server', repo: 'Storefront group', when: '1h',
-    text: 'Rohan wants the Storefront group’s agents to work in ride-share-server. “Driver ETA on the order page needs the tracker API.”',
+    text: 'Rohan wants the Storefront group to use lovecode in ride-share-server. “Driver ETA on the order page needs the tracker API.”',
     ctx: [{ grant: [
       ['Grant', { select: ['Storefront group · 9 members', 'Rohan Das only'], label: 'Who gets access' }],
-      ['Agents can', 'Read and change code in a private sandbox'],
+      ['Tasks can', 'Read and change code in a private sandbox'],
       ['Still needs a person', 'Opening and merging pull requests'],
     ] }],
     acts: [
@@ -133,7 +132,7 @@ export const ITEMS: Item[] = [
   },
   {
     id: 'prov', kind: 'approval', p: 'priya', who: 'Priya Raman requests a provider', task: 'Company-hosted model endpoint', repo: 'Payments group', when: '5h',
-    text: 'Priya wants the Payments group to run agents through Kirana’s own gateway, so card-flow code never leaves the company network.',
+    text: 'Priya wants the Payments group to run tasks through Kirana’s own gateway, so card-flow code never leaves the company network.',
     ctx: [{ grant: [
       ['Endpoint', { mono: 'https://llm-gateway.kirana.example' }],
       ['Used by', 'Payments group · 7 members, 2 repositories'],
@@ -159,7 +158,7 @@ export const ITEMS: Item[] = [
 
 export const KINDS = [
   ['all', 'All'],
-  ['agent', 'Agents'],
+  ['agent', 'Questions'],
   ['review', 'Reviews'],
   ['approval', 'Approvals'],
   ['alert', 'Alerts'],
@@ -168,7 +167,7 @@ export const KINDS = [
 export type Tab = (typeof KINDS)[number][0]
 
 export const SECTION: Record<Kind, string> = {
-  agent: 'Agents waiting on your answer',
+  agent: 'Waiting on your answer',
   review: 'Ready for you to review',
   approval: 'Approvals',
   alert: 'Alerts',

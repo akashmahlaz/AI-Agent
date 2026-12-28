@@ -15,7 +15,7 @@ import { providersQuery, type ConversationDetail, type Message } from '@/lib/que
 import { createRun, respondRun } from '@/lib/stream'
 import { ago } from '@/lib/time'
 import { parsed } from '../reply'
-import { TEAM, agentOfKey } from '../team'
+import { agentOfKey } from '../team'
 import { ReviewLink } from '../review-link'
 import {
   blameQuery,
@@ -88,7 +88,7 @@ const ROLE_LINE: Record<string, string> = {
 interface Typing {
   id: string
   agent: string
-  tool: 'write_file' | 'apply_patch'
+  tool: 'write_file' | 'edit_file' | 'apply_patch'
   path: string | null
   text: string
   at: number
@@ -140,8 +140,8 @@ export function Room({ conversation, onBack }: { conversation: ConversationDetai
           if (from > base.length) return t
           return {
             id: call,
-            agent: typeof d.agent === 'string' ? d.agent : 'C',
-            tool: d.tool === 'apply_patch' ? 'apply_patch' : 'write_file',
+            agent: typeof d.agent === 'string' ? d.agent : 'main',
+            tool: d.tool === 'apply_patch' || d.tool === 'edit_file' ? d.tool : 'write_file',
             path: typeof d.path === 'string' ? d.path : (t?.id === call ? t.path : null),
             text: base.slice(0, from) + chunk,
             at: Date.now(),
@@ -160,11 +160,11 @@ export function Room({ conversation, onBack }: { conversation: ConversationDetai
 
   const busyAgent = useMemo(() => {
     if (!th?.running) return null
-    return conversation.messages.findLast((m) => m.role === 'assistant' && m.agentKey)?.agentKey ?? 'C'
+    return conversation.messages.findLast((m) => m.role === 'assistant' && m.agentKey)?.agentKey ?? 'main'
   }, [th?.running, conversation.messages])
 
   if (!th) return <div className="dr-room dr-loading">Opening the thread…</div>
-  const state = team.data?.question ? 'waiting for you' : th.running ? `the ${agentOfKey(busyAgent ?? 'C').name} is ${busyAgent === 'T' ? 'testing' : busyAgent === 'R' ? 'reviewing' : busyAgent === 'P' ? 'planning' : 'writing'}` : (conversation.taskState ?? 'idle').replace(/_/g, ' ')
+  const state = team.data?.question ? 'waiting for you' : th.running ? `${agentOfKey(busyAgent).name} is working` : (conversation.taskState ?? 'idle').replace(/_/g, ' ')
 
   return (
     <div className="dr-room">
@@ -269,15 +269,10 @@ function Here({ th, colour, busyAgent }: { th: ThreadView; colour: (u: string | 
           </span>
         )
       })}
-      {TEAM.map((a, i) => (
-        <span key={a.role} className={'dr-face ag ' + a.tone} style={i === 0 ? { marginLeft: 4 } : undefined}>
-          {a.letter}
-          {busyAgent === a.letter && <span className="st busy" />}
-          <span className="tip">
-            {a.name} · {busyAgent === a.letter ? 'working now' : th.running ? 'waiting' : 'idle'}
-          </span>
-        </span>
-      ))}
+      <span className="dr-face ag" style={{ marginLeft: 4 }}>
+        l{busyAgent && <span className="st busy" />}
+        <span className="tip">lovecode · {busyAgent ? 'working now' : 'idle'}</span>
+      </span>
     </div>
   )
 }
@@ -331,7 +326,7 @@ function Feed(props: {
         } else out.push({ key: m._id, at, kind: 'person', userId: owner?.userId ?? null, name: owner?.name ?? null, role: 'started it', text: m.content })
       } else if (m.role === 'assistant') {
         const text = messageText(m)
-        if (text) out.push({ key: m._id, at, kind: 'agent', agent: m.agentKey ?? 'C', text })
+        if (text) out.push({ key: m._id, at, kind: 'agent', agent: m.agentKey ?? 'main', text })
       }
     }
     const chron = [...steps].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
@@ -427,7 +422,7 @@ function Feed(props: {
         <div className="dr-waiting">
           <div className="lab">
             <span className="spin" />
-            {th.running ? `Waiting for the ${agentOfKey(busyAgent ?? 'C').name}'s next step` : 'Waiting for the next run'}
+            {th.running ? `Waiting for ${agentOfKey(busyAgent ?? 'main').name}'s next step` : 'Waiting for the next run'}
           </div>
           {th.queued.map((q) => (
             <div key={q.seq} className="dr-wq">
@@ -504,7 +499,7 @@ function StepRow({ step, index }: { step: ThreadStep; index: number }) {
   const said = (step.note ?? '').split(/(?<=[.!?])\s/)[0] ?? ''
   return (
     <div className={'dr-steprow' + (step.undoneAt ? ' undone' : '')} data-step={step.id}>
-      <AgentAv agentKey={step.agent ?? 'C'} size={18} />
+      <AgentAv agentKey={step.agent ?? 'main'} size={18} />
       <span>
         <b>Step {index}</b> · {said || `${step.agentName ?? 'The agent'} changed ${step.files.length} file${step.files.length === 1 ? '' : 's'}`}
       </span>
@@ -796,11 +791,11 @@ function Editor(props: {
 
   const byStep = (k: number) => fileSteps.find((s) => s.index === k)
   const lineColour = (l: BlameLine) => {
-    if (l.step === 0) return TONE[agentOfKey(streaming?.agent ?? busyAgent ?? 'C').tone] ?? '#3b6cff'
+    if (l.step === 0) return TONE[agentOfKey(streaming?.agent ?? busyAgent ?? 'main').tone] ?? '#3b6cff'
     if (l.step) {
       const s = byStep(l.step)
       if (s?.asked?.length) return colour(s.asked[0]!.userId)
-      return TONE[agentOfKey(s?.agent ?? 'C').tone] ?? '#3b6cff'
+      return TONE[agentOfKey(s?.agent ?? 'main').tone] ?? '#3b6cff'
     }
     if (l.person !== undefined) return colour(l.person)
     return 'transparent'
@@ -819,7 +814,7 @@ function Editor(props: {
       if (l.step) {
         const s = byStep(l.step)
         if (s?.asked?.length) m.set(`${first(s.asked[0]!.name)}’s ask`, colour(s.asked[0]!.userId))
-        else m.set(agentOfKey(s?.agent ?? 'C').name, TONE[agentOfKey(s?.agent ?? 'C').tone] ?? '#3b6cff')
+        else m.set(agentOfKey(s?.agent ?? 'main').name, TONE[agentOfKey(s?.agent ?? 'main').tone] ?? '#3b6cff')
       } else if (l.person !== undefined) m.set(l.name ?? 'By hand', colour(l.person))
     }
     return [...m.entries()]
@@ -857,7 +852,7 @@ function Editor(props: {
           <span style={{ color: 'var(--soft)' }}>Hover a line to see why</span>
         </div>
       </div>
-      {streaming?.tool === 'apply_patch' && (
+      {streaming && streaming.tool !== 'write_file' && (
         <div className="dr-patch" aria-live="polite">
           <div className="h">
             <AgentAv agentKey={streaming.agent} size={18} />
@@ -868,7 +863,7 @@ function Editor(props: {
               .split('\n')
               .slice(-14)
               .map((l, k, all) => (
-                <div key={k} className={l.startsWith('+') && !l.startsWith('+++') ? 'p' : l.startsWith('-') && !l.startsWith('---') ? 'm' : ''}>
+                <div key={k} className={streaming.tool === 'edit_file' || (l.startsWith('+') && !l.startsWith('+++')) ? 'p' : l.startsWith('-') && !l.startsWith('---') ? 'm' : ''}>
                   {l || ' '}
                   {k === all.length - 1 && (
                     <span className="dr-caret" style={{ background: TONE[agentOfKey(streaming.agent).tone] }}>
@@ -966,8 +961,8 @@ function Editor(props: {
         {why && whyLine && (
           <div className="dr-why dr-pop" style={{ left: why.x, top: why.y }} onMouseLeave={() => setWhy(null)}>
             <div className="h">
-              {whyStep ? <AgentAv agentKey={whyStep.agent ?? 'C'} /> : <Av name={whyLine.name ?? 'Repository'} colour={whyLine.person !== undefined ? colour(whyLine.person) : '#8c8d96'} />}
-              <b>{whyStep ? (whyStep.agentName ?? agentOfKey(whyStep.agent ?? 'C').name) : whyLine.person !== undefined ? (whyLine.name ?? 'A person') : 'The repository'}</b>
+              {whyStep ? <AgentAv agentKey={whyStep.agent ?? 'main'} /> : <Av name={whyLine.name ?? 'Repository'} colour={whyLine.person !== undefined ? colour(whyLine.person) : '#8c8d96'} />}
+              <b>{whyStep ? (whyStep.agentName ?? agentOfKey(whyStep.agent ?? 'main').name) : whyLine.person !== undefined ? (whyLine.name ?? 'A person') : 'The repository'}</b>
               <span style={{ color: 'var(--faint)' }}>{whyStep ? `· step ${whyStep.index}` : whyLine.person !== undefined ? '· by hand' : '· before this task'}</span>
               {whyStep && <small>{ago(whyStep.at)}</small>}
             </div>
@@ -1085,10 +1080,10 @@ function Replay({ steps, live, upto, busyAgent, colour, onScrub, onLive }: {
           <small>
             {live
               ? busyAgent
-                ? `The ${agentOfKey(busyAgent).name} is working`
+                ? `${agentOfKey(busyAgent).name} is working`
                 : `${steps.length} step${steps.length === 1 ? '' : 's'} changed this file`
               : cur
-                ? `${cur.agentName ?? agentOfKey(cur.agent ?? 'C').name} · ${(cur.note ?? '').split(/(?<=[.!?])\s/)[0]?.slice(0, 90) ?? ''}`
+                ? `${cur.agentName ?? agentOfKey(cur.agent ?? 'main').name} · ${(cur.note ?? '').split(/(?<=[.!?])\s/)[0]?.slice(0, 90) ?? ''}`
                 : 'The file before any step'}
           </small>
         </span>
@@ -1110,7 +1105,7 @@ function Replay({ steps, live, upto, busyAgent, colour, onScrub, onLive }: {
         <div className="bar">
           <i className={upto >= 0 ? 'on' : ''} style={{ background: 'var(--faint)' }} />
           {steps.map((s) => (
-            <i key={s.id} className={s.index <= upto ? 'on' : ''} style={{ background: s.asked.length ? colour(s.asked[0]!.userId) : TONE[agentOfKey(s.agent ?? 'C').tone] }} />
+            <i key={s.id} className={s.index <= upto ? 'on' : ''} style={{ background: s.asked.length ? colour(s.asked[0]!.userId) : TONE[agentOfKey(s.agent ?? 'main').tone] }} />
           ))}
         </div>
         {steps
@@ -1212,13 +1207,13 @@ function Rail({ id, th, colour, steps, onToast }: { id: string; th: ThreadView; 
           {chron.length === 0 && <p className="dr-note">Each agent step that changes files shows here.</p>}
           {chron.map((s, i) => (
             <div key={s.id} className={'dr-srow' + (s.undoneAt ? ' undone' : '')}>
-              <AgentAv agentKey={s.agent ?? 'C'} size={22} />
+              <AgentAv agentKey={s.agent ?? 'main'} size={22} />
               <span>
                 <b>
                   {i + 1}. {(s.note ?? '').split(/(?<=[.!?])\s/)[0]?.slice(0, 60) || `Changed ${s.files.length} file${s.files.length === 1 ? '' : 's'}`}
                 </b>
                 <small>
-                  {s.agentName ?? agentOfKey(s.agent ?? 'C').name}
+                  {s.agentName ?? agentOfKey(s.agent ?? 'main').name}
                   {s.asked.length ? ` · ${first(s.asked[0]!.name)}’s ask` : ''} · {s.files.length} file{s.files.length === 1 ? '' : 's'}
                 </small>
               </span>

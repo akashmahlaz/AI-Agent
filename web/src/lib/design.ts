@@ -1,5 +1,6 @@
 // Design mode: the canvas's data, kept by the server in the task's
 // workspace under .lovecode/designs (server/src/agent/design.rs).
+import type { QueryClient } from '@tanstack/react-query'
 import { api, post } from './api'
 
 export interface Artboard {
@@ -136,10 +137,10 @@ export function foldDraft(drafts: Record<string, DraftBoard>, d: Record<string, 
 
 const base = (id: string) => `/agent/conversations/${id}`
 
-export const designsQuery = (id: string, poll = false) => ({
+// Never polled: the run's own stream says when a screen was saved.
+export const designsQuery = (id: string) => ({
   queryKey: ['designs', id] as const,
   queryFn: () => api<{ designs: Design[]; system: DesignSystem | null }>(`${base(id)}/designs`),
-  refetchInterval: poll ? 3000 : (false as const),
 })
 
 export const designQuery = (id: string, slug: string) => ({
@@ -169,8 +170,10 @@ export const restoreDesign = (id: string, slug: string, version: number) =>
 
 /** Puts a design the server returned into the shared cache, so the chat's
  * queued comments and the canvas agree. */
-export function cacheDesign(qc: { setQueryData: (k: readonly unknown[], f: (old: DesignFull | undefined) => DesignFull | undefined) => unknown }, id: string, design: Design) {
-  qc.setQueryData(['design', id, design.slug], (old) => (old ? { ...old, design } : old))
+export function cacheDesign(qc: QueryClient, id: string, design: Design) {
+  qc.setQueryData<DesignFull>(['design', id, design.slug], (old) => (old ? { ...old, design } : old))
+  // The list says when each design last changed; behind, it would ask for this one again.
+  qc.setQueryData<{ designs: Design[] }>(['designs', id], (old) => old && { ...old, designs: old.designs.map((d) => (d.slug === design.slug ? { ...d, ...design } : d)) })
 }
 
 export const rescanSystem = (id: string) => post<DesignSystem>(`${base(id)}/design-system`, {})

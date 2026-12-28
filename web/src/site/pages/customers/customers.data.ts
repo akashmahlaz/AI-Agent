@@ -42,7 +42,7 @@ export const TEAMS: readonly Team[] = [
       [10, [2, 6, 7, 2], 'Patch http client · 12 services', '12 PRs opened', 0],
       [10.05, [2, 7, 8, 2], 'Patch http client · 14 services', '13 PRs opened, 1 needs a person', 1],
       [10.1, [3, 8, 9, 3], 'Patch http client · 14 services', '13 PRs opened, 1 needs a person', 2],
-      [13.4, [2, 9, 6, 2], 'Hand-written fix · ledger-svc', 'Planner flagged old API · PR opened', 0],
+      [13.4, [2, 9, 6, 2], 'Hand-written fix · ledger-svc', 'Old API flagged · PR opened', 0],
       [14, [1, 5, 4, 1], 'Remove deprecated flag · build tooling', 'merged', 1],
     ],
     sum: [['40', 'services patched in one day'], ['38', 'pull requests opened by the agents’ work'], ['2', 'changes that needed a person']],
@@ -53,7 +53,7 @@ export const TEAMS: readonly Team[] = [
     sub: 'three client repositories',
     people: [[9, 9.75, 'Summaries', 'rev'], [10, 12.5, 'Client A project', 'focus'], [13.5, 14.5, 'Client call'], [14.5, 17, 'Client B project', 'focus'], [17.1, 17.9, 'Overnight']],
     tasks: [
-      [9.1, [1, 3, 2, 1], 'Answer Tester: show price with tax', 'Unblocked · PR opened 9:40', 0],
+      [9.1, [1, 3, 2, 1], 'Answered: show price with tax', 'Unblocked · PR opened 9:40', 0],
       [11, [1, 6, 3, 2], 'Client A: booking form time zone', 'PR opened 11:30', 1],
       [14.6, [1, 4, 3, 1], 'Client C: fix menu rounding', 'PR opened 15:05', 0],
       [17.3, [2, 6, 3, 2], 'Client A: overnight requests', 'Runs while the laptop is closed', 1],
@@ -106,7 +106,7 @@ export const STORIES: readonly Story[] = [
     now: [
       "Each morning's stand-up ends with every engineer handing one small task to the agents before they start their own work.",
       'Tasks always start on a fresh branch, so nothing collides with the feature work in progress.',
-      'The Tester\'s edge cases became their habit too: the team now asks for "India, the US and a returning customer" by default.',
+      'Its edge cases became their habit too: the team now asks for "India, the US and a returning customer" by default.',
     ],
     changed: [
       ['~4', 'small fixes merged per person each week'],
@@ -138,7 +138,7 @@ export const STORIES: readonly Story[] = [
       'Dependency upgrades came in waves. A security advisory would land, and the team would spend a week opening the same pull request forty times, chasing service owners for review.',
     now: [
       'One engineer writes the upgrade once, then starts the same task across every affected repository in parallel.',
-      'The Planner reads each service first, so the two that pin an old API get a different change instead of a broken build.',
+      'It reads each service first, so the two that pin an old API get a different change instead of a broken build.',
       'Admins keep approved model providers on and parallel limits high; the audit log shows every command each agent ran.',
     ],
     changed: [
@@ -171,7 +171,7 @@ export const STORIES: readonly Story[] = [
     now: [
       "Before signing off, they start a task for each client's overnight requests. The laptop closes; the workspaces keep going.",
       "Each client's code lives in its own workspace, so one project never sees another.",
-      'Over breakfast, they read the summaries on their phone, answer the one question the Tester asked, and open the pull requests from a desk.',
+      'Over breakfast, they read the summaries on their phone, answer the one question it asked, and open the pull requests from a desk.',
     ],
     changed: [
       ['Morning', 'is review time, not triage time'],
@@ -188,7 +188,7 @@ export const STORIES: readonly Story[] = [
     mini: [
       { text: 'Booking form: add time zone', small: 'ready', state: 'done' },
       { text: 'Fix menu prices rounding', small: 'ready', state: 'done' },
-      { text: 'Tester is asking a question', small: 'needs you', state: 'spin', spin: '#ff5c8a' },
+      { text: 'One question for you', small: 'needs you', state: 'spin', spin: '#ff5c8a' },
     ],
   },
   {
@@ -200,8 +200,8 @@ export const STORIES: readonly Story[] = [
     kick: 'Two volunteer maintainers of a popular date and time library, with an issue tracker that grows faster than their evenings allow.',
     before: 'Most bug reports were real but hard to reproduce. Reading each one, writing a test case and finding the cause took longer than the fix itself.',
     now: [
-      "For each new report, they start a task that asks for a failing test first. If the Tester can't reproduce it, that answer goes back on the issue.",
-      "When it can, the Coder fixes it and the Reviewer checks the change against the project's contribution guide.",
+      "For each new report, they start a task that asks for a failing test first. If it can't reproduce the bug, that answer goes back on the issue.",
+      "When it can, it fixes the bug and checks the change against the project's contribution guide.",
       'The maintainers still decide what\'s merged. They just start from a reproduced bug and a proposed fix.',
     ],
     changed: [
@@ -227,6 +227,6 @@ export const STORIES: readonly Story[] = [
 export const PATTERNS: readonly [string, string][] = [
   ['They hand off small, clear tasks first', 'A flaky test or a one-screen feature builds trust quickly. Bigger tasks come once the team knows how the agents think.'],
   ['They write instructions once', 'Code style, test commands and "never touch this folder" go into the repository\'s instructions, so every task starts knowing them.'],
-  ["They review like it's a colleague's work", "Reading the summary, the tests and the Reviewer's notes, then asking for changes in plain words. Never merging unread."],
+  ["They review like it's a colleague's work", "Reading the summary, the tests and the review notes, then asking for changes in plain words. Never merging unread."],
   ['They run tasks in parallel', 'Three small tasks at once usually finish sooner than one large one, and are easier to review.'],
 ]

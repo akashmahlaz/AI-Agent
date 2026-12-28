@@ -21,8 +21,11 @@ export const Pulse = (p: P) => <I w={1.5} {...p}><path d="M1.5 8h3l2-5 3 10 2-5h
 export const SignOut = (p: P) => <I w={1.5} {...p}><path d="M6.5 2.5h-3v11h3M10 5l3 3-3 3M13 8H6" /></I>
 export const Trash = (p: P) => <I s={14} w={1.5} {...p}><path d="M2.5 4.5h11M6.5 4.5V3h3v1.5M4 4.5l.7 9h6.6l.7-9" /></I>
 export const ChevR = (p: P) => <I s={12} w={1.8} {...p}><path d="M6 3.5L10.5 8 6 12.5" /></I>
+export const ChevL = (p: P) => <I s={12} w={1.8} {...p}><path d="M10 3.5L5.5 8 10 12.5" /></I>
 export const ChevD = (p: P) => <I s={10} w={2} className={'dn ' + (p.className ?? '')}><path d="M4 6l4 4 4-4" /></I>
 export const Doc = (p: P) => <I s={15} w={1.5} {...p}><path d="M3 2.5h6l4 4v7H3z" /><path d="M9 2.5v4h4" /></I>
+/** Thinking: a small dot, so the rail reads as a line of thought. */
+export const Spark = (p: P) => <I s={15} {...p}><circle cx="8" cy="8" r="2.4" fill="currentColor" stroke="none" /></I>
 export const Term = (p: P) => <I s={15} w={1.5} {...p}><path d="M2.5 4l3.5 4-3.5 4M8 12h5.5" /></I>
 export const Pencil = (p: P) => <I s={15} w={1.5} {...p}><path d="M11 2.5l2.5 2.5L6 12.5H3.5V10z" /></I>
 export const Folder = (p: P) => <I s={15} w={1.5} {...p}><path d="M2 4h4l1.5 1.5H14v7H2z" /></I>

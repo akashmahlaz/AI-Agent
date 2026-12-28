@@ -35,22 +35,32 @@ export interface Edit {
   removed?: number
 }
 
-/** The files a turn's edit tools changed, from the tools' own inputs. */
+/** The files an edit changed and its diff, as the server reports them. Older replies have neither. */
+export function changesOf(b: ToolBlock): { files: Edit[]; diff: string } | null {
+  const r = b.result as { changes?: unknown; diff?: unknown } | null | undefined
+  if (!r || typeof r !== 'object' || !Array.isArray(r.changes)) return null
+  const files = (r.changes as Edit[]).filter((c) => typeof c?.path === 'string')
+  return files.length ? { files, diff: typeof r.diff === 'string' ? r.diff : '' } : null
+}
+
+/** The files a turn's edit tools changed, as the tools report them (else from their inputs). */
 export function editsOf(blocks: Block[]): Edit[] {
   const byPath = new Map<string, Edit>()
+  const add = (f: Edit) => {
+    const e = byPath.get(f.path)
+    if (!e) byPath.set(f.path, { ...f })
+    else if (e.added !== undefined) {
+      e.added += f.added ?? 0
+      e.removed = (e.removed ?? 0) + (f.removed ?? 0)
+    }
+  }
   for (const b of blocks) {
     if (b.kind !== 'tool' || b.state !== 'done') continue
     const a = argsOf(b)
-    if (b.name === 'apply_patch' && typeof a.diff === 'string') {
-      for (const f of patchFiles(a.diff)) {
-        const e = byPath.get(f.path)
-        if (!e) byPath.set(f.path, { ...f })
-        else if (e.added !== undefined) {
-          e.added += f.added
-          e.removed = (e.removed ?? 0) + f.removed
-        }
-      }
-    } else if ((b.name === 'write_file' || b.name === 'create_file') && typeof a.path === 'string') {
+    const made = changesOf(b)
+    if (made) made.files.forEach(add)
+    else if (b.name === 'apply_patch' && typeof a.diff === 'string') patchFiles(a.diff).forEach(add)
+    else if ((b.name === 'write_file' || b.name === 'create_file') && typeof a.path === 'string') {
       byPath.set(a.path, { path: a.path })
     }
   }
@@ -135,6 +145,7 @@ export function outputText(result: unknown): string {
     const r = result as Record<string, unknown>
     const picked = [...SHELL_KEYS, 'text', 'message'].map((k) => (typeof r[k] === 'string' ? (r[k] as string) : '')).filter(Boolean)
     if (picked.length) return picked.join('\n')
+    if (typeof r.contents === 'string') return r.contents
   }
   return JSON.stringify(result, null, 2)
 }
@@ -143,15 +154,29 @@ const lastLines = (s: string, n = 2) =>
   s
     .split('\n')
     .map((l) => l.trimEnd())
-    .filter((l) => l.trim())
+    // A line of brackets alone says nothing.
+    .filter((l) => /[\p{L}\p{N}]/u.test(l))
     .slice(-n)
+
+/** A command that ran and ended badly: its exit code. */
+export function exitOf(b: ToolBlock): number | null {
+  const r = b.result as { exit_code?: unknown } | null | undefined
+  return r && typeof r === 'object' && typeof r.exit_code === 'number' && r.exit_code !== 0 ? r.exit_code : null
+}
+
+/** What went wrong, from a failed command's output: its first error lines, else its end. */
+function errorLines(out: string): string {
+  const bad = out.split('\n').filter((l) => /\b(error|failed|failure|panicked|expected|not found|cannot|undefined)\b|✖|✗|not ok/i.test(l) && !/^\s*at /.test(l))
+  return bad.length ? bad.slice(0, 2).map((l) => l.trim()).join('\n') : lastLines(out).join('\n')
+}
 
 /** The 1 to 2 lines a collapsed tool row shows: new code, or the end of a command's output. */
 export function tailOf(b: ToolBlock): string {
   const a = argsOf(b)
-  if (b.name === 'apply_patch' && typeof a.diff === 'string')
+  const diff = changesOf(b)?.diff || (b.name === 'apply_patch' && typeof a.diff === 'string' ? a.diff : '')
+  if (diff)
     return lastLines(
-      a.diff
+      diff
         .split('\n')
         .filter((l) => l.startsWith('+') && !l.startsWith('+++'))
         .map((l) => '+ ' + l.slice(1))
@@ -165,10 +190,14 @@ export function tailOf(b: ToolBlock): string {
     const tail = typeof a.output_tail === 'string' && a.output_tail.trim() ? a.output_tail : typeof a.summary === 'string' ? a.summary : ''
     return lastLines(tail).join('\n')
   }
+  if (b.name === 'edit_file' && typeof a.new_text === 'string')
+    return lastLines(a.new_text)
+      .map((l) => '+ ' + l)
+      .join('\n')
   if (b.name === 'hand_off' || b.name === 'add_review_note' || b.name === 'submit_review' || b.name === 'read_diff') return ''
   if (typeof b.result === 'string') return /read/.test(b.name) ? '' : lastLines(b.result).join('\n')
   const r = b.result as Record<string, unknown> | undefined
-  if (r && typeof r === 'object' && SHELL_KEYS.some((k) => typeof r[k] === 'string')) return lastLines(outputText(r)).join('\n')
+  if (r && typeof r === 'object' && SHELL_KEYS.some((k) => typeof r[k] === 'string')) return exitOf(b) === null ? lastLines(outputText(r)).join('\n') : errorLines(outputText(r))
   return ''
 }
 

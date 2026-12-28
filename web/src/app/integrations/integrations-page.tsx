@@ -196,7 +196,7 @@ export function IntegrationsPage() {
         </p>
       </div>
 
-      <Gate script={gate?.script} seed={gate?.seed} />
+      <Gate script={gate?.script} seed={gate?.seed} on={live ? new Set(list.filter((x) => x.st === 'on' || x.st === 'attn').map((x) => x.id)) : undefined} />
 
       <div className="tools">
         <div className="seg" role="group" aria-label="Show">

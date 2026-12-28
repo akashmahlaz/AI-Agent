@@ -122,34 +122,8 @@ export function Tabs({ on, badge, onTab }: { on: TabId; badge: number; onTab?: (
   )
 }
 
-/* ---------- agents ---------- */
-
-export type Agent = 'p' | 'c' | 't' | 'r'
-export const AGENTS: Record<Agent, { letter: string; name: string; cls: string }> = {
-  p: { letter: 'P', name: 'Planner', cls: 'p1' },
-  c: { letter: 'C', name: 'Coder', cls: 'p2' },
-  t: { letter: 'T', name: 'Tester', cls: 'p3' },
-  r: { letter: 'R', name: 'Reviewer', cls: 'p4' },
-}
-
-/** An agent's round mark. */
-export const AgentTag = ({ a }: { a: Agent }) => <span className={c('tag', AGENTS[a].cls)}>{AGENTS[a].letter}</span>
-
-/** The overlapped team in the nav bar; busy agents pulse. */
-export function Team({ busy }: { busy: Agent[] }) {
-  return (
-    <div className={s.team}>
-      {(['p', 'c', 't', 'r'] as Agent[]).map((a) => (
-        <span key={a} className={c(AGENTS[a].cls, busy.includes(a) && 'busy')}>
-          {AGENTS[a].letter}
-        </span>
-      ))}
-    </div>
-  )
-}
-
-/** A task's nav bar: back, title and line under it, and the team. */
-export function Nav({ title, sub, team }: { title: string; sub: ReactNode; team?: ReactNode }) {
+/** A task's nav bar: back, title and the line under it. */
+export function Nav({ title, sub }: { title: string; sub: ReactNode }) {
   return (
     <div className={s.nav}>
       <span className={s.bk}>
@@ -161,21 +135,16 @@ export function Nav({ title, sub, team }: { title: string; sub: ReactNode; team?
         <b>{title}</b>
         <small>{sub}</small>
       </div>
-      {team}
     </div>
   )
 }
 
 /* ---------- thread ---------- */
 
-/** One agent's turn: who, then what they did. */
-export function Turn({ a, className, children }: { a: Agent; className?: string; children: ReactNode }) {
+/** One step of the work. */
+export function Turn({ className, children }: { className?: string; children: ReactNode }) {
   return (
     <div className={c('turn', className)}>
-      <div className={s.who}>
-        <AgentTag a={a} />
-        {AGENTS[a].name}
-      </div>
       {children}
     </div>
   )

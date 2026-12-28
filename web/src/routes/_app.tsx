@@ -30,6 +30,8 @@ function AppLayout() {
   // is a drawer that slides over the page.
   const [collapsed, setCollapsed] = useState(false)
   const [drawer, setDrawer] = useState(false)
+  // Design mode takes the whole width: the sidebar opens over it instead.
+  const [focused, setFocused] = useState(false)
   const { pathname } = useLocation()
   useEffect(() => setDrawer(false), [pathname])
   // Cmd/Ctrl+B shows or hides the sidebar, from anywhere, the message box
@@ -39,18 +41,22 @@ function AppLayout() {
       if (e.key === 'Escape') return setDrawer(false)
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
       const k = e.key.toLowerCase()
-      if (k === 'b') phone() ? setDrawer((o) => !o) : setCollapsed((c) => !c)
+      if (k === 'b') phone() || focused ? setDrawer((o) => !o) : setCollapsed((c) => !c)
       else return
       e.preventDefault()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [])
+  }, [focused])
   const sidebar = useMemo(
     () => ({
       show: () => {
         setCollapsed(false)
         setDrawer(true)
+      },
+      focus: (on: boolean) => {
+        setDrawer(false)
+        setFocused(on)
       },
     }),
     [],
@@ -61,7 +67,7 @@ function AppLayout() {
   return (
     <SidebarContext.Provider value={sidebar}>
       <PaletteHost>
-      <div className={'lcw' + (collapsed ? ' collapsed' : '')}>
+      <div className={'lcw' + (focused ? ' focused' : collapsed ? ' collapsed' : '')}>
         <aside className={'side' + (drawer ? ' open' : '')} aria-label="Workspace and tasks">
           <Sidebar onClose={() => setDrawer(false)} />
         </aside>

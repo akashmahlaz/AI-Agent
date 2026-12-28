@@ -142,7 +142,7 @@ function StateMenuInner<K extends string>({ states, onPick }: { states: PreviewS
  * told otherwise. Unlike the ui-kit's it can hold a dot and bold words.
  *
  *   const [toastNode, toast] = useRichToast()
- *   toast(<><span className="dotg" /><span>Tester finished <b>…</b></span></>, 3600)
+ *   toast(<><span className="dotg" /><span><b>…</b> is finished</span></>, 3600)
  */
 export function useRichToast() {
   const [msg, setMsg] = useState<{ body: ReactNode; n: number } | null>(null)

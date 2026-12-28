@@ -426,11 +426,13 @@ async fn pinned_client(url: &url::Url) -> anyhow::Result<reqwest::Client> {
     let port = url.port_or_known_default().unwrap_or(443);
     let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.trim_matches(['[', ']']), port)).await?.collect();
     let local = ALLOW_LOCAL.load(Ordering::Relaxed);
-    let addr = addrs.iter().copied().find(|a| local || public_ip(a.ip())).ok_or_else(|| anyhow::anyhow!("{host} doesn't point to a public address"))?;
+    if addrs.is_empty() {
+        anyhow::bail!("{host} doesn't point to a public address");
+    }
     if !local && addrs.iter().any(|a| !public_ip(a.ip())) {
         anyhow::bail!("{host} points to a private address");
     }
-    Ok(reqwest::Client::builder().resolve(&host, addr).redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(10)).build()?)
+    Ok(reqwest::Client::builder().resolve_to_addrs(&host, &addrs).redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(10)).build()?)
 }
 
 /// The value of the signature header for one body at one time.

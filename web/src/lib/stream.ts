@@ -41,7 +41,7 @@ export type Block = (
   | { kind: 'error'; text: string }
   | { kind: 'warning'; text: string }
   | { kind: 'confirm'; id: string; title: string; message: string; buttons: string[] }
-  /** The Planner's live plan (update_plan); a new plan replaces the shown one. */
+  /** The live plan (update_plan); a new plan replaces the shown one. */
   | { kind: 'plan'; steps: PlanStep[] }
   /** An agent asked the person (ask_user) and waits for the answer. */
   | { kind: 'question'; id: string; runId: string; question: string; options: string[]; context: string[]; answer?: string }
@@ -81,7 +81,7 @@ export function agentRef(v: unknown): AgentRef | undefined {
   const a = v as Record<string, unknown>
   const key = str(a.key)
   if (!key) return undefined
-  return { id: str(a.id) || undefined, key, role: str(a.role) || 'coder', name: str(a.name) || key, tone: str(a.tone) || 'p2' }
+  return { id: str(a.id) || undefined, key, role: str(a.role) || 'main', name: str(a.name) || key, tone: str(a.tone) || 'p2' }
 }
 
 /** A question's context lines: plain strings, or the server's fact groups. */
@@ -122,6 +122,10 @@ export function applyParts(prev: StreamState, parts: MessagePart[], whoDefault?:
         delete s.openText[k]
         break
       case 'reasoning-start':
+        if (openR >= 0) {
+          const prevR = s.blocks[openR] as Extract<Block, { kind: 'reasoning' }>
+          s.blocks[openR] = { ...prevR, done: true, ms: Date.now() - prevR.start }
+        }
         s.openReasoning[k] = push({ kind: 'reasoning', text: '', done: false, start: Date.now() })
         break
       case 'reasoning-delta': {
@@ -152,7 +156,7 @@ export function applyParts(prev: StreamState, parts: MessagePart[], whoDefault?:
         })
         delete s.openText[k]
         const at = s.blocks.findIndex((b) => b.kind === 'plan')
-        if (at >= 0) s.blocks[at] = { ...s.blocks[at]!, kind: 'plan', steps }
+        if (at >= 0) s.blocks[at] = { ...s.blocks[at]!, kind: 'plan', steps, ...(who ? { who } : {}) }
         else push({ kind: 'plan', steps })
         break
       }
@@ -203,7 +207,7 @@ export function applyParts(prev: StreamState, parts: MessagePart[], whoDefault?:
           b.label = str(d.pastTenseMessage) || b.label
           b.state = d.errorText ? 'error' : 'done'
           if (d.errorText) b.error = str(d.errorText)
-          b.ms ??= Date.now() - b.start
+          b.ms ??= typeof d.ms === 'number' ? d.ms : Date.now() - b.start
         }
         if (part.type === 'tool-call-output-error') {
           b.state = 'error'
@@ -315,16 +319,17 @@ export async function followRun(
       if (!res.ok || !res.body) throw new Error(`stream ${res.status}`)
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
       let buf = ''
+      let sawTerminal = false
       for (;;) {
         const { value, done } = await reader.read()
-        if (done) return
+        if (done) break
         buf += value
-        const frames = buf.split('\n\n')
+        const frames = buf.split(/\r?\n\r?\n/)
         buf = frames.pop() ?? ''
         const batch: MessagePart[] = []
         for (const frame of frames) {
           let data = ''
-          for (const line of frame.split('\n')) {
+          for (const line of frame.split(/\r?\n/)) {
             if (line.startsWith('id:')) lastSeq = Number(line.slice(3).trim()) || lastSeq
             else if (line.startsWith('data:')) data += line.slice(5).trimStart()
           }
@@ -332,6 +337,9 @@ export async function followRun(
           try {
             const ev = JSON.parse(data) as MessagePart
             batch.push(ev)
+            if (ev.type === 'done' || ev.type === 'message-end' || ev.type === 'run-completed' || ev.type === 'run-failed' || ev.type === 'run-cancelled') {
+              sawTerminal = true
+            }
             if (ev.type === 'done') {
               onEvents(batch)
               return
@@ -342,6 +350,10 @@ export async function followRun(
         }
         if (batch.length) onEvents(batch)
       }
+      if (sawTerminal) return
+      // Stream closed cleanly without a terminal event (proxy timeout / restart):
+      // throw so the outer loop reconnects from `lastSeq`.
+      throw new Error('stream closed before done')
     } catch (err) {
       if (signal.aborted) return
       await new Promise((r) => setTimeout(r, 400 * (attempt + 1)))

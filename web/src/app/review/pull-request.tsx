@@ -262,7 +262,7 @@ export function PullRequest({
                 <>
                   <span className={s.spin} />
                   <span className={s.shimmer}>
-                    {model.sample ? `Coder is rebasing onto ${base} and resolving create.ts…` : `Putting the latest ${base} under this work…`}
+                    {model.sample ? `Rebasing onto ${base} and resolving create.ts…` : `Putting the latest ${base} under this work…`}
                   </span>
                 </>
               ) : conflict ? (

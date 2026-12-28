@@ -1,4 +1,4 @@
-// Model providers: the routing map from each agent to a provider, the
+// Model providers: the map from each agent to its provider, the
 // provider list where real keys are connected, tested and removed, and a
 // custom endpoint (OpenAI- or Anthropic-compatible, any key header, a model
 // per effort tier). Uses the same /providers API as before.
@@ -93,7 +93,7 @@ export function Providers() {
     if (connected.length <= 1) return store.toast('Keep at least one provider connected')
     const r = await store.dialog({
       title: `Disconnect ${row.name}?`,
-      text: 'Its key is deleted. Agents routed to it move to your first connected provider.',
+      text: 'Its key is deleted. Anything using it moves to your first connected provider.',
       actions: [
         ['Cancel', 'cancel'],
         ['Disconnect', 'ok', 'redfill'],
@@ -121,7 +121,7 @@ export function Providers() {
   const shown = rows.filter((r) => r.name.toLowerCase().includes(q))
 
   return (
-    <Sec id="providers" desc="Bring your own keys. Each agent can think with a different provider, and you pay the provider directly, with no markup from us.">
+    <Sec id="providers" desc="Bring your own keys. You pay the provider directly, with no markup from us.">
       <RoutingMap connected={connected} defaultModel={defaultModel} setDefault={setDefault} />
       <div className={s.blk}>
         <h2>
@@ -153,7 +153,7 @@ export function Providers() {
               onConnect={async (key, url, extra) => {
                 await connect(row, key, url, undefined, extra)
                 setOpenForm(null)
-                store.toast(`${row.name} connected. You can route agents to it now.`)
+                store.toast(`${row.name} connected. You can use it now.`)
               }}
               onDisconnect={() => void disconnect(row)}
               onDefault={(spec) =>

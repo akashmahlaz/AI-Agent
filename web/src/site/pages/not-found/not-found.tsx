@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import { NAME } from '@/lib/brand'
 import { SiteFooter } from '@/site/site-footer'
 import { SiteHeader } from '@/site/site-header'
-import { TeamSearch } from './team-search'
+import { PageSearch } from './page-search'
 import '@/site/site.css'
 import './not-found.css'
 
@@ -77,7 +77,7 @@ export function NotFound() {
                 </Link>
               </div>
             </div>
-            <TeamSearch asked={asked} />
+            <PageSearch asked={asked} />
           </div>
           <div className="fade" />
         </section>

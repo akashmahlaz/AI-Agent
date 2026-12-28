@@ -8,26 +8,10 @@ const SAMPLE_DIFF = "=== api/orders/create.ts | 41 | 17 |\n@@ 1 1 | imports\n im
 
 export { SAMPLE_ID } from './queries'
 
-export interface Agent {
-  who: Who
-  name: string
-  /** Avatar colour class in review.module.css. */
-  cls: 'p1' | 'p2' | 'p3' | 'p4' | 'pu' | 'mk'
-}
-
-export const AGENTS: Record<Who, Agent> = {
-  P: { who: 'P', name: 'Planner', cls: 'p1' },
-  C: { who: 'C', name: 'Coder', cls: 'p2' },
-  T: { who: 'T', name: 'Tester', cls: 'p3' },
-  R: { who: 'R', name: 'Reviewer', cls: 'p4' },
-  A: { who: 'A', name: 'You', cls: 'pu' },
-  G: { who: 'G', name: 'Agent', cls: 'mk' },
-}
-
-export const TEAM: Who[] = ['P', 'C', 'T', 'R']
-
 export interface RelayEntry {
   who: Who
+  /** What this step was, or the own agent's name. */
+  name?: string
   time: string
   /** Inline `code` is drawn as code. */
   text: string
@@ -59,14 +43,14 @@ export const sample = {
   repo: 'akash/kirana-app',
   branch: 'lc/upi-checkout',
   worked: '13m 52s',
-  lead: 'Customers shipping to India now see UPI first, with a checked UPI ID. Everyone else keeps cards first. Here is what the team did, what they tried to break, and the two things the Reviewer wants you to look at.',
+  lead: 'Customers shipping to India now see UPI first, with a checked UPI ID. Everyone else keeps cards first. Here is what was done, what was tried to break it, and the two things worth your eyes.',
   tests: 212,
   breakAttempts: 6,
   relay: [
-    { who: 'P', time: '12:02', text: "Read 23 files in `src/checkout` and the order API. Checkout picked methods from a fixed list, and the country was already on the session from the shipping step, so I ordered methods by that instead of the visitor's IP. Split the work three ways: checkout UI, order API, and country edge cases." },
-    { who: 'C', time: '12:09', text: 'Added UPI with UPI ID validation in `upi.ts`, ordered methods by shipping country, and moved the order API to a provider table instead of an if-chain. Removed the IP lookup in `country.ts`, which nothing else used. The success page now shows the UPI reference.' },
-    { who: 'T', time: '12:13', text: 'Tried six ways to break it. One worked: with no shipping country, Indian customers lost UPI. It now falls back to the billing country, and every attempt is pinned by a test.' },
-    { who: 'R', time: '12:15', text: 'Read every line of all 9 files. Two notes are left for you below. Otherwise this is ready to open.' },
+    { who: 'G', name: 'Read and planned', time: '12:02', text: "Read 23 files in `src/checkout` and the order API. Checkout picked methods from a fixed list, and the country was already on the session from the shipping step, so I ordered methods by that instead of the visitor's IP. Split the work three ways: checkout UI, order API, and country edge cases." },
+    { who: 'G', name: 'Wrote the change', time: '12:09', text: 'Added UPI with UPI ID validation in `upi.ts`, ordered methods by shipping country, and moved the order API to a provider table instead of an if-chain. Removed the IP lookup in `country.ts`, which nothing else used. The success page now shows the UPI reference.' },
+    { who: 'G', name: 'Tried to break it', time: '12:13', text: 'Tried six ways to break it. One worked: with no shipping country, Indian customers lost UPI. It now falls back to the billing country, and every attempt is pinned by a test.' },
+    { who: 'G', name: 'Read it again', time: '12:15', text: 'Read every line of all 9 files. Two notes are left for you below. Otherwise this is ready to open.' },
   ] satisfies RelayEntry[],
   attention: [
     { key: 'upi', text: 'The UPI ID pattern accepts a leading dot, like `.name@bank`, which UPI apps reject.', where: 'src/checkout/upi.ts · line 2', go: 'Open note ↓' },
@@ -90,7 +74,7 @@ export const sample = {
     ['search.test.ts', 25, '4.8s'],
     ['menu.test.ts', 36, '4.2s'],
   ] satisfies Suite[],
-  /** Squares the Tester broke first: suite name → [index, test name]. */
+  /** Tests that broke first: suite name → [index, test name]. */
   broke: {
     'methods.test.ts': [
       [2, 'falls back to the billing country'],
@@ -118,7 +102,7 @@ export const sample = {
     { login: 'sara-l', initial: 'S', cls: '', on: false },
   ],
   prNumber: 248,
-  /** The commit the Coder pushes when asked to fix the UPI pattern. */
+  /** The commit pushed when asked to fix the UPI pattern. */
   fixCommit: '4e1c0a7',
   fixedPattern: String.raw`const VPA = /^[a-z0-9][a-z0-9.\-_]{1,255}@[a-z]{2,64}$/i`,
   newTest: [
@@ -145,7 +129,7 @@ Customers in India could only pay by card or net banking.
 - ${tests} tests pass, ${tests === 212 ? 14 : 15} of them new for method order and UPI IDs
 - Type check, lint and build pass
 
-Planned, written, tested and reviewed by ${name} agents.`,
+Written, tested and reviewed by ${name}.`,
   diff: SAMPLE_DIFF,
 }
 
@@ -158,15 +142,15 @@ export const sampleNotes: {
   msgs: { who: Who; time: string; text: string }[]
   actions?: { act: 'askfix' | 'resolve'; label: string; primary?: boolean }[]
 }[] = [
-  { path: 'src/checkout/PaymentMethods.tsx', needle: 'const inIndia', state: 'info', msgs: [{ who: 'R', time: '12:15', text: 'Looks right. I checked that saved cards still show first for returning customers outside India.' }] },
+  { path: 'src/checkout/PaymentMethods.tsx', needle: 'const inIndia', state: 'info', msgs: [{ who: 'G', time: '12:15', text: 'Looks right. I checked that saved cards still show first for returning customers outside India.' }] },
   {
     path: 'src/checkout/upi.ts',
     needle: 'const VPA',
     state: 'open',
     key: 'upi',
-    msgs: [{ who: 'R', time: '12:15', text: 'This pattern also accepts a UPI ID that starts with a dot, like `.name@bank`, which UPI apps reject. Worth requiring a letter or digit first.' }],
+    msgs: [{ who: 'G', time: '12:15', text: 'This pattern also accepts a UPI ID that starts with a dot, like `.name@bank`, which UPI apps reject. Worth requiring a letter or digit first.' }],
     actions: [
-      { act: 'askfix', label: 'Ask the Coder to fix this', primary: true },
+      { act: 'askfix', label: 'Ask for a fix', primary: true },
       { act: 'resolve', label: 'Resolve' },
     ],
   },
@@ -175,10 +159,10 @@ export const sampleNotes: {
     needle: 'error(422',
     state: 'open',
     key: '422',
-    msgs: [{ who: 'R', time: '12:15', text: 'Good that the server checks the UPI ID again. Note that the mobile app shows a generic "Something went wrong" for a 422, so its users will not see this message yet. A follow-up issue may be enough.' }],
+    msgs: [{ who: 'G', time: '12:15', text: 'Good that the server checks the UPI ID again. Note that the mobile app shows a generic "Something went wrong" for a 422, so its users will not see this message yet. A follow-up issue may be enough.' }],
     actions: [{ act: 'resolve', label: 'Resolve' }],
   },
-  { path: 'tests/checkout/methods.test.ts', needle: 'falls back to the billing', state: 'info', msgs: [{ who: 'T', time: '12:13', text: 'I broke this on purpose first: with no shipping country, UPI disappeared for Indian customers. This test pins the fix.' }] },
+  { path: 'tests/checkout/methods.test.ts', needle: 'falls back to the billing', state: 'info', msgs: [{ who: 'G', time: '12:13', text: 'I broke this on purpose first: with no shipping country, UPI disappeared for Indian customers. This test pins the fix.' }] },
 ]
 
 /** Where each "Worth your attention" item jumps to. */

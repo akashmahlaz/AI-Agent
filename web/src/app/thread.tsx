@@ -5,7 +5,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import type { Message } from '@/lib/queries'
 import type { AgentRef, Block, StreamState } from '@/lib/stream'
 import { duration } from '@/lib/time'
-import { agentOfKey, asRole, segment, type Role } from './team'
+import { agentOfKey, customName, segment } from './team'
 import { editsOf, isFileRead, isReply, parsed, type ToolBlock } from './reply'
 import { ErrorLine, SummaryCard } from './cards'
 import { Turn, type TurnActions, type TurnItem } from './turn'
@@ -18,7 +18,6 @@ interface Keyed {
 
 export interface LiveTurn {
   key: string
-  role: Role
   who?: AgentRef
   items: TurnItem[]
   streaming?: string
@@ -28,7 +27,7 @@ export interface LiveTurn {
 type Row =
   | { key: string; kind: 'user'; text: string }
   | { key: string; kind: 'summary'; text: string }
-  | { key: string; kind: 'turn'; role: Role; who?: AgentRef; items: TurnItem[]; last: boolean; actions?: TurnActions }
+  | { key: string; kind: 'turn'; who?: AgentRef; items: TurnItem[]; last: boolean; actions?: TurnActions }
   | { key: string; kind: 'live'; turn: LiveTurn }
   | { key: string; kind: 'worked'; ms: number }
   | { key: string; kind: 'error'; text: string }
@@ -59,9 +58,8 @@ function toItems(entries: Keyed[]): TurnItem[] {
 /** The reply streaming now, as turns. */
 export function liveTurns(state: StreamState, busy: boolean): LiveTurn[] {
   const entries = state.blocks.map((block, i) => ({ key: `live:${i}`, block }))
-  const turns: LiveTurn[] = segment(entries, (e) => e.block, state.done).map((s) => ({
+  const turns: LiveTurn[] = segment(entries, (e) => e.block).map((s) => ({
     key: s.items[0]!.key,
-    role: s.role,
     who: s.who,
     items: toItems(s.items),
   }))
@@ -83,7 +81,7 @@ export function liveTurns(state: StreamState, busy: boolean): LiveTurn[] {
   if (tail && typing) tail.streaming = `live:${state.blocks.length - 1}`
   if (!moving) {
     if (tail) tail.waiting = { label: state.status }
-    else turns.push({ key: 'live:wait', role: 'planner', items: [], waiting: { label: state.status } })
+    else turns.push({ key: 'live:wait', items: [], waiting: { label: state.status } })
   }
   return turns
 }
@@ -104,7 +102,9 @@ export function ChatList(props: {
   question?: { id: string; runId: string; question: string; options: string[]; context: string[]; agent?: string | null } | null
 }) {
   const { scroller, conversationId, messages, pending, live, busy, error, actions, onReview, onAnswer, question } = props
-  const rows = useMemo(() => {
+  // Rows of what is already said. A token arriving must not rebuild them:
+  // each would draw again, however long the chat is.
+  const said = useMemo(() => {
     const r: Row[] = []
     // An exchange is a user message and the replies that follow it. Its
     // blocks split into turns by agent; it ends with the files it edited
@@ -121,15 +121,15 @@ export function ChatList(props: {
         entries = entries.filter((e) => e.block.kind !== 'plan' || e === plans[0]).map((e) => (e === plans[0] ? { ...e, block: latest } : e))
       }
       const blocks = entries.map((e) => e.block)
-      const turns = segment(entries, (e) => e.block, !open).map(
-        (s): Extract<Row, { kind: 'turn' }> => ({ key: s.items[0]!.key, kind: 'turn', role: s.role, who: s.who, items: toItems(s.items), last: false }),
+      const turns = segment(entries, (e) => e.block).map(
+        (s): Extract<Row, { kind: 'turn' }> => ({ key: s.items[0]!.key, kind: 'turn', who: s.who, items: toItems(s.items), last: false }),
       )
       const edits = open ? [] : editsOf(blocks)
       if (edits.length) {
         const item: TurnItem = { kind: 'edits', key: `edits:${replies[0]!._id}`, edits }
         const tail = turns[turns.length - 1]
-        if (tail?.role === 'reviewer') tail.items = [...tail.items, item]
-        else turns.push({ key: item.key, kind: 'turn', role: 'reviewer', items: [item], last: false })
+        if (tail) tail.items = [...tail.items, item]
+        else turns.push({ key: item.key, kind: 'turn', items: [item], last: false })
       }
       const tail = turns[turns.length - 1]
       if (tail) {
@@ -170,6 +170,10 @@ export function ChatList(props: {
       if (row.kind === 'turn') row.last = true
     }
     if (pending) r.push({ key: 'pending', kind: 'user', text: pending })
+    return r
+  }, [messages, pending, busy])
+  const rows = useMemo(() => {
+    const r = said.slice()
     for (const t of live ?? []) r.push({ key: t.key, kind: 'live', turn: t })
     // A question the team is waiting on, opened after a reload: the live
     // stream has already passed it, so it is drawn from the task's state.
@@ -177,11 +181,11 @@ export function ChatList(props: {
     if (question && !shown) {
       const who = question.agent ? agentOfKey(question.agent) : undefined
       const block: Block = { kind: 'question', id: question.id, runId: question.runId, question: question.question, options: question.options, context: question.context, who }
-      r.push({ key: 'q:' + question.id, kind: 'turn', role: asRole(who?.role ?? 'planner'), who, items: [{ kind: 'block', key: 'q:' + question.id, block }], last: true })
+      r.push({ key: 'q:' + question.id, kind: 'turn', who, items: [{ kind: 'block', key: 'q:' + question.id, block }], last: true })
     }
     if (error) r.push({ key: 'error', kind: 'error', text: error })
     return r
-  }, [messages, pending, live, busy, error, question])
+  }, [said, live, error, question])
 
   const narrow = typeof window !== 'undefined' && window.innerWidth <= 820
   const virtualizer = useVirtualizer({
@@ -249,23 +253,21 @@ export function ChatList(props: {
               style={{ transform: `translateY(${item.start}px)` }}
             >
               {row.kind === 'user' ? (
-                <div className="u">{row.text}</div>
+                <div className={row.key === 'pending' ? 'u sent' : 'u'}>{row.text}</div>
               ) : row.kind === 'summary' ? (
                 <SummaryCard text={row.text} />
               ) : row.kind === 'turn' ? (
                 <Turn
-                  role={row.role}
-                  who={row.who}
+                  who={customName(row.who)}
                   items={row.items}
                   onAnswer={onAnswer}
                   onConfirm={row.last ? actions?.confirm : undefined}
                   onReview={onReview}
-                  actions={row.actions && { ...row.actions, onRetry: row.last && row.actions ? actions?.retry : undefined }}
+                  actions={row.actions && row.last && actions ? { ...row.actions, onRetry: actions.retry } : row.actions}
                 />
               ) : row.kind === 'live' ? (
                 <Turn
-                  role={row.turn.role}
-                  who={row.turn.who}
+                  who={customName(row.turn.who)}
                   items={row.turn.items}
                   onAnswer={onAnswer}
                   live

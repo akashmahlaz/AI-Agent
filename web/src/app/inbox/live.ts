@@ -2,7 +2,7 @@
 // today, mapped into the design's item shape (inbox.data.ts), and the calls
 // behind answer, pass, snooze and undo.
 import { api, post } from '@/lib/api'
-import { AG, PEOPLE, type AgentKey, type Person } from '@/app/board/board.data'
+import { PEOPLE, type Person } from '@/app/board/board.data'
 import type { Act, Ctx, Item, Kind } from './inbox.data'
 
 export interface ApiItem {
@@ -39,8 +39,6 @@ export const inboxQuery = (ws: string, done = false) => ({
   queryFn: () => api<InboxResponse>(`/workspaces/${ws}/inbox${done ? '?state=done' : ''}`),
 })
 
-
-const KEYS = Object.keys(AG) as AgentKey[]
 const LEAD: Record<string, Item['lead']> = {
   review: { tone: 'pr', cls: 'sys pr' },
   approval: { tone: 'net', cls: 'sys' },
@@ -55,7 +53,7 @@ export function toItem(a: ApiItem): Item {
   return {
     id: a.id,
     kind: a.kind,
-    a: agent ? (KEYS.includes(a.a as AgentKey) ? (a.a as AgentKey) : 'C') : undefined,
+    a: agent ? (a.a ?? 'main') : undefined,
     p,
     lead: agent || p ? undefined : LEAD[a.kind],
     who: a.who ?? WHO[a.kind],

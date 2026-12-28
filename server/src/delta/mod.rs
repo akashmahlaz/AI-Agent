@@ -49,7 +49,7 @@ const EDIT_HOLD: Duration = Duration::from_secs(30 * 60);
 const CONTEXT: usize = 3;
 
 /// Tools that can change the worktree: a step with one is snapshotted.
-const WRITES: &[&str] = &["write_file", "apply_patch", "exec", "publish_changes"];
+const WRITES: &[&str] = &["write_file", "edit_file", "apply_patch", "exec", "publish_changes"];
 
 // ── Who is in a thread ─────────────────────────────────────────────────
 
@@ -330,14 +330,8 @@ pub async fn human_saved(state: &crate::state::AppState, conversation: Uuid, wor
     let _ = record(&state.db, Some(workspace), conversation, "file.edited", Some(user), None, json!({ "path": norm(path) }), false).await;
 }
 
-/// Paths a unified diff changes (its `+++` lines).
 fn patch_paths(diff: &str) -> Vec<String> {
-    diff.lines()
-        .filter_map(|l| l.strip_prefix("+++ "))
-        .map(|p| p.split('\t').next().unwrap_or(p).trim())
-        .filter(|p| *p != "/dev/null")
-        .map(|p| norm(p.strip_prefix("b/").unwrap_or(p)))
-        .collect()
+    crate::agent::edit::paths(diff).iter().map(|p| norm(p)).collect()
 }
 
 /// Runs before an agent's tool: reading a file clears a person's hold on
@@ -355,7 +349,7 @@ pub fn guard(conversation: Option<Uuid>, tool: &str, input: &Value) -> anyhow::R
                 HUMAN_EDITS.remove(&(conv, p));
             }
         }
-        "write_file" | "apply_patch" => {
+        "write_file" | "edit_file" | "apply_patch" => {
             let paths = match tool {
                 "apply_patch" => patch_paths(input.get("diff").and_then(Value::as_str).unwrap_or("")),
                 _ => path.into_iter().collect(),
@@ -455,6 +449,7 @@ pub fn partial_string(json: &str, key: &str) -> Option<(String, bool)> {
 pub async fn typing(db: &PgPool, workspace: Option<Uuid>, conversation: Uuid, agent: Option<&str>, call: &str, tool: &str, args: &str) {
     let key = match tool {
         "write_file" => "contents",
+        "edit_file" => "new_text",
         "apply_patch" => "diff",
         _ => return,
     };
@@ -475,7 +470,7 @@ pub async fn typing(db: &PgPool, workspace: Option<Uuid>, conversation: Uuid, ag
         return;
     }
     let path = match tool {
-        "write_file" => partial_string(args, "path").filter(|p| p.1).map(|p| p.0),
+        "write_file" | "edit_file" => partial_string(args, "path").filter(|p| p.1).map(|p| p.0),
         _ => patch_paths(&text).into_iter().next(),
     };
     if TYPING.len() > 2000 {
@@ -824,7 +819,7 @@ pub async fn reply_comment(db: &PgPool, workspace: Option<Uuid>, conversation: U
     let Some((cid, parent)) = root else { anyhow::bail!("no comment [c:{want}] on this task") };
     let thread_root = parent.unwrap_or(cid);
     let id = Uuid::now_v7();
-    let key = agent.unwrap_or("P");
+    let key = agent.unwrap_or(crate::agent::team::MAIN);
     sqlx::query(
         "insert into thread_comments (id, conversation_id, parent_id, agent_key, target, path, line, anchor, message_id, quote, body, handed_at)
          select $1, conversation_id, $2, $3, target, path, line, anchor, message_id, quote, $4, now() from thread_comments where id = $2",
@@ -889,7 +884,7 @@ pub async fn credits(db: &PgPool, conversation: Uuid) -> Option<String> {
         let owner = if r.try_get::<bool, _>("owner").unwrap_or(false) { " (started the task)" } else { "" };
         out.push_str(&format!("- {name}{owner}{}\n", if did.is_empty() { String::new() } else { format!(": {}", did.join(", ")) }));
     }
-    let names: Vec<String> = agents.iter().filter_map(|k| crate::agent::team::AgentSlot::built_in(k).map(|a| a.name).or_else(|| Some(k.clone()))).collect();
+    let names: Vec<String> = agents.iter().filter(|k| !crate::agent::team::is_main(k)).cloned().collect();
     if !names.is_empty() {
         out.push_str(&format!("- Agents: {}\n", names.join(", ")));
     }

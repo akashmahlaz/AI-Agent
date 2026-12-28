@@ -85,8 +85,8 @@ export function Billing() {
         : n > 1
           ? `${pick} is for one person. Remove ${plural(n - 1, 'member')} first.`
           : pick === 'Free'
-            ? 'Free keeps your tasks, with Planner and Coder, 20 workspace hours a month and 1 task at a time.'
-            : `Pro is $${Q.m} a month, with the full team, 150 workspace hours and 3 tasks in parallel.${up}`
+            ? 'Free keeps your tasks, with 20 workspace hours a month and 1 task at a time.'
+            : `Pro is $${Q.m} a month, with 150 workspace hours and 3 tasks in parallel.${up}`
   const canApply = pick !== plan && (pick === 'Team' || n <= 1)
 
   const apply = async () => {
@@ -168,7 +168,7 @@ export function Billing() {
   ]
 
   return (
-    <Sec id="billing" desc="You pay us for the agent team and the private workspaces it works in. Model costs go straight to your providers on your own keys.">
+    <Sec id="billing" desc="You pay us for the agent and the private workspaces it works in. Model costs go straight to your providers on your own keys.">
       <div className={s.plan}>
         <div className={s.top2}>
           <div>
@@ -208,8 +208,8 @@ export function Billing() {
           <div className={s.plans} role="radiogroup" aria-label="Plans">
             {(
               [
-                ['Free', '1 person · Planner and Coder · 20 workspace hours a month · 1 task at a time', '$0', ''],
-                ['Pro', '1 person · the full team · 150 workspace hours a month · 3 tasks in parallel · $0.30 per extra hour', '$24', '/ month'],
+                ['Free', '1 person · 20 workspace hours a month · 1 task at a time', '$0', ''],
+                ['Pro', '1 person · 150 workspace hours a month · 3 tasks in parallel · $0.30 per extra hour', '$24', '/ month'],
                 ['Team', 'No member limit · 250 hours per member, pooled · 6 tasks in parallel per member · $0.25 per extra hour', '$40', '/ member'],
               ] as const
             ).map(([v, d, price, per]) => (

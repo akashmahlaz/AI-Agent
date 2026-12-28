@@ -1,8 +1,7 @@
-// "Who thinks with what": each agent wired to the provider it thinks with.
-// Each agent's provider and effort are saved on the server (PUT
-// /agents/{key}) and every run of that agent thinks with them; the Coder's
-// pick also becomes the default model for tasks without a team.
-// Test every route sends a real model-list request down each route.
+// "Who thinks with what": lovecode and the workspace's own agents, each
+// wired to the provider it thinks with. lovecode's pick is the default model
+// for new tasks; an own agent's provider and effort are saved on the server
+// (PUT /agents/{key}). Test sends a real model-list request down each route.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@/lib/api'
@@ -10,7 +9,8 @@ import { agentsQuery } from '@/app/agents/live'
 import { useWorkspaceId } from '@/app/org/workspace'
 import { ProviderIcon } from '@/components/settings/provider-icon'
 import { Pulse } from '../icons'
-import { AGENT_ROUTES, type AgentRoute } from '../settings.data'
+import { NAME } from '@/lib/brand'
+import { Logo } from '@/components/logo'
 import s from '../settings.module.css'
 import { cx, useActive, useStore } from '../store'
 import { providerPost, type Row } from './providers'
@@ -30,10 +30,18 @@ export function ProviderMark({ id, name }: { id: string; name: string }) {
   )
 }
 
-type Tier = AgentRoute['tier']
-interface Route extends AgentRoute {
+type Tier = 'Auto' | 'Fast' | 'Deep'
+interface Route {
+  /** 'main' for lovecode, else an own agent's letter. */
+  k: string
+  n: string
+  /** The own agent's tint, and its wire's colour. */
+  cls: string
+  col: string
+  tier: Tier
   prov: string
 }
+const COLS = ['#6f8cf0', '#f0936d', '#4dbb7c', '#ee7fac', '#9a7cf0', '#3fb3a6']
 const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 /** The server's route for an agent as the map's effort. */
 const tierOf = (route: string): Tier => (route === 'Fast' ? 'Fast' : route === 'Deep' ? 'Deep' : 'Auto')
@@ -62,11 +70,10 @@ export function RoutingMap({ connected, defaultModel, setDefault }: { connected:
   const [saved, setSaved] = useState<Partial<Record<string, { prov: string; tier: Tier }>>>({})
   const routes: Route[] = useMemo(
     () =>
-      AGENT_ROUTES.map((a) => {
-        const srv = agents?.team.find((x) => x.k === a.k)
-        const mine = saved[a.k]
-        const want = mine?.prov ?? srv?.provider ?? defaultProv
-        return { ...a, tier: mine?.tier ?? (srv ? tierOf(srv.route) : a.tier), prov: ids.includes(want) ? want : first }
+      [{ k: 'main', n: NAME, c: 'p2', route: 'Auto', provider: defaultProv }, ...(agents?.customs ?? [])].map((a, i) => {
+        const mine = a.k === 'main' ? undefined : saved[a.k]
+        const want = mine?.prov ?? a.provider ?? defaultProv
+        return { k: a.k, n: a.n, cls: a.c, col: COLS[i % COLS.length]!, tier: mine?.tier ?? tierOf(a.route), prov: ids.includes(want) ? want : first }
       }),
     [saved, agents, defaultProv, ids.join(), first], // eslint-disable-line react-hooks/exhaustive-deps
   )
@@ -108,7 +115,7 @@ export function RoutingMap({ connected, defaultModel, setDefault }: { connected:
         const x1 = sr.right - b.left
         const y1 = sr.top + sr.height / 2 - b.top
         const x2 = er.left - b.left
-        const y2 = er.top + er.height / 2 - b.top + (i - 1.5) * 4
+        const y2 = er.top + er.height / 2 - b.top + (i - (routes.length - 1) / 2) * 4
         const mx = (x1 + x2) / 2
         return [{ d: `M${x1} ${y1}C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`, x1, y1, x2, y2, col: a.col, i }]
       }),
@@ -151,14 +158,14 @@ export function RoutingMap({ connected, defaultModel, setDefault }: { connected:
     animate.current = i
     const name = connected.find((r) => r.id === prov)?.name ?? prov
     try {
-      await save(a.k, { prov, tier: a.tier })
-      if (a.k === 'C') {
+      if (a.k === 'main') {
         const row = connected.find((r) => r.id === prov)
         const model = row?.profile?.defaultModel?.split('/').slice(1).join('/') || row?.profile?.models[0] || row?.meta?.recommendedModel || 'manual'
         await setDefault(`${prov}/${model}`)
         setNote(`${a.n} now thinks with ${name}. New tasks use ${prov}/${model}.`)
         return
       }
+      await save(a.k, { prov, tier: a.tier })
       setNote(`${a.n} now thinks with ${name}.`)
     } catch (e) {
       store.toast(e instanceof Error ? e.message : 'Could not change the route')
@@ -215,7 +222,7 @@ export function RoutingMap({ connected, defaultModel, setDefault }: { connected:
     setNote(
       failed
         ? `${failed} of ${routes.length} routes did not answer. Check the key in the list below.`
-        : `All ${routes.length} routes answered. Keys are valid and the gateway can reach each provider.`,
+        : `${routes.length === 1 ? 'The route' : `All ${routes.length} routes`} answered. Keys are valid and the gateway can reach each provider.`,
     )
     setTesting(false)
   }
@@ -225,13 +232,13 @@ export function RoutingMap({ connected, defaultModel, setDefault }: { connected:
     <div className={cx(s.card, s.mapcard)}>
       <div className={s.chhead} style={{ marginBottom: 16 }}>
         <b>Who thinks with what</b>
-        <small>Change a route and the wire follows. Test sends a real request down every route.</small>
+        <small>Change a route and the wire follows. Test sends a real request.</small>
       </div>
       <div className={s.map} ref={map}>
         <div className={s.agents}>
           {routes.map((a, i) => (
             <div key={a.k} className={s.agentnode} data-a={i}>
-              <span className={cx(s.ag, s[a.cls])}>{a.k}</span>
+              {a.k === 'main' ? <Logo size={22} /> : <span className={cx(s.ag, s[a.cls] ?? s.p2)}>{a.k}</span>}
               <b>{a.n}</b>
               <span className={s.pick}>
                 <select aria-label={`Provider for ${a.n}`} value={a.prov} onChange={(e) => void pickProvider(i, e.target.value)}>
@@ -242,6 +249,7 @@ export function RoutingMap({ connected, defaultModel, setDefault }: { connected:
                     </option>
                   ))}
                 </select>
+                {a.k !== 'main' && (
                 <select
                   aria-label={`Effort for ${a.n}`}
                   value={a.tier}
@@ -257,6 +265,7 @@ export function RoutingMap({ connected, defaultModel, setDefault }: { connected:
                   <option>Fast</option>
                   <option>Deep</option>
                 </select>
+                )}
               </span>
             </div>
           ))}
@@ -289,7 +298,7 @@ export function RoutingMap({ connected, defaultModel, setDefault }: { connected:
         <span className={s.sp} />
         <button type="button" className={s.btn} disabled={testing || connected.length === 0} onClick={() => void test()}>
           <Pulse />
-          Test every route
+          Test {routes.length === 1 ? 'the route' : 'every route'}
         </button>
       </div>
     </div>

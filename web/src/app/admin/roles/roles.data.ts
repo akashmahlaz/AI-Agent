@@ -56,11 +56,11 @@ export const AREAS: Area[] = [
   area('repos', 'Repositories', [
     ['r.env', 'Edit setup commands and the network allowlist', 'In environments for their groups', 1],
     ['r.secrets', 'Add and rotate repository secrets', 'Values stay sealed, even from them', 1],
-    ['r.connect', 'Connect new repositories', 'From the Kirana Labs GitHub organization', 1],
+    ['r.connect', 'Connect new repositories', 'From your GitHub organization', 1],
   ]),
   area('prs', 'Pull requests', [
     ['p.open', 'Open pull requests from finished tasks', 'To branches their policy allows'],
-    ['p.approve', 'Approve for their group', 'The human sign-off after the Reviewer agent'],
+    ['p.approve', 'Approve for their group', 'The human sign-off before a pull request'],
     ['p.release', 'Open pull requests to release/* branches', 'Protected branches stay protected in GitHub', 1],
   ]),
   area('members', 'Members', [

@@ -1,5 +1,5 @@
 // Design mode's canvas, as approved on Dec 27 (screens 1 to 5): it sits
-// beside the designer's chat, and your task list stays on the left. You
+// beside the designer's chat, which folds away for a full-width canvas. You
 // describe, the designer draws here part by part, and you change things
 // with a message, by pointing at one part, with comments pinned to parts,
 // by typing into a screen, by sketching on it, or with the design's
@@ -11,10 +11,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
+import { shapeOf, Sketching } from './sketching'
 import { queryClient } from '@/lib/query'
-import { addComment, cacheDesign, designQuery, designsQuery, patchDesign, restoreDesign, saveArtboard, type Artboard, type Design, type DraftBoard, type Tweak } from '@/lib/design'
-import { asPrompt, bake, exportHtml, exportPdf, exportPng, exportZip, sketchPng, tweakCss } from './export'
+import { addComment, cacheDesign, designQuery, designsQuery, patchDesign, restoreDesign, saveArtboard, type Artboard, type Design, type DesignFull, type DraftBoard, type Tweak } from '@/lib/design'
+import { asPrompt, bake, exportHtml, exportPdf, exportPng, exportZip, grounded, sketchPng, tweakCss } from './export'
 import { CSP, prepare } from './frame'
+import { Properties, type StyleChange } from './props'
 import './design.css'
 
 /** The part the person pointed at: the next message changes only it. */
@@ -33,6 +35,8 @@ export interface StudioProps {
   drafts: Record<string, DraftBoard>
   /** What the person asked for, shown on the canvas. */
   brief: string
+  /** What the designer is doing now, before a screen starts to draw. */
+  stage: string
   /** What is typed in the box now: the waiting frame takes its shape. */
   typed: string
   point: Point | null
@@ -46,6 +50,11 @@ export interface StudioProps {
   focus?: { id: string; n: number }
   /** Sketches drawn on screens, as PNGs for the next message. */
   onSketch?: (files: File[]) => void
+  /** The chat column is folded away; this brings it back. */
+  folded: boolean
+  onUnfold: () => void
+  /** Comments waiting in the message box. */
+  waiting: number
 }
 
 type Tool = 'select' | 'comment' | 'edit' | 'draw'
@@ -92,12 +101,12 @@ const TOOLS: { id: Tool; label: string; key: string; icon: React.ReactNode }[] =
   },
 ]
 
-/** The page with one element's inner HTML replaced, found by its CSS path. */
-function withEdit(page: string, selector: string, inner: string): string | null {
+/** The page with one part changed, found by its CSS path. */
+function withPart(page: string, selector: string, change: (el: HTMLElement) => void): string | null {
   const doc = new DOMParser().parseFromString(page, 'text/html')
-  const el = doc.querySelector(selector)
+  const el = doc.querySelector<HTMLElement>(selector)
   if (!el) return null
-  el.innerHTML = inner
+  change(el)
   return '<!doctype html>\n' + doc.documentElement.outerHTML
 }
 
@@ -154,7 +163,7 @@ function nameOf(el: HTMLElement): string {
 
 export default function DesignStudio(p: StudioProps) {
   const { conversationId, busy, drafts, point, picking } = p
-  const list = useQuery(designsQuery(conversationId, busy))
+  const list = useQuery(designsQuery(conversationId))
   const drawing = useMemo(() => Object.values(drafts).sort((a, b) => a.i - b.i), [drafts])
   const slug = p.slug ?? list.data?.designs[0]?.slug ?? drawing[0]?.slug ?? null
   // A design drawn for the first time isn't saved until its first screen is.
@@ -169,7 +178,7 @@ export default function DesignStudio(p: StudioProps) {
   // A newer copy on the server (the designer drew again): fetch it.
   const remoteAt = list.data?.designs.find((x) => x.slug === slug)?.updatedAt
   useEffect(() => {
-    if (remoteAt && full.data && remoteAt !== full.data.design.updatedAt) void full.refetch()
+    if (remoteAt && full.data && !full.isFetching && remoteAt > full.data.design.updatedAt) void full.refetch()
   }, [remoteAt, full])
 
   // Screens in rows by group; a redrawn screen shows its draft in place.
@@ -214,7 +223,10 @@ export default function DesignStudio(p: StudioProps) {
       let x = 0
       let rh = 0
       for (const it of r.items) {
-        const h = it.draft ? it.a.height : Math.max(it.a.height, heights[it.a.id] ?? 0)
+        // A long page grows its frame. A few pixels over is a phone screen that
+        // scrolls a little: growing it would lift its bottom bar off the edge.
+        const page = heights[it.a.id] ?? 0
+        const h = !it.draft && page > it.a.height * 1.1 ? page : it.a.height
         pos.push({ ...it, x, y, h })
         x += it.a.width + GAP
         rh = Math.max(rh, h)
@@ -235,11 +247,11 @@ export default function DesignStudio(p: StudioProps) {
     const box = canvas.current?.getBoundingClientRect()
     if (!box || !layout.length) return
     // Room for the buttons at the top and the tools at the bottom.
-    const z = Math.min((box.width - 120) / worldW, (box.height - 190) / worldH, 1)
+    const z = Math.min((box.width - 120) / worldW, (box.height - 210) / worldH, 1)
     setView({
       z,
       x: (box.width - worldW * z) / 2,
-      y: Math.max(84, (box.height - 20 - worldH * z) / 2),
+      y: Math.max(104, (box.height - 20 - worldH * z) / 2),
     })
   }, [layout.length, worldW, worldH])
   const fitted = useRef('')
@@ -279,7 +291,32 @@ export default function DesignStudio(p: StudioProps) {
       c.removeEventListener('wheel', onWheel)
     }
   }, [fit])
+  const refit = () => {
+    moved.current = false
+    fit()
+  }
   const pan = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null)
+  // Holding Space turns the pointer into a hand, over the screens too.
+  const [hand, setHand] = useState(false)
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return
+      if (e.type === 'keyup') return setHand(false)
+      const a = document.activeElement as HTMLElement | null
+      if (a && (/^(INPUT|TEXTAREA|SELECT|IFRAME|BUTTON|A)$/.test(a.tagName) || a.isContentEditable)) return
+      e.preventDefault()
+      setHand(true)
+    }
+    const off = () => setHand(false)
+    document.addEventListener('keydown', on)
+    document.addEventListener('keyup', on)
+    window.addEventListener('blur', off)
+    return () => {
+      document.removeEventListener('keydown', on)
+      document.removeEventListener('keyup', on)
+      window.removeEventListener('blur', off)
+    }
+  }, [])
 
   // Frames and the part under the pointer.
   const frames = useRef(new Map<string, HTMLIFrameElement>())
@@ -303,46 +340,46 @@ export default function DesignStudio(p: StudioProps) {
 
   const tick = (aid: string) => picking && p.onPicking(picking.includes(aid) ? picking.filter((x) => x !== aid) : [...picking, aid])
 
-  // Flow arrows, once the screens are drawn.
+  // Flow arrows, once the screens are drawn. At rest only the step from one
+  // screen to the next shows, with its label when the gap has room for it;
+  // the pointer on a screen shows everywhere it leads.
+  const [over, setOver] = useState('')
   const flows = useMemo(() => {
     if (mine.length) return []
-    const out: {
-      key: string
-      d: string
-      mx: number
-      my: number
-      label: string
-    }[] = []
+    // One screen pixel, in the canvas's own units (labels stop growing at 30%).
+    const u = 1 / Math.max(view.z, 0.3)
+    const out: { key: string; d: string; mx: number; my: number; label: string; lit: boolean }[] = []
     for (const q of layout) {
-      for (const l of q.a.links ?? []) {
-        const t = layout.find((r) => r.a.id === l.to)
+      const lit = over === q.a.id
+      let arcs = 0
+      const to = new Map<string, string[]>()
+      for (const l of q.a.links ?? []) to.set(l.to, [...(to.get(l.to) ?? []), ...(l.label ? [l.label] : [])])
+      for (const [id, labels] of to) {
+        const t = layout.find((r) => r.a.id === id)
         if (!t || t === q) continue
-        const forward = t.y === q.y && t.x > q.x
-        const sy = q.y + Math.min(q.h, 900) / 2
-        const ty = t.y + Math.min(t.h, 900) / 2
-        let d: string
-        if (forward) {
-          const sx = q.x + q.a.width + 10
-          const tx = t.x - 10
-          const c = (tx - sx) / 2
-          d = `M${sx} ${sy} C${sx + c} ${sy} ${tx - c} ${ty} ${tx} ${ty}`
+        const right = q.x + q.a.width
+        const next = t.y === q.y && t.x > q.x && !layout.some((r) => r.y === q.y && r.x > q.x && r.x < t.x)
+        if (!next && !lit) continue
+        const all = labels.join(', ')
+        if (next) {
+          const sy = q.y + Math.min(q.h, 900) / 2
+          const ty = t.y + Math.min(t.h, 900) / 2
+          const c = (t.x - right - 20) / 2
+          const fits = all.length * 7.5 * u < t.x - right - 16 * u
+          out.push({ key: `${q.a.id}>${id}`, d: `M${right + 10} ${sy} C${right + 10 + c} ${sy} ${t.x - 10 - c} ${ty} ${t.x - 10} ${ty}`, mx: (right + t.x) / 2, my: (sy + ty) / 2 - 18 * u, label: lit || fits ? all : '', lit })
         } else {
+          // Over the names, each arc higher than the one before it.
           const sx = q.x + q.a.width / 2
           const tx = t.x + t.a.width / 2
-          const top = Math.min(q.y, t.y) - 80
-          d = `M${sx} ${q.y - 10} C${sx} ${top} ${tx} ${top} ${tx} ${t.y - 10}`
+          const from = q.y - 34 * u
+          const end = t.y - 34 * u
+          const top = Math.min(from, end) - (34 + 36 * arcs++) * u
+          out.push({ key: `${q.a.id}>${id}`, d: `M${sx} ${from} C${sx} ${top} ${tx} ${top} ${tx} ${end}`, mx: (sx + tx) / 2, my: (from + end) / 8 + top * 0.75, label: all, lit })
         }
-        out.push({
-          key: `${q.a.id}>${t.a.id}:${l.label}`,
-          d,
-          mx: forward ? (q.x + q.a.width + t.x) / 2 : (q.x + t.x + t.a.width) / 2,
-          my: forward ? (sy + ty) / 2 - 22 : Math.min(q.y, t.y) - 62,
-          label: l.label,
-        })
       }
     }
     return out
-  }, [layout, mine.length])
+  }, [layout, mine.length, over, view.z])
 
   // Play: the screens as a real app, tap through them and type in them.
   const [play, setPlay] = useState<string | null>(null)
@@ -398,8 +435,8 @@ export default function DesignStudio(p: StudioProps) {
         selector: cbox.selector,
         target: cbox.target,
         text: t,
-        x: Math.round(cbox.x),
-        y: Math.round(cbox.y),
+        x: cbox.x,
+        y: cbox.y,
         all: call,
       })
       cacheDesign(queryClient, conversationId, r.design)
@@ -410,6 +447,129 @@ export default function DesignStudio(p: StudioProps) {
       say(e instanceof Error ? e.message : 'Could not add the comment')
     }
   }
+
+  // Changes made by hand (typing, properties, deleting a part). The frame
+  // already shows them, so its page isn't loaded again; ⌘Z takes back the
+  // last one.
+  const pagesNow = useRef(pages)
+  pagesNow.current = pages
+  const docs = useRef(new Map<string, string>())
+  const held = useRef(new Map<string, { html: string; doc: string }>())
+  const [loads, setLoads] = useState<Record<string, number>>({})
+  const undo = useRef<{ slug: string; aid: string; html: string }[]>([])
+  const srcOf = (aid: string, html: string) => {
+    const h = held.current.get(aid)
+    const doc = h?.html === html ? h.doc : prepare(html, design?.tweaks ?? []) + (loads[aid] ? `<!--${loads[aid]}-->` : '')
+    docs.current.set(aid, doc)
+    return doc
+  }
+  const put = (aid: string, html: string) => {
+    if (!design) return
+    const s = design.slug
+    const key = designQuery(conversationId, s).queryKey
+    const before = pagesNow.current[aid]
+    void queryClient.cancelQueries({ queryKey: key })
+    pagesNow.current = { ...pagesNow.current, [aid]: html }
+    queryClient.setQueryData<DesignFull>(key, (old) => old && { ...old, pages: { ...old.pages, [aid]: html } })
+    void saveArtboard(conversationId, s, aid, html)
+      .then((r) => {
+        cacheDesign(queryClient, conversationId, r.design)
+        // The first change in a while keeps the version before it: list it.
+        if (r.design.version !== design.version && pagesNow.current[aid] === html) void queryClient.invalidateQueries({ queryKey: key })
+      })
+      .catch((e: unknown) => {
+        // Not saved: the screen goes back to what the server has.
+        held.current.delete(aid)
+        setLoads((l) => ({ ...l, [aid]: (l[aid] ?? 0) + 1 }))
+        if (before !== undefined) queryClient.setQueryData<DesignFull>(key, (old) => old && { ...old, pages: { ...old.pages, [aid]: before } })
+        say(e instanceof Error ? e.message : 'Could not save the change')
+      })
+  }
+  const change = (aid: string, selector: string, how: (el: HTMLElement) => void): boolean => {
+    const page = pagesNow.current[aid]
+    const next = page === undefined || !design ? null : withPart(page, selector, how)
+    if (!next || page === undefined || !design) {
+      say("Couldn't find that part in the saved screen")
+      return false
+    }
+    undo.current = [...undo.current.slice(-49), { slug: design.slug, aid, html: page }]
+    held.current.set(aid, { html: next, doc: docs.current.get(aid) ?? '' })
+    put(aid, next)
+    return true
+  }
+  const takeBack = () => {
+    flushStyle.current()
+    const last = undo.current.pop()
+    if (!last || last.slug !== design?.slug) return say('Nothing to undo')
+    held.current.delete(last.aid)
+    setLoads((l) => ({ ...l, [last.aid]: (l[last.aid] ?? 0) + 1 }))
+    put(last.aid, last.html)
+    say('Undone')
+  }
+
+  // Properties of the pointed-at part: shown at once, saved after a pause.
+  const [rev, setRev] = useState(0)
+  const partOf = (q: Point | null) => (q ? (frames.current.get(q.aid)?.contentDocument?.querySelector<HTMLElement>(q.selector) ?? null) : null)
+  const style = useRef<{ at: Point; css: StyleChange; t: ReturnType<typeof setTimeout> } | null>(null)
+  const flushStyle = useRef(() => {})
+  flushStyle.current = () => {
+    const s = style.current
+    if (!s) return
+    clearTimeout(s.t)
+    style.current = null
+    change(s.at.aid, s.at.selector, (el) => {
+      for (const [k, v] of Object.entries(s.css)) el.style.setProperty(k, v)
+    })
+  }
+  const setStyle = (css: StyleChange) => {
+    const el = partOf(point)
+    if (!el || !point) return
+    for (const [k, v] of Object.entries(css)) el.style.setProperty(k, v)
+    if (style.current && (style.current.at.aid !== point.aid || style.current.at.selector !== point.selector)) flushStyle.current()
+    if (style.current) clearTimeout(style.current.t)
+    style.current = { at: point, css: { ...style.current?.css, ...css }, t: setTimeout(() => flushStyle.current(), 700) }
+    setMark({ aid: point.aid, box: el.getBoundingClientRect() })
+    setRev((n) => n + 1)
+  }
+  // Another part, or leaving the canvas: what is pending is saved first.
+  useEffect(() => () => flushStyle.current(), [point])
+  const pointAt = (aid: string, el: HTMLElement, body: HTMLElement) =>
+    p.onPoint({ aid, selector: cssPath(el, body), label: nameOf(el), where: design?.artboards.find((a) => a.id === aid)?.name ?? '' })
+  const removePart = () => {
+    const el = partOf(point)
+    if (!el || !point) return
+    flushStyle.current()
+    if (!change(point.aid, point.selector, (x) => x.remove())) return
+    el.remove()
+    p.onPoint(null)
+    say('Deleted. ⌘Z brings it back.')
+  }
+  const copyPart = () => {
+    const el = partOf(point)
+    if (!el || !point) return
+    flushStyle.current()
+    if (!change(point.aid, point.selector, (x) => x.after(x.cloneNode(true)))) return
+    const twin = el.cloneNode(true) as HTMLElement
+    el.after(twin)
+    pointAt(point.aid, twin, twin.ownerDocument.body)
+  }
+  const keys = useRef((_e: KeyboardEvent) => {})
+  keys.current = (e) => {
+    const a = document.activeElement as HTMLElement | null
+    if (a && (/^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(a.tagName) || a.isContentEditable)) return
+    const cmd = e.metaKey || e.ctrlKey
+    if (busy || play || picking) return
+    if (cmd && !e.shiftKey && e.key.toLowerCase() === 'z') takeBack()
+    else if (cmd && e.key.toLowerCase() === 'd' && point) copyPart()
+    else if (!cmd && (e.key === 'Backspace' || e.key === 'Delete') && point) removePart()
+    else return
+    e.preventDefault()
+  }
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => keys.current(e)
+    document.addEventListener('keydown', on)
+    return () => document.removeEventListener('keydown', on)
+  }, [])
 
   // Edit: the part takes typing inside its frame; leaving it saves a version.
   const [editing, setEditing] = useState<string | null>(null)
@@ -430,26 +590,22 @@ export default function DesignStudio(p: StudioProps) {
         return
       }
       if (el.innerHTML === before) return
-      const next = withEdit(pages[aid] ?? '', selector, el.innerHTML)
-      if (!next) return say("Couldn't find that part in the saved screen")
-      void saveArtboard(conversationId, design.slug, aid, next)
-        .then((r) => {
-          cacheDesign(queryClient, conversationId, r.design)
-          void queryClient.invalidateQueries({
-            queryKey: ['design', conversationId, design.slug],
-          })
-          say(`Saved your edit as v${r.design.version + 1}`)
-        })
-        .catch((e: unknown) => say(e instanceof Error ? e.message : 'Could not save the edit'))
+      const inner = el.innerHTML
+      if (!change(aid, selector, (x) => (x.innerHTML = inner))) return
     }
-    el.contentEditable = 'true'
+    // Pasted words come in as plain words, where the browser knows how.
+    try {
+      el.contentEditable = 'plaintext-only'
+    } catch {
+      el.contentEditable = 'true'
+    }
     el.style.outline = '2px solid #3b6cff'
     el.addEventListener('blur', () => finish(true), { once: true })
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         e.preventDefault()
         finish(false)
-      } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault()
         el.blur()
       }
@@ -457,6 +613,7 @@ export default function DesignStudio(p: StudioProps) {
     setEditing(aid)
     setHover(null)
     el.focus()
+    el.ownerDocument.defaultView?.getSelection()?.selectAllChildren(el)
   }
 
   // Draw: strokes in each screen's own pixels, sent as a picture.
@@ -471,7 +628,7 @@ export default function DesignStudio(p: StudioProps) {
       for (const [aid, list] of Object.entries(strokes)) {
         const a = design.artboards.find((x) => x.id === aid)
         if (!a || !list.length) continue
-        files.push(await sketchPng(`sketch-${aid}`, bake(pages[aid] ?? '', tw), a.width, Math.max(a.height, heights[aid] ?? 0), list))
+        files.push(await sketchPng(`sketch-${aid}`, grounded(bake(pages[aid] ?? '', tw), frames.current.get(aid)?.contentDocument), a.width, Math.max(a.height, heights[aid] ?? 0), list))
       }
       if (files.length) p.onSketch(files)
       setStrokes({})
@@ -562,7 +719,7 @@ export default function DesignStudio(p: StudioProps) {
     setToast(t)
     setTimeout(() => setToast((x) => (x === t ? '' : x)), 2600)
   }
-  const doExport = async (kind: 'png' | 'pdf' | 'html' | 'zip' | 'prompt') => {
+  const doExport = async (kind: 'png' | 'pdf' | 'pptx' | 'html' | 'zip' | 'prompt') => {
     setMenu(false)
     if (!design) return
     try {
@@ -571,15 +728,28 @@ export default function DesignStudio(p: StudioProps) {
         await navigator.clipboard.writeText(design.artboards.map((a) => asPrompt(design, a.id)).join('\n\n---\n\n'))
         return say('Copied. Paste it into any AI to build these screens.')
       }
-      for (const a of design.artboards) {
-        const html = bake(pages[a.id] ?? '', design.tweaks)
-        const h = Math.max(a.height, heights[a.id] ?? 0)
+      const screens = design.artboards.map((a) => ({ a, name: a.name, html: bake(pages[a.id] ?? '', design.tweaks), width: a.width, height: Math.max(a.height, heights[a.id] ?? 0) }))
+      // Pictures and pages for print need the background drawn to the edge.
+      if (kind !== 'html') for (const s of screens) s.html = grounded(s.html, frames.current.get(s.a.id)?.contentDocument)
+      if (kind === 'pdf') return exportPdf(design.title, screens)
+      if (kind === 'pptx') {
+        say('Making the slides…')
+        const { exportPptx, textBoxes } = await import('./pptx')
+        await exportPptx(
+          design.slug,
+          design.title,
+          screens.map((s) => {
+            const d = frames.current.get(s.a.id)?.contentDocument
+            return { ...s, boxes: d ? textBoxes(d) : [] }
+          }),
+        )
+        return say(`Saved ${screens.length} slide${screens.length > 1 ? 's' : ''}. The words can be edited.`)
+      }
+      for (const { a, html, height: h } of screens) {
         if (kind === 'png') await exportPng(`${design.slug}-${a.id}`, html, a.width, h)
         if (kind === 'html') exportHtml(`${design.slug}-${a.id}`, html)
-        if (kind === 'pdf') exportPdf(html, a.width, h)
-        if (kind === 'pdf') break
       }
-      say(kind === 'pdf' ? 'Opened the first screen to save as PDF' : `Saved ${design.artboards.length} file${design.artboards.length > 1 ? 's' : ''}`)
+      say(`Saved ${design.artboards.length} file${design.artboards.length > 1 ? 's' : ''}`)
     } catch (e) {
       say(e instanceof Error ? e.message : 'Export failed')
     }
@@ -611,14 +781,16 @@ export default function DesignStudio(p: StudioProps) {
 
   const shape = /\b(poster|flyer|story|instagram)\b/i.test(p.typed) ? 'poster' : /\b(app|mobile|phone|ios|android|onboarding)\b/i.test(p.typed) ? 'phone' : 'wide'
   const empty = !layout.length
+  // A saved design still on its way isn't an empty canvas.
+  const loading = empty && (list.isPending || (known && full.isPending))
 
   return (
     <div
-      className={`dz tool-${tool}${picking ? ' picking' : ''}${p.flying ? ' flying' : ''}`}
+      className={`dz tool-${tool}${hand ? ' hand' : ''}${picking ? ' picking' : ''}${p.flying ? ' flying' : ''}`}
       ref={canvas}
       aria-label="Design canvas"
       onPointerDown={(e) => {
-        if (e.target !== e.currentTarget && !(e.target as HTMLElement).classList.contains('dz-world')) return
+        if (!hand && e.target !== e.currentTarget && !(e.target as HTMLElement).classList.contains('dz-world')) return
         pan.current = { sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y }
         e.currentTarget.setPointerCapture(e.pointerId)
       }}
@@ -634,6 +806,12 @@ export default function DesignStudio(p: StudioProps) {
       }}
       onPointerUp={() => (pan.current = null)}
     >
+      {p.folded && (
+        <button type="button" className="dz-btn dz-unfold" onPointerDown={(e) => e.stopPropagation()} onClick={p.onUnfold} title="Show the chat">
+          {busy ? <span className="spin" /> : <Ic.ChevR s={14} />}
+          Chat{p.waiting > 0 && ` · ${p.waiting}`}
+        </button>
+      )}
       {design && !empty && !picking && (
         <div className="dz-tools" role="toolbar" aria-label="Tools" onPointerDown={(e) => e.stopPropagation()}>
           {TOOLS.map((t) => (
@@ -643,6 +821,10 @@ export default function DesignStudio(p: StudioProps) {
               <kbd>{t.key}</kbd>
             </button>
           ))}
+          <i className="sep" />
+          <button type="button" className="zoom" onClick={refit} aria-label="Fit every screen" title="Fit every screen in view">
+            {Math.round(view.z * 100)}%
+          </button>
           {tw.length > 0 && (
             <>
               <i className="sep" />
@@ -672,6 +854,24 @@ export default function DesignStudio(p: StudioProps) {
           <p>The designer made these for this design. They change every screen at once.</p>
         </div>
       )}
+      {tool === 'select' && point && !busy && !picking && !tweaksOpen && !play && partOf(point) && (
+        <Properties
+          key={point.aid + point.selector}
+          el={partOf(point)!}
+          rev={rev}
+          name={point.label}
+          where={point.where}
+          onStyle={setStyle}
+          onParent={(() => {
+            const el = partOf(point)!
+            const up = el.parentElement
+            return up && up !== el.ownerDocument.body ? () => pointAt(point.aid, up, el.ownerDocument.body) : undefined
+          })()}
+          onDuplicate={copyPart}
+          onDelete={removePart}
+          onClose={() => p.onPoint(null)}
+        />
+      )}
       {tool === 'draw' && inked > 0 && (
         <div className="dz-inkbar" onPointerDown={(e) => e.stopPropagation()}>
           <span>
@@ -688,7 +888,7 @@ export default function DesignStudio(p: StudioProps) {
       )}
       {tool !== 'select' && design && !empty && !inked && (
         <div className="dz-toolhint">
-          {tool === 'comment' ? 'Click a part of a screen to comment on it' : tool === 'edit' ? 'Click any text to type over it. Click away to save.' : 'Draw on a screen to show what you mean'}
+          {tool === 'comment' ? 'Click a part of a screen to comment on it' : tool === 'edit' ? 'Click any text and type. Enter saves, Esc cancels.' : 'Draw on a screen to show what you mean'}
         </div>
       )}
 
@@ -726,7 +926,10 @@ export default function DesignStudio(p: StudioProps) {
                   PNG images<small>each screen</small>
                 </button>
                 <button type="button" role="menuitem" onClick={() => void doExport('pdf')}>
-                  PDF<small>to print or send</small>
+                  PDF<small>every screen, a page each</small>
+                </button>
+                <button type="button" role="menuitem" onClick={() => void doExport('pptx')}>
+                  PowerPoint<small>text you can edit</small>
                 </button>
                 <button type="button" role="menuitem" onClick={() => void doExport('html')}>
                   HTML<small>opens anywhere</small>
@@ -747,7 +950,7 @@ export default function DesignStudio(p: StudioProps) {
         </div>
       )}
 
-      {empty && !busy && (
+      {empty && !busy && !loading && (
         <div className="dz-wait">
           <div className={`dz-frame0 ${shape}${p.typed.trim() ? ' typing' : ''}`}>
             <i />
@@ -756,14 +959,9 @@ export default function DesignStudio(p: StudioProps) {
           <p>Describe a screen, a page or a whole flow below. It draws itself here.</p>
         </div>
       )}
-      {empty && busy && (
+      {empty && (busy || loading) && (
         <div className="dz-wait">
-          <div className="dz-ghost">
-            <i />
-            <i />
-            <i />
-            <i />
-          </div>
+          {busy && <Sketching shape={shapeOf(p.brief)} label={p.stage} />}
         </div>
       )}
 
@@ -781,7 +979,7 @@ export default function DesignStudio(p: StudioProps) {
         {flows.length > 0 && (
           <svg className="dz-flow" width={worldW} height={worldH} style={{ overflow: 'visible' }} aria-hidden>
             {flows.map((f) => (
-              <path key={f.key} d={f.d} style={{ strokeWidth: 2.4 / Math.max(view.z, 0.3) }} />
+              <path key={f.key} d={f.d} className={f.lit ? 'lit' : undefined} style={{ strokeWidth: 2.4 / Math.max(view.z, 0.3) }} />
             ))}
           </svg>
         )}
@@ -790,7 +988,7 @@ export default function DesignStudio(p: StudioProps) {
             f.label && (
               <span
                 key={f.key}
-                className="dz-flowtag"
+                className={f.lit ? 'dz-flowtag lit' : 'dz-flowtag'}
                 style={{
                   left: f.mx,
                   top: f.my,
@@ -804,6 +1002,10 @@ export default function DesignStudio(p: StudioProps) {
         {layout.map(({ a, draft, x, y, h }) => {
           const html = pages[a.id]
           const on = picking?.includes(a.id)
+          // What the screen's width has room for at this zoom.
+          const shown = a.width * view.z
+          const type = 15 * Math.min(1, view.z / 0.3)
+          const sized = shown > (a.name.length * 0.58 + 7 + (picking ? 2.5 : 0)) * type
           return (
             <section
               key={a.id}
@@ -815,10 +1017,12 @@ export default function DesignStudio(p: StudioProps) {
                 ['--fx' as string]: `${worldW / 2 - (x + a.width / 2)}px`,
               }}
               onClick={picking ? () => tick(a.id) : undefined}
+              onMouseEnter={() => setOver(a.id)}
+              onMouseLeave={() => setOver((o) => (o === a.id ? '' : o))}
             >
-              <header style={{ fontSize: 15 / Math.max(view.z, 0.3) }}>
+              <header style={{ fontSize: 15 / Math.max(view.z, 0.3) }} title={[`${a.name} · ${a.width} × ${a.height}`, a.notes].filter(Boolean).join('\n')}>
                 <b>{a.name}</b>
-                <span>{draft ? 'Drawing…' : `${a.width} × ${a.height}`}</span>
+                {sized && <span>{draft ? 'Drawing…' : `${a.width} × ${a.height}`}</span>}
                 {picking && (
                   <i className="dz-tick" aria-label={on ? 'Picked' : 'Not picked'}>
                     <Ic.Check s={13} />
@@ -833,7 +1037,7 @@ export default function DesignStudio(p: StudioProps) {
                     <iframe
                       title={a.name}
                       sandbox="allow-same-origin"
-                      srcDoc={prepare(html, design?.tweaks ?? [])}
+                      srcDoc={srcOf(a.id, html)}
                       width={a.width}
                       height={h}
                       ref={(n) => {
@@ -842,6 +1046,8 @@ export default function DesignStudio(p: StudioProps) {
                       }}
                       onLoad={(e) => {
                         const d = e.currentTarget.contentDocument
+                        // Loaded again while it held a hand-made change: show the saved page.
+                        if (held.current.delete(a.id)) setLoads((l) => ({ ...l, [a.id]: (l[a.id] ?? 0) + 1 }))
                         if (d?.documentElement)
                           setHeights((hs) => ({
                             ...hs,
@@ -901,20 +1107,15 @@ export default function DesignStudio(p: StudioProps) {
                             aid: a.id,
                             selector: cssPath(got.el, got.body),
                             target: `${nameOf(got.el)} on ${a.name}`,
-                            x: (e.clientX - r.left) / view.z,
-                            y: (e.clientY - r.top) / view.z,
+                            // A share of the screen, as the server keeps it.
+                            x: (e.clientX - r.left) / r.width,
+                            y: (e.clientY - r.top) / r.height,
                             left: Math.min(e.clientX + 14, innerWidth - 300),
                             top: Math.min(e.clientY - 10, innerHeight - 230),
                           })
                           setCtext('')
                         } else if (tool === 'edit') startEdit(a.id, got.el, got.body)
-                        else
-                          p.onPoint({
-                            aid: a.id,
-                            selector: cssPath(got.el, got.body),
-                            label: nameOf(got.el),
-                            where: a.name,
-                          })
+                        else pointAt(a.id, got.el, got.body)
                       }}
                     >
                       {hover?.aid === a.id && <div className="dz-hov" style={box(hover.box)} />}
@@ -936,8 +1137,8 @@ export default function DesignStudio(p: StudioProps) {
                           key={c.id}
                           className={`dz-pin${label === '✓' ? ' sent' : ''}`}
                           style={{
-                            left: c.x,
-                            top: c.y,
+                            left: `${c.x * 100}%`,
+                            top: `${c.y * 100}%`,
                             fontSize: 12 / Math.max(view.z, 0.3),
                           }}
                           title={c.text}
@@ -948,7 +1149,7 @@ export default function DesignStudio(p: StudioProps) {
                   )}
                 </div>
               )}
-              {a.notes && !draft && (
+              {a.notes && !draft && shown >= 240 && (
                 <p className="dz-note" style={{ fontSize: 13 / Math.max(view.z, 0.3) }}>
                   {a.notes}
                 </p>
@@ -1122,13 +1323,26 @@ const box = (r: DOMRect) => ({
   height: r.height,
 })
 
+/** The last thing on a page that shows: where the pen is. */
+function lastDrawn(d: Document): DOMRect | null {
+  let el: Element | null = d.body?.lastElementChild ?? null
+  if (!el) return null
+  while (el.lastElementChild && !(el instanceof SVGElement) && el.tagName.toLowerCase() !== 'svg') el = el.lastElementChild
+  for (let at: Element | null = el; at && at !== d.body; at = at.parentElement) {
+    const r = at.getBoundingClientRect()
+    if (r.width > 0 && r.height > 0) return r
+  }
+  return null
+}
+
 /** A screen the designer is writing: the page is written into its frame as
- * the words arrive, and the designer's pen sits where it writes. */
+ * the words arrive, and the designer's pen sits on the part it just drew. */
 function DraftFrame({ draft, z }: { draft: DraftBoard; z: number }) {
   const ref = useRef<HTMLIFrameElement>(null)
   const [ready, setReady] = useState(false)
   const written = useRef('')
-  const [pen, setPen] = useState(28)
+  // Null while only styles have been written and nothing shows yet.
+  const [pen, setPen] = useState<{ x: number; y: number } | null>(null)
   useEffect(() => {
     const d = ref.current?.contentDocument
     if (!ready || !d) return
@@ -1139,13 +1353,27 @@ function DraftFrame({ draft, z }: { draft: DraftBoard; z: number }) {
       d.write(html.replace(/^\s*<!doctype[^>]*>/i, ''))
     } else if (html.length > written.current.length) d.write(html.slice(written.current.length))
     written.current = html
-    const h = d.documentElement?.scrollHeight ?? 0
-    setPen(Math.max(28, Math.min(h, draft.height - 34)))
-  }, [ready, draft.html, draft.height])
+    const r = lastDrawn(d)
+    if (!r) return
+    // A page longer than its frame scrolls along under the pen.
+    const over = r.bottom - draft.height + 60
+    if (over > 0) d.defaultView?.scrollBy(0, over)
+    const y = over > 0 ? r.bottom - over : r.bottom
+    setPen({ x: Math.max(12, Math.min(r.left + Math.min(r.width, 220), draft.width - 40)), y: Math.max(12, Math.min(y, draft.height - 30)) })
+  }, [ready, draft.html, draft.height, draft.width])
   return (
     <div className="dz-frame" style={{ height: draft.height }}>
       <iframe ref={ref} title={`${draft.name}, being drawn`} sandbox="allow-same-origin" src="about:blank" width={draft.width} height={draft.height} onLoad={() => setReady(true)} />
-      <span className="dz-pen" style={{ top: pen, transform: `scale(${1 / Math.max(z, 0.25)})` }} aria-hidden>
+      {!pen && (
+        <div className="dz-under" aria-hidden>
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+        </div>
+      )}
+      <span className="dz-pen" style={{ top: pen?.y ?? 40, left: pen?.x ?? 40, transform: `scale(${1 / Math.max(z, 0.25)})` }} aria-hidden>
         <em>Designer</em>
       </span>
     </div>

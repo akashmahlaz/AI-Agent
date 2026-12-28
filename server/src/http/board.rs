@@ -75,7 +75,7 @@ pub fn column(state: &str) -> Option<&'static str> {
     }
 }
 
-/// The ready-for-review line: "212 tests · Reviewer approved".
+/// The ready-for-review line: "212 tests · Review passed".
 pub fn ok_line(checks: &Value, review: &Value) -> String {
     let mut parts = Vec::new();
     if let Some(p) = checks.get("passed").and_then(Value::as_i64) {
@@ -83,10 +83,10 @@ pub fn ok_line(checks: &Value, review: &Value) -> String {
         parts.push(if f > 0 { format!("{} tests, {f} failing", p + f) } else { format!("{p} tests") });
     }
     match review.get("verdict").and_then(Value::as_str) {
-        Some("approve") => parts.push("Reviewer approved".into()),
+        Some("approve") => parts.push("Review passed".into()),
         Some(_) => {
             let n = review.get("attention").and_then(Value::as_array).map(Vec::len).unwrap_or(0);
-            parts.push(if n > 0 { format!("{n} Reviewer notes") } else { "Reviewer asked for changes".into() })
+            parts.push(if n > 0 { format!("{n} review notes") } else { "Review asked for changes".into() })
         }
         None => {}
     }
@@ -115,7 +115,7 @@ pub async fn tasks(State(state): State<AppState>, headers: HeaderMap, Path(ws): 
     let search = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("%{}%", s.replace(['%', '_'], "")));
     let rows = sqlx::query(
         "select c.id, c.title, c.repo, c.work_branch, c.user_id, coalesce(c.assignee_id, c.user_id) as owner, c.task_state, c.current_step,
-                c.team_state, c.diff_added, c.diff_removed, c.diff_files, c.changed_files, c.checks, c.review, c.summary, c.pr_number,
+                c.diff_added, c.diff_removed, c.diff_files, c.changed_files, c.checks, c.review, c.summary, c.pr_number,
                 coalesce(c.state_changed_at, c.updated_at) as moved, c.updated_at,
                 q.agent_key as q_agent, q.question as q_text, q.options as q_options, q.id as q_id, q.run_id as q_run
            from conversations c
@@ -147,11 +147,6 @@ pub async fn tasks(State(state): State<AppState>, headers: HeaderMap, Path(ws): 
             let st: String = r.try_get("task_state")?;
             let owner: Uuid = r.try_get("owner")?;
             let moved: DateTime<Utc> = r.try_get("moved")?;
-            let agents: Value = r.try_get("team_state")?;
-            let ag: serde_json::Map<String, Value> = ["P", "C", "T", "R"]
-                .iter()
-                .map(|k| ((*k).to_owned(), agents.get(*k).cloned().unwrap_or_else(|| json!("off"))))
-                .collect();
             let files: Value = r.try_get("changed_files")?;
             let n_files: i32 = r.try_get("diff_files")?;
             let mut shown: Vec<Value> = files.as_array().map(|a| a.iter().take(3).cloned().collect()).unwrap_or_default();
@@ -179,13 +174,12 @@ pub async fn tasks(State(state): State<AppState>, headers: HeaderMap, Path(ws): 
                 "own": owner,
                 "starter": r.try_get::<Uuid, _>("user_id")?,
                 "g": group,
-                "ag": ag,
                 "add": r.try_get::<i32, _>("diff_added")?,
                 "del": r.try_get::<i32, _>("diff_removed")?,
                 "min": (now - moved).num_minutes().max(0),
                 "steps": step.map(|s| vec![s]),
                 "si": 0,
-                "q": q_text.map(|t| json!([r.try_get::<Option<String>, _>("q_agent").ok().flatten().unwrap_or_else(|| "P".into()), t, r.try_get::<Option<Value>, _>("q_options").ok().flatten().unwrap_or(json!([]))])),
+                "q": q_text.map(|t| json!([r.try_get::<Option<String>, _>("q_agent").ok().flatten().unwrap_or_else(|| team::MAIN.into()), t, r.try_get::<Option<Value>, _>("q_options").ok().flatten().unwrap_or(json!([]))])),
                 "qid": r.try_get::<Option<Uuid>, _>("q_id")?,
                 "qrun": r.try_get::<Option<Uuid>, _>("q_run")?,
                 "pr": r.try_get::<Option<i32>, _>("pr_number")?,
@@ -349,7 +343,7 @@ pub fn mentions(body: &str, people: &[(Uuid, String)], agents: &team::TeamConfig
 }
 
 /// POST /workspaces/{id}/tasks/{tid}/comments — @Name tells that person
-/// (an inbox item); @Coder (any agent) asks that agent, whose reply is
+/// (an inbox item); @an-agent (one the workspace made) asks that agent, whose reply is
 /// posted back as a comment.
 pub async fn add_comment(State(state): State<AppState>, headers: HeaderMap, Path((ws, id)): Path<(Uuid, Uuid)>, Json(b): Json<CommentBody>) -> AppResult<Json<Value>> {
     let (auth, _) = in_ws(&state, &headers, ws).await?;
@@ -368,7 +362,7 @@ pub async fn add_comment(State(state): State<AppState>, headers: HeaderMap, Path
     .iter()
     .map(|r| Ok((r.try_get("id")?, r.try_get("name")?)))
     .collect::<AppResult<_>>()?;
-    let agents = super::team::config_any(&state, ws, auth.user_id).await?;
+    let agents = super::team::config(&state, ws, auth.user_id).await?;
     let (people, agent_keys) = mentions(body, &members, &agents);
     let cid = Uuid::now_v7();
     let row = sqlx::query(
@@ -1181,9 +1175,9 @@ pub async fn analytics(State(state): State<AppState>, headers: HeaderMap, Path(w
     }
     // Time per agent, from their runs.
     let agents = sqlx::query(
-        "select r.agent_key, coalesce(sum(extract(epoch from (r.completed_at - r.started_at)) * 1000), 0)::int8 as ms, count(*) as n
-           from runs r where r.workspace_id = $1 and r.created_at > $2 and r.agent_key is not null and r.completed_at is not null and r.started_at is not null
-          group by r.agent_key",
+        "select case when r.agent_key is null or r.agent_key in ('P', 'C', 'T', 'R') then 'main' else r.agent_key end as agent_key, coalesce(sum(extract(epoch from (r.completed_at - r.started_at)) * 1000), 0)::int8 as ms, count(*) as n
+           from runs r where r.workspace_id = $1 and r.created_at > $2 and r.completed_at is not null and r.started_at is not null
+          group by 1",
     )
     .bind(ws)
     .bind(start)
@@ -1708,8 +1702,8 @@ mod tests {
 
     #[test]
     fn the_review_line_counts_tests_and_the_verdict() {
-        assert_eq!(ok_line(&json!({ "passed": 212, "failed": 0 }), &json!({ "verdict": "approve" })), "212 tests · Reviewer approved");
-        assert_eq!(ok_line(&json!({ "passed": 10, "failed": 2 }), &json!({ "verdict": "changes", "attention": [1, 2] })), "12 tests, 2 failing · 2 Reviewer notes");
+        assert_eq!(ok_line(&json!({ "passed": 212, "failed": 0 }), &json!({ "verdict": "approve" })), "212 tests · Review passed");
+        assert_eq!(ok_line(&json!({ "passed": 10, "failed": 2 }), &json!({ "verdict": "changes", "attention": [1, 2] })), "12 tests, 2 failing · 2 review notes");
         assert_eq!(ok_line(&Value::Null, &Value::Null), "");
     }
 
@@ -1727,16 +1721,17 @@ mod tests {
     #[test]
     fn mentions_find_people_and_agents() {
         let mut team = team::TeamConfig::default();
-        for k in ["P", "C", "T", "R"] {
-            team.agents.push(team::AgentSlot::built_in(k).unwrap());
-        }
+        team.agents.push(team::AgentSlot {
+            key: "S".into(), role: "review".into(), name: "Security check".into(), tone: "p5".into(),
+            instructions: String::new(), when: "mention".into(), globs: String::new(),
+        });
         let meera = Uuid::now_v7();
         let leila = Uuid::now_v7();
         let people = vec![(meera, "Meera Iyer".to_owned()), (leila, "Leila Haddad".to_owned())];
-        let (who, ags) = mentions("@Coder please check. @Leila Haddad can you confirm? cc @meera", &people, &team);
-        assert_eq!(ags, vec!["C".to_owned()]);
+        let (who, ags) = mentions("@security-check please look. @Leila Haddad can you confirm? cc @meera", &people, &team);
+        assert_eq!(ags, vec!["S".to_owned()]);
         assert!(who.contains(&meera) && who.contains(&leila));
-        let (who, ags) = mentions("email meera@x.com about @Testers", &people, &team);
+        let (who, ags) = mentions("email meera@x.com about @security-checks", &people, &team);
         assert!(who.is_empty() && ags.is_empty());
     }
 }

@@ -84,19 +84,19 @@ export function DeskScene() {
                 <div className="mini-main">
                   <div className="u">Add UPI as a payment option at checkout. Show it first in India.</div>
                   <div className="who">
-                    <b className="a-plan">P</b>Planner · split into 4 parts
+                    Split into 4 parts
                   </div>
                   <div className="who">
-                    <b className="a-code">C</b>Coders · editing 9 files
+                    Editing 9 files
                   </div>
                   <div className="card">
                     <span>Edited 9 files</span>
                     <span className="a">+412 −88</span>
                   </div>
                   <div className="who">
-                    <b className="a-test">T</b>Tester · running 212 tests
+                    Running 212 tests
                   </div>
-                  <div className="wb">Ask for a change, @mention an agent…</div>
+                  <div className="wb">Ask for a change…</div>
                 </div>
               </div>
               <div className={welcome ? 'welcome show' : 'welcome'}>

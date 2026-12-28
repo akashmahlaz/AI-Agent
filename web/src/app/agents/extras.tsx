@@ -1,17 +1,16 @@
 import { NAME } from '@/lib/brand'
 import { cx } from '@/app/ui-kit/cx'
 import { KIND, whenTxt, type Custom, type Skill } from './agents.data'
-import { Ags, type Mark } from './marks'
 
-// Custom agents and skills: the two lists under the rules.
+// The workspace's own agents and skills: the two lists under the rules.
 
 export function Customs({ customs, onNew, onEdit }: { customs: Custom[]; onNew: () => void; onEdit: (k: string) => void }) {
   if (!customs.length)
     return (
       <div className="card">
         <div className="emptybox">
-          <b>No custom agents</b>
-          <p>Add a specialist for something your team always checks by hand, like security, accessibility or database changes.</p>
+          <b>No agents of your own</b>
+          <p>Add one for something your team always checks by hand, like security, accessibility or database changes.</p>
           <div className="btns">
             <button type="button" className="btn pri" onClick={onNew}>
               New agent
@@ -68,12 +67,10 @@ export function Customs({ customs, onNew, onEdit }: { customs: Custom[]; onNew: 
 export function Skills({
   skills,
   flash,
-  of,
   onToggle,
 }: {
   skills: Skill[]
   flash: { i: number; n: number } | null
-  of: (k: string) => Mark | undefined
   onToggle: (i: number, on: boolean) => void
 }) {
   return (
@@ -82,7 +79,6 @@ export function Skills({
         <thead>
           <tr>
             <th>Skill</th>
-            <th className="hide-s">Used by</th>
             <th className="hide-s">From</th>
             <th className="num hide-s">This month</th>
             <th style={{ width: 60 }}>
@@ -98,9 +94,6 @@ export function Skills({
                   <b>{s.n}</b>
                   <small>{s.d}</small>
                 </div>
-              </td>
-              <td className="hide-s">
-                <Ags keys={s.who.split('').filter((k) => of(k))} of={of} />
               </td>
               <td className="hide-s">
                 <span className="sk-src">{s.src.replace('{N}', NAME)}</span>

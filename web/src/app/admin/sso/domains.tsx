@@ -137,7 +137,7 @@ export function Domains({
                 onTry={(tries) => update(d.n, { tries, err: false })}
                 onVerified={() => {
                   update(d.n, { ok: true, when: 'just now', people: 0 })
-                  toast(d.n + ' is verified. New sign-ups with this address join Kirana Labs through your sign-in.')
+                  toast(d.n + ' is verified. New sign-ups with this address join the workspace through your sign-in.')
                 }}
               />
             ),

@@ -1,3 +1,5 @@
+import { NAME } from '@/lib/brand'
+import { Logo } from '@/components/logo'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { PERMISSIONS, QS_PROMPT, QS_STEPS, REPOS } from './docs.data'
 
@@ -145,14 +147,13 @@ export function Quickstart() {
 
         <Scene n={2} step={step}>
           <p className="say">
-            <b>Describe the outcome, not the steps.</b> Say what is wrong, what done looks like, and anything the team must not touch.
+            <b>Describe the outcome, not the steps.</b> Say what is wrong, what done looks like, and anything it must not touch.
           </p>
           <div className="mock">
             {step === 2 && <Typed />}
             <div className="chips">
               <span className="tag">your-org/checkout</span>
               <span className="tag">⑂ agents/fix-login-race</span>
-              <span className="tag">Team · 4 agents</span>
               <span className="tag">Auto</span>
               <span className="send" aria-hidden="true">
                 ↑
@@ -163,7 +164,7 @@ export function Quickstart() {
 
         <Scene n={3} step={step}>
           <p className="say">
-            <b>Read it like a teammate's work.</b> The summary, the test run and the reviewer's notes come first. The pull request is opened only when you press the button.
+            <b>Read it like a teammate's work.</b> The summary, the test run and the notes come first. The pull request is opened only when you press the button.
           </p>
           <div className="mock">
             <div className="hd">
@@ -194,9 +195,9 @@ export function Quickstart() {
               </span>
             </div>
             <div className="rv">
-              <span className="agent a-review">R</span>
+              <Logo size={20} />
               <div>
-                <b style={{ fontWeight: 500 }}>Reviewer</b> · The refresh is now awaited before the redirect. I checked the two other callers; neither depended on the old timing.
+                <b style={{ fontWeight: 500 }}>{NAME}</b> · The refresh is now awaited before the redirect. I checked the two other callers; neither depended on the old timing.
               </div>
             </div>
             <button className={opened ? 'openpr done' : 'openpr'} type="button" onClick={() => setOpened(true)}>

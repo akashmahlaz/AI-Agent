@@ -8,20 +8,18 @@ import { useWorkspaces } from '@/app/org/workspace'
 import { groupsQuery } from '@/app/org/api'
 import { githubReposQuery } from '@/lib/queries'
 import { getUser } from '@/lib/api'
-import { agentsApi, agentsQuery, proposeRules, readRules, toCustoms, toTeam, skillsApi, skillsQuery, toSkill } from './live'
+import { agentsApi, agentsQuery, proposeRules, readRules, toCustoms, skillsApi, skillsQuery, toSkill } from './live'
 import { useToast } from '@/app/ui-kit/toast'
 import { reducedMotion } from '@/app/ui-kit/cx'
-import { CUSTOMS, MD, SKILLS, TEAM, handle, setWorkspaceFacts, type BuiltIn, type Custom, type Skill } from './agents.data'
-import { Config, Relay, type CfgSave } from './team'
+import { CUSTOMS, MAIN, MD, SKILLS, handle, setWorkspaceFacts, type Custom, type MainAgent, type Skill } from './agents.data'
+import { Config, Main, type CfgSave } from './team'
 import { Rules } from './rules'
 import { Customs, Skills } from './extras'
 import { NewAgentDialog, NewSkillDialog, RemoveDialog } from './dialogs'
-import type { Mark } from './marks'
 
-// /agents: who is on the team, how hard each one thinks, the rules they read
-// in each repository (AGENTS.md), custom agents and skills. Signed in to a
-// workspace, the team, custom agents and AGENTS.md rules are the server's
-// and every change is saved there, skills included.
+// /agents: what the agent may do without asking, the rules it reads in each
+// repository (AGENTS.md), the workspace's own agents and skills. Signed in
+// to a workspace, all of it is the server's and every change is saved there.
 
 const PLUS = (s: number, w: number) => (
   <svg width={s} height={s} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={w} aria-hidden>
@@ -30,7 +28,7 @@ const PLUS = (s: number, w: number) => (
 )
 
 export function AgentsPage() {
-  const [team, setTeam] = useState<BuiltIn[]>(() => structuredClone(TEAM))
+  const [main, setMain] = useState<MainAgent>(MAIN)
   const [customs, setCustoms] = useState<Custom[]>(() => (import.meta.env.DEV ? structuredClone(CUSTOMS) : []))
   const [md, setMd] = useState(() => (import.meta.env.DEV ? structuredClone(MD) : ({} as typeof MD)))
   // Outside development nothing here starts from the design's sample.
@@ -38,8 +36,6 @@ export function AgentsPage() {
   const [skFlash, setSkFlash] = useState<{ i: number; n: number } | null>(null)
   const [sel, setSel] = useState<string | null>(null)
   const [cfgKey, setCfgKey] = useState(0)
-  const [lit, setLit] = useState<string[] | null>(null)
-  const [litAgent, setLitAgent] = useState<string | null>(null)
   const [agOpen, setAgOpen] = useState(false)
   const [skOpen, setSkOpen] = useState(false)
   const [rm, setRm] = useState<Custom | null>(null)
@@ -68,7 +64,7 @@ export function AgentsPage() {
   const mdQ = useQuery({ queryKey: ['agents-md', ws, fullRepos], queryFn: () => readRules(fullRepos), enabled: live && fullRepos.length > 0, staleTime: 5 * 60_000 })
   useEffect(() => {
     if (!aq.data) return
-    setTeam(toTeam(aq.data))
+    setMain(aq.data.main)
     setCustoms(toCustoms(aq.data))
     setWorkspaceFacts(Object.keys(repoOf), aq.data.policy)
     setCfgKey((n) => n + 1)
@@ -93,10 +89,7 @@ export function AgentsPage() {
     [qc, ws, toast],
   )
 
-  const agents: Mark[] = useMemo(() => [...team, ...customs], [team, customs])
-  const of = useCallback((k: string) => agents.find((a) => a.k === k), [agents])
-  const selected = sel ? (team.find((a) => a.k === sel) ?? customs.find((a) => a.k === sel) ?? null) : null
-  const isCustom = !!selected && customs.some((c) => c.k === selected.k)
+  const selected = customs.find((a) => a.k === sel) ?? null
 
   // Bring the panel into view when it opens out of sight.
   useEffect(() => {
@@ -118,18 +111,10 @@ export function AgentsPage() {
 
   const saveCfg = (v: CfgSave) => {
     if (!selected) return
-    if (isCustom) setCustoms((l) => l.map((c) => (c.k === selected.k ? { ...c, route: v.route, eff: v.eff, extra: v.extra } : c)))
-    else
-      setTeam((l) =>
-        l.map((a) =>
-          a.k === selected.k
-            ? { ...a, route: v.route, eff: v.eff, extra: v.extra, opt: { ...a.opt, ...(v.num != null ? { num: v.num } : {}), ...(v.on != null ? { on: v.on } : {}) } }
-            : a,
-        ),
-      )
+    setCustoms((l) => l.map((c) => (c.k === selected.k ? { ...c, route: v.route, eff: v.eff, extra: v.extra } : c)))
     setCfgKey((n) => n + 1)
     const said = `${selected.n} saved. New tasks use it from now on.`
-    if (live) return void save(isCustom ? agentsApi.saveCustom(selected.k, v) : agentsApi.saveBuiltIn(selected.k, v), said)
+    if (live) return void save(agentsApi.saveCustom(selected.k, v), said)
     toast(said)
   }
 
@@ -138,7 +123,7 @@ export function AgentsPage() {
       page="agents"
       bodyRef={body}
       top={
-        <SetupTop title="Agents" sub={`${live || !import.meta.env.DEV ? (wsNow?.name ?? '') : WORKSPACE.name} · Setup · ${agents.length} agents`}>
+        <SetupTop title="Agents" sub={`${live || !import.meta.env.DEV ? (wsNow?.name ?? '') : WORKSPACE.name} · Setup`}>
           <button type="button" className="btn pri" onClick={() => setAgOpen(true)}>
             {PLUS(14, 1.8)}
             <span className="lbl">New agent</span>
@@ -149,43 +134,26 @@ export function AgentsPage() {
       <div className="shead">
         <h1>Agents</h1>
         <p>
-          Every task is worked by a small team that hands the work along. Here you choose who is on it, how hard each one thinks, and the rules they
-          follow in each repository.
+          One agent works every task, from the first read to the commit. Here you set what it may do without asking, the rules it follows in each
+          repository, and any agents of your own that join it.
         </p>
       </div>
 
-      <section className="blk" aria-labelledby="ag-h-team">
-        <h2 id="ag-h-team">
-          The team<small>In the order they work. Select one to change it.</small>
+      <section className="blk" aria-labelledby="ag-h-main">
+        <h2 id="ag-h-main">
+          The agent<small>What it may do without asking</small>
         </h2>
-        <Relay
-          team={team}
-          customs={customs}
-          sel={sel}
-          lit={lit}
-          onSelect={(k) => select(sel === k ? null : k)}
-          hover={{ onEnter: setLitAgent, onLeave: () => setLitAgent(null) }}
+        <Main
+          key={cfgKey}
+          a={main}
+          canEdit={!live || !!aq.data?.canEdit}
+          onSave={(v) => {
+            setMain((m) => ({ ...m, ...v }))
+            const said = 'Saved. New messages use it from now on.'
+            if (live) return void save(agentsApi.saveMain(v), said)
+            toast(said)
+          }}
         />
-        <div ref={cfgRef}>
-          {selected && (
-            <Config
-              key={`${selected.k}${cfgKey}`}
-              a={selected}
-              custom={isCustom}
-              onSave={saveCfg}
-              onDiscard={() => setCfgKey((n) => n + 1)}
-              onClose={() => select(null)}
-              onToggle={(on) => {
-                setCustoms((l) => l.map((c) => (c.k === selected.k ? { ...c, on } : c)))
-                setCfgKey((n) => n + 1)
-                const said = on ? `${selected.n} is on.` : `${selected.n} is paused. It won't join new tasks.`
-                if (live) return void save(agentsApi.saveCustom(selected.k, { on }), said)
-                toast(said)
-              }}
-              onRemove={() => setRm(selected as Custom)}
-            />
-          )}
-        </div>
       </section>
 
       <section className="blk" aria-labelledby="ag-h-rules">
@@ -196,7 +164,7 @@ export function AgentsPage() {
           <div className="card">
             <div className="emptybox">
               <b>No repositories yet</b>
-              <p>Connect GitHub and add a repository to this workspace to write the rules agents follow in it.</p>
+              <p>Connect GitHub and add a repository to this workspace to write the rules the agent follows in it.</p>
             </div>
           </div>
         ) : (
@@ -204,16 +172,6 @@ export function AgentsPage() {
           key={live ? 'live:' + Object.keys(md).join() : 'sample'}
           propose={live ? (short, text) => proposeRules(repoOf[short] ?? short, text) : undefined}
           md={md}
-          customs={customs}
-          agents={agents}
-          of={of}
-          litAgent={litAgent}
-          lit={lit}
-          onRuleHover={setLit}
-          onReaderHover={(k) => {
-            setLitAgent(k)
-            setLit(k ? [k] : null)
-          }}
           onSaved={(repo, t) => setMd((m) => ({ ...m, [repo]: { st: 'draft', t } }))}
           onToast={toast}
         />
@@ -222,18 +180,36 @@ export function AgentsPage() {
 
       <section className="blk" aria-labelledby="ag-h-custom">
         <h2 id="ag-h-custom">
-          Custom agents<small>Extra specialists that join the team when you say</small>
+          Your own agents<small>Extra checks that join when you say, or when someone mentions them</small>
           <span className="sp" />
           <button type="button" className="btn sm" onClick={() => setAgOpen(true)}>
             {PLUS(12, 1.8)}New agent
           </button>
         </h2>
-        <Customs customs={customs} onNew={() => setAgOpen(true)} onEdit={(k) => select(k)} />
+        <Customs customs={customs} onNew={() => setAgOpen(true)} onEdit={(k) => select(sel === k ? null : k)} />
+        <div ref={cfgRef}>
+          {selected && (
+            <Config
+              key={`${selected.k}${cfgKey}`}
+              a={selected}
+              onSave={saveCfg}
+              onDiscard={() => setCfgKey((n) => n + 1)}
+              onClose={() => select(null)}
+              onToggle={(on) => {
+                setCustoms((l) => l.map((c) => (c.k === selected.k ? { ...c, on } : c)))
+                const said = on ? `${selected.n} is on.` : `${selected.n} is paused. It won't join new tasks.`
+                if (live) return void save(agentsApi.saveCustom(selected.k, { on }), said)
+                toast(said)
+              }}
+              onRemove={() => setRm(selected)}
+            />
+          )}
+        </div>
       </section>
 
       <section className="blk" aria-labelledby="ag-h-skills">
         <h2 id="ag-h-skills">
-          Skills<small>Step-by-step know-how agents load when a task needs it</small>
+          Skills<small>Step-by-step know-how the agent loads when a task needs it</small>
           <span className="sp" />
           <button type="button" className="btn sm" onClick={() => setSkOpen(true)}>
             {PLUS(12, 1.8)}Add a skill
@@ -242,11 +218,10 @@ export function AgentsPage() {
         <Skills
           skills={skills}
           flash={skFlash}
-          of={of}
           onToggle={(i, on) => {
             const s = skills[i]!
             setSkills((l) => l.map((x, k) => (k === i ? { ...x, on } : x)))
-            const said = on ? `Agents can use “${s.n}” again.` : `Agents won't load “${s.n}”.`
+            const said = on ? `The agent can use “${s.n}” again.` : `The agent won’t load “${s.n}”.`
             if (live && s.id) return void save(skillsApi.enable(s.id, on), said)
             toast(said)
           }}
@@ -255,7 +230,7 @@ export function AgentsPage() {
 
       <NewAgentDialog
         open={agOpen}
-        agents={agents}
+        agents={customs}
         onClose={() => setAgOpen(false)}
         onAdd={(a) => {
           if (live) {
@@ -263,22 +238,21 @@ export function AgentsPage() {
               (r) => {
                 setCustoms((l) => [...l, { ...a, k: r.key, on: true, by: getUser()?.display_name ?? getUser()?.name ?? '', tasks: 0 }])
                 select(r.key)
-                toast(`${a.n} joined the team. ${a.when === 'mention' ? `Mention ${r.handle} in a task to bring it in.` : 'It joins the next matching task.'}`)
+                toast(`${a.n} is ready. ${a.when === 'mention' ? `Mention ${r.handle} in a task to bring it in.` : 'It joins the next matching task.'}`)
                 void qc.invalidateQueries({ queryKey: ['agents', ws] })
               },
               (e: unknown) => toast(e instanceof Error ? e.message : 'Couldn’t add the agent'),
             )
           }
-          const used = new Set(agents.map((x) => x.k))
+          const used = new Set(['P', 'C', 'T', 'R', ...customs.map((x) => x.k)])
           const k = [...a.n.toUpperCase().replace(/[^A-Z]/g, '')].find((c) => !used.has(c)) || 'X'
           setCustoms((l) => [...l, { ...a, k, on: true, by: getUser()?.display_name ?? getUser()?.name ?? '', tasks: 0 }])
           select(k)
-          toast(`${a.n} joined the team. ${a.when === 'mention' ? `Mention ${handle(a.n)} in a task to bring it in.` : 'It joins the next matching task.'}`)
+          toast(`${a.n} is ready. ${a.when === 'mention' ? `Mention ${handle(a.n)} in a task to bring it in.` : 'It joins the next matching task.'}`)
         }}
       />
       <NewSkillDialog
         open={skOpen}
-        agents={agents}
         onClose={() => setSkOpen(false)}
         onAdd={(s) => {
           if (live)
@@ -286,14 +260,14 @@ export function AgentsPage() {
               (r) => {
                 setSkills((l) => [toSkill(r), ...l])
                 setSkFlash((f) => ({ i: 0, n: (f?.n ?? 0) + 1 }))
-                toast(`“${s.n}” is ready. Agents load it when a task fits its description.`)
+                toast(`“${s.n}” is ready. The agent loads it when a task fits its description.`)
                 void qc.invalidateQueries({ queryKey: ['skills', ws] })
               },
               (e: unknown) => toast(e instanceof Error ? e.message : 'Couldn’t add the skill'),
             )
           setSkills((l) => [{ ...s, src: 'Workspace', uses: 0, on: true }, ...l])
           setSkFlash((f) => ({ i: 0, n: (f?.n ?? 0) + 1 }))
-          toast(`“${s.n}” is ready. Agents load it when a task fits its description.`)
+          toast(`“${s.n}” is ready. The agent loads it when a task fits its description.`)
         }}
       />
       <RemoveDialog

@@ -48,7 +48,7 @@ pub fn routes() -> Router<AppState> {
 pub const COMPONENTS: [(&str, &str, &str, &str); 8] = [
     ("web", "Product", "Web app and API", "Sign-in, tasks, review"),
     ("database", "Product", "Database", "Tasks, threads and settings"),
-    ("agents", "Agents", "Agent runtime", "Planner, Coder, Tester, Reviewer"),
+    ("agents", "Agents", "Agent runtime", "The agent that works your tasks"),
     ("models", "Agents", "Model provider gateway", "Reaching your providers"),
     ("sandbox", "Workspaces", "Workspace sandbox", "Commands with no network"),
     ("storage", "Workspaces", "Uploads and storage", "Files, screenshots and logs"),

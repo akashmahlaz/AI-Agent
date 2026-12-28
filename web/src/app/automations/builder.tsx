@@ -17,7 +17,7 @@ import {
   type Draft,
   type TrigId,
 } from './automations.data'
-import { Ags, Check, SRC_ICON } from './icons'
+import { Check, SRC_ICON } from './icons'
 
 // The builder, the page's special moment: the automation written as one
 // sentence whose underlined parts open a menu, beside a dry run that plays
@@ -42,12 +42,12 @@ type Step = [title: string, sub: string, time: string, kind: StepKind]
 function stepList(st: Draft): Step[] {
   const E = EV[st.trig]
   const A = APPR[st.appr]
-  const planOnly = st.ag === 'P'
+  const planOnly = st.ag === 'plan'
   const repo = st.repo === ANY ? 'dukaan-web' : st.repo
   return [
     ['Matched', `${TRIG[st.trig].short(st.p, NAME)} · ${st.repo === ANY ? 'in ' + repo : repo}`, '0s', 'step'],
     ['Sandbox ready', `From the ${repo} environment, then the network closed`, '1m 34s', 'step'],
-    ['Team at work', '', planOnly ? '6m' : '14m', 'team'],
+    [planOnly ? 'Writing the plan' : 'Making the change', '', planOnly ? '6m' : '14m', 'step'],
     planOnly
       ? ['Plan posted', 'On the item, for a person to pick up', '7m', 'step']
       : ['Pull request drafted', `${st.br === PR_BRANCH ? 'New commit on ' + E.br : E.br} · +86 −12 · 9 tests added`, '16m', 'step'],
@@ -59,11 +59,10 @@ type StepState = '' | 'run' | 'done' | 'hold'
 interface Dry {
   pending: boolean
   steps: StepState[]
-  lit: number
   would: ReactNode | null
   busy: boolean
 }
-const DRY0: Dry = { pending: true, steps: ['', '', '', '', ''], lit: 0, would: null, busy: false }
+const DRY0: Dry = { pending: true, steps: ['', '', '', '', ''], would: null, busy: false }
 const WOULD0 = 'Plays this automation against a real event from the last 7 days. Nothing runs and nobody is notified.'
 
 const HOLD_IC = (
@@ -129,21 +128,14 @@ export const Builder = forwardRef<
         break
       }
       set(i, 'run')
-      if (S[i]![3] === 'team') {
-        for (let g = 0; g < s.ag.length; g++) {
-          await wait(340)
-          if (!ok()) return
-          setDry((d) => ({ ...d, lit: g + 1 }))
-        }
-        await wait(250)
-      } else await wait(420)
+      await wait(420)
       if (!ok()) return
       set(i, 'done')
     }
     const W = EV[s.trig].week
     const mult = fetchDry ? 1 : s.repo === ANY ? 1 : s.trig === 'comment' ? 0.4 : 1
     const n = fetchDry ? W[0] : Math.max(1, Math.round(W[0] * mult))
-    const h = (W[1] * mult * (s.ag === 'P' ? 0.4 : s.ag === 'CT' ? 0.7 : 1)).toFixed(1)
+    const h = (W[1] * mult * (s.ag === 'plan' ? 0.4 : 1)).toFixed(1)
     setDry((d) => ({
       ...d,
       busy: false,
@@ -320,8 +312,8 @@ export const Builder = forwardRef<
   if (pop === 'ag')
     menu = (
       <>
-        <div className="lab">Agents</div>
-        {(Object.keys(AGS) as AgentSet[]).map((id) => opt('ag', id, <Ags set={id} />, cap(AGS[id][0]), AGS[id][2]))}
+        <div className="lab">What it does</div>
+        {(Object.keys(AGS) as AgentSet[]).map((id) => opt('ag', id, null, AGS[id][0], AGS[id][2]))}
       </>
     )
   if (pop === 'appr')
@@ -385,7 +377,7 @@ export const Builder = forwardRef<
                 {post}
               </>,
             )}{' '}
-            in {tok('repo', st.repo)}, {tok('ag', G[0])} {G[1]} from {tok('br', st.br)}, and {tok('appr', A.t)} approves it before the pull request
+            in {tok('repo', st.repo)}, {NAME} {tok('ag', G[1])} from {tok('br', st.br)}, and {tok('appr', A.t)} approves it before the pull request
             opens.
           </p>
           <div className="bfields">
@@ -471,7 +463,6 @@ export const Builder = forwardRef<
                 <span>
                   {s[0]}
                   {s[1] && <span className="sub">{s[1]}</span>}
-                  {s[3] === 'team' && <Ags set={st.ag} lit={dry.lit} />}
                 </span>
                 <span className="tm">{dry.steps[i] === 'done' ? s[2] : ''}</span>
               </li>

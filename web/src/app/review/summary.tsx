@@ -1,13 +1,12 @@
-// The handoff and the checks: what each agent did, what needs your eyes,
+// The handoff and the checks: what was done, what needs your eyes,
 // and the test mosaic.
 import { useState } from 'react'
-import { NAME } from '@/lib/brand'
 import { Check, Cross } from './icons'
-import { AGENTS } from './review.data'
 import s from './review.module.css'
 import type { ReviewModel } from './source'
 import { inline } from './text'
 import type { ReviewState } from './use-review'
+import { WhoMark, whoName } from './who'
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
 
@@ -43,21 +42,18 @@ export function Summary({ model, st, onJump }: { model: ReviewModel; st: ReviewS
         </span>
       </div>
 
-      <ol className={s.relay} aria-label="What each agent did">
-        {model.relay.map((r, i) => {
-          const who = AGENTS[r.who]
-          return (
-            <li key={i}>
-              <span className={cx(s.tag, s[who.cls])}>{r.who === 'G' ? NAME.slice(0, 1).toUpperCase() : r.who}</span>
-              <div>
-                <div className={s.who}>
-                  {r.name ?? who.name} <small>{r.time}</small>
-                </div>
-                <p>{inline(r.text)}</p>
+      <ol className={s.relay} aria-label="What was done">
+        {model.relay.map((r, i) => (
+          <li key={i}>
+            <WhoMark who={r.who} name={r.name} />
+            <div>
+              <div className={s.who}>
+                {whoName(r.who, r.name)} <small>{r.time}</small>
               </div>
-            </li>
-          )
-        })}
+              <p>{inline(r.text)}</p>
+            </div>
+          </li>
+        ))}
       </ol>
 
       {model.attention.length > 0 && (
@@ -65,7 +61,7 @@ export function Summary({ model, st, onJump }: { model: ReviewModel; st: ReviewS
           <h3>Worth your attention</h3>
           {model.attention.map((a) => (
             <button key={a.key} type="button" onClick={() => a.lineId && onJump(a.lineId)}>
-              <span className={cx(s.tag, s.p4)}>R</span>
+              <WhoMark who="G" />
               <span>
                 {inline(a.text)}
                 <small>{a.where}</small>
@@ -95,7 +91,7 @@ export function Checks({ model, st }: { model: ReviewModel; st: ReviewState }) {
       </h2>
       <p className={s.sub}>
         {model.sample
-          ? 'Run inside the private sandbox, against this branch. The pink squares are the tests the Tester wrote after trying to break the change on purpose.'
+          ? 'Run inside the private sandbox, against this branch. The pink squares are the tests written after trying to break the change on purpose.'
           : 'Run inside the private sandbox, against this branch. These are the checks the agent ran while it worked.'}
       </p>
       <div className={s.checkrow}>
@@ -144,7 +140,7 @@ export function Checks({ model, st }: { model: ReviewModel; st: ReviewState }) {
             ) : cap && suites[cap.suite] ? (
               cap.test ? (
                 <>
-                  <b style={{ fontWeight: 500 }}>{cap.test}</b> · {suites[cap.suite]![0]}. The Tester broke this first, the Coder fixed it, and this test keeps it fixed.
+                  <b style={{ fontWeight: 500 }}>{cap.test}</b> · {suites[cap.suite]![0]}. This broke first, was fixed, and this test keeps it fixed.
                 </>
               ) : (
                 <>

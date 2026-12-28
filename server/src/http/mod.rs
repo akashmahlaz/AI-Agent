@@ -12,6 +12,7 @@ pub(crate) mod compliance;
 mod codex;
 mod conversations;
 mod designs;
+pub mod dev_account;
 mod enterprise;
 pub(crate) mod maintenance;
 mod v1;
@@ -229,7 +230,6 @@ pub fn router(state: AppState) -> Router {
         .route("/agent/runs/{id}/cancel", post(agent::cancel_run))
         // The team (w2): agents, questions, plan, review notes.
         .route("/agents", get(team::list).post(team::create))
-        .route("/agents/mode", post(team::set_mode))
         .route("/agents/{key}", put(team::update).delete(team::remove))
         .route("/agent/runs/{id}/respond", post(team::respond))
         .route("/agent/conversations/{id}/team", get(team::get_team))
@@ -378,7 +378,8 @@ pub fn router(state: AppState) -> Router {
 
     // Optionally serve the web app (web/dist/client) from the same binary.
     // Unknown GET paths fall back to the SPA shell so client-side routes
-    // like /chat/<id> load on refresh. API routes above always win.
+    // like /chat/<id> load on refresh. Where a page and an API route share
+    // an address, a browser opening the page gets the page (spa.rs).
     let router = match std::env::var("OPERON_WEB_DIR").ok().filter(|v| !v.is_empty()) {
         Some(dir) => {
             let dir = std::path::PathBuf::from(dir);
@@ -394,7 +395,9 @@ pub fn router(state: AppState) -> Router {
             // checked with the server on every load, so a deploy shows at once.
             // Paths that aren't files get the app's shell: 200 for the app's
             // own routes, 404 for anything else (spa.rs).
-            let shell = axum::handler::Handler::with_state(spa::shell, spa::Spa::load(&dir));
+            let app = spa::Spa::load(&dir);
+            let router = router.route_layer(axum::middleware::from_fn_with_state(app.clone(), spa::pages_first));
+            let shell = axum::handler::Handler::with_state(spa::shell, app);
             let rest = SetResponseHeader::overriding(
                 ServeDir::new(dir).precompressed_br().precompressed_gzip().fallback(shell),
                 header::CACHE_CONTROL,

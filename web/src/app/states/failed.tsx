@@ -1,10 +1,10 @@
-// 1. A run that failed: the Tester stopped at the test step. The card shows
+// 1. A run that failed: the run stopped at the test step. The card shows
 // the checkpoint rail and offers a retry from checkpoint 3 with the fix, or
 // as is (which fails the same way and says so).
 import { useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
-  Badge, BusyLabel, Code, Composer, cx, DiffCard, Dock, HINT, Icon, Kept, Lnk, Plan, s, Section, Spin, StateCard, Status, team, Thread, Tool, ToolIcon,
+  Badge, BusyLabel, Code, Composer, cx, DiffCard, Dock, HINT, Icon, Kept, Lnk, Plan, s, Section, Spin, StateCard, Status, Thread, Tool, ToolIcon,
   route, TopBar, Turn, You, useScrollEnd, useTimers, type StateProps,
 } from './parts'
 
@@ -47,12 +47,11 @@ export function FailedState({ onMenu }: StateProps) {
         repo="dukaan-web"
         branch="lc/react-19"
         status={fixed ? <Status tone="ok">Ready for review</Status> : <Status tone="warn">Stopped · needs you</Status>}
-        team={team('', '', '', fixed ? 'busy' : 'off')}
         review={[640, 512]}
       />
       <Thread scroller={scroller}>
         <You>Upgrade dukaan-web to React 19 and fix whatever breaks. Keep the bundle size about the same.</You>
-        <Turn a="p">
+        <Turn>
           <Plan
             items={[
               ['ok', 'Bump react, react-dom and their types'],
@@ -62,7 +61,7 @@ export function FailedState({ onMenu }: StateProps) {
             ]}
           />
         </Turn>
-        <Turn a="c">
+        <Turn>
           <DiffCard
             title="Edited 31 files"
             add={640}
@@ -74,7 +73,7 @@ export function FailedState({ onMenu }: StateProps) {
             more="+29 more files"
           />
         </Turn>
-        <Turn a="t">
+        <Turn>
           <Tool
             icon={<ToolIcon n="x" tone="bad" />}
             name={
@@ -130,7 +129,7 @@ export function FailedState({ onMenu }: StateProps) {
           foot={
             fixed ? (
               <>
-                <small>The Reviewer is checking the final change.</small>
+                <small>The final change is being checked.</small>
                 <Link className={cx(s.btn, s.pri)} to="/review/$id" params={{ id: 'sample' }}>
                   Review changes
                 </Link>
@@ -207,10 +206,10 @@ export function FailedState({ onMenu }: StateProps) {
   )
 }
 
-/** The Tester's turn for one retry. */
+/** One retry's turn. */
 function RetryTurn({ run }: { run: Run }) {
   return (
-    <Turn a="t" appear>
+    <Turn appear>
       {run.fix && (
         <Tool
           icon={<ToolIcon n="term" />}

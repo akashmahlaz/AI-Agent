@@ -42,7 +42,7 @@ export const GROUPS: { title: string; components: Component[] }[] = [
   {
     title: 'Agents',
     components: [
-      { name: 'Agent runtime', about: 'Planner, Coder, Tester, Reviewer', events: {} },
+      { name: 'Agent runtime', about: 'Running tasks, live updates', events: {} },
       { name: 'Model provider gateway', about: 'Routing to your providers', events: { '2026-10-03': ['part', 24, 'Errors reaching one model provider'] } },
     ],
   },

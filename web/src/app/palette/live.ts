@@ -12,7 +12,7 @@ import { inboxCountQuery } from '@/lib/live'
 import { ago as since } from '@/lib/time'
 import { membersQuery, type Ws } from '@/app/org/api'
 import { planLabel } from '@/app/org/workspace'
-import { AG, ago } from '@/app/board/board.data'
+import { ago } from '@/app/board/board.data'
 import type { TasksResponse } from '@/app/board/live'
 import {
   CMDS,
@@ -40,7 +40,7 @@ export function samplePack(cur: 'team' | 'personal', own: TaskEntry[]): Pack {
     suggest: [cmdById('c-start-billing-api'), cmdById('c-rev248'), cmdById('c-ws'), cmdById('c-invite')],
     goto: [cmdById('c-inbox'), cmdById('c-board'), cmdById('c-analytics'), cmdById('c-admin')],
     ws: sampleWs(cur),
-    stop: { title: 'Add UPI payments at checkout', agents: ['Coder', 'Tester'] },
+    stop: { title: 'Add UPI payments at checkout' },
     home: 'Kirana Labs',
     guess: guessRepo,
   }
@@ -54,7 +54,6 @@ interface TeamRun {
 /** The parts of GET /agent/conversations/{id}/team the palette reads (the chat page shares the cache). */
 export interface TeamLite {
   state: string
-  agents: Record<string, string> | null
   runs: TeamRun[]
 }
 export const teamQuery = (id: string) => ({
@@ -67,7 +66,7 @@ const ADMIN_ONLY = ['/admin/members', '/admin/sso', '/admin/policies', '/admin/a
 const cap = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s)
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 const STATE_LINE: Record<string, string> = {
-  run: 'The team is working on it.',
+  run: 'lovecode is working on it.',
   need: 'Waiting on an answer.',
   rev: 'Ready for review.',
   done: 'Merged.',
@@ -79,7 +78,7 @@ export type Live = {
   offline: boolean
   loading: boolean
   retry: () => Promise<unknown>
-  /** The open task's lead run, for "Stop the agents on this task". */
+  /** The open task's lead run, for "Stop this task". */
   stopRun: string | null
   /** The open task, for "Share this task". */
   taskId: string | null
@@ -136,8 +135,6 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
     const apiTasks = res?.tasks ?? []
     const onBoard = new Set(apiTasks.map((t) => t.id))
     const tasks: TaskEntry[] = apiTasks.map((a) => {
-      const live = Object.fromEntries(['P', 'C', 'T', 'R'].map((k) => [k, (a.ag[k] ?? 'off') as 'busy' | 'done' | 'off']))
-      const ag = ['P', 'C', 'T', 'R'].map((k) => (live[k] === 'off' ? k.toLowerCase() : k)).join('')
       const o = name(a.own)
       return {
         type: 'task',
@@ -150,9 +147,6 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
         b: a.br,
         o,
         g: a.g,
-        ag,
-        live,
-        wait: a.q ? a.q[0] : undefined,
         pr: a.pr,
         d: [a.add, a.del],
         sum: a.sum?.[0] ?? a.steps?.[0] ?? STATE_LINE[a.s] ?? '',
@@ -180,7 +174,6 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
           b: c.workBranch ?? '',
           o: you,
           g: '',
-          ag: '',
           pr: null,
           d: [0, 0],
           sum: 'One of your tasks. Open it to see the thread and the work so far.',
@@ -250,10 +243,6 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
     const open = inboxQ.data?.open
     const cur = taskId ? [...tasks, ...own].find((t) => t.mine === taskId) : undefined
     const run = teamQ.data?.runs.find((r) => !r.parentRunId && (r.status === 'running' || r.status === 'queued'))
-    const busy = Object.entries(teamQ.data?.agents ?? {})
-      .filter(([, v]) => v === 'busy')
-      .map(([k]) => AG[k as keyof typeof AG]?.name)
-      .filter((x): x is string => !!x)
     const others = list.filter((w) => !w.current).map((w) => w.name)
     const cmds: CmdEntry[] = [
       ...startIn,
@@ -327,7 +316,7 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
     }
 
     const all: Entry[] = [...tasks, ...own, ...repos, ...folks, ...settings, ...cmds]
-    return { all, jump, suggest, goto, ws: wsRows, stop: cur && run ? { title: cur.title, agents: busy } : null, home, guess }
+    return { all, jump, suggest, goto, ws: wsRows, stop: cur && run ? { title: cur.title } : null, home, guess }
   }, [tasksQ.data, convQ.data, textQ.data, words, reposQ.data, membersQ.data, inboxQ.data, teamQ.data, billQ.data, ws, list, team, admin, taskId])
 
   const run = teamQ.data?.runs.find((r) => !r.parentRunId && (r.status === 'running' || r.status === 'queued'))

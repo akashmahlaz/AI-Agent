@@ -5,7 +5,7 @@
 //!   GET  /bench/suites               the built-in suite and the person's own
 //!   GET  /bench/suites/{name}        a suite's tasks (hidden checks left out)
 //!   PUT  /bench/suites/{name}        {tasks}: save an own suite
-//!   POST /bench/runs                 {model, suite, tasks?, repeats, concurrency, mode, reasoning, label}
+//!   POST /bench/runs                 {model, suite, tasks?, repeats, concurrency, reasoning, label}
 //!   GET  /bench/runs                 the person's runs with their scores
 //!   GET  /bench/runs/{id}            one run: summary, per task scores, every attempt
 //!   POST /bench/runs/{id}/cancel     stop it
@@ -200,9 +200,6 @@ pub struct StartBench {
     repeats: u32,
     #[serde(default = "one")]
     concurrency: u32,
-    /// `solo` (one agent) or `team` (the workspace's team).
-    #[serde(default)]
-    mode: Option<String>,
     #[serde(default)]
     reasoning: Option<String>,
     #[serde(default)]
@@ -240,11 +237,6 @@ pub async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body)
         return Err(AppError::BadRequest(format!("at most {MAX_ATTEMPTS} attempts in one run")));
     }
     let concurrency = body.concurrency.clamp(1, 4) as usize;
-    let mode = match body.mode.as_deref() {
-        None | Some("solo") => "solo",
-        Some("team") => "team",
-        Some(_) => return Err(AppError::BadRequest("mode is solo or team".into())),
-    };
     let variant = match body.variant.as_deref() {
         None | Some("new") => "new",
         Some("baseline") => "baseline",
@@ -264,7 +256,7 @@ pub async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body)
         .bind(auth.user_id)
         .bind(&body.suite)
         .bind(&model)
-        .bind(mode)
+        .bind("solo")
         .bind(body.reasoning.as_deref())
         .bind(repeats as i32)
         .bind(concurrency as i32)
@@ -273,7 +265,7 @@ pub async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body)
         .execute(&state.db)
         .await?;
     let attempts = tasks.len() * repeats;
-    let launch = Launch { model, mode, reasoning: body.reasoning, keep: body.keep, variant };
+    let launch = Launch { model, reasoning: body.reasoning, keep: body.keep, variant };
     launch.start(&state, auth, id, tasks, repeats, concurrency).await?;
     Ok(Json(json!({ "id": id, "attempts": attempts, "status": "running" })))
 }
@@ -281,7 +273,6 @@ pub async fn start(State(state): State<AppState>, headers: HeaderMap, Json(body)
 /// How a benchmark runs, once it is in the table.
 struct Launch {
     model: String,
-    mode: &'static str,
     reasoning: Option<String>,
     keep: bool,
     variant: &'static str,
@@ -302,7 +293,7 @@ impl Launch {
     }
     let cancel = CancellationToken::new();
     RUNNING.insert(id, cancel.clone());
-    let job = Job { state: state.clone(), auth, bench: id, model: self.model, mode: self.mode, reasoning: self.reasoning, keep: self.keep, variant: self.variant, cancel };
+    let job = Job { state: state.clone(), auth, bench: id, model: self.model, reasoning: self.reasoning, keep: self.keep, variant: self.variant, cancel };
     tokio::spawn(drive(Arc::new(job), tasks, repeats, concurrency));
     Ok(())
     }
@@ -313,7 +304,6 @@ struct Job {
     auth: Authed,
     bench: Uuid,
     model: String,
-    mode: &'static str,
     reasoning: Option<String>,
     keep: bool,
     variant: &'static str,
@@ -388,7 +378,7 @@ async fn attempt_one(job: &Job, task: &BenchTask, attempt: usize) -> anyhow::Res
         "model": job.model,
         "channel": "coding",
         "workspace": folder,
-        "solo": job.mode == "solo",
+        "solo": true,
         "reasoningLevel": job.reasoning,
         "variant": job.variant,
     }))?;
@@ -728,7 +718,6 @@ fn head(r: &sqlx::postgres::PgRow) -> AppResult<Value> {
         "id": r.try_get::<Uuid, _>("id")?,
         "suite": r.try_get::<String, _>("suite")?,
         "model": r.try_get::<String, _>("model")?,
-        "mode": r.try_get::<String, _>("mode")?,
         "reasoning": r.try_get::<Option<String>, _>("reasoning")?,
         "repeats": r.try_get::<i32, _>("repeats")?,
         "concurrency": r.try_get::<i32, _>("concurrency")?,
@@ -849,7 +838,7 @@ async fn start_queued(state: &AppState) -> anyhow::Result<()> {
     }
     let Some(r) = sqlx::query(
         "update bench_runs set status = 'running' where id = (select id from bench_runs where status = 'queued' order by created_at limit 1 for update skip locked)
-         returning id, user_id, suite, model, mode, reasoning, repeats, concurrency, variant, tasks",
+         returning id, user_id, suite, model, reasoning, repeats, concurrency, variant, tasks",
     )
     .fetch_optional(&state.db)
     .await?
@@ -866,9 +855,8 @@ async fn start_queued(state: &AppState) -> anyhow::Result<()> {
             tasks.retain(|t| only.contains(&t.id));
         }
         anyhow::ensure!(!tasks.is_empty(), "no tasks to run");
-        let mode = if r.try_get::<String, _>("mode")? == "team" { "team" } else { "solo" };
         let variant = if r.try_get::<String, _>("variant")? == "baseline" { "baseline" } else { "new" };
-        let launch = Launch { model: r.try_get("model")?, mode, reasoning: r.try_get("reasoning")?, keep: false, variant };
+        let launch = Launch { model: r.try_get("model")?, reasoning: r.try_get("reasoning")?, keep: false, variant };
         let repeats = r.try_get::<i32, _>("repeats")?.clamp(1, 10) as usize;
         let concurrency = r.try_get::<i32, _>("concurrency")?.clamp(1, 4) as usize;
         launch.start(state, Authed { user_id: user, session_id: None }, id, tasks, repeats, concurrency).await.map_err(|e| anyhow::anyhow!("{e}"))

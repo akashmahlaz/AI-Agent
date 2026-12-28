@@ -57,7 +57,8 @@ pub fn routes() -> Router<AppState> {
 }
 
 const TRIGS: [&str; 8] = ["label", "comment", "ci", "slack", "linear", "jira", "cron", "hook"];
-const AGENT_SETS: [&str; 5] = ["PCTR", "PCT", "CTR", "CT", "P"];
+/// Do the work, or only write a plan for it.
+const WORK: [&str; 2] = ["work", "plan"];
 /// The handle a pull request comment mentions.
 fn mention() -> String {
     std::env::var("OPERON_MENTION").ok().filter(|m| !m.is_empty()).unwrap_or_else(|| "@lovecode".into()).to_ascii_lowercase()
@@ -292,8 +293,8 @@ async fn check(state: &AppState, m: &Member, b: &AutoBody) -> AppResult<(String,
     if !TRIGS.contains(&b.trig.as_str()) {
         return Err(AppError::BadRequest("Pick what starts it.".into()));
     }
-    if !AGENT_SETS.contains(&b.ag.as_str()) {
-        return Err(AppError::BadRequest("Pick which agents work it.".into()));
+    if !WORK.contains(&b.ag.as_str()) {
+        return Err(AppError::BadRequest("Pick whether it does the work or only plans it.".into()));
     }
     let needs_param = matches!(b.trig.as_str(), "label" | "ci" | "slack" | "linear" | "jira" | "cron");
     if needs_param && b.p.trim().is_empty() {
@@ -600,8 +601,7 @@ pub async fn fire(state: &AppState, a: &sqlx::postgres::PgRow, ev: &Event, manua
     let agents: String = a.get("agents");
     let payload: crate::agent::types::RunRequest = serde_json::from_value(json!({
         "prompt": prompt, "channel": "coding", "repo": repo, "branch": branch,
-        // The Planner alone: one agent writes a plan and no code.
-        "agent": if agents == "P" { Some("P") } else { None },
+        "planOnly": agents == "plan",
     }))
     .map_err(|e| AppError::Internal(e.to_string()))?;
     let auth = perm::Authed { user_id: owner, session_id: None };
@@ -770,7 +770,7 @@ pub(crate) async fn task_moved(db: &PgPool, conversation: Uuid, task_state: &str
     let id = Uuid::now_v7();
     let ok = sqlx::query(
         "insert into inbox_items (id, workspace_id, user_id, kind, conversation_id, agent_key, body, options)
-         values ($1, $2, $3, 'approval', $4, 'R', $5, $6)",
+         values ($1, $2, $3, 'approval', $4, 'main', $5, $6)",
     )
     .bind(id)
     .bind(ws)

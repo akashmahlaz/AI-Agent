@@ -50,15 +50,10 @@ fn with_unsub(mut e: Email, l: &Links) -> Email {
     e
 }
 
-/// One of the four agents as a round tag: Planner, Coder, Tester, Reviewer.
-fn agent(k: &str) -> String {
-    let (letter, ink, bg) = match k {
-        "planner" | "p1" => ("P", "#c2552e", "#ffe3d6"),
-        "tester" | "p3" => ("T", "#c23b6c", "#ffdeea"),
-        "reviewer" | "p4" => ("R", "#2d8a52", "#e2f3e8"),
-        _ => ("C", "#3a54c9", "#dfe6ff"),
-    };
-    format!("<span style=\"display:inline-block;width:24px;height:24px;line-height:24px;border-radius:50%;text-align:center;font:600 10.5px/24px {SANS};vertical-align:middle;background:{bg};color:{ink}\">{letter}</span>")
+/// An agent's round tag: its first letter.
+fn agent(name: &str) -> String {
+    let letter = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    format!("<span style=\"display:inline-block;width:24px;height:24px;line-height:24px;border-radius:50%;text-align:center;font:600 10.5px/24px {SANS};vertical-align:middle;background:#dfe6ff;color:#3a54c9\">{}</span>", esc(&letter))
 }
 
 fn plus(n: i64) -> String {
@@ -92,8 +87,6 @@ pub struct Review<'a> {
     pub title: &'a str,
     pub repo: &'a str,
     pub branch: &'a str,
-    /// Which of the four agents took part, in order (planner, coder, tester, reviewer).
-    pub relay: &'a [(&'a str, &'a str)],
     /// What changed, in plain words (the run's summary).
     pub summary: &'a [String],
     /// The biggest files: (path, added, removed); the rest are counted.
@@ -101,7 +94,7 @@ pub struct Review<'a> {
     pub total_files: i64,
     pub added: i64,
     pub removed: i64,
-    /// "46 tests pass." and the Reviewer's note, when there are any.
+    /// "46 tests pass." and a review note, when there are any.
     pub tests: Option<String>,
     pub note: Option<String>,
     pub review_link: &'a str,
@@ -115,16 +108,6 @@ pub fn review(r: &Review) -> Email {
     let subject = format!("Ready for review: {}", r.title);
     let repo = r.repo.rsplit('/').next().unwrap_or(r.repo);
     let kicker = format!("{} · {}", repo, r.branch).to_uppercase();
-    let line = format!("<span style=\"display:inline-block;width:22px;height:1px;background:{LINE};margin:0 8px;vertical-align:top;margin-top:12px\"></span>");
-    let steps: Vec<String> = r
-        .relay
-        .iter()
-        .map(|(k, label)| {
-            let tick = if matches!(*k, "reviewer" | "p4") { format!("<span style=\"color:{ADD};margin-left:7px\">✓</span>") } else { String::new() };
-            format!("<span style=\"display:inline-block;vertical-align:top;height:24px;font-size:13px;line-height:24px;color:{SOFT};white-space:nowrap\">{}<span style=\"margin-left:7px\">{}</span>{tick}</span>", agent(k), esc(label))
-        })
-        .collect();
-    let relay = if steps.is_empty() { String::new() } else { format!("<div style=\"margin:4px 0 18px;font-size:0;line-height:0\">{}</div>", steps.join(&line)) };
     let summary: String = r.summary.iter().map(|s| p(&esc(s), false, "")).collect();
     let shown: i64 = r.files.iter().map(|f| f.1).sum();
     let shown_del: i64 = r.files.iter().map(|f| f.2).sum();
@@ -154,13 +137,13 @@ pub fn review(r: &Review) -> Email {
         grey_box(&format!("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;table-layout:fixed;font:12.5px/1.9 {MONO};color:{SOFT}\"><tbody>{trs}</tbody></table>"), "")
     };
     let checks = match (&r.tests, &r.note) {
-        (Some(t), Some(n)) => p(&format!("{} The Reviewer left one note: {}", b(t), esc(n)), false, ""),
+        (Some(t), Some(n)) => p(&format!("{} One note from the review: {}", b(t), esc(n)), false, ""),
         (Some(t), None) => p(&b(t), false, ""),
-        (None, Some(n)) => p(&format!("The Reviewer left one note: {}", esc(n)), false, ""),
+        (None, Some(n)) => p(&format!("One note from the review: {}", esc(n)), false, ""),
         _ => String::new(),
     };
     let inner = format!(
-        "{relay}{summary}{files}{checks}{}{}{}",
+        "{summary}{files}{checks}{}{}{}",
         btn(r.review_link, "Review the changes"),
         btn2(r.task_link, "Open the task"),
         p(&format!("Nothing has reached {} on GitHub. The pull request opens only when you say so.", esc(repo)), true, "margin-top:14px")
@@ -172,9 +155,6 @@ pub fn review(r: &Review) -> Email {
         foot("You started this task. We email you when a task needs you or is ready.", &r.links)
     );
     let mut text = format!("{} is ready for you\n{repo} · {}\n\n", r.title, r.branch);
-    if !r.relay.is_empty() {
-        text.push_str(&format!("{}.\n\n", r.relay.iter().map(|x| x.1).collect::<Vec<_>>().join(", ")));
-    }
     for s in r.summary {
         text.push_str(s);
         text.push_str("\n\n");
@@ -189,11 +169,11 @@ pub fn review(r: &Review) -> Email {
         text.push_str(&format!("\n{t}"));
     }
     if let Some(n) = &r.note {
-        text.push_str(&format!(" The Reviewer left one note: {n}"));
+        text.push_str(&format!(" One note from the review: {n}"));
     }
     text.push_str(&format!("\n\nReview the changes:\n{}\n\nNothing has reached {repo} on GitHub. The pull request opens only when you say so.", r.review_link));
     text.push_str(&text_foot(&r.links));
-    let preview = format!("The team finished in {repo}. {} files changed. You decide if it becomes a pull request.", r.total_files);
+    let preview = format!("The work in {repo} is done. {} files changed. You decide if it becomes a pull request.", r.total_files);
     with_unsub(email("review", r.to, subject, &preview, body, text, r.workspace_id), &r.links)
 }
 
@@ -204,9 +184,8 @@ pub fn review(r: &Review) -> Email {
 pub struct Ask<'a> {
     pub to: &'a str,
     pub workspace: &'a str,
-    /// "Coder", and its key for the round tag.
+    /// Who asks: "lovecode", or the workspace's own agent.
     pub agent: &'a str,
-    pub agent_key: &'a str,
     pub task: &'a str,
     pub repo: Option<&'a str>,
     pub question: &'a str,
@@ -217,9 +196,9 @@ pub struct Ask<'a> {
     pub workspace_id: Option<Uuid>,
 }
 
-/// "The Coder has a question about <task>".
+/// "lovecode has a question about <task>".
 pub fn ask(a: &Ask) -> Email {
-    let subject = format!("The {} has a question about {}", a.agent, a.task);
+    let subject = format!("{} has a question about {}", a.agent, a.task);
     let repo = a.repo.map(|r| r.rsplit('/').next().unwrap_or(r));
     let head = match repo {
         Some(r) => format!("{} · {} · {}", a.agent, a.task, r),
@@ -241,7 +220,7 @@ pub fn ask(a: &Ask) -> Email {
     list.push_str(&choice(a.answers.len() + 1, "Let me look at the task first", a.task_link, None, true));
     let inner = format!(
         "<div style=\"font-size:13px;line-height:24px;color:{FAINT};margin-bottom:12px\">{}<span style=\"margin-left:8px;vertical-align:middle\">{}</span></div>{}<div style=\"border-left:3px solid {QUOTE};padding:4px 0 4px 14px;margin:4px 0 18px;color:{INK};font-size:15px\">{}</div><div style=\"margin:0 0 16px\">{list}</div>{}",
-        agent(a.agent_key),
+        agent(a.agent),
         esc(&head),
         h2("One decision and I can keep going", "margin-bottom:14px"),
         esc(a.question),
@@ -553,7 +532,6 @@ mod tests {
         let files = vec![("src/webhooks/refunds.ts".to_owned(), 148, 0), ("src/orders/status.ts".to_owned(), 36, 22)];
         let e = review(&Review {
             to: "a@b.example", workspace: "Kirana Labs", title: "Add refund webhooks", repo: "kirana-labs/billing-api", branch: "lc/refund-webhooks",
-            relay: &[("planner", "Planned"), ("coder", "Wrote"), ("tester", "Tested"), ("reviewer", "Reviewed")],
             summary: &["Orders move to Refunded on their own.".into()], files: &files, total_files: 14, added: 590, removed: 70,
             tests: Some("46 tests pass.".into()), note: Some("the retry limit is a constant.".into()),
             review_link: "https://app.example/review/1", task_link: "https://app.example/chat/1", links: links(), workspace_id: None,
@@ -571,12 +549,12 @@ mod tests {
     fn ask_lists_each_answer_with_its_link_and_a_way_into_the_task() {
         let answers = vec![("Move to version 16".to_owned(), "https://api.example/email/answer?t=1".to_owned()), ("Keep 13".to_owned(), "https://api.example/email/answer?t=2".to_owned())];
         let e = ask(&Ask {
-            to: "a@b.example", workspace: "", agent: "Coder", agent_key: "coder", task: "Upgrade to React 19", repo: Some("kirana-labs/dukaan-web"),
+            to: "a@b.example", workspace: "", agent: "lovecode", task: "Upgrade to React 19", repo: Some("kirana-labs/dukaan-web"),
             question: "Should I move to version 16?", answers: &answers, task_link: "https://app.example/chat/1", links: links(), workspace_id: None,
         });
-        assert_eq!(e.subject, "The Coder has a question about Upgrade to React 19");
+        assert_eq!(e.subject, "lovecode has a question about Upgrade to React 19");
         let h = e.html.as_deref().unwrap();
-        assert!(h.contains("Coder · Upgrade to React 19 · dukaan-web"));
+        assert!(h.contains("lovecode · Upgrade to React 19 · dukaan-web"));
         assert!(h.contains("answer?t=1") && h.contains("answer?t=2") && h.contains("Let me look at the task first"));
         assert!(e.text.contains("3  Let me look at the task first"));
     }

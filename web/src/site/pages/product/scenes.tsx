@@ -52,7 +52,6 @@ function Ask(mode: SceneMode) {
           <span className="chip new">
             + lc/upi-checkout <span style={{ opacity: 0.7 }}>from main</span>
           </span>
-          <span className="chip">Team · 4</span>
           <span className="chip">Auto</span>
           <span className="send" aria-hidden="true">
             ↑
@@ -64,12 +63,13 @@ function Ask(mode: SceneMode) {
   )
 }
 
-function PlanRow({ text, who }: { text: React.ReactNode; who: string }) {
+function PlanRow({ text, n }: { text: React.ReactNode; n: number }) {
   return (
     <div className="row">
-      <WhoTag k={who === 'Tester' ? 'test' : 'code'} l={who === 'Tester' ? 'T' : 'C'} />
+      <span className="r" style={{ margin: 0 }}>
+        {n}
+      </span>
       <span className="tx">{text}</span>
-      <span className="r">{who}</span>
     </div>
   )
 }
@@ -79,8 +79,8 @@ function Plan() {
     <div className="scene">
       <div className="u">{SENTENCE}</div>
       <div className="who">
-        <WhoTag k="plan" l="P" />
-        Planner · thought for 6s
+        <WhoTag />
+        Thought for 6s
       </div>
       <div className="card">
         <div className="row">
@@ -96,17 +96,17 @@ function Plan() {
           <b>Plan</b>
           <span className="r">4 parts</span>
         </div>
-        <PlanRow text="Order methods by shipping country" who="Coder 1" />
-        <PlanRow text="UPI field with VPA validation" who="Coder 1" />
+        <PlanRow text="Order methods by shipping country" n={1} />
+        <PlanRow text="UPI field with VPA validation" n={2} />
         <PlanRow
           text={
             <>
               Accept <span className="mono-s">method: "upi"</span> in the order API
             </>
           }
-          who="Coder 2"
+          n={3}
         />
-        <PlanRow text="Cases for India, the US, returning customers" who="Tester" />
+        <PlanRow text="Cases for India, the US, returning customers" n={4} />
       </div>
     </div>
   )
@@ -127,13 +127,12 @@ function Code() {
   return (
     <div className="scene">
       <div className="who">
-        <WhoTag k="code" l="C" />
-        Two Coders working in parallel
+        <WhoTag />
+        Working through the plan
       </div>
       <div className="lanes">
         <div className="card lane">
           <div className="card-h">
-            <WhoTag k="code" l="C1" />
             <b>Checkout UI</b>
           </div>
           <FileRow name="PaymentMethods.tsx" add={118} del={22} />
@@ -145,7 +144,6 @@ function Code() {
         </div>
         <div className="card lane">
           <div className="card-h">
-            <WhoTag k="code" l="C2" />
             <b>Order API</b>
           </div>
           <FileRow name="orders/create.ts" add={41} del={17} />
@@ -177,8 +175,8 @@ function Test() {
   return (
     <div className="scene">
       <div className="who">
-        <WhoTag k="test" l="T" />
-        Tester · ran pnpm test checkout
+        <WhoTag />
+        Ran pnpm test checkout
       </div>
       <div className="term">
         {TEST_RUN.map(([pass, name]) => (
@@ -192,11 +190,11 @@ function Test() {
       <div className="card">
         <div className="row">
           <Xx />
-          <span className="tx">Sent back to Coder 1 with the failing case</span>
+          <span className="tx">Found a case that breaks</span>
           <span className="r">9:30</span>
         </div>
         <div className="row">
-          <WhoTag k="code" l="C" />
+          <Ck />
           <span className="tx">Empty country now shows UPI last</span>
           <span className="r">10:58</span>
         </div>
@@ -216,8 +214,8 @@ function Review() {
   return (
     <div className="scene">
       <div className="who">
-        <WhoTag k="rev" l="R" />
-        Reviewer · read all 9 files
+        <WhoTag />
+        Read all 9 files again
       </div>
       <div className="card">
         <div className="card-h">
@@ -229,7 +227,7 @@ function Review() {
         <DiffLine n={41} sign="−" kind="del" code="  const methods = [card, netbanking]" />
         <DiffLine n={41} sign="+" kind="add" code="  const isIN = country === 'IN'" />
         <div className="note">
-          <WhoTag k="rev" l="R" />
+          <WhoTag />
           <div>
             The rest of this file says <span className="mono-s">inIndia</span>. Rename for consistency.
           </div>
@@ -239,7 +237,7 @@ function Review() {
       <div className="card">
         <div className="row">
           <Ck />
-          <span className="tx">Coder renamed it, tests rerun, 212 passed</span>
+          <span className="tx">Renamed it, tests rerun, 212 passed</span>
           <span className="r">13:40</span>
         </div>
         <div className="row">

@@ -163,26 +163,6 @@ pub async fn open_pull_request(
         return Err(AppError::Conflict("The agent is still working on this task. Open the pull request once it has finished.".into()));
     }
 
-    // The Reviewer guard (Agents page): a task the team worked opens a pull
-    // request only once the Reviewer approved it.
-    let guard_on = super::team::config_any(&state, access.workspace_id, user_id).await?.guards.reviewer_must_approve;
-    if guard_on {
-        use sqlx::Row;
-        let r = sqlx::query(
-            "select review->>'verdict' as verdict, exists(select 1 from runs where conversation_id = $1 and agent_key = 'P') as team
-               from conversations where id = $1",
-        )
-        .bind(id)
-        .fetch_one(&state.db)
-        .await?;
-        let verdict: Option<String> = r.try_get("verdict")?;
-        if r.try_get::<bool, _>("team")? && verdict.as_deref() != Some("approve") {
-            return Err(AppError::Conflict(
-                "The Reviewer hasn't approved this change yet. This workspace asks for the Reviewer's approval before a pull request opens.".into(),
-            ));
-        }
-    }
-
     // The token reaches only this task's repository.
     let gh = super::github_app::token_for_repo(&state, user_id, &task.repo)
         .await?

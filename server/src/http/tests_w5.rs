@@ -321,15 +321,15 @@ async fn failed_runs_leave_a_card_with_a_checkpoint_to_retry_from() {
     // The plan moves on: two steps done, so two checkpoints.
     std::fs::write(root.join("a.txt"), "two\n").unwrap();
     let plan = json!({ "steps": [
-        { "text": "Bump react and its types", "agent": "C", "status": "done" },
-        { "text": "Fix type errors from refs", "agent": "C", "status": "done" },
-        { "text": "Run the full test suite", "agent": "T", "status": "active" }
+        { "text": "Bump react and its types", "status": "done" },
+        { "text": "Fix type errors from refs", "status": "done" },
+        { "text": "Run the full test suite", "status": "active" }
     ] });
     sqlx::query("update conversations set plan = $2 where id = $1").bind(id).bind(&plan).execute(&st.db).await.unwrap();
     crate::agent::states::on_plan(&st.db, id, run, &root, &plan).await.unwrap();
     let n: i64 = sqlx::query_scalar("select count(*) from run_checkpoints where conversation_id = $1 and tree is not null").bind(id).fetch_one(&st.db).await.unwrap();
     assert_eq!(n, 2);
-    // The Tester reported failing checks with a fix, and the run ended.
+    // The checks failed with a fix, and the run ended.
     sqlx::query("update conversations set checks = $2 where id = $1")
         .bind(id)
         .bind(json!({ "status": "failed", "command": "pnpm test", "passed": 418, "failed": 3, "summary": "3 tests in CartDrawer fail: the test library is too old for React 19.", "fix": "Upgrade @testing-library/react to 16", "runId": run }))
@@ -433,7 +433,7 @@ async fn automations_save_list_limits_and_events() {
     let owner = person(&st, "Meera").await;
     let viewer = person(&st, "Vik").await;
     let ws = team(&st, &owner, &[(&viewer, "viewer")]).await;
-    let base = json!({ "trig": "label", "p": "agent:fix", "repo": "billing-api", "br": "main", "ag": "PCTR", "appr": "trig", "instr": "Fix the issue with a test.", "max": 1, "hrs": 2, "dup": true });
+    let base = json!({ "trig": "label", "p": "agent:fix", "repo": "billing-api", "br": "main", "ag": "work", "appr": "trig", "instr": "Fix the issue with a test.", "max": 1, "hrs": 2, "dup": true });
     // Checks repeated from the builder.
     let mut bad = base.clone();
     bad["instr"] = json!(" ");
@@ -726,7 +726,7 @@ async fn notices_review_ask_answer_unsubscribe_weekly_and_budget() {
     .bind(ws)
     .bind(json!([["src/webhooks/refunds.ts", 148, 0], ["src/orders/status.ts", 36, 22]]))
     .bind(json!({ "passed": 46, "failed": 0 }))
-    .bind(json!({ "planner": "done", "coder": "done", "tester": "done", "reviewer": "done" }))
+    .bind(json!({}))
     .execute(&st.db)
     .await
     .unwrap();
@@ -763,7 +763,7 @@ async fn notices_review_ask_answer_unsubscribe_weekly_and_budget() {
     // An agent asks; nobody looks for a while; the email carries one-click answers.
     let run = Uuid::now_v7();
     sqlx::query("insert into runs (id, user_id, conversation_id, status, model) values ($1, $2, $3, 'running', 'm')").bind(run).bind(owner.id).bind(task).execute(&st.db).await.unwrap();
-    let q = crate::agent::team::store_question(&st.db, run, task, Some(ws), owner.id, "coder", "Move to version 16?", &["Yes, move to 16".into(), "Keep 13".into()], &[])
+    let q = crate::agent::team::store_question(&st.db, run, task, Some(ws), owner.id, "main", "Move to version 16?", &["Yes, move to 16".into(), "Keep 13".into()], &[])
         .await
         .unwrap();
     crate::notify::run_due(&st).await.unwrap();
@@ -772,7 +772,7 @@ async fn notices_review_ask_answer_unsubscribe_weekly_and_budget() {
     crate::notify::run_due(&st).await.unwrap();
     let rows = sent("ask", owner.email.clone()).await;
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].get::<String, _>("subject"), "The Coder has a question about Add refund webhooks");
+    assert_eq!(rows[0].get::<String, _>("subject"), "lovecode has a question about Add refund webhooks");
     let text: String = rows[0].get("text_body");
     let link = text.lines().find(|l| l.contains("/email/answer?t=")).unwrap().trim();
     let t = urlencoding::decode(link.split("t=").nth(1).unwrap()).unwrap().into_owned();
@@ -796,7 +796,7 @@ async fn notices_review_ask_answer_unsubscribe_weekly_and_budget() {
     let n: i64 = sqlx::query_scalar("select count(*) from run_questions where id = $1 and answer = 'Yes, move to 16'").bind(q).fetch_one(&st.db).await.unwrap();
     assert_eq!(n, 1);
     // A question answered in the app in time is never emailed.
-    let q2 = crate::agent::team::store_question(&st.db, run, task, Some(ws), owner.id, "tester", "Run the slow tests too?", &[], &[]).await.unwrap();
+    let q2 = crate::agent::team::store_question(&st.db, run, task, Some(ws), owner.id, "main", "Run the slow tests too?", &[], &[]).await.unwrap();
     crate::agent::team::record_answer(&st.db, q2, "No", Some(owner.id)).await.unwrap();
     sqlx::query("update notify_queue set send_after = now() where ref_id = $1").bind(q2).execute(&st.db).await.unwrap();
     crate::notify::run_due(&st).await.unwrap();

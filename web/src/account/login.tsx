@@ -1,3 +1,4 @@
+import { Logo } from '@/components/logo'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ApiError, login } from '@/lib/api'
@@ -267,12 +268,12 @@ function Overnight({ entering }: { entering: boolean }) {
   )
 }
 
-const ICON_CLASS: Record<NightEvent['icon'], string> = { moon: 'ic', done: 'ic tg', P: 'ic tp', T: 'ic tt', R: 'ic tr' }
+const ICON_CLASS: Record<NightEvent['icon'], string> = { moon: 'ic', done: 'ic tg', work: 'ic', ask: 'ic tp' }
 
 function EventIcon({ icon }: { icon: NightEvent['icon'] }) {
   return (
     <span className={ICON_CLASS[icon]}>
-      {icon === 'moon' ? <Moon /> : icon === 'done' ? <Check size={12} stroke={2.2} /> : icon}
+      {icon === 'moon' ? <Moon /> : icon === 'done' ? <Check size={12} stroke={2.2} /> : icon === 'ask' ? '?' : <Logo size={18} />}
     </span>
   )
 }
