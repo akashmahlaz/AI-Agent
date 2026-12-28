@@ -186,9 +186,9 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
         setPending(null)
         setStream(null)
         setActiveRun(null)
-        // Drop ?run= so a reload doesn't replay a finished run.
+        // Drop ?run= so a reload doesn't replay a finished run, keeping ?design= intact.
         if (conversationId && runId) {
-          void navigate({ to: '/chat/$id', params: { id: conversationId }, search: { run: undefined }, replace: true })
+          void navigate({ to: '/chat/$id', params: { id: conversationId }, search: (s) => ({ ...s, run: undefined }), replace: true })
         }
       })
     return () => ctrl.abort()
@@ -328,8 +328,15 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
     refetchInterval: (q) => (!activeRun && q.state.data?.state === 'running' ? 3000 : false),
   })
   const teamAt = teamQ.dataUpdatedAt
+  const wasTeamRunning = useRef(false)
   useEffect(() => {
-    if (conversationId && teamAt && !activeRun && teamQ.data?.state === 'running') void queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+    const isTeamRunning = teamQ.data?.state === 'running'
+    if (conversationId && teamAt && !activeRun && (isTeamRunning || wasTeamRunning.current)) {
+      void queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+      void queryClient.invalidateQueries({ queryKey: ['designs', conversationId] })
+      void queryClient.invalidateQueries({ queryKey: ['design', conversationId] })
+    }
+    wasTeamRunning.current = isTeamRunning
   }, [teamAt, activeRun, conversationId, teamQ.data?.state])
   const openQuestion = !activeRun && teamQ.data?.question ? { ...teamQ.data.question, context: contextLines(teamQ.data.question.context) } : null
   const answer = useMemo<AnswerFn>(

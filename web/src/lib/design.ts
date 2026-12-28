@@ -138,15 +138,20 @@ export function foldDraft(drafts: Record<string, DraftBoard>, d: Record<string, 
 
 const base = (id: string) => `/agent/conversations/${id}`
 
-// Never polled: the run's own stream says when a screen was saved.
+// Keep design queries fresh on mount and tab focus so reopening a task never
+// shows a stale empty canvas after a background run finishes.
 export const designsQuery = (id: string) => ({
   queryKey: ['designs', id] as const,
   queryFn: () => api<{ designs: Design[]; system: DesignSystem | null }>(`${base(id)}/designs`),
+  staleTime: 0,
+  refetchOnWindowFocus: true,
 })
 
 export const designQuery = (id: string, slug: string) => ({
   queryKey: ['design', id, slug] as const,
   queryFn: () => api<DesignFull>(`${base(id)}/designs/${slug}`),
+  staleTime: 0,
+  refetchOnWindowFocus: true,
 })
 
 const send = <T>(path: string, method: string, body: unknown) => api<T>(path, { method, body: JSON.stringify(body) })
