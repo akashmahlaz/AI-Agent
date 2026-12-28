@@ -37,7 +37,9 @@ function TaskPage() {
 function Task({ id }: { id: string }) {
   const { run, design: linked, view } = Route.useSearch()
   const navigate = Route.useNavigate()
-  const { data } = useSuspenseQuery(conversationQuery(id))
+  // Shown at once from the cache, and always checked: the task may have gone
+  // on while another page was open.
+  const { data } = useSuspenseQuery({ ...conversationQuery(id), staleTime: 0 })
   const [panel, setPanel] = useState<'review' | 'files' | null>(null)
   const [focus, setFocus] = useState<{ path?: string; n: number }>()
   const [compact, setCompact] = useState<{ busy: boolean; error?: string }>({ busy: false })

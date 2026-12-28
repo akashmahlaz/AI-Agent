@@ -10,6 +10,8 @@ pub mod gate;
 pub mod git;
 pub mod limits;
 pub mod github;
+pub mod keep_going;
+pub mod model_facts;
 pub mod net_guard;
 pub mod openai;
 pub mod prompt;

@@ -303,7 +303,7 @@ async fn take_inner(db: &PgPool, workspace: Option<Uuid>, conversation: Uuid, ru
         .await?;
     tx.commit().await?;
     publish(db, workspace, conversation, "thread.delivered", json!({ "run": run, "seqs": seqs, "comments": comment_ids, "messageId": message_id })).await;
-    Ok(Some(ChatMessage { role: "user".into(), content: Some(Value::String(text)), name: None, tool_call_id: None, tool_calls: None }))
+    Ok(Some(ChatMessage { reasoning: None, role: "user".into(), content: Some(Value::String(text)), name: None, tool_call_id: None, tool_calls: None }))
 }
 
 // ── A person's edit wins ───────────────────────────────────────────────

@@ -282,13 +282,14 @@ async fn send_anthropic_stream_request(
                 delay_ms: delay.as_millis() as u64,
                 message: "anthropic was rate limited; retried request".to_owned(),
             });
+            let delay = delay.min(super::openai::LONGEST_RATE_WAIT);
             crate::agent::states::rate_wait(delay, "anthropic").await;
             tokio::time::sleep(delay).await;
             crate::agent::states::rate_resumed(delay).await;
             continue;
         }
 
-        return Err(anyhow!("anthropic error {status}: {text}"));
+        return Err(anyhow!("anthropic error {status}{}: {text}", crate::agent::keep_going::retry_after_note(retry_after)));
     }
 
     Err(anyhow!("anthropic error: exhausted retry attempts"))
@@ -301,7 +302,7 @@ fn retry_after_delay(response: &Response) -> Option<Duration> {
         .to_str()
         .ok()?;
     let seconds = value.parse::<f64>().ok()?;
-    Some(Duration::from_secs_f64(seconds.max(0.0)))
+    Some(Duration::from_secs_f64(seconds.clamp(0.0, 86_400.0)))
 }
 
 fn is_connection_reset(err: &reqwest::Error) -> bool {
@@ -506,10 +507,26 @@ fn parse_anthropic_sse(
                         });
                         return;
                     }
+                    // Overload and the like, after the 200.
+                    "error" => {
+                        let kind = data.pointer("/error/type").and_then(Value::as_str).unwrap_or("");
+                        let said = data.pointer("/error/message").and_then(Value::as_str).unwrap_or("the stream failed");
+                        yield Err(match kind {
+                            "overloaded_error" => anyhow!("anthropic error 529: {said}"),
+                            "rate_limit_error" => anyhow!("anthropic error 429: {said}"),
+                            "api_error" => anyhow!("anthropic error 500: {said}"),
+                            "invalid_request_error" => anyhow!("anthropic error 400: {said}"),
+                            "authentication_error" => anyhow!("anthropic error 401: {said}"),
+                            _ => anyhow!("anthropic stream error: {said}"),
+                        });
+                        return;
+                    }
                     _ => {}
                 }
             }
         }
+        // It ended without a message_stop: the reply is not whole.
+        yield Ok(OpenAiEvent::StreamInterrupted { retriable: !emitted_content, message: "the reply broke off before it was finished".to_owned() });
     }
 }
 

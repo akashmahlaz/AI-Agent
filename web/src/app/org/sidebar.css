@@ -29,8 +29,6 @@
 .lcw .side .nv.on { background: var(--sel); color: var(--ink); font-weight: 500; }
 .lcw .side .nv.on svg { color: var(--ink); }
 .lcw .side .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--ink); color: var(--bg); font: 500 11px/18px var(--mono); text-align: center; }
-/* the user line wraps as the design's does ("Owner · Kirana Labs") */
-.lcw .me .who-btn > span:last-child { white-space: normal; }
 /* the design's search is a one-line link; size the input to its text so the
    placeholder sits on the same line */
 .lcw .side .search.tight input { height: auto; line-height: 1.55; }

@@ -1,0 +1,26 @@
+/* The public page of a shared design (public-page.tsx). */
+.kit.dzv { position: relative; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--side); }
+.dzv > header { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 20px; flex: none; background: var(--bg); border-bottom: 1px solid var(--line); }
+.dzv > header a { display: flex; align-items: center; gap: 9px; font: 600 15px var(--sans); letter-spacing: -.02em; color: var(--ink); text-decoration: none; }
+.dzv > header .mark { width: 20px; height: 20px; border-radius: 6px; background: conic-gradient(from 200deg, #ff8a5c, #ff5c8a, #7a8cff, #ffb35c, #ff8a5c); box-shadow: inset 0 0 0 4.5px #fff6; flex: none; }
+.dzv > header b { padding-left: 14px; border-left: 1px solid var(--line2); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dzv > header small { color: var(--faint); font-size: 13px; white-space: nowrap; }
+.dzv-rows { flex: 1; min-height: 0; overflow: auto; padding: 36px clamp(16px, 4vw, 56px) 72px; display: flex; flex-direction: column; gap: 48px; }
+.dzv-rows h2 { margin: 0 0 16px; font: 500 17px var(--sans); letter-spacing: -.01em; }
+.dzv-rows > section { max-width: 1680px; }
+.dzv-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap: 32px 28px; }
+.dzv-row.phones { grid-template-columns: repeat(auto-fill, minmax(min(200px, 44%), 1fr)); }
+.dzv-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; text-align: left; }
+.phones .dzv-card { max-width: 260px; }
+.dzv-card .pic { position: relative; display: block; width: 100%; overflow: hidden; border-radius: 10px; background: #fff; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent), 0 24px 50px -34px #2a1a4a88; transition: box-shadow .2s; }
+.dzv-card.phone .pic { border-radius: 22px; }
+.dzv-card .pic iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; background: #fff; }
+.dzv-card:hover .pic { box-shadow: 0 0 0 2px var(--ink), 0 24px 50px -34px #2a1a4a88; }
+.dzv-card:focus-visible { outline: none; }
+.dzv-card:focus-visible .pic { box-shadow: 0 0 0 3px #3b6cff; }
+.dzv-card .cap { display: flex; align-items: center; gap: 8px; color: var(--faint); font-size: 13.5px; }
+.dzv-card .cap b { flex: 1; font-weight: 500; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dzv-say { flex: 1; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 24px; text-align: center; color: var(--soft); }
+.dzv-say h1 { margin: 0; font: 500 22px var(--sans); letter-spacing: -.02em; color: var(--ink); }
+.dzv-say p { margin: 0; max-width: 46ch; }
+@media (max-width: 640px) { .dzv > header a span, .dzv > header small { display: none; } }

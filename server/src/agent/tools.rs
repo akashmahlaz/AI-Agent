@@ -34,7 +34,8 @@ use uuid::Uuid;
 use super::{github, net_guard};
 
 const MAX_FILE_BYTES: usize = 10_000_000; // 10MB
-const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 300;
+/// Long enough for most checks; a script that hangs costs no more than this.
+const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 120;
 /// Cap on bytes read from any model-chosen URL, so one huge page can't
 /// balloon the server's memory.
 const MAX_FETCH_BYTES: usize = 4_000_000;
@@ -493,7 +494,7 @@ fn all_tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "exec",
-            "Run a shell command in the workspace and wait for it. Long output keeps its start and end.",
+            "Run a shell command in the workspace and wait for it. It is stopped after 120 seconds unless timeout_secs says otherwise: raise it for a slow install, build or test suite. Keep checks you write yourself under 30 seconds. Long output keeps its start and end.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -1344,13 +1345,17 @@ async fn same_name(ws: &Workspace, rel: &str) -> Vec<String> {
     let Some(name) = Path::new(rel).file_name().and_then(|n| n.to_str()).map(str::to_owned) else { return vec![] };
     let ws = ws.clone();
     tokio::task::spawn_blocking(move || {
-        walk(ws.root())
+        let mut near: Vec<String> = walk(ws.root())
             .build()
             .flatten()
             .filter(|e| e.file_type().is_some_and(|t| t.is_file()) && e.file_name().to_str() == Some(&name))
-            .take(5)
+            .take(200)
             .map(|e| rel_path(&ws, e.path()))
-            .collect()
+            .collect();
+        // The nearest to the top first: old copies and fixtures sit deeper.
+        near.sort_by_key(|p| p.matches('/').count());
+        near.truncate(5);
+        near
     })
     .await
     .unwrap_or_default()

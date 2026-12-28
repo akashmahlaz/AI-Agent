@@ -2,7 +2,7 @@
 // or the task thread with the composer docked under it. Holds the run: it
 // starts runs, follows their event stream and stops them.
 import { useFullWidth } from '@/lib/sidebar'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useThrottler } from '@tanstack/react-pacer'
@@ -69,6 +69,8 @@ export interface ChatProps {
 
 interface TeamView {
   state: string
+  /** The run going on now, and how far its reply is already saved as messages. */
+  run?: { id: string; status: string; startedAt: string; savedSeq: number; savedAt: string | null } | null
   question: { id: string; runId: string; agent: string | null; question: string; options: string[]; context: unknown } | null
 }
 
@@ -83,11 +85,27 @@ const loadLevel = (): ReasoningLevel => {
 
 export function Chat({ conversation, runId, extra, counts = null, panel, outbox, designs, onBusy, onEvents, fileOutbox, designing, onDesignMode, canvas, designAbove, afterThread, designSide }: ChatProps) {
   const conversationId = conversation?._id
-  const messages = useMemo(() => conversation?.messages ?? [], [conversation])
+  const stored = useMemo(() => conversation?.messages ?? [], [conversation])
   const navigate = useNavigate()
   const [pending, setPending] = useState<{ prompt: string; design?: DesignRun } | null>(null)
   const [stream, setStream] = useState<StreamState | null>(null)
-  const [activeRun, setActiveRun] = useState<string | null>(runId ?? null)
+  // The run this page follows. A run just started is followed from its first
+  // event; one found going on (the page was left, reloaded, or another tab
+  // started it) from where its reply is saved, so nothing shows twice.
+  const [follow, setFollow] = useState<{ id: string; seq: number; at: number } | null>(() =>
+    runId && !stored.some((m) => m.runId === runId) ? { id: runId, seq: 0, at: 0 } : null,
+  )
+  const activeRun = follow?.id ?? null
+  const setActiveRun = useCallback((id: string) => setFollow({ id, seq: 0, at: 0 }), [])
+  // Runs that ended here: true for good, or when to look at one again that
+  // is still waiting in line.
+  const ended = useRef(new Map<string, true | number>())
+  const [endedAt, setEndedAt] = useState(0)
+  // What the live reply draws isn't drawn from the saved messages too.
+  const messages = useMemo(
+    () => (follow ? stored.filter((m) => m.role === 'user' || m.runId !== follow.id || Date.parse(m.createdAt) <= follow.at) : stored),
+    [stored, follow],
+  )
   // When the current run started, for "Working 12s". A run joined on load
   // started with the last message the user sent.
   const [runStart, setRunStart] = useState(() => {
@@ -152,21 +170,25 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
 
   // Follow the active run's event stream.
   useEffect(() => {
-    if (!activeRun) return
+    if (!follow) return
+    const run = follow
     const ctrl = new AbortController()
+    let over = false
     setStream(emptyStream())
     // Show the task as running in the sidebar (a new task appears there now).
     void queryClient.invalidateQueries({ queryKey: ['runs'] })
     void queryClient.invalidateQueries({ queryKey: conversationsQuery.queryKey })
     followRun(
-      activeRun,
+      run.id,
       (events) => {
         tap.current?.(events)
         buffer.current.push(...events)
         throttler.maybeExecute()
       },
       ctrl.signal,
+      run.seq,
     )
+      .then((end) => (over = end))
       .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Lost the connection to the run'))
       .finally(async () => {
         if (ctrl.signal.aborted) {
@@ -175,7 +197,12 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
           return
         }
         throttler.flush()
-        if (conversationId) await queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+        ended.current.set(run.id, over || Date.now() + 3000)
+        if (conversationId)
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] }),
+            queryClient.invalidateQueries({ queryKey: ['team', conversationId] }),
+          ])
         // The run may have changed files: refresh the panels and the counts.
         if (conversationId)
           void queryClient.invalidateQueries({
@@ -185,14 +212,42 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
         await queryClient.invalidateQueries({ queryKey: conversationsQuery.queryKey })
         setPending(null)
         setStream(null)
-        setActiveRun(null)
+        setFollow(null)
+        setEndedAt(Date.now())
         // Drop ?run= so a reload doesn't replay a finished run, keeping ?design= intact.
         if (conversationId && runId) {
           void navigate({ to: '/chat/$id', params: { id: conversationId }, search: (s) => ({ ...s, run: undefined }), replace: true })
         }
       })
     return () => ctrl.abort()
-  }, [activeRun, conversationId, runId, navigate, throttler])
+  }, [follow, conversationId, runId, navigate, throttler])
+
+  // The task's own state, from the server: the run going on (so a page
+  // opened in the middle of one joins it) and a question still waiting.
+  const teamQ = useQuery({
+    queryKey: ['team', conversationId],
+    queryFn: () => api<TeamView>(`/agent/conversations/${conversationId}/team`),
+    enabled: !!conversationId,
+    staleTime: 0,
+    // Not followed yet but going on, or one just ended: the server may carry
+    // on with another (after a restart).
+    refetchInterval: (q) => (activeRun ? false : q.state.data?.run || q.state.data?.state === 'running' ? 3000 : Date.now() - endedAt < 15_000 ? 2500 : false),
+  })
+  const going = teamQ.data?.run ?? null
+  const seen = going ? ended.current.get(going.id) : undefined
+  // Going on by itself, and not one this page saw end a moment ago.
+  const joining = !follow && going && seen !== true ? going : null
+  const teamAt = teamQ.dataUpdatedAt
+  useEffect(() => {
+    if (!joining || (typeof seen === 'number' && Date.now() < seen)) return
+    // The steps saved since this page last loaded the task.
+    if (conversationId) void queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+    setRunStart(Date.parse(joining.startedAt))
+    setError(null)
+    setFollow({ id: joining.id, seq: joining.savedSeq, at: joining.savedAt ? Date.parse(joining.savedAt) : 0 })
+    // `teamAt` looks again after each answer from the server.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [joining?.id, teamAt, conversationId])
 
   // Files attached to the next message, uploaded as soon as they're picked.
   const [files, setFiles] = useState<Attachment[]>([])
@@ -254,7 +309,11 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
   }
 
   useEffect(preloadMarkdown, [])
-  const busy = !!pending || !!activeRun
+  const busy = !!pending || !!activeRun || !!joining
+  const stop = () => {
+    const id = activeRun ?? joining?.id
+    if (id) void cancelRun(id)
+  }
   useEffect(() => onBusy?.(busy), [busy, onBusy])
   // A sketch from the canvas joins the next message.
   const sentFiles = useRef(0)
@@ -318,26 +377,6 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
     // Sent, and the run is starting.
     return busy ? liveTurns(emptyStream(), true) : null
   }, [stream, busy])
-  // The task's team state: a question still waiting after a reload, and
-  // while the team works on without this page following its stream, the
-  // thread refreshes as the agents save their steps.
-  const teamQ = useQuery({
-    queryKey: ['team', conversationId],
-    queryFn: () => api<TeamView>(`/agent/conversations/${conversationId}/team`),
-    enabled: !!conversationId,
-    refetchInterval: (q) => (!activeRun && q.state.data?.state === 'running' ? 3000 : false),
-  })
-  const teamAt = teamQ.dataUpdatedAt
-  const wasTeamRunning = useRef(false)
-  useEffect(() => {
-    const isTeamRunning = teamQ.data?.state === 'running'
-    if (conversationId && teamAt && !activeRun && (isTeamRunning || wasTeamRunning.current)) {
-      void queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
-      void queryClient.invalidateQueries({ queryKey: ['designs', conversationId] })
-      void queryClient.invalidateQueries({ queryKey: ['design', conversationId] })
-    }
-    wasTeamRunning.current = isTeamRunning
-  }, [teamAt, activeRun, conversationId, teamQ.data?.state])
   const openQuestion = !activeRun && teamQ.data?.question ? { ...teamQ.data.question, context: contextLines(teamQ.data.question.context) } : null
   const answer = useMemo<AnswerFn>(
     () => async (q, a) => {
@@ -349,6 +388,14 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
     },
     [conversationId],
   )
+  // The message box floats over the thread and grows (a long message, drafts,
+  // the build bar): the thread always ends above it.
+  const dock = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return
+    const ro = new ResizeObserver(() => el.parentElement?.style.setProperty('--dock', `${el.offsetHeight}px`))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
   const [seed, setSeed] = useState<{ text: string; n: number }>()
   // New task page: Design on shows the canvas around the box.
   const [newDesign, setNewDesign] = useState<{ on: boolean; text: string }>({ on: false, text: '' })
@@ -394,7 +441,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
       onAttach={attach}
       onRemoveFile={(key) => setFiles((f) => f.filter((x) => x.key !== key))}
       onSend={(p, d) => void send(p, d)}
-      onStop={() => activeRun && void cancelRun(activeRun)}
+      onStop={stop}
       onSteer={
         conversationId && activeRun
           ? (text) =>
@@ -445,11 +492,12 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
           {designing && designSide?.tabs}
           {designing && designSide?.files}
           <div ref={scroller} className={designing && designSide?.files ? 'scroll away' : 'scroll'}>
+            <div className="said">
             <ChatList
               scroller={scroller}
               conversationId={conversationId}
               messages={messages}
-              pending={pending && !messages.some((m) => m.role === 'user' && m.content === pending.prompt) ? pending.prompt : null}
+              pending={pending && messages.findLast((m) => m.role === 'user')?.content !== pending.prompt ? pending.prompt : null}
               live={live}
               busy={busy}
               error={error}
@@ -458,15 +506,18 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
               question={openQuestion}
               onReview={conversation?.repo ? panel?.onReview : undefined}
             />
-            {conversationId && <RunStateCard conversationId={conversationId} busy={busy} wait={stream?.wait} onRun={setActiveRun} />}
+            <div className="after">
+              {conversationId && <RunStateCard conversationId={conversationId} busy={busy} wait={stream?.wait} onRun={setActiveRun} />}
+              {afterThread}
+            </div>
+            </div>
             {conversationId && <SelectionComment id={conversationId} scroller={scroller} />}
-            {afterThread}
           </div>
-          <div className="dock">
+          <div className="dock" ref={dock}>
             {designing &&
               designAbove?.({
                 busy,
-                stop: () => activeRun && void cancelRun(activeRun),
+                stop,
                 seed: (text) => setSeed((x) => ({ text, n: (x?.n ?? 0) + 1 })),
               })}
             {conversationId && <ThreadDock id={conversationId} busy={busy || !!shared.data?.running} />}

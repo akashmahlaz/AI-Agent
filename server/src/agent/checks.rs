@@ -95,6 +95,13 @@ pub fn read(output: &str) -> Option<Check> {
     sum.filter(|c| c.passed + c.failed > 0)
 }
 
+/// Whether a command said no: its exit code did, or a test run it printed
+/// did (a pipe hides the exit code).
+pub fn failed(result: &Value) -> bool {
+    let text = |k: &str| result.get(k).and_then(Value::as_str).unwrap_or("");
+    result.get("exit_code").and_then(Value::as_i64) != Some(0) || read(&format!("{}\n{}", text("stdout"), text("stderr"))).is_some_and(|c| c.failed > 0)
+}
+
 /// Stores what a command said about the tests, when it was a test run.
 pub async fn record(db: &PgPool, conversation: Uuid, run: Uuid, workspace: Option<Uuid>, input: &Value, result: &Value) -> Result<()> {
     let text = |k: &str| result.get(k).and_then(Value::as_str).unwrap_or("");

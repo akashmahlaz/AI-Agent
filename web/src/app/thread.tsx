@@ -31,6 +31,13 @@ type Row =
   | { key: string; kind: 'live'; turn: LiveTurn }
   | { key: string; kind: 'worked'; ms: number }
   | { key: string; kind: 'error'; text: string }
+  /** The server restarted here and the work went on by itself. */
+  | { key: string; kind: 'resumed' }
+
+// What the server writes around a restart (agent/recovery.rs): for the agent
+// to read, one quiet line for the person.
+const RESUME_PROMPT = 'The server restarted while you were working.'
+const RESUME_NOTE = 'The server restarted while the agents worked. They pick up'
 
 export interface ChatActions {
   confirm: (id: string, choice: string) => void
@@ -152,6 +159,14 @@ export function ChatList(props: {
         replies.push(m)
         continue
       }
+      if (m.role === 'user' && m.content.startsWith(RESUME_PROMPT)) {
+        const last = replies.at(-1)
+        if (last) replies[replies.length - 1] = { ...last, parts: last.parts.filter((p) => !(p.type === 'stream-error' && String(p.message ?? '').startsWith(RESUME_NOTE))) }
+        close(false)
+        r.push({ key: m._id, kind: 'resumed' })
+        userAt = Date.parse(m.createdAt)
+        continue
+      }
       close(false)
       if (m.role === 'system') r.push({ key: m._id, kind: 'summary', text: m.content })
       else {
@@ -194,36 +209,45 @@ export function ChatList(props: {
     estimateSize: () => 120,
     getItemKey: (index) => rows[index]!.key,
     paddingStart: narrow ? 20 : 28,
-    // Room under the last message for the composer that floats over it.
-    paddingEnd: 200,
-    scrollPaddingEnd: 178,
-    anchorTo: 'end',
-    followOnAppend: true,
-    scrollEndThreshold: 80,
+    // The room for the message box under it is .said's padding (chat.css).
+    paddingEnd: 8,
     overscan: 6,
   })
 
+  const stick = useRef(true)
   // Open each conversation at its latest message.
   const opened = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (rows.length === 0 || opened.current === conversationId) return
     opened.current = conversationId
-    virtualizer.scrollToIndex(rows.length - 1, { align: 'end' })
-  }, [conversationId, rows.length, virtualizer])
+    stick.current = true
+    if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight
+  }, [conversationId, rows.length, scroller])
 
   // Stay at the bottom while rows arrive, are measured and a reply grows,
   // unless the user scrolled up. A click inside (opening a tool row, say)
   // stops following until the view is scrolled back down; sending a
   // message always comes back down.
-  const stick = useRef(true)
   useEffect(() => {
     const el = scroller.current
     if (!el) return
-    const onScroll = () => (stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120)
+    // Only the person's own move up lets go: rows being measured and the
+    // column changing its width move the view too.
+    let top = el.scrollTop
+    let hand = 0
+    const byHand = () => (hand = Date.now())
+    const onScroll = () => {
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) stick.current = true
+      else if (el.scrollTop < top - 1 && Date.now() - hand < 600) stick.current = false
+      top = el.scrollTop
+    }
+    const hands = ['wheel', 'touchmove', 'keydown'] as const
+    for (const h of hands) el.addEventListener(h, byHand, { passive: true })
     const onDown = () => (stick.current = false)
     el.addEventListener('scroll', onScroll, { passive: true })
     el.addEventListener('pointerdown', onDown)
     return () => {
+      for (const h of hands) el.removeEventListener(h, byHand)
       el.removeEventListener('scroll', onScroll)
       el.removeEventListener('pointerdown', onDown)
     }
@@ -237,6 +261,17 @@ export function ChatList(props: {
     const el = scroller.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
   }, [scroller, rows.length, total])
+  // A card under the thread and a taller message box count too.
+  useEffect(() => {
+    const el = scroller.current
+    const all = el?.firstElementChild
+    if (!el || !all) return
+    const ro = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight
+    })
+    ro.observe(all, { box: 'border-box' })
+    return () => ro.disconnect()
+  }, [scroller])
 
   return (
     <div className="thread">
@@ -277,6 +312,8 @@ export function ChatList(props: {
                 />
               ) : row.kind === 'worked' ? (
                 <div className="worked">Worked for {duration(row.ms)}</div>
+              ) : row.kind === 'resumed' ? (
+                <div className="worked">The server restarted here. The work went on from where it stopped.</div>
               ) : (
                 <ErrorLine text={row.text} />
               )}

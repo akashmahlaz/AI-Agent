@@ -67,7 +67,7 @@ export function Reasoning({ block, live }: { block: Extract<Block, { kind: 'reas
   const key = reasonKey(block.text)
   if (live && block.ms !== undefined) reasonMs.set(key, block.ms)
   const ms = live ? block.ms : reasonMs.get(key)
-  const label = ms === undefined ? 'Thought' : `Thought for ${duration(ms)}`
+  const label = ms === undefined || ms < 1000 ? 'Thought' : `Thought for ${duration(ms)}`
   if (!block.text.trim())
     return ms === undefined ? null : (
       <Step icon={<Ic.Spark />}>

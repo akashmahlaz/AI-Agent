@@ -42,8 +42,16 @@ pub fn forget(run: Uuid) {
     RUN_SECRETS.remove(&run);
 }
 
+/// What stands in for a NUL character, so it can still be seen.
+pub const NUL: &str = "\u{2400}";
+
 /// The text with every secret replaced. Borrowed back when there is none.
 pub fn text<'a>(run: Option<Uuid>, s: &'a str) -> std::borrow::Cow<'a, str> {
+    // Postgres can't store a NUL in text or JSON: one in a file or a
+    // command's output would fail the save and end the run.
+    if s.contains('\0') {
+        return std::borrow::Cow::Owned(text(run, &s.replace('\0', NUL)).into_owned());
+    }
     let own = run.and_then(|r| RUN_SECRETS.get(&r));
     let has_own = own.as_ref().is_some_and(|l| l.iter().any(|v| s.contains(v.as_str())));
     if !has_own && !PATTERNS.is_match(s) {
@@ -69,7 +77,12 @@ pub fn value(run: Option<Uuid>, v: &mut Value) {
             }
         }
         Value::Array(a) => a.iter_mut().for_each(|x| value(run, x)),
-        Value::Object(o) => o.values_mut().for_each(|x| value(run, x)),
+        Value::Object(o) => {
+            if o.keys().any(|k| k.contains('\0')) {
+                *o = std::mem::take(o).into_iter().map(|(k, v)| (k.replace('\0', NUL), v)).collect();
+            }
+            o.values_mut().for_each(|x| value(run, x));
+        }
         _ => {}
     }
 }
@@ -97,6 +110,10 @@ mod tests {
         assert_eq!(out.matches(SEALED).count(), 3);
         assert_eq!(count(Some(run), s), 3);
         assert!(matches!(text(Some(run), "nothing here"), std::borrow::Cow::Borrowed(_)));
+        // A NUL is made visible, wherever it stands.
+        let mut v = serde_json::json!({ "a\0": ["x\0y"] });
+        value(None, &mut v);
+        assert_eq!(v, serde_json::json!({ "a\u{2400}": ["x\u{2400}y"] }));
         let mut v = serde_json::json!({ "a": ["AKIAABCDEFGHIJKLMNOP"], "b": 1 });
         value(None, &mut v);
         assert_eq!(v["a"][0], SEALED);

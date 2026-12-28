@@ -521,13 +521,18 @@ fn write_handoff(ws: &Workspace, m: &Manifest, id: &str) -> Result<()> {
 }
 
 pub fn tool_definitions() -> Vec<Value> {
-    let artboards = json!({ "type": "array", "maxItems": 8, "items": { "type": "object", "additionalProperties": false, "required": ["name", "html"], "properties": {
+    let artboards = json!({ "type": "array", "maxItems": 8, "items": { "type": "object", "additionalProperties": false, "required": ["name"], "properties": {
                     "id": { "type": "string", "description": "Stable id (lower-case-dashed). Reuse it to update an artboard." },
                     "name": { "type": "string", "description": "Short option name, e.g. 'A · Calm editorial'." },
                     "device": { "type": "string", "enum": ["desktop", "tablet", "mobile", "watch", "poster"] },
                     "width": { "type": "integer" },
                     "height": { "type": "integer" },
-                    "html": { "type": "string" },
+                    "html": { "type": "string", "description": "The complete page. For a new artboard, or when most of one changes." },
+                    "edits": { "type": "array", "description": "Instead of html, small changes to an artboard already on the canvas: each replaces text copied exactly from its saved file. Far quicker than sending the page again.", "items": { "type": "object", "additionalProperties": false, "required": ["old_text", "new_text"], "properties": {
+                        "old_text": { "type": "string", "description": "Must occur once in the page, unless all is true." },
+                        "new_text": { "type": "string" },
+                        "all": { "type": "boolean", "description": "Replace every place it occurs." }
+                    } } },
                     "notes": { "type": "string", "description": "The idea behind this option and its trade-off, one or two lines." },
                     "group": { "type": "string", "description": "The canvas row it belongs to, e.g. 'Flow' or 'Options for Pay'." },
                     "links": { "type": "array", "description": "The screens it leads to in the flow: drawn as arrows, followed in Prototype.", "items": { "type": "object", "additionalProperties": false, "required": ["to"], "properties": {
@@ -565,7 +570,7 @@ pub fn tool_definitions() -> Vec<Value> {
         } }),
         json!({ "type": "function", "function": {
             "name": "finish_design",
-            "description": "Run the design compiler on the saved canvas and mark the design complete. Checks that all planned screens exist, all screen-to-screen links resolve, HTML/CSS is complete, and no fixed-width overflow traps exist. Call this after drawing your last screen and before writing your final summary.",
+            "description": "Run the design compiler on the saved canvas and mark the design complete. Checks that all planned screens exist, all screen-to-screen links resolve, HTML/CSS is complete, and, in a real browser, that nothing overflows its screen or overlaps other text. Call this after drawing your last screen and before writing your final summary.",
             "parameters": { "type": "object", "additionalProperties": false, "required": ["slug"], "properties": {
                 "slug": { "type": "string", "description": "The canvas slug to verify and finish." },
                 "summary": { "type": "string", "description": "Optional 2-3 sentence summary of what you drew." }
@@ -640,7 +645,10 @@ struct ArtIn {
     width: Option<u32>,
     #[serde(default)]
     height: Option<u32>,
+    #[serde(default)]
     html: String,
+    #[serde(default)]
+    edits: Vec<PageEdit>,
     #[serde(default)]
     notes: Option<String>,
     #[serde(default)]
@@ -649,8 +657,36 @@ struct ArtIn {
     links: Option<Vec<Link>>,
 }
 
+#[derive(Deserialize)]
+struct PageEdit {
+    old_text: String,
+    new_text: String,
+    #[serde(default)]
+    all: bool,
+}
+
+/// The artboard's saved page with its edits applied; all of them or none.
+fn edited(d: &Path, a: &ArtIn) -> Result<String> {
+    let id = slugify(a.id.as_deref().unwrap_or(&a.name));
+    let Ok(mut page) = std::fs::read_to_string(d.join(format!("{id}.html"))) else {
+        bail!("artboard `{id}` isn't on the canvas yet: send its complete html");
+    };
+    for e in &a.edits {
+        let found = if e.old_text.is_empty() { 0 } else { page.matches(&e.old_text).count() };
+        let start: String = e.old_text.chars().take(80).collect();
+        match found {
+            0 => bail!("artboard `{id}`: \"{start}\" isn't in the page. Read its file and copy the text exactly. Nothing was changed."),
+            1 => {}
+            n if !e.all => bail!("artboard `{id}`: \"{start}\" is in the page {n} times. Copy more of the text around it, or set all. Nothing was changed."),
+            _ => {}
+        }
+        page = page.replace(&e.old_text, &e.new_text);
+    }
+    Ok(page)
+}
+
 fn canvas(ws: &Workspace, input: &Value) -> Result<Value> {
-    let args: CanvasArgs = serde_json::from_value(input.clone())?;
+    let mut args: CanvasArgs = serde_json::from_value(input.clone())?;
     if args.artboards.is_empty() || args.artboards.len() > MAX_ARTBOARDS {
         bail!("draw 1 to {MAX_ARTBOARDS} artboards");
     }
@@ -659,6 +695,16 @@ fn canvas(ws: &Workspace, input: &Value) -> Result<Value> {
         None => slugify(&args.title),
     };
     let d = dir(ws, &slug)?;
+    let replace = args.mode.as_deref() == Some("replace");
+    // Before anything is written, so a change that can't be made leaves the
+    // canvas as it was. An artboard sent without a page keeps the one it has.
+    for a in args.artboards.iter_mut().filter(|a| a.html.is_empty()) {
+        if replace {
+            bail!("replace starts the canvas over: artboard {} needs its complete html", a.name);
+        }
+        a.html = edited(&d, a)?;
+        a.id.get_or_insert_with(|| slugify(&a.name));
+    }
     let now = Utc::now().to_rfc3339();
     let mut m = match read_manifest(ws, &slug) {
         Ok(m) => m,
@@ -666,11 +712,13 @@ fn canvas(ws: &Workspace, input: &Value) -> Result<Value> {
     };
     snapshot(ws, &mut m, "agent")?;
     std::fs::create_dir_all(&d)?;
-    m.title = args.title.chars().take(120).collect();
-    if let Some(b) = args.brief {
+    // A later call names its own small change; the design keeps its name.
+    if replace || m.title.is_empty() {
+        m.title = args.title.chars().take(120).collect();
+    }
+    if let Some(b) = args.brief.filter(|_| replace || m.brief.is_empty()) {
         m.brief = b.chars().take(600).collect();
     }
-    let replace = args.mode.as_deref() == Some("replace");
     if replace {
         for old in &m.artboards {
             let _ = std::fs::remove_file(d.join(format!("{}.html", old.id)));
@@ -708,24 +756,27 @@ fn canvas(ws: &Workspace, input: &Value) -> Result<Value> {
                 id
             }
         };
-        let device = a.device.unwrap_or_else(|| "desktop".into());
-        let (dw, dh) = device_size(&device);
+        // What a call leaves out stays as it is: its size, its row, its arrows.
+        let was = m.artboards.iter().find(|x| x.id == id).cloned().unwrap_or_default();
+        let same_device = a.device.as_deref().is_none_or(|d| d == was.device);
+        let device = a.device.or(Some(was.device).filter(|d| !d.is_empty())).unwrap_or_else(|| "desktop".into());
+        let (dw, dh) = if same_device && was.width > 0 && was.height > 0 { (was.width, was.height) } else { device_size(&device) };
         let board = Artboard {
             id: id.clone(),
             name: if a.name.trim().is_empty() { format!("Option {}", i + 1) } else { a.name.chars().take(60).collect() },
             width: a.width.filter(|w| (120..=4000).contains(w)).unwrap_or(dw),
             height: a.height.filter(|h| (120..=8000).contains(h)).unwrap_or(dh),
             device,
-            notes: a.notes.unwrap_or_default().chars().take(600).collect(),
-            group: a.group.unwrap_or_default().chars().take(60).collect(),
-            links: a
-                .links
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|l| valid_slug(&slugify(&l.to)))
-                .take(8)
-                .map(|l| Link { to: slugify(&l.to), label: l.label.chars().take(40).collect() })
-                .collect(),
+            notes: a.notes.map_or(was.notes, |n| n.chars().take(600).collect()),
+            group: a.group.map_or(was.group, |g| g.chars().take(60).collect()),
+            links: a.links.map_or(was.links, |links| {
+                links
+                    .into_iter()
+                    .filter(|l| valid_slug(&slugify(&l.to)))
+                    .take(8)
+                    .map(|l| Link { to: slugify(&l.to), label: l.label.chars().take(40).collect() })
+                    .collect()
+            }),
         };
         std::fs::write(d.join(format!("{id}.html")), a.html)?;
         match m.artboards.iter_mut().find(|x| x.id == id) {
@@ -796,6 +847,11 @@ pub fn audit(ws: &Workspace, slug: &str, min_screens: usize, pending_plan_steps:
     let d = dir(ws, slug)?;
     let mut errors: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
+    let system = ws.resolve(SYSTEM_FILE).ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default().to_ascii_lowercase();
+    let no_row: Vec<&str> = m.artboards.iter().filter(|a| a.group.trim().is_empty()).map(|a| a.id.as_str()).collect();
+    if !no_row.is_empty() && no_row.len() < m.artboards.len() {
+        errors.push(format!("{} not in any row while the other screens are. Send the artboard again with only its id, name and `group` (no html).", no_row.join(", ")));
+    }
 
     if pending_plan_steps > 0 {
         errors.push(format!(
@@ -857,6 +913,9 @@ pub fn audit(ws: &Workspace, slug: &str, min_screens: usize, pending_plan_steps:
                 a.name, a.id
             ));
         }
+        let (filler, soft) = template_tells(&a.id, trimmed, &system);
+        errors.extend(filler);
+        warnings.extend(soft);
         if a.width <= 500 {
             for cap in FIXED_WIDTH_RE.captures_iter(trimmed) {
                 if let Some(px) = cap.get(1).and_then(|g| g.as_str().parse::<u32>().ok()) {
@@ -872,15 +931,13 @@ pub fn audit(ws: &Workspace, slug: &str, min_screens: usize, pending_plan_steps:
         }
     }
 
-    // Optional headless DOM geometry audit (overflow, overlapping text).
-    // Runs only when Node + Playwright are available on the host; degrades cleanly otherwise.
+    // The screens as a browser draws them: overflow, overlapping text.
     let dom_audit = if errors.is_empty() && !m.artboards.is_empty() {
         browser_dom_audit(&d, &m.artboards)
     } else {
         DomAuditOutcome::default()
     };
     errors.extend(dom_audit.errors);
-    warnings.extend(dom_audit.warnings);
 
     let ok = errors.is_empty();
     Ok(json!({
@@ -890,7 +947,9 @@ pub fn audit(ws: &Workspace, slug: &str, min_screens: usize, pending_plan_steps:
         "domChecked": dom_audit.checked,
         "errors": errors,
         "warnings": warnings,
-        "note": if ok {
+        "note": if ok && !warnings.is_empty() {
+            "Design verification passed. Fix a warning only if it is a real flaw here, then write your concise 2-3 sentence summary."
+        } else if ok {
             "Design verification passed. Write your concise 2-3 sentence summary now."
         } else {
             "Design verification failed. Fix every item in `errors` using `design_canvas` / `update_plan`, then call `finish_design` again."
@@ -902,143 +961,122 @@ pub fn audit(ws: &Workspace, slug: &str, min_screens: usize, pending_plan_steps:
 struct DomAuditOutcome {
     checked: bool,
     errors: Vec<String>,
-    warnings: Vec<String>,
 }
 
-/// Baseline-free headless browser DOM geometry check: catches horizontal
-/// overflow and overlapping visible text rects. Skips silently if Node or
-/// Playwright is not installed on the server.
+/// Chrome or Chromium on this computer.
+fn browser() -> Option<PathBuf> {
+    let known = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"];
+    std::env::var_os("CHROME_BIN")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(known.iter().map(PathBuf::from))
+        .chain(std::env::var_os("PATH").iter().flat_map(std::env::split_paths).flat_map(|d| ["google-chrome", "chromium", "chromium-browser", "chrome-headless-shell"].map(|n| d.join(n))))
+        .find(|p| p.is_file())
+}
+
+/// Opens the saved screens in a headless browser and measures them: a page
+/// wider than its screen, words drawn over other words. The screens run no
+/// script. Without a browser on the computer it says so and checks nothing.
 fn browser_dom_audit(canvas_dir: &Path, artboards: &[Artboard]) -> DomAuditOutcome {
-    const SCRIPT: &str = r#"
-const fs = require('fs');
-const path = require('path');
-const { pathToFileURL } = require('url');
-(async () => {
-  let pw;
-  try { pw = require('playwright'); } catch {
-    try { pw = require('playwright-core'); } catch {
-      console.log(JSON.stringify({ checked: false, errors: [], warnings: [] }));
-      return;
+    let Some(chrome) = browser() else {
+        tracing::warn!("no Chrome or Chromium found; design layouts aren't checked (set CHROME_BIN)");
+        return DomAuditOutcome::default();
+    };
+    let tmp = std::env::temp_dir().join(format!("lc-design-{}", uuid::Uuid::new_v4().simple()));
+    let errors = measure(&chrome, &tmp, canvas_dir, artboards);
+    let _ = std::fs::remove_dir_all(&tmp);
+    match errors {
+        Ok(errors) => DomAuditOutcome { checked: true, errors },
+        Err(err) => {
+            tracing::warn!(%err, "the design layout check didn't run");
+            DomAuditOutcome::default()
+        }
     }
-  }
-  const dir = process.argv[1];
-  const boards = JSON.parse(process.argv[2] || '[]');
-  const chromePaths = [
-    process.env.CHROME_BIN,
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-    '/usr/bin/google-chrome',
-  ].filter((p) => p && fs.existsSync(p));
-  let browser;
-  try {
-    browser = await pw.chromium.launch({
-      headless: true,
-      ...(chromePaths[0] ? { executablePath: chromePaths[0] } : {}),
-      args: ['--no-sandbox', '--disable-setuid-sandbox'],
-    });
-  } catch {
-    console.log(JSON.stringify({ checked: false, errors: [], warnings: [] }));
-    return;
-  }
-  const errors = [];
-  const warnings = [];
-  try {
-    for (const b of boards) {
-      const file = path.join(dir, `${b.id}.html`);
-      if (!fs.existsSync(file)) continue;
-      const page = await browser.newPage({ viewport: { width: b.width || 1280, height: b.height || 800 } });
-      try {
-        await page.goto(pathToFileURL(file).href, { waitUntil: 'load', timeout: 4000 });
-        await page.evaluate(() => document.fonts ? document.fonts.ready : Promise.resolve());
-        const res = await page.evaluate((vw) => {
-          const ovf = Math.round(document.documentElement.scrollWidth - vw);
-          const textEls = [];
-          const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
-          let node;
-          const seen = new Set();
-          while ((node = walker.nextNode())) {
-            if (!node.nodeValue || !node.nodeValue.trim()) continue;
-            const el = node.parentElement;
-            if (!el || seen.has(el)) continue;
-            seen.add(el);
-            const st = getComputedStyle(el);
-            if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) < 0.05) continue;
-            const r = el.getBoundingClientRect();
-            if (r.width < 2 || r.height < 2) continue;
-            textEls.push({ el, r, text: (el.innerText || '').trim().slice(0, 32), tag: el.tagName.toLowerCase() });
-          }
-          const overlaps = [];
-          for (let i = 0; i < textEls.length && overlaps.length < 3; i++) {
-            for (let j = i + 1; j < textEls.length && overlaps.length < 3; j++) {
-              const a = textEls[i], c = textEls[j];
-              if (a.el.contains(c.el) || c.el.contains(a.el)) continue;
-              const ox = Math.min(a.r.right, c.r.right) - Math.max(a.r.left, c.r.left);
-              const oy = Math.min(a.r.bottom, c.r.bottom) - Math.max(a.r.top, c.r.top);
-              if (ox > 8 && oy > 6) {
-                overlaps.push(`"${a.text}" (${a.tag}) overlaps "${c.text}" (${c.tag})`);
-              }
+}
+
+fn measure(chrome: &Path, tmp: &Path, canvas_dir: &Path, artboards: &[Artboard]) -> Result<Vec<String>> {
+    std::fs::create_dir_all(tmp)?;
+    let boards: Vec<Value> = artboards
+        .iter()
+        .filter_map(|a| {
+            let html = std::fs::read_to_string(canvas_dir.join(format!("{}.html", a.id))).ok()?;
+            Some(json!({ "id": a.id, "width": a.width.max(120), "height": a.height.max(120), "html": html }))
+        })
+        .collect();
+    // Inside a script, `<` could end it early.
+    let data = serde_json::to_string(&boards)?.replace('<', "\\u003c");
+    let page = tmp.join("check.html");
+    std::fs::write(&page, format!("<!doctype html><meta charset=\"utf-8\"><body><script>const BOARDS={data};\n{}</script>", include_str!("design_check.js")))?;
+    let out = tmp.join("out.html");
+    let mut cmd = std::process::Command::new(chrome);
+    cmd.args(["--headless=new", "--disable-gpu", "--no-first-run", "--mute-audio", "--hide-scrollbars", "--window-size=1600,1200", "--virtual-time-budget=20000", "--dump-dom"])
+        .arg(format!("--user-data-dir={}", tmp.join("profile").display()));
+    // Chrome won't start its sandbox as root, which is how containers run.
+    if std::env::var("USER").is_ok_and(|u| u == "root") || std::env::var("HOME").is_ok_and(|h| h == "/root") {
+        cmd.arg("--no-sandbox");
+    }
+    let mut child = cmd
+        .arg(&page)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::fs::File::create(&out)?)
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    // Some versions stay open after printing: the answer is what ends the wait.
+    let started = std::time::Instant::now();
+    let answer = loop {
+        let ended = child.try_wait()?.is_some();
+        let text = std::fs::read_to_string(&out).unwrap_or_default();
+        if let Some(found) = text.split("LCCHECK:").nth(1).and_then(|t| t.split_once(":END")) {
+            break Some(found.0.to_owned());
+        }
+        if ended || started.elapsed().as_secs() > 45 {
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    let answer = answer.ok_or_else(|| anyhow!("the browser gave no answer"))?;
+    Ok(serde_json::from_str(&percent_decode(&answer))?)
+}
+
+/// Undoes the browser's encodeURIComponent.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match (b[i], s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())) {
+            (b'%', Some(v)) => {
+                out.push(v);
+                i += 3;
             }
-          }
-          return { ovf, overlaps };
-        }, b.width || 1280);
-        if (res.ovf > 12) {
-          errors.push(`Artboard \`${b.id}\` overflows horizontally by ${res.ovf}px at ${b.width}px viewport. Fix layout/widths so scrollWidth fits within ${b.width}px.`);
-        } else if (res.ovf > 3) {
-          warnings.push(`Artboard \`${b.id}\` has minor horizontal overflow (${res.ovf}px).`);
+            (c, _) => {
+                out.push(c);
+                i += 1;
+            }
         }
-        for (const msg of res.overlaps) {
-          errors.push(`Artboard \`${b.id}\` has overlapping text: ${msg}. Fix spacing/positioning so elements do not collide.`);
-        }
-      } finally {
-        await page.close();
-      }
     }
-  } finally {
-    await browser.close();
-  }
-  console.log(JSON.stringify({ checked: true, errors, warnings }));
-})().catch(() => {
-  console.log(JSON.stringify({ checked: false, errors: [], warnings: [] }));
-});
-"#;
+    String::from_utf8_lossy(&out).into_owned()
+}
 
-    let payload = serde_json::to_string(
-        &artboards
-            .iter()
-            .map(|a| json!({ "id": a.id, "width": a.width, "height": a.height }))
-            .collect::<Vec<_>>(),
-    )
-    .unwrap_or_else(|_| "[]".to_owned());
+static LOREM_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)lorem ipsum|dolor sit amet|\bfeature (one|two|three)\b").unwrap());
+static ICON_EMOJI_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<(?:h[1-6]|button)\b[^>]*>[^<]{0,80}[\x{1F300}-\x{1FAFF}\x{2728}\x{26A1}]").unwrap());
+static STOCK_ACCENT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)#(?:6366f1|4f46e5|4338ca|3730a3|8b5cf6|7c3aed|a855f7)\b").unwrap());
 
-    let output = std::process::Command::new("node")
-        .arg("-e")
-        .arg(SCRIPT)
-        .arg(canvas_dir)
-        .arg(payload)
-        .output();
-
-    let Ok(out) = output else {
-        return DomAuditOutcome::default();
-    };
-    if !out.status.success() {
-        return DomAuditOutcome::default();
+/// What makes a screen look like a template: filler words (must go), and
+/// stock colors and emoji as icons (worth a second look). `system` is the
+/// product's own design system, whose colors are always fine.
+fn template_tells(id: &str, html: &str, system: &str) -> (Option<String>, Vec<String>) {
+    let filler = LOREM_RE.find(html).map(|m| format!("Artboard `{id}` has filler text (\"{}\"). Write the real words.", m.as_str()));
+    let mut soft = Vec::new();
+    if let Some(m) = STOCK_ACCENT_RE.find(html).filter(|m| !system.contains(&m.as_str().to_ascii_lowercase())) {
+        soft.push(format!("Artboard `{id}` uses the stock indigo {}. Unless the person asked for it, use a color this product owns.", m.as_str()));
     }
-    let Ok(parsed) = serde_json::from_slice::<Value>(&out.stdout) else {
-        return DomAuditOutcome::default();
-    };
-    let checked = parsed.get("checked").and_then(Value::as_bool).unwrap_or(false);
-    let errors = parsed
-        .get("errors")
-        .and_then(Value::as_array)
-        .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-        .unwrap_or_default();
-    let warnings = parsed
-        .get("warnings")
-        .and_then(Value::as_array)
-        .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-        .unwrap_or_default();
-    DomAuditOutcome { checked, errors, warnings }
+    if ICON_EMOJI_RE.is_match(html) {
+        soft.push(format!("Artboard `{id}` uses an emoji as an icon in a title or button. A simple line SVG looks finished."));
+    }
+    (filler, soft)
 }
 
 /// Comments the person left on the canvas that no run has handled, marked
@@ -1104,16 +1142,25 @@ pub fn prompt(req: &DesignReq, ws: &Workspace, has_repo: bool) -> String {
                  The person watches the canvas while you draw, so call `design_canvas` once per artboard, in the order a person meets the screens, with mode merge and the same slug every time. \
                  Put each artboard in a `group` (a canvas row such as \"Flow\" or \"Options for Pay\"), and set `links` to the screens it leads to so the canvas draws the flow. \
                  On every element that leads to another screen (a button, a card, a tab), add `data-go=\"<artboard id>\"` so the person can tap through it when they press Play. Everything fits its screen: no text overlaps, is cut off or runs past the edge, and a fixed bottom bar leaves room above it. Use real <input> and <button> elements so fields take typing, and put `data-go` on a form too when submitting it moves on. \
+                 Think in decisions, not in markup: settle the look and what each screen shows in a few lines, then draw. Never write a page's HTML or CSS in your thoughts and never measure text there: the canvas checks every page in a real browser and tells you what overlaps or runs over. \
                  Keep each artboard compact, under about 12,000 characters of HTML, so one call always fits in a reply: one short <style> block, no repeated inline styles, no long SVG paths. If a call is cut off or fails, draw that artboard again, shorter, and go on with the rest. \
                  {kind}\n"
             ));
             if action == "refine" {
                 let slug = req.slug.clone().unwrap_or_default();
                 text.push_str(&format!(
-                    "Refine the existing design `{slug}`: read its design.json and artboards under `{ROOT}/{slug}/`, change only what is asked, and write back with mode merge and the same slug and artboard ids. Send only the artboards you change. \
+                    "Refine the existing design `{slug}`: read the artboards you need (each is `{ROOT}/{slug}/<artboard id>.html`; older copies under `versions/` are history, don't work from them), change only what is asked, and write back with mode merge and the same slug and artboard ids. Send only the artboards you change, and for anything short of a new look send `edits`, not the whole page: a new color, a changed line, a `data-go` on a menu entry. \
+                     If they ask for more screens, draw each as a new artboard with its own new id, the same device and size as the screens it belongs with, in the look the design already has. Put it in the `group` (row) it belongs to, or a new row with a short name when it is a new topic, and link it to and from the screens around it. \
                      The person may have edited text on a screen or tuned its tweaks by hand: keep those changes. A picture attached to the message may be a sketch drawn over a screen in pink: read the strokes as where and what to change. \
                      When you're done, say in one or two plain sentences what you changed."
                 ));
+                if let Ok(m) = read_manifest(ws, &slug) {
+                    text.push_str("\nThe screens as they are now:\n");
+                    for a in m.artboards.iter().take(60) {
+                        let to: Vec<&str> = a.links.iter().map(|l| l.to.as_str()).collect();
+                        text.push_str(&format!("- `{}` \"{}\", {}×{}, row \"{}\"{}\n", a.id, a.name.replace('\n', " "), a.width, a.height, a.group.replace('\n', " "), if to.is_empty() { String::new() } else { format!(", leads to {}", to.join(", ")) }));
+                    }
+                }
                 if let (Some(aid), Some(sel)) = (req.artboard.as_deref(), req.element.as_deref()) {
                     text.push_str(&format!(
                         "\nThe person pointed at one element: `{}` ({}) on artboard `{aid}`. Change only that element, keep everything else on every artboard exactly as it is, and redraw only artboard `{aid}`.",
@@ -1421,4 +1468,75 @@ fn close_partial_json(s: &str) -> Option<Value> {
         out.push(*c);
     }
     serde_json::from_str(&out).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_small_change_keeps_everything_else() {
+        let tmp = std::env::temp_dir().join(format!("lc-edits-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let w = Workspace::new(tmp.clone()).unwrap();
+        canvas(&w, &json!({ "slug": "shop", "title": "Shop", "artboards": [
+            { "id": "cart", "name": "Cart", "device": "mobile", "group": "Flow", "notes": "n", "links": [{ "to": "pay" }], "html": "<p class=\"a\">Cart</p><p>Pay</p>" },
+        ] })).unwrap();
+        let change = |edits: Value| canvas(&w, &json!({ "slug": "shop", "title": "Wire the cart", "mode": "merge", "artboards": [{ "id": "cart", "name": "Cart", "edits": edits }] }));
+        let page = || std::fs::read_to_string(tmp.join(ROOT).join("shop/cart.html")).unwrap();
+        change(json!([{ "old_text": "<p>Pay", "new_text": "<p data-go=\"pay\">Pay" }])).unwrap();
+        assert_eq!(page(), "<p class=\"a\">Cart</p><p data-go=\"pay\">Pay</p>");
+        let m = read_manifest(&w, "shop").unwrap();
+        let a = &m.artboards[0];
+        assert_eq!((m.title.as_str(), a.group.as_str(), a.device.as_str(), a.notes.as_str(), a.links.len()), ("Shop", "Flow", "mobile", "n", 1));
+
+        // One that can't be made changes nothing, the ones before it included.
+        assert!(change(json!([{ "old_text": "Cart</p>", "new_text": "Bag</p>" }, { "old_text": "nowhere", "new_text": "" }])).is_err());
+        assert!(change(json!([{ "old_text": "</p>", "new_text": "</b>" }])).is_err());
+        assert!(page().contains("Cart</p>"));
+        assert!(canvas(&w, &json!({ "slug": "shop", "title": "Shop", "artboards": [{ "id": "new", "name": "New" }] })).is_err());
+
+        // A new screen left out of the rows is sent back, then only named into one.
+        canvas(&w, &json!({ "slug": "shop", "title": "Shop", "artboards": [{ "id": "pay", "name": "Pay", "html": "<p>Pay</p>" }] })).unwrap();
+        assert!(audit(&w, "shop", 0, 0).unwrap()["errors"].to_string().contains("pay not in any row"));
+        canvas(&w, &json!({ "slug": "shop", "title": "Shop", "artboards": [{ "id": "pay", "name": "Pay", "group": "Flow" }] })).unwrap();
+        assert!(!audit(&w, "shop", 0, 0).unwrap()["errors"].to_string().contains("not in any row"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_template_gives_itself_away() {
+        let (filler, soft) = template_tells("home", "<style>a{color:#6366F1}</style><h2>\u{1F680} Fast</h2><p>Lorem ipsum dolor</p>", "");
+        assert!(filler.is_some());
+        assert_eq!(soft.len(), 2);
+        // The product's own indigo is its color, and an emoji in a message is a message.
+        let (filler, soft) = template_tells("home", "<style>a{color:#6366f1}</style><p>Thanks \u{1F389}</p>", "--brand: #6366f1");
+        assert!(filler.is_none() && soft.is_empty());
+    }
+
+    #[test]
+    fn the_browser_finds_text_over_text() {
+        if browser().is_none() {
+            eprintln!("no Chrome here; skipping");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("lc-check-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let board = |id: &str, body: &str| {
+            std::fs::write(dir.join(format!("{id}.html")), format!("<!doctype html><style>body{{margin:0;font:16px sans-serif}}</style>{body}")).unwrap();
+            Artboard { id: id.into(), width: 390, height: 844, ..Default::default() }
+        };
+        let boards = [
+            board("bad", "<h1 style='position:absolute;top:10px'>Total due</h1><p style='position:absolute;top:10px'>Pay by card</p>"),
+            board("wide", "<div style='width:700px'>A very wide row</div>"),
+            // Long text next to a tight title, and a list that runs under a solid bar, are fine.
+            board("good", "<h1 style='line-height:1;margin:0'>Two<br>lines</h1><p style='margin:0'>Under it</p><div style='height:800px;overflow:hidden'>\u{20B9}80,000</div><nav style='position:fixed;top:0;left:0;right:0;height:90px;background:#fff'>Home</nav>"),
+        ];
+        let got = browser_dom_audit(&dir, &boards);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(got.checked);
+        assert_eq!(got.errors.len(), 2, "{:?}", got.errors);
+        assert!(got.errors[0].contains("`bad`") && got.errors[0].contains("Total due"));
+        assert!(got.errors[1].contains("`wide`"));
+    }
 }

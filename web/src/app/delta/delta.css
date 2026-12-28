@@ -116,4 +116,5 @@
   .lcw .dl-pop:not(:where(.kit *)) { position: fixed; top: 60px; right: 12px; left: 12px; width: auto; }
 }
 .lcw .dl-room:not(:where(.kit *)) { height: 30px; }
+@media (max-width: 520px) { .lcw .dl-roomname:not(:where(.kit *)) { display: none; } }
 .lcw .dl-livedot:not(:where(.kit *)) { width: 7px; height: 7px; border-radius: 50%; background: #ff5c5c; box-shadow: 0 0 0 3px #ff5c5c33; }

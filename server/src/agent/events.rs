@@ -214,6 +214,12 @@ pub fn tool_call_end(tool_call_id: &str) -> Value {
 
 // ── Lifecycle / metadata ───────────────────────────────────────────────────
 
+/// The step starts over: its reply broke off halfway, so clients drop what
+/// they show of it since the last tool result or saved step.
+pub fn step_retry() -> Value {
+    json!({ "type": "step-retry", "data": {} })
+}
+
 /// The reply so far is saved as a message. Clients ignore it; recovery after
 /// a restart keeps only the events that follow the last one.
 pub fn step_saved() -> Value {

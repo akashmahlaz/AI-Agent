@@ -74,16 +74,26 @@
 @keyframes lc-sp { to { transform: rotate(1turn); } }
 .lcw .dotg:not(:where(.kit *)) { width: 8px; height: 8px; border-radius: 50%; background: var(--add); margin: 0 auto; }
 .lcw .merged:not(:where(.kit *)) { color: #8a63d2; }
-.lcw .me:not(:where(.kit *)) { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 8px 4px; border-top: 1px solid var(--line); margin-top: 6px; }
-.lcw .me .who-btn:not(:where(.kit *)) { display: flex; align-items: center; gap: 10px; text-align: left; border-radius: 8px; overflow: hidden; }
-.lcw .me .who-btn > span:last-child:not(:where(.kit *)) { line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lcw .me:not(:where(.kit *)) { position: relative; padding-top: 8px; margin: 6px -10px -4px; padding-inline: 10px; border-top: 1px solid var(--line); }
+.lcw .me .who-btn:not(:where(.kit *)) { display: flex; align-items: center; gap: 10px; width: 100%; height: 46px; padding: 0 8px; text-align: left; border-radius: 10px; }
+.lcw .me .who-btn:hover:not(:where(.kit *)), .lcw .me .who-btn[aria-expanded="true"]:not(:where(.kit *)) { background: var(--hover); }
+.lcw .me .wn:not(:where(.kit *)) { flex: 1; display: flex; flex-direction: column; line-height: 1.3; }
+.lcw .me .wn > *:not(:where(.kit *)) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lcw .me .wn b:not(:where(.kit *)) { font-weight: 500; font-size: 13.5px; }
 .lcw .me small:not(:where(.kit *)) { color: var(--faint); font-size: 12px; }
+.lcw .me .ud:not(:where(.kit *)) { color: var(--faint); }
+.lcw .me .pop:not(:where(.kit *)) { left: 10px; right: 10px; width: auto; bottom: calc(100% + 4px); }
+.lcw .me .pop .lab:not(:where(.kit *)) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lcw .me .opt svg:not(:where(.kit *)) { color: var(--soft); }
+.lcw .themes:not(:where(.kit *)) { display: flex; gap: 2px; margin: 4px; padding: 3px; border-radius: 10px; background: var(--chip); }
+.lcw .themes button:not(:where(.kit *)) { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; border-radius: 8px; font-size: 12px; color: var(--soft); }
+.lcw .themes button:hover:not(:where(.kit *)) { color: var(--ink); }
+.lcw .themes button[aria-checked="true"]:not(:where(.kit *)) { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px #0000001a; }
+.lcw .themes svg:not(:where(.kit *)) { width: 13px; height: 13px; }
 .lcw .av:not(:where(.kit *)) { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font: 600 12px var(--sans); background: linear-gradient(135deg, #ffb38a, #ff7aa2); color: #fff; flex: none; }
 .lcw .iconbtn:not(:where(.kit *)) { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--soft); flex: none; }
 .lcw .iconbtn:hover:not(:where(.kit *)) { background: var(--hover); color: var(--ink); }
 .lcw .iconbtn:disabled:not(:where(.kit *)) { opacity: .5; }
-.lcw .me .theme:not(:where(.kit *)) { margin-left: auto; }
-.lcw .me .pop:not(:where(.kit *)) { left: 0; bottom: calc(100% + 4px); width: 220px; }
 .lcw .scrim:not(:where(.kit *)) { display: none; }
 
 /* main column */
@@ -117,10 +127,16 @@
 .lcw .toperr:not(:where(.kit *)) { color: var(--del); font-size: 12px; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* thread */
-.lcw .scroll:not(:where(.kit *)) { flex: 1; overflow: auto; overflow-anchor: none; }
+.lcw .scroll:not(:where(.kit *)) { flex: 1; overflow: auto; overflow-anchor: none; position: relative; }
+/* Everything said, cards included, ends above the message box however tall
+   it is: chat.tsx measures the box into --dock. */
+.lcw .said:not(:where(.kit *)) { padding-bottom: calc(var(--dock, 170px) + 12px); }
+.lcw .after:not(:where(.kit *)) { max-width: 780px; margin: 0 auto; padding: 0 24px; }
+.lcw .after .carded:not(:where(.kit *)) { position: relative; }
+.lcw .after .carded > .iconbtn:not(:where(.kit *)) { position: absolute; right: 8px; top: 22px; width: 26px; height: 26px; color: var(--faint); z-index: 1; }
 .lcw .thread:not(:where(.kit *)) { max-width: 780px; margin: 0 auto; padding: 0 24px; }
 .lcw .rows:not(:where(.kit *)) { position: relative; width: 100%; }
-.lcw .row:not(:where(.kit *)) { position: absolute; left: 0; top: 0; width: 100%; padding-bottom: 22px; display: flex; flex-direction: column; }
+.lcw .rows > .row:not(:where(.kit *)) { position: absolute; left: 0; top: 0; width: 100%; padding-bottom: 22px; display: flex; flex-direction: column; }
 .lcw .u:not(:where(.kit *)) { align-self: flex-end; max-width: 78%; background: var(--user); padding: 10px 14px; border-radius: 16px 16px 4px 16px; font-size: 14.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lcw .turn:not(:where(.kit *)) { position: relative; display: flex; flex-direction: column; gap: 10px; }
 .lcw .who:not(:where(.kit *)) { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--faint); }
@@ -330,7 +346,7 @@
   .lcw .top:not(:where(.kit *)) { padding: 0 10px; }
   .lcw .top .menu:not(:where(.kit *)), .lcw .floatmenu:not(:where(.kit *)) { display: grid; }
   .lcw .review .lbl:not(:where(.kit *)) { display: none; }
-  .lcw .thread:not(:where(.kit *)) { padding: 0 16px; }
+  .lcw .thread:not(:where(.kit *)), .lcw .after:not(:where(.kit *)) { padding: 0 16px; }
   .lcw .dock:not(:where(.kit *)) { padding: 0 12px 12px; }
   .lcw .u:not(:where(.kit *)) { max-width: 88%; }
   .lcw .pop:not(:where(.kit *)) { width: min(300px, calc(100vw - 40px)); }

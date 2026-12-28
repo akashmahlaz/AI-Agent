@@ -362,7 +362,8 @@ pub fn is_team_tool(name: &str) -> bool {
 /// Where a task stands: idle, running, needs_you, ready_for_review,
 /// pr_open, merged or closed.
 pub async fn set_state(db: &PgPool, conversation: Uuid, state: &str, step: Option<&str>) -> Result<Option<Uuid>> {
-    let row = sqlx::query(
+    let row = crate::db::patiently("setting a task's state", || async {
+        Ok(sqlx::query(
         "update conversations
             set task_state = $2,
                 state_changed_at = case when task_state = $2 then state_changed_at else now() end,
@@ -375,8 +376,9 @@ pub async fn set_state(db: &PgPool, conversation: Uuid, state: &str, step: Optio
     .bind(state)
     .bind(step)
     .fetch_optional(db)
-    .await
-    .context("setting task state")?;
+    .await?)
+    })
+    .await?;
     let ws = row.as_ref().and_then(|r| r.try_get::<Option<Uuid>, _>("workspace_id").ok().flatten());
     if let Some(ws) = ws {
         crate::live::publish_task(db, ws, conversation, "task.updated", json!({ "id": conversation, "state": state, "step": step })).await;

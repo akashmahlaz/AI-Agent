@@ -55,6 +55,8 @@ export interface StreamState {
    * into each other's text. */
   openText: Record<string, number>
   openReasoning: Record<string, number>
+  /** Where each agent's current step starts in `blocks`. */
+  stepAt: Record<string, number>
   /** Each agent's state in this run, by role: busy while it works. */
   agents: Record<string, 'busy' | 'done' | 'error'>
   done: boolean
@@ -68,6 +70,7 @@ export const emptyStream = (): StreamState => ({
   status: null,
   openText: {},
   openReasoning: {},
+  stepAt: {},
   agents: {},
   done: false,
 })
@@ -94,9 +97,30 @@ export function contextLines(v: unknown): string[] {
   })
 }
 
+/** The step's reply broke off and is asked for again: what it had shown goes.
+ * Other agents' blocks may stand in between, so open indexes move along. */
+function dropStep(s: StreamState, k: string) {
+  const from = s.stepAt[k] ?? 0
+  const moved: number[] = []
+  const kept: Block[] = []
+  s.blocks.forEach((b, i) => {
+    const mine = (b.who ? (b.who.id ?? b.who.key) : '') === k
+    const partial = b.kind === 'text' || b.kind === 'reasoning' || (b.kind === 'tool' && b.state === 'running')
+    moved.push(i >= from && mine && partial ? -1 : kept.push(b) - 1)
+  })
+  s.blocks = kept
+  for (const open of [s.openText, s.openReasoning]) {
+    for (const [who, i] of Object.entries(open)) {
+      if ((moved[i] ?? -1) < 0) delete open[who]
+      else open[who] = moved[i]!
+    }
+  }
+  for (const [who, i] of Object.entries(s.stepAt)) s.stepAt[who] = moved.slice(0, i).filter((m) => m >= 0).length
+}
+
 /** Applies events in place on a copy-on-write blocks array. */
 export function applyParts(prev: StreamState, parts: MessagePart[], whoDefault?: AgentRef): StreamState {
-  const s: StreamState = { ...prev, blocks: prev.blocks.slice(), openText: { ...prev.openText }, openReasoning: { ...prev.openReasoning }, agents: { ...prev.agents } }
+  const s: StreamState = { ...prev, blocks: prev.blocks.slice(), openText: { ...prev.openText }, openReasoning: { ...prev.openReasoning }, stepAt: { ...prev.stepAt }, agents: { ...prev.agents } }
   for (const part of parts) {
     const d = (part.data ?? part) as Record<string, unknown>
     const who = agentRef(part.agent) ?? whoDefault
@@ -215,8 +239,15 @@ export function applyParts(prev: StreamState, parts: MessagePart[], whoDefault?:
           b.ms ??= Date.now() - b.start
         }
         s.blocks[i] = b
+        if (b.state !== 'running') s.stepAt[k] = s.blocks.length
         break
       }
+      case 'step-saved':
+        s.stepAt[k] = s.blocks.length
+        break
+      case 'step-retry':
+        dropStep(s, k)
+        break
       case 'data-pull-request': {
         // The server opened the pull request when the person pressed the
         // button on the review page; it shows as the same card.
@@ -302,22 +333,31 @@ export const cancelRun = (runId: string) =>
  * Reads the run's server-sent events with fetch (EventSource can't send the
  * bearer header). Calls `onEvents` with every batch parsed from one network
  * chunk, so the UI does one state update per chunk, not per token.
- * Resumes from the last sequence number if the connection drops.
+ * Resumes from the last sequence number if the connection drops, for as long
+ * as it takes: the run goes on without this page, so it never gives up on it.
+ * Resolves to whether the run said it ended (a run waiting in line doesn't).
  */
 export async function followRun(
   runId: string,
   onEvents: (events: MessagePart[]) => void,
   signal: AbortSignal,
-): Promise<void> {
-  const MAX_ATTEMPTS = 8
-  let lastSeq = 0
-  for (let attempt = 0; attempt < MAX_ATTEMPTS && !signal.aborted; attempt++) {
+  since = 0,
+): Promise<boolean> {
+  let lastSeq = since
+  let refused = 0
+  for (let attempt = 0; !signal.aborted; attempt++) {
     try {
       const res = await fetch(`${API_URL}/agent/runs/${runId}/sse?last_seq=${lastSeq}`, {
         headers: { Authorization: `Bearer ${getToken() ?? ''}`, Accept: 'text/event-stream' },
         signal,
       })
-      if (!res.ok || !res.body) throw new Error(`stream ${res.status}`)
+      if (!res.ok || !res.body) {
+        // Signed out, or no access: asking again won't help.
+        if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429 && ++refused >= 3) throw new Refused(res.status)
+        throw new Error(`stream ${res.status}`)
+      }
+      refused = 0
+      if (attempt > 1) onEvents([{ type: 'progress', data: { status: 'complete' } }])
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
       let buf = ''
       let sawTerminal = false
@@ -343,29 +383,35 @@ export async function followRun(
             }
             if (ev.type === 'done') {
               onEvents(batch)
-              return
+              return sawTerminal
             }
           } catch {
             /* keep-alive or partial frame */
           }
         }
         if (batch.length) {
-          // Reset retry budget whenever live progress arrives so long runs
-          // surviving multiple proxy idle timeouts never exhaust retries.
+          // Live again: the next drop retries quickly.
           attempt = 0
           onEvents(batch)
         }
       }
-      if (sawTerminal) return
+      if (sawTerminal) return true
       // Stream closed cleanly without a terminal event (proxy timeout / restart):
       // throw so the outer loop reconnects from `lastSeq`.
       throw new Error('stream closed before done')
     } catch (err) {
-      if (signal.aborted) return
-      const delay = Math.min(5000, 500 * 2 ** attempt)
-      await new Promise((r) => setTimeout(r, delay))
-      if (attempt === MAX_ATTEMPTS - 1) throw err
+      if (signal.aborted) return false
+      if (err instanceof Refused) throw new Error('This run can’t be opened. Reload the page.')
+      if (attempt >= 1) onEvents([{ type: 'progress', data: { status: 'waiting', text: 'Reconnecting' } }])
+      await new Promise((r) => setTimeout(r, Math.min(5000, 500 * 2 ** Math.min(attempt, 4))))
     }
+  }
+  return false
+}
+
+class Refused extends Error {
+  constructor(status: number) {
+    super(`stream ${status}`)
   }
 }
 
