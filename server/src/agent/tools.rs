@@ -482,13 +482,14 @@ fn all_tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "publish_changes",
-            "Commit every change in the checked-out repository on this task's own branch, in the workspace. Nothing reaches GitHub from here: the person reviews the change and opens the pull request from the review page, which pushes the branch then. Call it when the work is done and checked. Only available when the conversation has a repository.",
+            "Commit every change in the checked-out repository on this task's own branch, in the workspace. By default nothing reaches GitHub: the person reviews the change and opens the pull request, which pushes the branch then. Only when the person asked in this conversation to push to the branch the work started from (like 'push to main'), set to_base to push straight there; that can start a live deploy. Call it when the work is done and checked. Only available when the conversation has a repository.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["title"],
                 "properties": {
-                    "title": { "type": "string", "description": "Commit message. Short and in the imperative, like 'Fix login redirect'." }
+                    "title": { "type": "string", "description": "Commit message. Short and in the imperative, like 'Fix login redirect'." },
+                    "to_base": { "type": "boolean", "description": "Push straight to the branch the work started from. Only when the person asked for that push." }
                 }
             }),
         ),
@@ -1669,6 +1670,8 @@ async fn publish_changes(ctx: &AgentContext, input: &Value) -> Result<Value> {
         /// Older calls named a branch; only the task's own branch is accepted.
         #[serde(default)]
         branch: Option<String>,
+        #[serde(default)]
+        to_base: bool,
     }
     let args: Args = serde_json::from_value(input.clone())?;
     // A service account can start and follow tasks, never push.
@@ -1693,6 +1696,9 @@ async fn publish_changes(ctx: &AgentContext, input: &Value) -> Result<Value> {
             bail!("this task commits only to its own branch `{}`; leave `branch` out", task.work);
         }
     }
+    if args.to_base {
+        return push_to_base(ctx, conversation_id, &task, title).await;
+    }
     // Nothing reaches GitHub until the person opens the pull request from
     // the review page; that push makes the same branch checks.
     let commits = super::git::commit_local(ctx.workspace.root(), &task.work, title).await?;
@@ -1704,6 +1710,40 @@ async fn publish_changes(ctx: &AgentContext, input: &Value) -> Result<Value> {
         "branch": task.work,
         "commits": commits,
         "github": "not pushed: the person reviews the change and opens the pull request from the review page, which pushes the branch",
+    }))
+}
+
+/// The person asked for the work to go straight to the branch it started
+/// from. Their words are checked here, not taken from the model.
+async fn push_to_base(ctx: &AgentContext, conversation: Uuid, task: &super::publish::TaskBranch, title: &str) -> Result<Value> {
+    let (base, _) = super::states::base_of(ctx.workspace.root()).await?;
+    if task.base.as_deref().is_some_and(|b| b != base) {
+        bail!("the work didn't start from that branch");
+    }
+    let team: bool = sqlx::query_scalar("select exists(select 1 from conversations c join workspaces w on w.id = c.workspace_id where c.id = $1 and w.kind = 'team')").bind(conversation).fetch_one(&ctx.db).await?;
+    if team {
+        bail!("in a team workspace a person pushes to `{base}` with the Push button at the top of the task. Commit with publish_changes without to_base and tell them it is ready");
+    }
+    if !super::publish::person_asked_for_push(&ctx.db, conversation, ctx.user_id, ctx.run_id, &base).await {
+        bail!("the person hasn't asked for a push to `{base}`. Commit with publish_changes without to_base, and tell them the Push button at the top of the task sends it");
+    }
+    let token = ctx.github_token.as_deref().ok_or_else(|| anyhow!("GitHub is not connected"))?;
+    let done = super::publish::push_direct(&ctx.db, &ctx.http, token, ctx.workspace.root(), conversation, ctx.user_id, title).await?;
+    let mut entry = crate::http::audit::Audit::person(ctx.user_id, "task.pushed_to_base");
+    if let Some(ws) = ctx.workspace_id {
+        entry = entry.workspace(ws);
+    }
+    crate::http::audit::write_logged(
+        &ctx.db,
+        entry.target("task", conversation, Some(&done.repo)).after(json!({ "base": done.base, "sha": done.sha, "by": "agent, asked by the person" })),
+    )
+    .await;
+    Ok(json!({
+        "pushed": true,
+        "branch": done.base,
+        "commit": done.sha,
+        "url": format!("https://github.com/{}/commit/{}", done.repo, done.sha),
+        "note": "the task's header follows the checks and any deploy this starts",
     }))
 }
 
@@ -2372,7 +2412,7 @@ mod github_write_tests {
             .find(|d| d.pointer("/function/name").and_then(Value::as_str) == Some("publish_changes"))
             .unwrap();
         let props = publish.pointer("/function/parameters/properties").unwrap().as_object().unwrap();
-        assert_eq!(props.keys().collect::<Vec<_>>(), vec!["title"]);
+        assert_eq!(props.keys().collect::<Vec<_>>(), vec!["title", "to_base"]);
     }
 
     #[tokio::test]

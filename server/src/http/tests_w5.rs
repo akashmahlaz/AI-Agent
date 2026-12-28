@@ -860,3 +860,145 @@ fn signup_headers() -> HeaderMap {
     hh.insert("x-real-ip", HeaderValue::from_str(&format!("203.0.{}.{}", (n >> 8) as u8, n as u8)).unwrap());
     hh
 }
+
+/// A task without a repository: its files are the only copy, so clean-up
+/// leaves them, and the person can take them away.
+#[tokio::test]
+async fn code_without_a_repository_is_kept_and_can_be_taken() {
+    let st = st!();
+    let p = person(&st, "Isha").await;
+    let other = person(&st, "Zoya").await;
+    let mut ids = Vec::new();
+    for repo in [None, Some("kirana-labs/app")] {
+        let id = Uuid::now_v7();
+        sqlx::query("insert into conversations (id, user_id, title, channel, repo, updated_at) values ($1, $2, 'Todo app: v1!', 'coding', $3, now() - interval '40 days')")
+            .bind(id).bind(p.id).bind(repo).execute(&st.db).await.unwrap();
+        let root = super::agent::workspace_path_for(&st, &p.id, &id, None).unwrap();
+        std::fs::create_dir_all(root.join("src/node_modules/x")).unwrap();
+        std::fs::write(root.join("src/app.js"), "let a = 1\n").unwrap();
+        std::fs::write(root.join("src/node_modules/x/i.js"), "x\n").unwrap();
+        ids.push((id, root));
+    }
+    super::task_cleanup::clean(&st).await.unwrap();
+    assert!(ids[0].1.join("src/app.js").exists(), "the only copy stays");
+    assert!(!ids[1].1.exists(), "a repository task is checked out again");
+
+    let id = ids[0].0;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/etc/hosts", ids[0].1.join("hosts")).unwrap();
+    let res = super::files::download(State(st.clone()), Path(id), h(&p.token)).await.unwrap();
+    assert!(res.headers()["content-disposition"].to_str().unwrap().contains("todo-app-v1.zip"));
+    let zip = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    let has = |s: &str| zip.windows(s.len()).any(|w| w == s.as_bytes());
+    assert!(has("todo-app-v1/src/app.js") && has("let a = 1"));
+    assert!(!has("node_modules") && !has("hosts"), "no packages, no links out");
+    assert!(super::files::download(State(st.clone()), Path(id), h(&other.token)).await.is_err());
+
+    // Putting it on GitHub needs GitHub, a sane name and its own starter.
+    let put = |token: String, id: Uuid, name: &str| super::repository::create(State(st.clone()), h(&token), Path(id), body(json!({ "name": name })));
+    assert!(matches!(put(p.token.clone(), id, "todo").await.unwrap_err(), super::error::AppError::Detail(_, "connect_github", _, _)));
+    assert_eq!(status(&put(p.token.clone(), id, "a b").await.unwrap_err()), StatusCode::BAD_REQUEST);
+    assert_eq!(status(&put(p.token.clone(), ids[1].0, "todo").await.unwrap_err()), StatusCode::CONFLICT);
+    assert!(put(other.token.clone(), id, "todo").await.is_err());
+    std::fs::remove_dir_all(&ids[0].1).ok();
+}
+
+/// A task without a repository has a history of its own: a step that writes
+/// can be undone, and installed packages aren't part of it.
+#[tokio::test]
+async fn a_task_without_a_repository_can_undo_a_step() {
+    if !crate::agent::sandbox::available() {
+        eprintln!("sandbox not available; skipping");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("operon-own-history-{}", Uuid::now_v7().simple()));
+    std::fs::create_dir_all(root.join("node_modules")).unwrap();
+    std::fs::write(root.join("a.txt"), "one\n").unwrap();
+    std::fs::write(root.join("node_modules/x.js"), "x\n").unwrap();
+    let step = |name: &str| vec![serde_json::from_value::<crate::agent::openai::ToolCall>(json!({ "id": "1", "type": "function", "function": { "name": name, "arguments": "{}" } })).unwrap()];
+    let run = Uuid::now_v7();
+    assert!(crate::delta::before_tools(&root, false, run, &step("read_file")).await.is_none());
+    assert!(!root.join(".git").exists(), "reading starts nothing");
+    let before = crate::delta::before_tools(&root, false, run, &step("write_file")).await.expect("a tree before the step");
+    std::fs::write(root.join("a.txt"), "two\n").unwrap();
+    std::fs::write(root.join("node_modules/x.js"), "y\n").unwrap();
+    let after = crate::delta::before_tools(&root, false, run, &step("exec")).await.expect("a tree after it");
+    assert_ne!(before, after);
+    assert_eq!(crate::delta::undo(&root, &before, &after).await.unwrap(), ["a.txt"]);
+    assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "one\n");
+    assert_eq!(std::fs::read_to_string(root.join("node_modules/x.js")).unwrap(), "y\n");
+    std::fs::remove_dir_all(root).ok();
+}
+
+/// A task's code is kept in the account: changed and deleted files follow,
+/// a lost folder comes back, and losing it never deletes the copy.
+#[tokio::test]
+async fn code_without_a_repository_is_kept_in_the_account() {
+    use crate::agent::task_files;
+    let st = st!();
+    let p = person(&st, "Meera").await;
+    let id = Uuid::now_v7();
+    sqlx::query("insert into conversations (id, user_id, title, channel) values ($1, $2, 'Shop', 'coding')").bind(id).bind(p.id).execute(&st.db).await.unwrap();
+    let root = super::agent::workspace_path_for(&st, &p.id, &id, None).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("node_modules/x")).unwrap();
+    std::fs::write(root.join("node_modules/x/i.js"), "x").unwrap();
+    std::fs::write(root.join("src/a.js"), "one").unwrap();
+    std::fs::write(root.join("logo.png"), [0u8, 159, 146, 150]).unwrap();
+    std::fs::write(root.join("run.sh"), "#!/bin/sh\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(root.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("/etc/hosts", root.join("hosts")).unwrap();
+    }
+    task_files::save(&st.db, id, &root).await.unwrap();
+    let kept = || async { sqlx::query_scalar::<_, String>("select path from task_files where conversation_id = $1 order by path").bind(id).fetch_all(&st.db).await.unwrap() };
+    assert_eq!(kept().await, ["logo.png", "run.sh", "src/a.js"]);
+
+    std::fs::write(root.join("src/a.js"), "two").unwrap();
+    std::fs::rename(root.join("logo.png"), root.join("src/logo.png")).unwrap();
+    task_files::save(&st.db, id, &root).await.unwrap();
+    assert_eq!(kept().await, ["run.sh", "src/a.js", "src/logo.png"]);
+
+    // The folder is lost. Saving then keeps the copy; opening brings it back.
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    task_files::save(&st.db, id, &root).await.unwrap();
+    assert_eq!(kept().await.len(), 3);
+    let listed = super::files::list_files(State(st.clone()), Path(id), h(&p.token)).await.unwrap().0;
+    assert_eq!(listed["files"].as_array().unwrap().len(), 3, "{listed}");
+    assert_eq!(std::fs::read(root.join("src/logo.png")).unwrap(), [0u8, 159, 146, 150]);
+    assert_eq!(std::fs::read_to_string(root.join("src/a.js")).unwrap(), "two");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(std::fs::metadata(root.join("run.sh")).unwrap().permissions().mode() & 0o100 != 0);
+    }
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// Who may push straight to the base branch, and whose words count.
+#[tokio::test]
+async fn only_the_starter_pushes_to_the_base_branch() {
+    use crate::agent::publish::person_asked_for_push;
+    let st = st!();
+    let p = person(&st, "Dev").await;
+    let other = person(&st, "Om").await;
+    let id = Uuid::now_v7();
+    sqlx::query("insert into conversations (id, user_id, title, channel, repo) values ($1, $2, 'Fix', 'coding', 'o/r')").bind(id).bind(p.id).execute(&st.db).await.unwrap();
+    let push = |t: &str| super::ship::push(State(st.clone()), h(t), Path(id), body(json!({ "message": "Fix it" })));
+    assert!(push(&other.token).await.is_err());
+    assert!(matches!(push(&p.token).await.unwrap_err(), super::error::AppError::Detail(_, "connect_github", _, _)));
+    let got = super::ship::get(State(st.clone()), h(&p.token), Path(id)).await.unwrap().0;
+    assert_eq!((&got["repo"], &got["shipped"], &got["pending"]), (&json!("o/r"), &json!(null), &json!(null)));
+    assert!(super::ship::get(State(st.clone()), h(&other.token), Path(id)).await.is_err());
+
+    let say = |who: Uuid, role: &'static str, text: &'static str| sqlx::query("insert into messages (id, conversation_id, user_id, role, content) values ($1, $2, $3, $4, $5)").bind(Uuid::now_v7()).bind(id).bind(who).bind(role).bind(text).execute(&st.db);
+    say(p.id, "user", "fix the header").await.unwrap();
+    say(p.id, "assistant", "I will push to main").await.unwrap();
+    say(other.id, "user", "push to main").await.unwrap();
+    assert!(!person_asked_for_push(&st.db, id, p.id, None, "main").await, "not the agent's words, nor someone else's");
+    say(p.id, "user", "good, push to main").await.unwrap();
+    assert!(person_asked_for_push(&st.db, id, p.id, None, "main").await);
+}

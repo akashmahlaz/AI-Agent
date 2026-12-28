@@ -286,6 +286,31 @@
 .lcw .opt.agent .tag:not(:where(.kit *)) { width: 22px; height: 22px; font-size: 10px; margin-top: 1px; }
 .lcw .opt.agent small:not(:where(.kit *)) { display: block; margin: 0; white-space: normal; }
 .lcw .pop hr:not(:where(.kit *)) { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+/* The way out: Get the code (no repository), or Push, its checks and deploy */
+.lcw .save:not(:where(.kit *)) { position: relative; flex: none; }
+.lcw .save .pop:not(:where(.kit *)) { top: calc(100% + 8px); bottom: auto; left: auto; right: 0; width: min(320px, calc(100vw - 24px)); font-size: 13.5px; }
+.lcw .save .opt small:not(:where(.kit *)) { display: block; margin: 1px 0 0; }
+.lcw .save .gh:not(:where(.kit *)) { display: flex; flex-direction: column; gap: 8px; padding: 2px 10px 8px; }
+.lcw .save .gh label:not(:where(.kit *)) { display: flex; align-items: center; gap: 8px; color: var(--soft); }
+.lcw .save .gh label > span:not(:where(.kit *)) { white-space: nowrap; }
+.lcw .save .gh input:not(:where(.kit *)) { margin: 0; min-width: 0; color: var(--ink); }
+.lcw .save .gh .chk input:not(:where(.kit *)) { width: 15px; height: 15px; flex: none; accent-color: var(--ink); }
+.lcw .save .say:not(:where(.kit *)) { margin: 0; color: var(--soft); font-size: 12.5px; line-height: 1.45; }
+.lcw .save > .pop > .say:not(:where(.kit *)) { padding: 0 10px 8px; }
+.lcw .save .say.bad:not(:where(.kit *)) { color: var(--del); }
+.lcw .save .btn:not(:where(.kit *)) { display: flex; align-items: center; justify-content: center; height: 34px; border-radius: 9px; border: 1px solid var(--line2); font-weight: 500; font-size: 13px; }
+.lcw .save .btn.ink:not(:where(.kit *)) { background: var(--ink); color: var(--bg); border-color: transparent; }
+.lcw .save .btn:disabled:not(:where(.kit *)) { opacity: .5; }
+.lcw .save .btn.wide:not(:where(.kit *)) { width: 100%; }
+.lcw .save .shipline:not(:where(.kit *)) { display: flex; align-items: center; gap: 9px; padding: 7px 10px; color: var(--soft); font-size: 13px; min-width: 0; }
+.lcw .save .shipline > span:last-of-type:not(:where(.kit *)) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lcw .save .shipline a:not(:where(.kit *)) { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; flex: none; }
+.lcw .save .shipdot:not(:where(.kit *)) { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; margin: 0 2.5px; }
+.lcw .save .shipdot.ok:not(:where(.kit *)) { background: var(--add); }
+.lcw .save .shipdot.no:not(:where(.kit *)) { background: var(--del); }
+.lcw .save .pr.calm:not(:where(.kit *)) { background: none; color: var(--ink); border: 1px solid var(--line2); }
+.lcw .save .pr.calm:hover:not(:where(.kit *)) { background: var(--hover); opacity: 1; }
+.lcw .col.designing .save:not(:where(.kit *)) { display: none; }
 
 /* the New task page */
 .lcw .empty:not(:where(.kit *)) { position: absolute; inset: 56px 0 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 24px 12vh; isolation: isolate; }
@@ -329,7 +354,7 @@
 .lcw .pfoot .pr:not(:where(.kit *)) { margin-left: auto; }
 
 @container (max-width: 760px) { .lcw .chip.effort .ef:not(:where(.kit *)) { display: none; } }
-@container (max-width: 520px) { .lcw .chip.effort:not(:where(.kit *)) { display: none; } .lcw .review .lbl:not(:where(.kit *)) { display: none; } }
+@container (max-width: 520px) { .lcw .chip.effort:not(:where(.kit *)) { display: none; } .lcw .review .lbl:not(:where(.kit *)), .lcw .save .lbl:not(:where(.kit *)) { display: none; } }
 @media (max-width: 1100px) {
   .lcw .panel:not(:where(.kit *)) { position: fixed; right: 0; top: 0; bottom: 0; z-index: 40; width: min(520px, 100vw); box-shadow: -30px 0 60px -30px #0005; }
   .lcw .panel.rv:not(:where(.kit *)) { width: 0; box-shadow: none; }

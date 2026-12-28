@@ -337,6 +337,9 @@ pub(crate) async fn start_run(
     // the same files and the same repo checkout.
     let workspace_root =
         workspace_path_for(&state, &user_id, &conversation_id, payload.workspace.as_deref())?;
+    if repo.is_none() && payload.workspace.is_none() {
+        crate::agent::task_files::ensure(&state.db, conversation_id, &workspace_root).await.map_err(|e| AppError::ServiceUnavailable(format!("this task's files: {e}")))?;
+    }
     let workspace = Workspace::new(workspace_root)
         .map_err(|e| AppError::ServiceUnavailable(format!("workspace: {e}")))?;
     // A workspace cleaned up after the task closed or went quiet is made

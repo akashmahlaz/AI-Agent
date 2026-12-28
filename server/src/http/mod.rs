@@ -21,6 +21,8 @@ mod sso_enforce;
 mod environments;
 pub(crate) mod error;
 pub(crate) mod repos;
+mod repository;
+mod ship;
 mod notices;
 pub(crate) mod hub;
 pub(crate) mod hooks;
@@ -264,6 +266,9 @@ pub fn router(state: AppState) -> Router {
         .route("/agent/conversations/{id}/files", get(files::list_files))
         .route("/agent/conversations/{id}/files/content", get(files::read_file).put(files::save_file))
         .route("/agent/conversations/{id}/changes", get(files::changes))
+        .route("/agent/conversations/{id}/files.zip", get(files::download))
+        .route("/agent/conversations/{id}/repository", post(repository::create))
+        .route("/agent/conversations/{id}/ship", get(ship::get).post(ship::push))
         .route("/agent/conversations/{id}/designs", get(designs::list))
         .route("/agent/conversations/{id}/design-system", post(designs::rescan))
         .route("/agent/conversations/{id}/designs/{slug}", get(designs::get).patch(designs::patch))

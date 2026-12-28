@@ -434,7 +434,7 @@ export function Composer({
   )
 }
 
-export const HINT = 'Agents work in a private cloud workspace for each task. Nothing reaches your repository until you open the pull request.'
+export const HINT = 'Agents work in a private cloud workspace for each task. Nothing reaches your repository until you push or open a pull request.'
 
 export function Dock({ children }: { children: ReactNode }) {
   return <div className={s.dock}>{children}</div>

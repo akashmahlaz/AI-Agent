@@ -586,6 +586,12 @@ pub(crate) fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver
         // hours are checked against its budget.
         crate::http::run_gate::run_ended(metered);
         if let Some((conversation, root, has_repo)) = finish {
+            // Without a repository the account keeps the only other copy.
+            if !has_repo {
+                if let Err(err) = super::task_files::save(&db, conversation, &root).await {
+                    tracing::warn!(run_id = %task_handle.run_id, error = %err, "could not keep the task's files in the account");
+                }
+            }
             if let Err(err) = team::finish(&db, conversation, &root, has_repo, ok).await {
                 tracing::warn!(run_id = %task_handle.run_id, error = %err, "storing the task's state failed");
             }
@@ -711,7 +717,8 @@ fn system_message(spec: &RunnerSpec) -> String {
                 "main" if spec.is_lead() => format!(
                     " When the change is done, call `publish_changes` once with a \
                      short commit message; it commits on this task's own branch `{work}` in the workspace. Nothing goes to \
-                     GitHub until the person reviews it and opens the pull request from the review page. Then reply with \
+                     GitHub until the person reviews it and opens the pull request. Only if they asked you to push to the branch the \
+                     work started from (like \"push to main\"), pass `to_base: true` to push it there. Then reply with \
                      what changed, how you tested it, and that it is ready for review."
                 ),
                 _ => format!(" The main agent commits the work on the task's own branch `{work}`."),

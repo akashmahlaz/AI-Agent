@@ -2,6 +2,8 @@
 //! or closed, or 14 days after its last change, its files on the runner go
 //! (and its cgroup with them). A later message starts it again from a fresh
 //! checkout of its branch. Folders left behind by deleted tasks go too.
+//! A task with no repository keeps its files, and a copy in the account
+//! (`task_files`), so a lost folder can be made again.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -25,6 +27,9 @@ pub fn spawn_jobs(state: AppState) {
                 Ok(_) => {}
                 Err(err) => tracing::warn!("could not clean up task workspaces: {err}"),
             }
+            if let Err(err) = keep(&state).await {
+                tracing::warn!("could not keep task files in the account: {err}");
+            }
             // Once a day: folders whose task no longer exists.
             if passes % 24 == 0 {
                 let root = state.config.workspace_root.clone();
@@ -43,14 +48,14 @@ pub fn spawn_jobs(state: AppState) {
 /// The task workspaces due for clean-up: merged or closed tasks, and tasks
 /// with no change for 14 days. A task with a run queued, working or paused
 /// is never touched.
-async fn clean(state: &AppState) -> sqlx::Result<usize> {
+pub(super) async fn clean(state: &AppState) -> sqlx::Result<usize> {
     let due = sqlx::query(
         "(select c.id from conversations c
-           where c.workspace_cleaned_at is null and c.task_state in ('merged', 'closed')
+           where c.workspace_cleaned_at is null and c.task_state in ('merged', 'closed') and coalesce(c.repo, '') <> ''
            order by c.state_changed_at nulls first limit $1)
          union
          (select c.id from conversations c
-           where c.workspace_cleaned_at is null and c.updated_at < now() - interval '14 days'
+           where c.workspace_cleaned_at is null and c.updated_at < now() - interval '14 days' and coalesce(c.repo, '') <> ''
              and not exists (select 1 from runs r where r.conversation_id = c.id
                               and coalesce(r.completed_at, r.created_at) > now() - interval '14 days')
            order by c.updated_at limit $1)",
@@ -80,6 +85,27 @@ async fn clean(state: &AppState) -> sqlx::Result<usize> {
         cleaned += 1;
     }
     Ok(cleaned)
+}
+
+/// Tasks without a repository from before their code was kept in the account.
+async fn keep(state: &AppState) -> sqlx::Result<()> {
+    let due = sqlx::query(
+        "select c.id, c.user_id from conversations c
+          where coalesce(c.repo, '') = '' and c.channel = 'coding'
+            and not exists (select 1 from task_files f where f.conversation_id = c.id)
+            and not exists (select 1 from runs r where r.conversation_id = c.id and r.status in ('queued', 'running', 'paused'))
+          order by c.updated_at desc",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    for row in due {
+        let (id, user): (Uuid, Uuid) = (row.get("id"), row.get("user_id"));
+        let dir = state.config.workspace_root.join(user.to_string()).join(id.to_string());
+        if let Err(err) = crate::agent::task_files::save(&state.db, id, &dir).await {
+            tracing::warn!(task = %id, error = %err, "could not keep the task's files in the account");
+        }
+    }
+    Ok(())
 }
 
 async fn remove(dir: PathBuf) {

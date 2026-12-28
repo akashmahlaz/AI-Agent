@@ -170,7 +170,7 @@ async fn take_inner(db: &PgPool, workspace: Option<Uuid>, conversation: Uuid, ru
            from (select seq from thread_events where conversation_id = $1 and pending order by seq limit $3 for update skip locked) pick
           where e.seq = pick.seq
          returning e.seq, e.user_id, e.body,
-                   (select coalesce(nullif(u.display_name, ''), u.email) from users u where u.id = e.user_id) as name",
+                   (select coalesce(nullif(u.display_name, ''), split_part(u.email, '@', 1)) from users u where u.id = e.user_id) as name",
     )
     .bind(conversation)
     .bind(run)
@@ -183,7 +183,7 @@ async fn take_inner(db: &PgPool, workspace: Option<Uuid>, conversation: Uuid, ru
                   order by created_at limit $3 for update skip locked) pick
           where c.id = pick.id
          returning c.id, c.parent_id, c.target, c.path, c.line, c.anchor, c.quote, c.body, c.created_at,
-                   (select coalesce(nullif(u.display_name, ''), u.email) from users u where u.id = c.user_id) as name",
+                   (select coalesce(nullif(u.display_name, ''), split_part(u.email, '@', 1)) from users u where u.id = c.user_id) as name",
     )
     .bind(conversation)
     .bind(run)
@@ -318,7 +318,7 @@ fn norm(path: &str) -> String {
 /// A person saved a file of the task: the agent must read it before it may
 /// write it again, and the thread hears of it.
 pub async fn human_saved(state: &crate::state::AppState, conversation: Uuid, workspace: Uuid, user: Uuid, path: &str) {
-    let name: String = sqlx::query_scalar("select coalesce(nullif(display_name, ''), email) from users where id = $1")
+    let name: String = sqlx::query_scalar("select coalesce(nullif(display_name, ''), split_part(email, '@', 1)) from users where id = $1")
         .bind(user)
         .fetch_optional(&state.db)
         .await
@@ -512,10 +512,34 @@ async fn snapshot(root: &Path, run: Uuid) -> Option<String> {
     (out.status.success() && is_tree(&tree)).then_some(tree)
 }
 
+/// A task without a repository keeps its own history: a local git the first
+/// time a step may write, so its changes show, and a step can be undone, as
+/// in any other task. Nothing leaves the workspace. Installed packages and
+/// the canvas's older versions stay out of it; nothing recorded is pruned.
+async fn ensure_history(root: &Path) {
+    if root.join(".git").exists() || !sandbox::available() {
+        return;
+    }
+    let script = "git init -q && mkdir -p .git/info \
+        && printf 'node_modules/\\n.lovecode/designs/*/versions/\\n' >> .git/info/exclude \
+        && git config gc.auto 0 && git config user.name 'Operon Agent' && git config user.email 'operon-agent@users.noreply.github.com' \
+        && git -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q --allow-empty -m 'Start'";
+    let mut cmd = sandbox::shell(script, root, root);
+    cmd.kill_on_drop(true);
+    match tokio::time::timeout(Duration::from_secs(20), cmd.output()).await {
+        Ok(Ok(out)) if out.status.success() => {}
+        Ok(Ok(out)) => tracing::warn!("a task's own history could not start: {}", String::from_utf8_lossy(&out.stderr).trim()),
+        _ => tracing::warn!("a task's own history could not start"),
+    }
+}
+
 /// Runs before a step's tools: the worktree, if the step may change it.
 pub async fn before_tools(root: &Path, has_repo: bool, run: Uuid, calls: &[ToolCall]) -> Option<String> {
-    if !has_repo || !calls.iter().any(|c| WRITES.contains(&c.function.name.as_str())) {
+    if !calls.iter().any(|c| WRITES.contains(&c.function.name.as_str())) {
         return None;
+    }
+    if !has_repo {
+        ensure_history(root).await;
     }
     snapshot(root, run).await
 }
@@ -539,7 +563,7 @@ pub async fn after_tools(db: &PgPool, workspace: Option<Uuid>, conversation: Uui
     // words this run read since its previous step.
     let note: String = said.trim().chars().take(600).collect();
     let asked: Value = sqlx::query_scalar(
-        "select coalesce(jsonb_agg(jsonb_build_object('userId', e.user_id, 'name', coalesce(nullif(u.display_name, ''), u.email), 'text', left(e.body->>'text', 300),
+        "select coalesce(jsonb_agg(jsonb_build_object('userId', e.user_id, 'name', coalesce(nullif(u.display_name, ''), split_part(u.email, '@', 1)), 'text', left(e.body->>'text', 300),
                                     'approvedBy', e.body->>'approvedBy') order by e.seq), '[]'::jsonb)
            from thread_events e left join users u on u.id = e.user_id
           where e.conversation_id = $1 and e.handed_run_id = $2 and e.kind = 'message'
@@ -849,7 +873,7 @@ pub async fn credits(db: &PgPool, conversation: Uuid) -> Option<String> {
               from thread_events where conversation_id = $1 and user_id is not null group by user_id
             union all
             select user_id, 0, 0, count(*) from thread_comments where conversation_id = $1 and user_id is not null group by user_id)
-         select u.id, coalesce(nullif(u.display_name, ''), u.email) as name, u.email,
+         select u.id, coalesce(nullif(u.display_name, ''), split_part(u.email, '@', 1)) as name, u.email,
                 sum(a.msgs)::bigint as msgs, sum(a.edits)::bigint as edits, sum(a.notes)::bigint as notes,
                 (u.id = (select user_id from conversations where id = $1)) as owner
            from acts a join users u on u.id = a.user_id group by u.id, u.display_name, u.email order by owner desc, name",

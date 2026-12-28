@@ -11,7 +11,8 @@ use std::time::Duration;
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::HeaderMap,
+    http::{HeaderMap, header},
+    response::{IntoResponse, Response},
 };
 use ignore::WalkBuilder;
 use serde::Deserialize;
@@ -49,6 +50,7 @@ async fn workspace_for(state: &AppState, headers: &HeaderMap, id: Uuid, access: 
     let auth = super::perm::authed(state, headers).await?;
     let task = super::perm::task(state, &auth, id, access).await?;
     let root = super::agent::workspace_path_for(state, &task.owner_id, &id, None)?;
+    crate::agent::task_files::ensure(&state.db, id, &root).await.map_err(|e| AppError::Internal(e.to_string()))?;
     Ok((Workspace::new(root).map_err(|err| AppError::Internal(err.to_string()))?, task))
 }
 
@@ -117,6 +119,84 @@ pub async fn read_file(
     Ok(Json(json!({ "path": query.path, "content": content })))
 }
 
+/// Most a download may hold, before zipping.
+const MAX_ZIP_BYTES: u64 = 300 * 1024 * 1024;
+
+/// GET /agent/conversations/{id}/files.zip — the task's code as one file to
+/// keep: everything git would not ignore, without installed packages.
+pub async fn download(State(state): State<AppState>, Path(id): Path<Uuid>, headers: HeaderMap) -> AppResult<Response> {
+    let (ws, task) = workspace_for(&state, &headers, id, TaskAccess::Read).await?;
+    let title: String = sqlx::query_scalar("select title from conversations where id = $1").bind(id).fetch_one(&state.db).await?;
+    let name = slug(&title);
+    let folder = name.clone();
+    let zipped = tokio::task::spawn_blocking(move || -> Result<Option<Vec<u8>>, String> {
+        let root = ws.root().to_path_buf();
+        let walker = WalkBuilder::new(&root)
+            .hidden(false)
+            .git_ignore(true)
+            .require_git(false)
+            .filter_entry(|e| e.file_name() != ".git" && e.file_name() != "node_modules")
+            .build();
+        let mut zip = super::compliance::Zip::new(Vec::new());
+        let (mut count, mut total) = (0usize, 0u64);
+        for entry in walker.flatten() {
+            if !entry.file_type().is_some_and(|t| t.is_file()) {
+                continue;
+            }
+            let Ok(rel) = entry.path().strip_prefix(&root) else { continue };
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            // A design's older versions are the canvas's history, not code.
+            if rel.starts_with(".lovecode/designs/") && rel.contains("/versions/") {
+                continue;
+            }
+            // Through the same check as every other read: a folder swapped
+            // for a link can't bring in a file from outside.
+            let Ok(path) = ws.resolve(&rel) else { continue };
+            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+            if !meta.is_file() {
+                continue;
+            }
+            total += meta.len();
+            if total > MAX_ZIP_BYTES || count >= u16::MAX as usize - 1 {
+                return Err("This task's files are too large to download in one go. Put them on GitHub instead.".into());
+            }
+            let Ok(data) = std::fs::read(&path) else { continue };
+            zip.add(&format!("{folder}/{rel}"), &data).map_err(|e| e.to_string())?;
+            count += 1;
+        }
+        if count == 0 {
+            return Ok(None);
+        }
+        zip.finish().map(Some).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|err| AppError::Internal(err.to_string()))?
+    .map_err(AppError::BadRequest)?;
+    let Some(zipped) = zipped else {
+        return Err(AppError::BadRequest("This task has no files yet.".into()));
+    };
+    audit::write(&state.db, Audit::person(task.member.user_id, "task.files_downloaded").workspace(task.workspace_id).target("task", id, Some(&title)).after(json!({ "bytes": zipped.len() })).req(&headers)).await?;
+    let disposition = format!("attachment; filename=\"{name}.zip\"");
+    Ok(([(header::CONTENT_TYPE, "application/zip".to_owned()), (header::CONTENT_DISPOSITION, disposition), (header::CACHE_CONTROL, "no-store".to_owned())], zipped).into_response())
+}
+
+/// A task's title as a folder and repository name.
+pub fn slug(title: &str) -> String {
+    let mut out = String::new();
+    for c in title.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+        if out.len() >= 50 {
+            break;
+        }
+    }
+    let out = out.trim_matches('-');
+    if out.is_empty() { "my-project".into() } else { out.into() }
+}
+
 /// PUT /agent/conversations/{id}/files/content — save one text file.
 pub async fn save_file(
     State(state): State<AppState>,
@@ -139,6 +219,7 @@ pub async fn save_file(
     // can't send the write outside the workspace.
     let path = ws.resolve(&body.path).map_err(bad)?;
     tokio::fs::write(&path, body.content.as_bytes()).await.map_err(bad)?;
+    crate::agent::task_files::save_soon(&state.db, id, ws.root());
     // A person's edit wins over the agent's: a running agent must read the
     // file again before it writes it, and the thread hears of the edit.
     crate::delta::human_saved(&state, id, task.workspace_id, task.member.user_id, &body.path).await;

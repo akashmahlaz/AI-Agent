@@ -1,12 +1,14 @@
-// The bar over the thread: the task's title and state, Review +N −M and Open PR.
+// The bar over the thread: the task's title and state, Review +N −M and the one
+// button that takes the work out (GitHub, or the code itself).
 import type { ReactNode } from 'react'
 import * as Ic from '@/components/icons'
 import type { ConversationDetail } from '@/lib/queries'
 import { useSidebar } from '@/lib/sidebar'
 import { ago } from '@/lib/time'
 import { Elapsed } from './elapsed'
-import { ReviewLink } from './review-link'
 import type { PrInfo } from './reply'
+import { SaveCode } from './save-code'
+import { Ship } from './ship'
 
 export interface ChangeCounts {
   added: number
@@ -28,6 +30,8 @@ export interface TaskBar {
   /** With no changes yet, the files panel instead. */
   onFiles: () => void
   onPreload?: () => void
+  /** Sends the agent a message, from a button that offers a fix. */
+  onAsk: (prompt: string) => void
 }
 
 export function TopBar({ task, extra }: { task: TaskBar | null; extra?: ReactNode }) {
@@ -45,12 +49,8 @@ export function TopBar({ task, extra }: { task: TaskBar | null; extra?: ReactNod
       {task && (
         <>
           <ReviewButton task={task} />
-          {task.conversation.repo && (
-            <ReviewLink id={task.conversation._id} className="pr">
-              <Ic.PrIcon />
-              Open PR
-            </ReviewLink>
-          )}
+          {!task.conversation.repo && <SaveCode id={task.conversation._id} title={task.conversation.title} busy={task.busy} />}
+          {task.conversation.repo && <Ship id={task.conversation._id} title={task.conversation.title} busy={task.busy} changed={!!task.counts} onAsk={task.onAsk} />}
         </>
       )}
     </div>

@@ -24,6 +24,7 @@ pub mod relay;
 pub mod runner;
 pub mod sandbox;
 pub mod states;
+pub mod task_files;
 pub mod team;
 pub mod skills;
 pub mod tools;

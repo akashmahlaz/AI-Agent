@@ -206,7 +206,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
         // The run may have changed files: refresh the panels and the counts.
         if (conversationId)
           void queryClient.invalidateQueries({
-            predicate: (q) => ['files', 'changes', 'new-file'].includes(q.queryKey[0] as string) && q.queryKey[1] === conversationId,
+            predicate: (q) => ['files', 'changes', 'new-file', 'ship'].includes(q.queryKey[0] as string) && q.queryKey[1] === conversationId,
           })
         void queryClient.invalidateQueries({ queryKey: ['runs'] })
         await queryClient.invalidateQueries({ queryKey: conversationsQuery.queryKey })
@@ -474,6 +474,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
                 onReview: () => panel?.onReview(),
                 onFiles: () => panel?.onFiles(),
                 onPreload: panel?.onPreload,
+                onAsk: (prompt) => void send(prompt),
               }
             : null
         }
@@ -523,7 +524,7 @@ export function Chat({ conversation, runId, extra, counts = null, panel, outbox,
             {conversationId && <ThreadDock id={conversationId} busy={busy || !!shared.data?.running} />}
             {isOwner && composer}
             <p className={designing ? 'hint hidden' : 'hint'}>
-              Agents work in a private cloud workspace for each task. Nothing reaches your repository until you open the pull request.
+              Agents work in a private cloud workspace for each task. Nothing reaches your repository until you push or open a pull request.
             </p>
           </div>
         </>

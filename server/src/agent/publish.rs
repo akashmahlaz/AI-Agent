@@ -1,12 +1,11 @@
 //! The one way a task's work reaches GitHub.
 //!
 //! A task works on its own branch: the one the person named when they
-//! started it, or `operon/<last part of the task id>`. The agent can push
-//! that branch, and nothing else: never the repository's default branch,
-//! never the branch the task started from, and never a branch that was
-//! already on GitHub before this task pushed it. It never opens the pull
-//! request; the person does that from the review page, and the server
-//! opens it for them (`POST /agent/conversations/{id}/pull-request`).
+//! started it, or `operon/<last part of the task id>`. `push` sends that
+//! branch and nothing else, for the pull request the person opens. The one
+//! other way is `push_direct`: straight to the branch the task started from,
+//! only when the person pressed that button or asked for it in their own
+//! words. Neither ever forces.
 
 use std::path::Path;
 
@@ -144,7 +143,7 @@ pub async fn push(
     if let Some(why) = refuse_push(&task, &default_branch, exists) {
         bail!("{why}");
     }
-    let started_from = git::publish(root, &task.repo, token, &task.work, message).await?;
+    let (started_from, sha) = git::publish(root, &task.repo, token, &task.work, message).await?;
     sqlx::query(
         "update conversations set work_branch = $2,
              work_branch_pushed_at = coalesce(work_branch_pushed_at, now()), updated_at = now()
@@ -154,12 +153,119 @@ pub async fn push(
     .bind(&task.work)
     .execute(db)
     .await?;
+    shipped(db, conversation_id, &task.work, &sha).await?;
     Ok(Pushed { repo: task.repo, branch: task.work, default_branch, started_from })
+}
+
+/// Remembers what this task last put on GitHub, to follow its checks and
+/// the deploy it starts.
+pub async fn shipped(db: &PgPool, conversation: Uuid, to: &str, sha: &str) -> Result<()> {
+    sqlx::query("update conversations set shipped_to = $2, shipped_sha = $3, shipped_at = now(), updated_at = now() where id = $1").bind(conversation).bind(to).bind(sha).execute(db).await?;
+    Ok(())
+}
+
+/// A push straight to the branch the task started from.
+#[derive(Debug, Clone)]
+pub struct Direct {
+    pub repo: String,
+    pub base: String,
+    pub sha: String,
+}
+
+/// The base branch has new changes in files this task changed too.
+#[derive(Debug)]
+pub struct Moved(pub serde_json::Value);
+
+impl std::fmt::Display for Moved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} changed on GitHub in some of the same files, so nothing was pushed", self.0["base"].as_str().unwrap_or("The base branch"))
+    }
+}
+
+impl std::error::Error for Moved {}
+
+/// Commits the work and pushes it straight to the branch the task started
+/// from (`main`, usually), because the person asked for that. When that
+/// branch moved on in other files, the new version goes under the work
+/// first; in the same files, it stops with `Moved`. Never forces, so the
+/// repository's own branch rules on GitHub still decide.
+pub async fn push_direct(db: &PgPool, http: &Client, token: &str, root: &Path, conversation_id: Uuid, user_id: Uuid, message: &str) -> Result<Direct> {
+    let task = load(db, conversation_id, user_id).await?.ok_or_else(|| anyhow!("this task has no repository"))?;
+    let (owner, name) = task.repo.split_once('/').ok_or_else(|| anyhow!("bad repo name"))?;
+    let base = match task.base.clone() {
+        Some(b) => b,
+        None => github::get_repo(http, token, owner, name).await?["default_branch"].as_str().ok_or_else(|| anyhow!("GitHub didn't say which branch is the default"))?.to_owned(),
+    };
+    if !valid_branch(&base) || !valid_branch(&task.work) || base == task.work {
+        bail!("`{base}` is not a branch this task can push to");
+    }
+    if let Some(found) = super::states::conflict_check(http, token, &task.repo, root).await? {
+        return Err(Moved(found).into());
+    }
+    let (from, old) = super::states::base_of(root).await?;
+    if from == base && github::branch_sha(http, token, owner, name, &base).await?.is_some_and(|new| new != old) {
+        git::fetch_base_bundle(root, &task.repo, token, &base, &old).await?;
+        let out = super::sandbox::shell(super::states::REBASE_SCRIPT, root, root).output().await?;
+        if !out.status.success() || !String::from_utf8_lossy(&out.stdout).starts_with("clean") {
+            bail!("`{base}` moved on GitHub and the work didn't fit on top of it; resolve the marked files, then push again");
+        }
+    }
+    let sha = git::publish_to_base(root, &task.repo, token, &task.work, &base, message).await.map_err(|e| {
+        let text = e.to_string();
+        if text.contains("protected branch") || text.contains("GH006") || text.contains("GH013") {
+            anyhow!("GitHub's rules for `{base}` don't allow a direct push. Open a pull request instead.")
+        } else {
+            e
+        }
+    })?;
+    shipped(db, conversation_id, &base, &sha).await?;
+    Ok(Direct { repo: task.repo, base, sha })
+}
+
+/// Whether the person's own words ask to put the work on `base`: a word for
+/// pushing and the branch's name, and no "don't".
+pub fn asks_for_push(text: &str, base: &str) -> bool {
+    let low = text.to_lowercase();
+    let words: Vec<&str> = low.split(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '/' | '.' | '\'' | '’'))).map(|w| w.trim_matches(['.', '\'', '’'])).filter(|w| !w.is_empty()).collect();
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    let base = base.to_lowercase();
+    has(&["push", "pushed", "deploy", "ship", "publish"])
+        && words.iter().any(|w| *w == base)
+        && !has(&["don't", "don’t", "dont", "not", "never", "without", "mat", "nahi", "nhi", "na"])
+}
+
+/// The newest words this run got from the person who started the task: the
+/// task's last message, or one sent while the agent worked.
+pub async fn person_asked_for_push(db: &PgPool, conversation: Uuid, user: Uuid, run: Option<Uuid>, base: &str) -> bool {
+    let said: Vec<String> = sqlx::query_scalar(
+        "(select content from messages where conversation_id = $1 and user_id = $2 and role = 'user' order by created_at desc limit 1)
+         union all
+         (select body->>'text' from thread_events
+           where conversation_id = $1 and user_id = $2 and kind = 'message' and handed_run_id = $3 and body->>'text' is not null order by seq desc limit 5)",
+    )
+    .bind(conversation)
+    .bind(user)
+    .bind(run)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    said.iter().any(|t| asks_for_push(t, base))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_direct_push_needs_the_persons_words() {
+        for yes in ["commit and push to main", "ab isko main pe push kr do", "Deploy it: push to MAIN."] {
+            assert!(asks_for_push(yes, "main"), "{yes}");
+        }
+        for no in ["fix the main page", "push it", "don't push to main", "main pe push mat karna", "push to maintenance", ""] {
+            assert!(!asks_for_push(no, "main"), "{no}");
+        }
+        assert!(asks_for_push("push to release/2.4", "release/2.4"));
+    }
 
     fn task(work: &str, base: Option<&str>, pushed_before: bool) -> TaskBranch {
         TaskBranch { repo: "o/r".into(), base: base.map(str::to_owned), work: work.into(), pushed_before }

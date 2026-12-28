@@ -113,7 +113,7 @@ fn owner_only(h: &Here) -> AppResult<()> {
 }
 
 async fn name_of(state: &AppState, user: Uuid) -> AppResult<String> {
-    Ok(sqlx::query_scalar("select coalesce(nullif(display_name, ''), email) from users where id = $1")
+    Ok(sqlx::query_scalar("select coalesce(nullif(display_name, ''), split_part(email, '@', 1)) from users where id = $1")
         .bind(user)
         .fetch_optional(&state.db)
         .await?
@@ -174,7 +174,7 @@ pub async fn get(State(state): State<AppState>, headers: HeaderMap, Path(id): Pa
     let access: String = conv.try_get("thread_access")?;
     let steer: String = conv.try_get("thread_steer")?;
     let members = sqlx::query(
-        "select m.user_id, m.role, m.steers, m.verdict, m.verdict_at, m.last_seen_at, coalesce(nullif(u.display_name, ''), u.email) as name
+        "select m.user_id, m.role, m.steers, m.verdict, m.verdict_at, m.last_seen_at, coalesce(nullif(u.display_name, ''), split_part(u.email, '@', 1)) as name
            from thread_members m join users u on u.id = m.user_id where m.conversation_id = $1 order by m.created_at",
     )
     .bind(id)
@@ -195,7 +195,7 @@ pub async fn get(State(state): State<AppState>, headers: HeaderMap, Path(id): Pa
         }));
     }
     let drafts = sqlx::query(
-        "select d.user_id, d.body, d.updated_at, coalesce(nullif(u.display_name, ''), u.email) as name
+        "select d.user_id, d.body, d.updated_at, coalesce(nullif(u.display_name, ''), split_part(u.email, '@', 1)) as name
            from thread_drafts d join users u on u.id = d.user_id where d.conversation_id = $1 order by d.updated_at",
     )
     .bind(id)
@@ -205,7 +205,7 @@ pub async fn get(State(state): State<AppState>, headers: HeaderMap, Path(id): Pa
     .map(|r| Ok(json!({ "userId": r.try_get::<Uuid, _>("user_id")?, "name": r.try_get::<String, _>("name")?, "body": r.try_get::<String, _>("body")?, "at": r.try_get::<DateTime<Utc>, _>("updated_at")? })))
     .collect::<AppResult<Vec<_>>>()?;
     let queued = sqlx::query(
-        "select e.seq, e.user_id, e.body, e.created_at, coalesce(nullif(u.display_name, ''), u.email) as name
+        "select e.seq, e.user_id, e.body, e.created_at, coalesce(nullif(u.display_name, ''), split_part(u.email, '@', 1)) as name
            from thread_events e left join users u on u.id = e.user_id where e.conversation_id = $1 and e.pending order by e.seq",
     )
     .bind(id)
@@ -215,7 +215,7 @@ pub async fn get(State(state): State<AppState>, headers: HeaderMap, Path(id): Pa
     .map(queued_json)
     .collect::<AppResult<Vec<_>>>()?;
     let suggestions = sqlx::query(
-        "select e.seq, e.user_id, e.body, e.created_at, coalesce(nullif(u.display_name, ''), u.email) as name
+        "select e.seq, e.user_id, e.body, e.created_at, coalesce(nullif(u.display_name, ''), split_part(u.email, '@', 1)) as name
            from thread_events e left join users u on u.id = e.user_id
           where e.conversation_id = $1 and e.kind = 'suggestion' order by e.seq",
     )
@@ -295,7 +295,7 @@ pub async fn people(State(state): State<AppState>, headers: HeaderMap, Path(id):
     owner_only(&h)?;
     let like = format!("%{}%", q.q.unwrap_or_default().trim().replace(['%', '_'], ""));
     let rows = sqlx::query(
-        "select u.id, coalesce(nullif(u.display_name, ''), u.email) as name, u.email from workspace_members m join users u on u.id = m.user_id
+        "select u.id, coalesce(nullif(u.display_name, ''), split_part(u.email, '@', 1)) as name, u.email from workspace_members m join users u on u.id = m.user_id
           where m.workspace_id = $1 and m.status = 'active' and u.id <> $2
             and not exists (select 1 from thread_members t where t.conversation_id = $3 and t.user_id = u.id)
             and (u.display_name ilike $4 or u.email ilike $4)
@@ -459,7 +459,7 @@ pub async fn events(State(state): State<AppState>, headers: HeaderMap, Path(id):
     let limit = q.limit.unwrap_or(200).clamp(1, 500);
     let rows = sqlx::query(
         "select e.seq, e.kind, e.user_id, e.agent_key, e.body, e.pending, e.handed_run_id, e.created_at,
-                coalesce(nullif(u.display_name, ''), u.email) as name
+                coalesce(nullif(u.display_name, ''), split_part(u.email, '@', 1)) as name
            from thread_events e left join users u on u.id = e.user_id
           where e.conversation_id = $1 and e.seq > $2 order by e.seq limit $3",
     )
@@ -705,7 +705,7 @@ pub async fn comments(State(state): State<AppState>, headers: HeaderMap, Path(id
     let h = here(&state, &headers, id).await?;
     let rows = sqlx::query(
         "select c.id, c.parent_id, c.user_id, c.agent_key, c.target, c.path, c.line, c.anchor, c.message_id, c.quote, c.body, c.state,
-                c.handed_run_id, c.created_at, coalesce(nullif(u.display_name, ''), u.email) as name
+                c.handed_run_id, c.created_at, coalesce(nullif(u.display_name, ''), split_part(u.email, '@', 1)) as name
            from thread_comments c left join users u on u.id = c.user_id where c.conversation_id = $1 order by c.created_at limit 1000",
     )
     .bind(id)
@@ -937,7 +937,7 @@ pub async fn verdict(State(state): State<AppState>, headers: HeaderMap, Path(id)
 pub async fn steps(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     here(&state, &headers, id).await?;
     let rows = sqlx::query(
-        "select s.id, s.run_id, s.agent_key, s.step, s.files, s.note, s.asked, s.created_at, s.undone_at, coalesce(nullif(u.display_name, ''), u.email) as undone_by
+        "select s.id, s.run_id, s.agent_key, s.step, s.files, s.note, s.asked, s.created_at, s.undone_at, coalesce(nullif(u.display_name, ''), split_part(u.email, '@', 1)) as undone_by
            from thread_steps s left join users u on u.id = s.undone_by where s.conversation_id = $1 order by s.created_at desc limit 200",
     )
     .bind(id)
@@ -978,10 +978,12 @@ pub async fn undo(State(state): State<AppState>, headers: HeaderMap, Path((id, s
         return Err(AppError::Conflict("that step is already undone".into()));
     }
     let root = crate::http::agent::workspace_path_for(&state, &h.task.owner_id, &id, None)?;
+    crate::agent::task_files::ensure(&state.db, id, &root).await.map_err(|e| AppError::Internal(e.to_string()))?;
     let files = super::undo(&root, &row.try_get::<String, _>("prev_tree")?, &row.try_get::<String, _>("tree")?)
         .await
         .map_err(AppError::Conflict)?;
     sqlx::query("update thread_steps set undone_at = now(), undone_by = $2 where id = $1").bind(sid).bind(h.auth.user_id).execute(&state.db).await?;
+    crate::agent::task_files::save_soon(&state.db, id, &root);
     let list = files.join(", ");
     super::record(&state.db, Some(h.task.workspace_id), id, "step.undone", Some(h.auth.user_id), None, json!({ "step": sid, "files": files }), false).await?;
     // The agent hears of it before its next edit.
@@ -1006,7 +1008,7 @@ pub async fn undo(State(state): State<AppState>, headers: HeaderMap, Path((id, s
 pub async fn credits(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     let h = here(&state, &headers, id).await?;
     let people: Vec<Value> = sqlx::query(
-        "select u.id, coalesce(nullif(u.display_name, ''), u.email) as name from users u
+        "select u.id, coalesce(nullif(u.display_name, ''), split_part(u.email, '@', 1)) as name from users u
           where u.id = $2
              or u.id in (select user_id from thread_events where conversation_id = $1 and kind in ('message', 'file.edited', 'suggestion.taken') and user_id is not null)
              or u.id in (select user_id from thread_comments where conversation_id = $1 and user_id is not null)
@@ -1152,7 +1154,7 @@ pub async fn blame(State(state): State<AppState>, headers: HeaderMap, Path(id): 
         chain.push((super::Hand::Person(hand_between(prev_at, None).flatten()), now));
     }
     let lines = super::blame(&chain);
-    let names: std::collections::HashMap<Uuid, String> = sqlx::query("select id, coalesce(nullif(display_name, ''), email) as name from users where id = any($1)")
+    let names: std::collections::HashMap<Uuid, String> = sqlx::query("select id, coalesce(nullif(display_name, ''), split_part(email, '@', 1)) as name from users where id = any($1)")
         .bind(edits.iter().filter_map(|e| e.0).collect::<Vec<_>>())
         .fetch_all(&state.db)
         .await?
@@ -1197,6 +1199,7 @@ pub async fn redo(State(state): State<AppState>, headers: HeaderMap, Path((id, s
         .await
         .map_err(AppError::Conflict)?;
     sqlx::query("update thread_steps set undone_at = null, undone_by = null where id = $1").bind(sid).execute(&state.db).await?;
+    crate::agent::task_files::save_soon(&state.db, id, &root);
     super::record(&state.db, Some(h.task.workspace_id), id, "step.redone", Some(h.auth.user_id), None, json!({ "step": sid, "files": files }), false).await?;
     super::record(
         &state.db,
