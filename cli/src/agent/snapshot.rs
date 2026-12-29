@@ -50,6 +50,35 @@ fn paths(raw: &[u8]) -> Vec<String> {
     raw.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect()
 }
 
+/// What the attributes of a repository do to files on their way in: the names
+/// of its filters, such as lfs. None when they change bytes another way.
+fn filters(root: &Path, files: &[String]) -> Option<Vec<String>> {
+    let mut found = Vec::new();
+    for f in files {
+        let text = std::fs::read_to_string(root.join(f)).ok()?;
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            // A quoted name may hold spaces, and a macro anything.
+            if line.starts_with(['"', '[']) {
+                return None;
+            }
+            for a in line.split_whitespace().skip(1) {
+                let (name, value) = a.split_once('=').unwrap_or((a, ""));
+                match name.trim_start_matches(['-', '!']) {
+                    "filter" if value.is_empty() => {}
+                    "filter" if value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') => found.push(value.to_owned()),
+                    "eol" if matches!(value, "" | "lf") => {}
+                    "text" | "binary" | "diff" | "merge" | "whitespace" | "delta" | "conflict-marker-size" | "export-ignore" | "export-subst" => {}
+                    n if n.starts_with("linguist-") || n.starts_with("gitlab-") => {}
+                    _ => return None,
+                }
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    Some(found)
+}
+
 pub struct Snapshot {
     root: PathBuf,
     store: PathBuf,
@@ -79,6 +108,13 @@ impl Snapshot {
         Ok(s)
     }
 
+    /// Looks again, before the agent has changed anything: only what the
+    /// person changed since is read.
+    pub async fn again(&mut self) -> Result<()> {
+        self.base = self.tree().await?;
+        Ok(())
+    }
+
     /// In a repository, git already knows what most files hold: its index and
     /// its objects are read, never written, so only files that changed since
     /// are read again. Where git changes files on their way in (line ends,
@@ -87,8 +123,9 @@ impl Snapshot {
         let ask = |args: &[&str]| said(theirs(&self.root, args));
         let lean = async {
             let top = ask(&["rev-parse", "--show-toplevel"]).await?;
-            let turns = ask(&["ls-files", "--", ".gitattributes", ":(glob)**/.gitattributes"]).await?;
-            if Path::new(&top) != self.root || !turns.is_empty() || ask(&["rev-parse", "--show-object-format"]).await? != "sha1" {
+            let rules = output(theirs(&self.root, &["ls-files", "-z", "--", ".gitattributes", ":(glob)**/.gitattributes"]), None).await?;
+            let Some(filters) = filters(&self.root, &paths(&rules)) else { bail!("not as they are") };
+            if Path::new(&top) != self.root || ask(&["rev-parse", "--show-object-format"]).await? != "sha1" {
                 bail!("not as they are");
             }
             for k in ["core.autocrlf", "core.eol", "core.attributesFile", "core.sparseCheckout", "core.splitIndex"] {
@@ -110,6 +147,13 @@ impl Snapshot {
             std::fs::write(self.store.join("objects/info/alternates"), format!("{}\n", objects.display()))?;
             std::fs::copy(&index, &own)?;
             std::fs::OpenOptions::new().write(true).open(&own)?.set_modified(when)?;
+            for f in filters {
+                // What a filter made is read again, as it lies in the folder.
+                let made = output(theirs(&self.root, &["ls-files", "-z", "--", &format!(":(attr:filter={f})")]), None).await?;
+                if !made.is_empty() {
+                    output(self.git(&["update-index", "--force-remove", "-z", "--stdin"]), Some(made)).await?;
+                }
+            }
             anyhow::Ok(())
         };
         if lean.await.is_err() {

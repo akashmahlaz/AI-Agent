@@ -10,7 +10,8 @@
 //!
 //! Without a working sandbox nothing holds a command in, so every one asks.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -38,6 +39,8 @@ pub struct Hands {
     pub snapshot: Option<Snapshot>,
     /// The folder being remembered, begun with the first look.
     taking: Option<JoinHandle<Result<Snapshot>>>,
+    /// It was begun while the message was still being written.
+    early: bool,
     /// Why there is no undo, when there is none.
     pub no_undo: Option<String>,
     pub closed_in: bool,
@@ -56,6 +59,9 @@ pub struct Hands {
     /// The last tests: how many passed and failed.
     pub tests: Option<(i32, i32)>,
     pub run: Uuid,
+    /// What the model has read and still has before it: a file's part, and
+    /// what it held.
+    known: HashMap<String, u64>,
 }
 
 fn text_of(path: &Path) -> String {
@@ -79,6 +85,13 @@ fn harmless(command: &str) -> bool {
                 None => true,
             }
         })
+}
+
+/// Changes no file, so nothing has to be remembered for it. A redirection
+/// writes, and so do some of the ways to look.
+fn still(command: &str) -> bool {
+    const WRITES: [&str; 9] = ["-delete", "-exec", "-ok", "-fprint", "-fls", "--pre", "--output", "--ext-diff", "-o"];
+    only_looks(command) && !command.contains(['>', '<', '`', '$', '(']) && !command.split_whitespace().any(|w| WRITES.iter().any(|x| w.starts_with(x)))
 }
 
 /// How a command begins, when a yes may hold for others that begin the same:
@@ -112,6 +125,7 @@ impl Hands {
             wire,
             snapshot: None,
             taking: None,
+            early: false,
             no_undo: None,
             closed_in: sandbox::available(),
             files_ok: HashSet::new(),
@@ -123,6 +137,7 @@ impl Hands {
             touched: false,
             tests: None,
             run,
+            known: HashMap::new(),
         })
     }
 
@@ -133,6 +148,12 @@ impl Hands {
         self.all_files_ok = false;
         self.commands_ok.clear();
         self.begins_ok.clear();
+        self.known.clear();
+    }
+
+    /// Older results were taken out of the model's sight.
+    pub fn forget(&mut self) {
+        self.known.clear();
     }
 
     /// The change was kept or undone: the next one is counted from here.
@@ -153,6 +174,28 @@ impl Hands {
         if self.snapshot.is_none() && self.no_undo.is_none() && self.taking.is_none() {
             let root = self.ws.root().to_path_buf();
             self.taking = Some(tokio::spawn(async move { Snapshot::take(&root).await }));
+        }
+    }
+
+    /// The person writes, so there may be work soon. Remembering a big folder
+    /// for the first time takes a moment, and that moment is now.
+    pub fn soon(&mut self) {
+        if self.taking.is_none() && self.snapshot.is_none() {
+            self.begin();
+            self.early = true;
+        }
+    }
+
+    /// The message is here: what the person changed since is looked at again.
+    pub fn work(&mut self) {
+        if std::mem::take(&mut self.early)
+            && let Some(t) = self.taking.take()
+        {
+            self.taking = Some(tokio::spawn(async move {
+                let mut s = t.await.unwrap_or_else(|e| Err(e.into()))?;
+                s.again().await?;
+                Ok(s)
+            }));
         }
     }
 
@@ -222,14 +265,22 @@ impl Hands {
         }))
         .await;
         self.wire.tell(Told::Looked);
-        all.into_iter()
-            .map(|r| {
-                r.map(|mut v| {
-                    redact::value(Some(self.run), &mut v);
-                    v
-                })
-            })
-            .collect()
+        let mut out = Vec::with_capacity(all.len());
+        for (r, (tool, args)) in all.into_iter().zip(&calls) {
+            out.push(r.map(|mut v| {
+                redact::value(Some(self.run), &mut v);
+                // Read before, and not a letter has changed: a word says so.
+                if *tool == "read_file" {
+                    let mut h = DefaultHasher::new();
+                    v.to_string().hash(&mut h);
+                    if self.known.insert(args.to_string(), h.finish()) == Some(h.finish()) && v["contents"].as_str().is_some_and(|c| c.len() > 400) {
+                        return json!({ "same": v["path"] });
+                    }
+                }
+                v
+            }));
+        }
+        out
     }
 
     /// Does one thing that can change something.
@@ -337,7 +388,7 @@ impl Hands {
         let free = mode == ANYTHING || outside || !self.closed_in;
         let cmd = if free { open_shell(&command, &cwd) } else { sandbox::shell_in(&command, self.ws.root(), &cwd, &self.ws.extra()) };
 
-        let quiet = only_looks(&command);
+        let quiet = still(&command);
         if !quiet {
             self.remember().await;
         }
@@ -453,6 +504,49 @@ fn extra(root: &Path) -> sandbox::Extra {
         }
     }
     sandbox::Extra { env, cache: Some(cache), cache_writable: true, read, locked, ..sandbox::Extra::default() }
+}
+
+/// A result as the model reads it: plain text, as it stands in the file or
+/// on the terminal. JSON would double every line end and quote, which costs
+/// time on each step after.
+pub fn written(tool: &str, v: &Value) -> String {
+    let text = |k: &str| v[k].as_str().unwrap_or("");
+    let list = |k: &str| v[k].as_array().map(Vec::as_slice).unwrap_or_default();
+    let more = if v["truncated"] == true { "\n(there is more: narrow it down)" } else { "" };
+    match tool {
+        _ if v.get("error").is_some() => format!("error: {}", text("error")),
+        "read_file" if v.get("same").is_some() => format!("{} is as you read it above; nothing changed.", text("same")),
+        "read_file" => format!("{}, lines {} to {} of {}\n{}", text("path"), v["start_line"], v["end_line"], v["total_lines"], text("contents")),
+        "list_dir" => format!("{}{more}", list("entries").iter().map(|e| format!("{}{}", e["path"].as_str().unwrap_or(""), if e["type"] == "dir" { "/" } else { "" })).collect::<Vec<_>>().join("\n")),
+        "search" if v.get("files").is_some() => match list("files") {
+            [] => "no file by that name".into(),
+            f => format!("{}{more}", f.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")),
+        },
+        "search" => {
+            let (mut out, mut file) = (String::new(), "");
+            for h in list("hits") {
+                let path = h["path"].as_str().unwrap_or("");
+                if path != file {
+                    out.push_str(&format!("{path}\n"));
+                    file = path;
+                }
+                out.push_str(&format!("  {}: {}\n", h["line"], h["preview"].as_str().unwrap_or("").trim_end()));
+            }
+            if out.is_empty() { "nothing found".into() } else { format!("{}{more}", out.trim_end()) }
+        }
+        "exec" => {
+            let end = match (&v["exit_code"], v["timed_out"] == true) {
+                (_, true) => format!("stopped after {} s", v["timeout_secs"]),
+                (Value::Null, _) => "ended by a signal".into(),
+                (c, _) => format!("exit {c}"),
+            };
+            let parts = [text("stdout").trim_end(), text("stderr").trim_end()];
+            let printed = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n");
+            if printed.is_empty() { format!("{end}, it printed nothing") } else { format!("{end}\n{printed}") }
+        }
+        "edit_file" | "write_file" | "apply_patch" => list("changes").iter().map(|c| format!("saved {} (+{} -{})", c["path"].as_str().unwrap_or(""), c["added"], c["removed"])).collect::<Vec<_>>().join("\n"),
+        _ => v.to_string(),
+    }
 }
 
 /// What the model is told when a call can't run.

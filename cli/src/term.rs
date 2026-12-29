@@ -1,11 +1,20 @@
-//! What stands in the terminal. Finished rows are printed once and belong to
-//! the terminal from then on: its scrollback, its search, its copying. Only
-//! the few rows at the bottom are love's own, and of those only the ones that
-//! changed are sent again.
+//! What stands in the terminal. The line you write in stays at the bottom;
+//! the chat flows above it. Rows that leave at the top go into the
+//! terminal's own scrollback, once each, so its scrolling, its search and its
+//! copying work on the whole chat. love knows what stands in every row, and
+//! sends only what changed: mostly one letter.
 
+use std::collections::VecDeque;
 use std::io::{self, Write};
 
 use unicode_width::UnicodeWidthChar;
+
+/// The rows the bottom takes when nothing is open there: a rule, the line, a
+/// rule, and how love is set. Only what doesn't fit above these goes into the
+/// scrollback; a list that is open merely hides rows for a while.
+const BASE: usize = 4;
+/// Finished rows that are remembered for a window that changes its size.
+const REMEMBERED: usize = 400;
 
 /// How wide a row is, without its colours.
 pub fn width(s: &str) -> usize {
@@ -21,81 +30,232 @@ pub fn width(s: &str) -> usize {
     n
 }
 
+/// One row of the screen.
+#[derive(Clone, Default, PartialEq)]
+struct Row {
+    text: String,
+    /// It goes on from the row above: written in one go, the terminal knows
+    /// the two as one line, and copies them so.
+    on: bool,
+}
+
+/// A long line as the rows it takes.
+fn split(line: &str, cols: usize) -> Vec<Row> {
+    if line.len() <= cols {
+        return vec![Row { text: line.to_owned(), on: false }];
+    }
+    let mut rows = vec![Row::default()];
+    let (mut n, mut style, mut code) = (0, String::new(), None::<String>);
+    for c in line.chars() {
+        let row = rows.last_mut().expect("there is always a row");
+        if let Some(s) = &mut code {
+            s.push(c);
+            if c == 'm' {
+                row.text.push_str(s);
+                if s == crate::text::END { style.clear() } else { style.push_str(s) }
+                code = None;
+            }
+            continue;
+        }
+        if c == '\x1b' {
+            code = Some(c.into());
+            continue;
+        }
+        let w = c.width().unwrap_or(0);
+        if n + w > cols {
+            if !style.is_empty() {
+                row.text.push_str(crate::text::END);
+            }
+            rows.push(Row { text: format!("{style}{c}"), on: true });
+            n = w;
+        } else {
+            row.text.push(c);
+            n += w;
+        }
+    }
+    rows
+}
+
 #[derive(Default)]
 pub struct Term {
     pub cols: usize,
     pub rows: usize,
-    live: Vec<String>,
-    /// Where the cursor stands in them: row and column.
+    /// The last finished lines, as they came.
+    past: VecDeque<String>,
+    /// Finished rows that aren't in the scrollback yet.
+    body: VecDeque<Row>,
+    /// Rows have gone into the scrollback, so the chat fills the window.
+    full: bool,
+    screen: Vec<Row>,
+    /// How many rows the chat and the bottom took last.
+    had: usize,
+    bottom: usize,
     at: (usize, usize),
-    /// The window changed its size: everything is drawn anew.
-    moved: bool,
+    /// Nothing is known about the screen.
+    lost: bool,
+    b: String,
+    /// Where writing left the cursor.
+    pen: Option<(usize, usize)>,
 }
 
 impl Term {
     pub fn new(size: (u16, u16)) -> Self {
-        Term { cols: usize::from(size.0).max(20), rows: usize::from(size.1).max(6), ..Term::default() }
+        let mut t = Term { ..Term::default() };
+        t.size(size.0, size.1);
+        // What stood there before goes up into the scrollback, untouched.
+        t.b = "\r\n".repeat(t.rows);
+        t.lost = false;
+        t
     }
 
     pub fn size(&mut self, cols: u16, rows: u16) {
-        (self.cols, self.rows) = (usize::from(cols).max(20), usize::from(rows).max(6));
-        // A row that no longer fits was folded by the terminal.
-        let folds = |w: usize| w.saturating_sub(1) / self.cols;
-        self.at.0 += self.live.iter().take(self.at.0).map(|r| folds(width(r))).sum::<usize>() + self.at.1 / self.cols;
-        self.moved = true;
+        (self.cols, self.rows) = (usize::from(cols).max(20), usize::from(rows).max(8));
+        self.screen = vec![Row::default(); self.rows];
+        self.lost = true;
     }
 
-    /// Prints what is finished, and shows what is still moving under it.
-    pub fn paint(&mut self, done: &mut Vec<String>, live: Vec<String>, at: (usize, usize)) -> io::Result<()> {
-        let mut b = String::new();
-        let mut row = self.at.0;
-        if done.is_empty() && !self.moved && live.len() == self.live.len() {
-            let changed = live.iter().zip(&self.live).filter(|(a, b)| a != b).count();
-            if changed == 0 && at == self.at {
-                return Ok(());
-            }
-            for (i, (new, old)) in live.iter().zip(&self.live).enumerate() {
-                if new == old {
-                    continue;
-                }
-                go(&mut b, row, i);
-                row = i;
-                // Mostly a letter more at the end.
-                match new.strip_prefix(old.as_str()).filter(|_| !old.is_empty()) {
-                    Some(more) => b.push_str(&format!("\x1b[{}G{more}", width(old) + 1)),
-                    None => b.push_str(&format!("\r{new}\x1b[K")),
-                }
-            }
-            if changed > 1 {
-                b = format!("\x1b[?2026h\x1b[?25l{b}");
-            }
-        } else {
-            b.push_str("\x1b[?2026h\x1b[?25l");
-            go(&mut b, row, 0);
-            b.push_str("\r\x1b[J");
-            for d in done.drain(..) {
-                b.push_str(&d);
-                b.push_str("\r\n");
-            }
-            b.push_str(&live.join("\r\n"));
-            row = live.len().saturating_sub(1);
+    /// The rows above the bottom when nothing is open there.
+    fn room(&self) -> usize {
+        self.rows - BASE
+    }
+
+    fn put(&mut self, i: usize, row: &Row) {
+        if self.screen[i] == *row && !self.lost {
+            return;
         }
-        go(&mut b, row, at.0);
-        b.push_str(&format!("\x1b[{}G", at.1 + 1));
-        if b.starts_with("\x1b[?2026h") {
-            b.push_str("\x1b[?25h\x1b[?2026l");
+        let w = width(&row.text);
+        let old = &self.screen[i];
+        // Mostly a letter more at the end.
+        match row.text.strip_prefix(old.text.as_str()).filter(|_| !self.lost && !old.text.is_empty() && !row.on && !old.on) {
+            Some(more) => {
+                let from = (i, width(&old.text));
+                if self.pen != Some(from) {
+                    self.b.push_str(&format!("\x1b[{};{}H", from.0 + 1, from.1 + 1));
+                }
+                self.b.push_str(more);
+            }
+            None => {
+                let joined = row.on && i > 0 && self.pen == Some((i - 1, self.cols));
+                if !joined {
+                    self.b.push_str(&format!("\x1b[{};1H", i + 1));
+                }
+                self.b.push_str(&row.text);
+                // Not after the last column: it would take the last letter.
+                if w < self.cols {
+                    self.b.push_str("\x1b[K");
+                }
+            }
         }
-        (self.live, self.at, self.moved) = (live, at, false);
+        self.pen = Some((i, w));
+        self.screen[i] = row.clone();
+    }
+
+    /// Prints what is `done`; `flow` is the chat's end that still moves, with
+    /// so many rows in it that are only `passing`: no row leaves for them.
+    /// `bottom` what stands under it, with the cursor `at` a row and column.
+    pub fn paint(&mut self, done: &mut Vec<String>, flow: &[String], passing: usize, mut bottom: Vec<String>, at: (usize, usize)) -> io::Result<()> {
+        // The line you write in is at the end: what is too much goes on top.
+        let over = bottom.len().saturating_sub(self.rows - 1);
+        bottom.drain(..over);
+        let at = (at.0.saturating_sub(over), at.1);
+        self.pen = (!self.lost).then_some(self.at);
+
+        for d in done.drain(..) {
+            self.body.extend(split(&d, self.cols));
+            self.past.push_back(d);
+        }
+        self.past.drain(..self.past.len().saturating_sub(REMEMBERED));
+        if self.lost {
+            // The terminal folded everything its own way: the end of the chat
+            // is written anew.
+            let all: Vec<Row> = self.past.iter().flat_map(|l| split(l, self.cols)).collect();
+            let from = if self.full { all.len().saturating_sub(self.room()) } else { 0 };
+            self.body = all.into_iter().skip(from).collect();
+        }
+        let flow: Vec<Row> = flow.iter().flat_map(|l| split(l, self.cols)).collect();
+
+        let mut leave = (self.body.len() + flow.len()).saturating_sub(self.room() + passing).min(self.body.len());
+        // As Codex does it: only the part above the bottom scrolls, and what
+        // leaves it at the top row goes into the scrollback. Zellij keeps
+        // nothing of such a part, so there the whole window scrolls.
+        let part = if self.lost || std::env::var_os("ZELLIJ").is_some() { self.rows } else { self.rows - self.bottom.max(bottom.len()) };
+        while leave > 0 {
+            let n = leave.min(part);
+            for i in 0..n {
+                let row = self.body[i].clone();
+                self.put(i, &row);
+            }
+            let (set, free) = if part < self.rows { (format!("\x1b[1;{part}r"), "\x1b[r") } else { (String::new(), "") };
+            self.b.push_str(&format!("{set}\x1b[{part};1H{}{free}", "\n".repeat(n)));
+            self.pen = None;
+            self.screen[..part].rotate_left(n);
+            self.screen[part - n..part].fill(Row::default());
+            if self.lost {
+                // The rows that came up are still unknown.
+                self.b.push_str(&format!("\x1b[{};1H\x1b[J", self.rows - n + 1));
+            }
+            self.body.drain(..n);
+            self.full = true;
+            leave -= n;
+        }
+
+        let room = self.rows - bottom.len();
+        let have = self.body.len() + flow.len();
+        // A chat that doesn't fill the window yet moves up as it grows.
+        if !self.full && !self.lost && have > self.had && have <= room && self.bottom == bottom.len() {
+            let n = have - self.had;
+            self.b.push_str(&format!("\x1b[1;1H\x1b[{n}M"));
+            self.pen = None;
+            self.screen.drain(..n);
+            self.screen.resize(self.rows, Row::default());
+        }
+        (self.had, self.bottom) = (have, bottom.len());
+
+        let mut want: Vec<Row> = Vec::with_capacity(self.rows);
+        let empty = room.saturating_sub(have);
+        if !self.full {
+            want.resize(empty, Row::default());
+        }
+        want.extend(self.body.iter().chain(&flow).skip(have.saturating_sub(room)).cloned());
+        want.resize(room, Row::default());
+        want.extend(bottom.into_iter().map(|text| Row { text, on: false }));
+
+        let mut changed = 0;
+        for (i, row) in want.iter().enumerate() {
+            // A row that goes on is written together with the one before it.
+            let next = want.get(i + 1).is_some_and(|n| n.on && self.screen[i + 1] != *n);
+            if next && self.screen[i] == *row {
+                self.screen[i] = Row { text: "\0".into(), on: true };
+            }
+            if self.lost || self.screen[i] != *row {
+                changed += 1;
+                self.put(i, row);
+            }
+        }
+        self.lost = false;
+
+        let to = (self.rows - self.bottom + at.0, at.1);
+        if self.pen != Some(to) {
+            self.b.push_str(&format!("\x1b[{};{}H", to.0 + 1, to.1 + 1));
+        }
+        self.at = to;
+        if self.b.is_empty() {
+            return Ok(());
+        }
+        let b = std::mem::take(&mut self.b);
         let mut out = io::stdout().lock();
-        out.write_all(b.as_bytes())?;
+        if changed > 1 {
+            write!(out, "\x1b[?2026h\x1b[?25l{b}\x1b[?25h\x1b[?2026l")?;
+        } else {
+            out.write_all(b.as_bytes())?;
+        }
         out.flush()
     }
-}
 
-fn go(b: &mut String, from: usize, to: usize) {
-    match to.cmp(&from) {
-        std::cmp::Ordering::Less => b.push_str(&format!("\x1b[{}A", from - to)),
-        std::cmp::Ordering::Greater => b.push_str(&format!("\x1b[{}B", to - from)),
-        std::cmp::Ordering::Equal => {}
+    /// Leaves the chat where it stands, and the cursor under it.
+    pub fn close(&mut self) -> io::Result<()> {
+        let mut out = io::stdout().lock();
+        write!(out, "\x1b[{};1H\x1b[J", self.rows - self.bottom + 1)?;
+        out.flush()
     }
 }

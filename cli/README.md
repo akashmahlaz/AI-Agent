@@ -75,13 +75,15 @@ browser the page shows a code to paste, and an API key from Settings works too.
 
 ## Why it is fast
 
-- Finished rows belong to the terminal. Only rows that changed are sent, and
-  only when something changed: a letter you type is a few bytes.
+- Your line stays at the bottom and the chat flows above it. Rows that leave at
+  the top go into the terminal's own scrollback. Only what changed is sent, and
+  only when something changed: a letter you type is one byte.
 - The line to the provider is opened while you write. Your words are searched
   for in the project meanwhile, on this computer, and what is found goes along
   with your message, so the model needs fewer steps.
 - Everything it reads in a step is read at once.
-- The undo point is made on the side, from what git already knows.
+- The undo point is made while you write, from what git already knows.
+- The program is 4.4 MB and waits with about 8 MB of memory, on Linux.
 
 ## How it is made
 

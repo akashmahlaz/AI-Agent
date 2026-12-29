@@ -125,7 +125,16 @@ fn run(config: Config, start: Start) -> Result<()> {
     let (tell, told) = mpsc::channel();
     let (wire, jobs) = told::Wire::new(tell.clone());
     let wire = Arc::new(wire);
-    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    // One thread waits for the network and the commands; what is hard work
+    // goes to threads of its own.
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let handle = runtime.handle().clone();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let waiting = std::thread::spawn(move || {
+        let _ = runtime.block_on(stopped);
+        // A command that still runs ends with love.
+        runtime.shutdown_timeout(Duration::from_millis(200));
+    });
 
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
@@ -134,7 +143,7 @@ fn run(config: Config, start: Start) -> Result<()> {
         hook(p);
     }));
     let stage = Stage::enter()?;
-    let mut app = App::new(term::Term::new(terminal::size()?), root.clone(), wire.clone(), runtime.handle().clone(), config);
+    let mut app = App::new(term::Term::new(terminal::size()?), root.clone(), wire.clone(), handle.clone(), config);
     app.only_login = start.login;
     app.hello();
     app.draw()?;
@@ -153,7 +162,7 @@ fn run(config: Config, start: Start) -> Result<()> {
     } else {
         app.think();
         let brain = agent::brain::Brain::new(root.clone(), wire, session::Session::new(&root))?;
-        runtime.spawn(brain.live(jobs));
+        handle.spawn(brain.live(jobs));
         std::thread::spawn(move || surroundings(&root, &tell));
         if start.go_on {
             app.go_on();
@@ -186,12 +195,16 @@ fn run(config: Config, start: Start) -> Result<()> {
     }
     app.close()?;
     drop(stage);
-    // A command that still runs ends with love.
-    runtime.shutdown_timeout(Duration::from_millis(200));
+    drop(stop);
+    let _ = waiting.join();
     Ok(())
 }
 
 fn main() {
+    // It is called old for not knowing the newest key exchanges; it does what
+    // every provider speaks, in a third of the size.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     if let Err(e) = begin() {
         let _ = writeln!(io::stderr(), "{e:#}");
         std::process::exit(1);

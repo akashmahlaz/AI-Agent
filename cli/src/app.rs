@@ -82,6 +82,8 @@ pub struct App {
     /// love was only opened to sign in.
     pub only_login: bool,
     leaving: Option<Instant>,
+    /// A word on what was just pressed, where the settings stand.
+    hint: Option<(Instant, &'static str)>,
     pub over: bool,
 }
 
@@ -123,6 +125,7 @@ impl App {
             last: String::new(),
             only_login: false,
             leaving: None,
+            hint: None,
             over: false,
         }
     }
@@ -227,20 +230,20 @@ impl App {
 
     pub fn draw(&mut self) -> Result<()> {
         let room = self.room();
-        let mut live: Vec<String> = Vec::new();
-        // The line that is being written.
+        // The chat's end, which still moves.
+        let mut flow: Vec<String> = Vec::new();
         if !self.line.trim().is_empty() {
             if !self.begun && !self.gap {
-                live.push(String::new());
+                flow.push(String::new());
             }
             let mut code = self.code;
             for (i, r) in text::markdown(self.line.trim_end(), room, &mut code).into_iter().enumerate() {
-                live.push(format!("{}{r}", if i == 0 && !self.begun { format!("{BLUE}●{END} ") } else { "  ".into() }));
+                flow.push(format!("{}{r}", if i == 0 && !self.begun { format!("{BLUE}●{END} ") } else { "  ".into() }));
             }
         }
         // More may be looked at yet, so its row isn't finished.
         if self.seen && !self.looks.is_empty() {
-            live.push(format!("  {}", looks_of(&self.looks, true, room)));
+            flow.push(format!("  {}", looks_of(&self.looks, true, room)));
         }
         if let Some(since) = self.working.filter(|_| self.ask.is_none()) {
             let (what, from) = match &self.now {
@@ -250,92 +253,83 @@ impl App {
             };
             let secs = from.elapsed().as_secs();
             let clock = if secs >= 2 { format!("  {}", if secs < 60 { format!("{secs} s") } else { format!("{} min {} s", secs / 60, secs % 60) }) } else { String::new() };
-            if !what.is_empty() || secs >= 2 {
-                live.push(format!("  {}{DIM}{clock}  esc stops{END}", if what.is_empty() { format!("{DIM}Working{END}") } else { what }));
-            }
+            flow.push(format!("  {}{DIM}{clock}  esc stops{END}", if what.is_empty() { format!("{DIM}Working{END}") } else { what }));
         }
-        if !live.is_empty() || !self.gap {
-            live.push(String::new());
+        if !flow.is_empty() || !self.gap {
+            flow.push(String::new());
         }
-        let top = live.len();
-        let (rows, at) = self.bottom(room);
-        live.extend(rows);
-        let mut at = (top + at.0, at.1);
-        // What doesn't fit goes on top; the line you write in stays.
-        let most = self.term.rows.saturating_sub(1);
-        if live.len() > most {
-            let over = live.len() - most;
-            let over = over.min(at.0);
-            live.drain(..over);
-            live.truncate(most);
-            at.0 -= over;
-        }
-        self.term.paint(&mut self.done, live, at)?;
+        let (bottom, at) = self.bottom(room);
+        let passing = usize::from(self.working.is_some() && self.ask.is_none());
+        self.term.paint(&mut self.done, &flow, passing, bottom, at)?;
         Ok(())
     }
 
-    /// The question, the list or the line, with the cursor's place.
+    /// What stands under the chat: the question or the list that is open,
+    /// then the line you write in, which keeps its place.
     fn bottom(&self, room: usize) -> (Vec<String>, (usize, usize)) {
         let mut rows = Vec::new();
+        let own = self.pick.as_ref().filter(|p| !p.kind.inline());
+        let mut help = None;
         if let Some(a) = &self.ask {
-            for r in text::wrap(&a.question, room, BOLD) {
-                rows.push(format!("  {r}"));
-            }
-            let most = SHOWN.min(self.term.rows.saturating_sub(8)).max(3);
+            rows.extend(text::wrap(&a.question, room, BOLD).into_iter().map(|r| format!("  {r}")));
+            let most = SHOWN.min(self.term.rows.saturating_sub(12)).max(3);
             for l in a.shown.iter().take(most) {
                 rows.extend(text::diff(&text::cut(l, room)).into_iter().map(|l| format!("  {l}")));
             }
             if a.shown.len() > most {
                 rows.push(format!("  {DIM}… {} more lines{END}", a.shown.len() - most));
             }
-            if self.input.text.is_empty() {
-                let mut all = vec!["Yes".to_owned()];
-                all.extend(a.always.iter().map(|w| format!("Yes, and don't ask again for {w}")));
-                all.push("No".into());
-                for (i, o) in all.iter().enumerate() {
-                    rows.push(if i == a.at { format!("{WARM}❯{END} {o}") } else { format!("  {DIM}{o}{END}") });
-                }
-                let at = rows.len() - all.len() + a.at;
-                rows.push(format!("  {DIM}enter chooses, or write what to do instead{END}"));
-                return (rows, (at, 0));
+            let mut all = vec!["Yes".to_owned()];
+            all.extend(a.always.iter().map(|w| format!("Yes, and don't ask again for {w}")));
+            all.push("No".into());
+            let chosen = self.input.text.is_empty();
+            for (i, o) in all.iter().enumerate() {
+                rows.push(if chosen && i == a.at { format!("{WARM}❯{END} {o}") } else { format!("  {DIM}{o}{END}") });
             }
+            help = Some(if chosen { "enter chooses, or write what to do instead" } else { "enter says no, and this instead" }.to_owned());
+        } else if let Some(p) = &self.prompt {
+            rows.extend(text::wrap(&p.label, room, "").into_iter().map(|r| format!("  {r}")));
+            help = Some(p.help.to_owned());
+        } else if let Some(p) = &self.pick {
+            if own.is_some() {
+                rows.push(format!("  {BOLD}{}{END}", p.title));
+                help = Some(p.help(self.effort));
+            }
+            rows.extend(p.rows(room, self.term.rows.saturating_sub(9)));
         }
-        if let Some(p) = &self.prompt {
-            rows.extend(text::wrap(&p.label, room, DIM).into_iter().map(|r| format!("  {r}")));
-            let (text, at) = p.input.rows(room, p.secret);
-            let top = rows.len();
-            rows.extend(text.iter().enumerate().map(|(i, r)| if i == 0 { format!("{WARM}❯{END} {r}") } else { format!("  {r}") }));
-            rows.push(format!("  {DIM}{}{END}", p.help));
-            return (rows, (top + at.0, at.1 + 2));
+        if self.ask.is_none() {
+            rows.extend(self.shown.iter().map(|s| format!("  {DIM}{}{END}", s.name)));
         }
-        let own = self.pick.as_ref().filter(|p| !p.kind.inline());
-        if let Some(p) = own {
-            rows.push(format!("  {BOLD}{}{END}  {DIM}{}{END}", p.title, p.help(self.effort)));
-        }
-        let input = own.map_or(&self.input, |p| &p.search);
-        let (text, at) = input.rows(room, false);
+
+        let rule = format!("{DIM}{}{END}", "─".repeat(self.term.cols));
+        rows.push(rule.clone());
+        let (input, secret) = match (&self.prompt, own) {
+            (Some(p), _) => (&p.input, p.secret),
+            (None, Some(p)) => (&p.search, false),
+            _ => (&self.input, false),
+        };
+        let (lines, at) = input.rows(room, secret);
         // A long message shows the part around the cursor.
-        let most = (self.term.rows / 2).clamp(2, 12);
+        let most = (self.term.rows / 3).clamp(1, 12);
         let from = (at.0 + 1).saturating_sub(most);
-        let top = rows.len();
-        for s in &self.shown {
-            rows.push(format!("  {DIM}{}{END}", s.name));
-        }
-        let top = top + self.shown.len();
-        for (i, r) in text.iter().enumerate().skip(from).take(most) {
+        let cursor = (rows.len() + at.0 - from, at.1 + 2);
+        for (i, r) in lines.iter().enumerate().skip(from).take(most) {
             rows.push(if i == 0 { format!("{WARM}❯{END} {r}") } else { format!("  {r}") });
         }
-        let cursor = (top + at.0 - from, at.1 + 2);
-        match &self.pick {
-            Some(p) => rows.extend(p.rows(room, self.term.rows.saturating_sub(rows.len() + 3))),
-            None => rows.push(self.status(room)),
-        }
+        rows.push(rule);
+        rows.push(match help {
+            Some(h) if self.leaving.is_none() => format!("  {DIM}{}{END}", text::cut(&h, room)),
+            _ => self.status(room),
+        });
         (rows, cursor)
     }
 
     fn status(&self, room: usize) -> String {
         if self.leaving.is_some_and(|l| l.elapsed() < Duration::from_secs(2)) {
             return format!("  {DIM}ctrl+c again leaves{END}");
+        }
+        if let Some((_, h)) = self.hint {
+            return format!("  {WARM}{}{END}", text::cut(h, room));
         }
         let mode = match self.mode {
             ASKS => "asks before every change",
@@ -351,8 +345,8 @@ impl App {
 
     /// How long nothing has to be drawn when nothing happens.
     pub fn rest(&self) -> Option<Duration> {
-        if self.leaving.is_some() {
-            return Some(Duration::from_secs(2));
+        if self.leaving.is_some() || self.hint.is_some() {
+            return Some(Duration::from_secs(if self.working.is_some() { 1 } else { 3 }));
         }
         let since = self.now.as_ref().map(|n| n.1).or(self.working)?;
         // Until the clock's next second.
@@ -363,6 +357,14 @@ impl App {
         if self.leaving.is_some_and(|l| l.elapsed() >= Duration::from_secs(2)) {
             self.leaving = None;
         }
+        if self.hint.is_some_and(|h| h.0.elapsed() >= Duration::from_secs(3)) {
+            self.hint = None;
+        }
+    }
+
+    /// Says it without a row of the chat, which may be in mid-sentence.
+    fn hint(&mut self, s: &'static str) {
+        self.hint = Some((Instant::now(), s));
     }
 
     /* ---------- what is told ---------- */
@@ -769,7 +771,7 @@ impl App {
         }
         if let Some(command) = text.strip_prefix('!').map(str::trim).filter(|c| !c.is_empty()) {
             if self.working.is_some() {
-                return self.say("Something is running. esc stops it.");
+                return self.hint("Something is running. esc stops it.");
             }
             self.input.take();
             self.remember(&text);
@@ -857,7 +859,7 @@ impl App {
             Kind::Provider => self.pick_provider(&item.id),
             Kind::Chat => {
                 self.pick = None;
-                if item.id.starts_with("https://") {
+                if item.id.starts_with("http") {
                     crate::providers::open_page(&item.id);
                     self.space();
                     self.say(&format!("{}: {}", item.name, item.id));
@@ -873,7 +875,7 @@ impl App {
         let Some(item) = p.chosen().cloned() else { return };
         match p.kind {
             Kind::Provider => self.forget_provider(&item.id),
-            Kind::Chat if !item.id.starts_with("https://") => {
+            Kind::Chat if !item.id.starts_with("http") => {
                 if p.sure.as_deref() == Some(item.id.as_str()) {
                     let _ = std::fs::remove_file(&item.id);
                     p.remove(&item.id);
@@ -890,7 +892,7 @@ impl App {
     pub fn command(&mut self, name: &str, rest: &str) {
         let busy = self.working.is_some();
         if busy && !matches!(name, "model" | "connect" | "help" | "copy" | "exit") {
-            return self.say("I'm in the middle of something. esc stops me.");
+            return self.hint("I'm in the middle of something. esc stops me.");
         }
         match name {
             "connect" => self.connect(),
@@ -1015,7 +1017,8 @@ impl App {
     pub fn close(&mut self) -> Result<()> {
         self.flush();
         (self.pick, self.prompt, self.ask, self.now, self.working) = (None, None, None, None, None);
-        self.term.paint(&mut self.done, vec![String::new()], (0, 0))?;
+        self.draw()?;
+        self.term.close()?;
         Ok(())
     }
 }

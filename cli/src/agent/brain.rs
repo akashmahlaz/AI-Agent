@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::context::{self, Cut};
 use super::files;
-use super::hands::{Hands, failed, open_shell, visible};
+use super::hands::{Hands, failed, open_shell, visible, written};
 use super::keep_going::{Did, Ending, Patience, Stale, Watch};
 use super::openai::{self, ChatMessage, OpenAiEvent, ToolCall};
 use super::{anthropic, counts, model_facts, redact, relay, render, snapshot, voice};
@@ -142,6 +142,11 @@ fn in_words(e: &str) -> (&'static str, &'static str) {
     }
 }
 
+/// Whether a file is only read by people.
+fn prose(path: &str) -> bool {
+    [".md", ".txt", ".rst", ".adoc"].iter().any(|e| path.to_ascii_lowercase().ends_with(e))
+}
+
 impl Brain {
     pub fn new(root: PathBuf, wire: Arc<Wire>, session: Session) -> Result<Self> {
         let hands = Hands::new(root, wire.clone(), Uuid::now_v7())?;
@@ -192,6 +197,7 @@ impl Brain {
                 j = jobs.recv() => j,
                 () = wire.writing() => {
                     self.warm_up();
+                    self.hands.soon();
                     continue;
                 }
             };
@@ -253,6 +259,7 @@ impl Brain {
 
     async fn work(&mut self) {
         self.hands.touched = false;
+        self.hands.work();
         let end = self.steps().await;
         self.hands.settle().await;
         match end {
@@ -337,6 +344,9 @@ impl Brain {
 
             let mut results: Vec<Value> = Vec::with_capacity(calls.len());
             let mut left = calls.as_slice();
+            // An edit of this reply that didn't work: what was to check it
+            // would only waste time.
+            let mut broken = false;
             while let Some(first) = left.first() {
                 // What only looks and stands side by side runs side by side.
                 let together = if Hands::looks(&first.function.name) { left.iter().take_while(|c| Hands::looks(&c.function.name)).count() } else { 1 };
@@ -344,6 +354,10 @@ impl Brain {
                 left = rest;
                 if *stop.borrow() {
                     results.extend(now.iter().map(|_| json!({ "error": "not run: the person stopped you" })));
+                    continue;
+                }
+                if broken && first.function.name == "exec" {
+                    results.push(json!({ "error": "not run: an edit before it failed. Make the edit work, then run this." }));
                     continue;
                 }
                 let args: Vec<Option<Value>> = now.iter().map(arguments).collect();
@@ -376,7 +390,10 @@ impl Brain {
                     };
                     watch.tool(key, if looks { Did::Looked } else { Did::Worked }, done.is_ok());
                     match (&done, name) {
+                        // Words need no check to run, so none is asked for.
+                        (Ok(_), "edit_file" | "write_file") if args["path"].as_str().is_some_and(prose) => {}
                         (Ok(_), "edit_file" | "write_file" | "apply_patch") => watch.edited(),
+                        (Err(_), "edit_file" | "write_file" | "apply_patch") => broken = true,
                         (Ok(v), "exec") => watch.ran(args["command"].as_str().unwrap_or(""), counts::failed(v)),
                         _ => {}
                     }
@@ -384,7 +401,7 @@ impl Brain {
                 }
             }
             for (call, result) in calls.iter().zip(results) {
-                self.push(ChatMessage { role: "tool".into(), content: Some(Value::String(result.to_string())), name: None, tool_call_id: Some(call.id.clone()), tool_calls: None, reasoning: None });
+                self.push(ChatMessage { role: "tool".into(), content: Some(Value::String(written(&call.function.name, &result))), name: None, tool_call_id: Some(call.id.clone()), tool_calls: None, reasoning: None });
             }
             match watch.step() {
                 Stale::No => {}
@@ -417,7 +434,11 @@ impl Brain {
         self.warm = Some(Instant::now());
         loop {
             let limit = self.limit.unwrap_or_else(|| context::model_context_limit(&self.mind.choice.provider, &self.mind.choice.model));
-            if context::trim(&mut self.messages, &self.tools, limit, self.scale) == Cut::NeedsMore {
+            let cut = context::trim(&mut self.messages, &self.tools, limit, self.scale);
+            if cut != Cut::No {
+                self.hands.forget();
+            }
+            if cut == Cut::NeedsMore {
                 context::drop_old(&mut self.messages, &self.tools, limit, self.scale, None);
             }
             let sent = context::estimate(&self.messages, &self.tools);
