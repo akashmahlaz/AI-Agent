@@ -1,0 +1,59 @@
+/* The launch line: Code, Secrets, Runs on, Live at. The same on a project's
+   page and, small, in Publish. */
+.lline { background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; margin-bottom: 30px; container-type: inline-size; }
+.lsteps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.lstep { position: relative; display: grid; gap: 1px; padding: 18px 18px 16px; text-align: left; min-width: 0; }
+.lstep:hover { background: var(--hover); }
+.lstep[aria-expanded=true] { background: var(--bg); }
+.lstep:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; border-radius: 14px; }
+.lstep .dot { position: relative; z-index: 1; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; margin-bottom: 11px; background: var(--chip); color: var(--faint); font: 500 12px var(--sans); }
+.lstep .dot.ok { background: var(--addbg); color: var(--add); }
+.lstep .dot.warn { background: var(--warnbg); color: var(--warn); }
+.lstep:not(:last-child)::after { content: ""; position: absolute; top: 30px; left: 50px; right: -10px; height: 1px; background: var(--line2); }
+.lstep .k { color: var(--faint); font-size: 12.5px; }
+.lstep .v { font-weight: 500; font-size: 15px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lstep .n { color: var(--soft); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lstep .n.warn { color: var(--warn); }
+.lpanel { border-top: 1px solid var(--line); }
+@container (max-width: 620px) {
+  .lsteps { grid-template-columns: minmax(0, 1fr); }
+  .lstep { grid-template: 'd k n' 'd v n' / 24px auto minmax(0, 1fr); align-items: center; column-gap: 12px; padding: 10px 16px; }
+  .lstep .dot { grid-area: d; margin: 0; }
+  .lstep .k { grid-area: k; font-size: 12px; }
+  .lstep .v { grid-area: v; }
+  .lstep .n { grid-area: n; text-align: right; }
+  .lstep:not(:last-child)::after { top: calc(50% + 14px); bottom: calc(-50% + 14px); left: 28px; right: auto; width: 1px; height: auto; }
+}
+
+/* A value the app still needs, with its field right there. */
+.lneed { display: grid; gap: 8px; padding: 14px 16px; }
+.lneed + .lneed { border-top: 1px solid var(--line); }
+.lneed .t { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.lneed code { flex: 0 0 auto; max-width: 75%; font: 500 13px var(--mono); overflow: hidden; text-overflow: ellipsis; }
+.lneed small { min-width: 0; color: var(--faint); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lneed .f { display: flex; gap: 8px 14px; flex-wrap: wrap; align-items: center; }
+.lneed .f input { flex: 1 1 200px; min-width: 0; }
+.lneed .txt { font-size: 12.5px; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line2); }
+.lneed .txt:hover { color: var(--ink); }
+.lneed .err { color: var(--del); font-size: 12.5px; }
+.lhead { padding: 14px 16px 0; color: var(--soft); font-size: 13px; }
+
+/* In the Publish menu. */
+.lcw .save .lmini { display: flex; align-items: center; gap: 6px; padding: 8px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--soft); }
+.lcw .save .lmini:hover { color: var(--ink); }
+.lcw .save .lmini > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.lcw .save .lmini i { flex: 1; height: 1px; min-width: 6px; background: var(--line2); }
+.lcw .save .lmini b { width: 6px; height: 6px; border-radius: 50%; background: var(--line2); }
+.lcw .save .lmini b.ok { background: var(--add); }
+.lcw .save .lmini b.warn { background: var(--warn, #e08a5b); }
+.lcw .save .lneeds { max-height: 232px; overflow: auto; border: 1px solid var(--line); border-radius: 11px; }
+.lcw .save .lneed { padding: 10px; gap: 6px; }
+.lcw .save .lneed input { flex-basis: 100%; }
+.lcw .save > .pop[aria-label=Publish]:not(:where(.kit *)) { max-height: calc(100dvh - 76px); overflow-y: auto; }
+@container (max-width: 620px) {
+  .lpanel .prow { flex-wrap: wrap; }
+  .lpanel .prow .rl { flex: 1 1 100%; }
+  .lpanel .prow .btn.ghost { padding: 0; margin-right: 12px; color: var(--soft); }
+  .lpanel .cfoot { flex-wrap: wrap; }
+  .lpanel .cfoot small { flex: 1 1 100%; }
+}

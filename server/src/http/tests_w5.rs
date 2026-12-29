@@ -1162,6 +1162,73 @@ async fn stand_in_hosts() -> std::sync::Arc<std::sync::Mutex<Vec<(String, Value)
     seen
 }
 
+/// What the code reads is what the project says it still needs. A shared
+/// secret goes to the live site only once a person said so.
+#[tokio::test]
+async fn a_project_tells_what_it_still_needs() {
+    use super::{hosts, launch, projects};
+    let st = st!();
+    let p = person(&st, "Meera").await;
+    let other = person(&st, "Kabir").await;
+    let ws: Uuid = sqlx::query_scalar("select workspace_id from workspace_members where user_id = $1 limit 1").bind(p.id).fetch_one(&st.db).await.unwrap();
+    let task = Uuid::now_v7();
+    sqlx::query("insert into conversations (id, user_id, workspace_id, title, channel) values ($1, $2, $3, 'Tea shop', 'coding')").bind(task).bind(p.id).bind(ws).execute(&st.db).await.unwrap();
+    let root = super::agent::workspace_path_for(&st, &p.id, &task, None).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("package.json"), r#"{"scripts":{"dev":"vite","build":"vite build"},"devDependencies":{"vite":"8"}}"#).unwrap();
+    std::fs::write(root.join("index.html"), "<title>Tea</title>").unwrap();
+    std::fs::write(root.join("pay.js"), "pay(process.env.PAY_KEY, 1)\nmail(process.env.MAIL_KEY)\nconst t = process.env.THEME || 'light'\n").unwrap();
+
+    // The project's page looks at the code by itself the first time.
+    let r = super::projects::of_task(&st.db, task).await.unwrap().unwrap();
+    let v = projects::home(State(st.clone()), h(&p.token), Path(r.id)).await.unwrap().0;
+    assert_eq!((&v["looked"], v["values"].as_array().unwrap().len()), (&json!(true), 2));
+    let show = async || hosts::show(State(st.clone()), h(&p.token), Path(task)).await.unwrap().0;
+    let v = show().await;
+    assert_eq!((&v["secrets"]["missing"], &v["canSecrets"], &v["canShare"]), (&json!(["MAIL_KEY", "PAY_KEY"]), &json!(true), &json!(true)));
+    let id: Uuid = serde_json::from_value(v["project"]["id"].clone()).unwrap();
+    let home = async || projects::home(State(st.clone()), h(&p.token), Path(id)).await.unwrap().0;
+    let of = |v: &Value, n: &str| v["values"].as_array().unwrap().iter().find(|x| x["name"] == n).cloned().unwrap_or(Value::Null);
+    let pay = of(&home().await, "PAY_KEY");
+    assert_eq!((&pay["file"], &pay["line"], &pay["left"], &pay["live"]), (&json!("pay.js"), &json!(1), &json!(true), &Value::Null));
+
+    let shared = |t: &str, n: &str, on: bool| launch::set_shared(State(st.clone()), h(t), Path((id, n.to_owned())), body(json!({ "on": on })));
+    assert_eq!(status(&shared(&p.token, "PAY_KEY", true).await.unwrap_err()), StatusCode::NOT_FOUND, "the workspace has none");
+    let add = |n: &'static str, x: &'static str| environments::add_secret(State(st.clone()), h(&p.token), body(json!({ "name": n, "value": format!("ws-{n}"), "exposure": x, "scope": "all" })));
+    add("PAY_KEY", "setup").await.unwrap();
+    add("MAIL_KEY", "agents").await.unwrap();
+    add("BUILD_ONLY", "setup").await.unwrap();
+    let live = async || sqlx::query_as::<_, (String, String)>(launch::SHARED_LIVE).bind(id).fetch_all(&st.db).await.unwrap().into_iter().map(|x| x.0).collect::<Vec<_>>();
+    assert!(live().await.is_empty(), "nothing goes to a host by itself");
+    let v = home().await;
+    assert_eq!((&of(&v, "PAY_KEY")["shared"], &of(&v, "PAY_KEY")["left"], &of(&v, "MAIL_KEY")["test"], &of(&v, "BUILD_ONLY")), (&json!(true), &json!(true), &json!("shared"), &Value::Null));
+    assert_eq!(crate::env::secrets_for_task(&st.db, ws, task).await.unwrap(), [("MAIL_KEY".to_owned(), "ws-MAIL_KEY".to_owned())], "not those for setup only");
+
+    assert_eq!(status(&shared(&other.token, "PAY_KEY", true).await.unwrap_err()), StatusCode::NOT_FOUND);
+    shared(&p.token, "PAY_KEY", true).await.unwrap();
+    assert_eq!(live().await, ["PAY_KEY"]);
+    assert_eq!((&of(&home().await, "PAY_KEY")["live"], &show().await["secrets"]["missing"]), (&json!("shared"), &json!(["MAIL_KEY"])));
+    // The project's own value wins; no longer shared, it is gone from the site too.
+    projects::set_secret(State(st.clone()), h(&p.token), Path((id, "PAY_KEY".into())), body(json!({ "live": "own-live" }))).await.unwrap();
+    assert!(live().await.is_empty());
+    assert_eq!(of(&home().await, "PAY_KEY")["live"], "own");
+    projects::delete_secret(State(st.clone()), h(&p.token), Path((id, "PAY_KEY".into()))).await.unwrap();
+    assert_eq!(live().await, ["PAY_KEY"]);
+    environments::replace_secret(State(st.clone()), h(&p.token), Path("PAY_KEY".into()), body(json!({ "value": "x", "exposure": "setup", "scope": "repos", "list": [] }))).await.unwrap_err();
+    sqlx::query("update secrets set scope = 'repos', scope_list = '{ravi/else}' where workspace_id = $1 and name = 'PAY_KEY'").bind(ws).execute(&st.db).await.unwrap();
+    assert!(live().await.is_empty());
+    assert_eq!(of(&home().await, "PAY_KEY")["left"], true);
+
+    let skip = |t: &str, on: bool| launch::set_skip(State(st.clone()), h(t), Path((id, "MAIL_KEY".into())), body(json!({ "on": on })));
+    assert_eq!(status(&skip(&other.token, true).await.unwrap_err()), StatusCode::NOT_FOUND);
+    skip(&p.token, true).await.unwrap();
+    skip(&p.token, true).await.unwrap();
+    assert_eq!(show().await["secrets"]["missing"], json!(["PAY_KEY"]));
+    skip(&p.token, false).await.unwrap();
+    assert_eq!(show().await["secrets"]["missing"], json!(["MAIL_KEY", "PAY_KEY"]));
+    assert!(!home().await.to_string().contains("ws-"), "names only");
+}
+
 /// A person connects a host and publishes; keys stay sealed, live secrets go
 /// only to the host, and the agent needs the person's words.
 #[tokio::test]

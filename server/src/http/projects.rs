@@ -47,7 +47,7 @@ pub fn routes() -> Router<AppState> {
         .route("/projects/{id}/secrets/{name}", put(set_secret).delete(delete_secret))
 }
 
-async fn me(state: &AppState, headers: &HeaderMap) -> AppResult<(perm::Authed, Member)> {
+pub(super) async fn me(state: &AppState, headers: &HeaderMap) -> AppResult<(perm::Authed, Member)> {
     let auth = perm::authed(state, headers).await?;
     let m = perm::current(state, &auth).await?;
     m.require(Perm::TaskRead)?;
@@ -86,9 +86,9 @@ async fn sync(state: &AppState, m: &Member) -> AppResult<Vec<String>> {
     Ok(repos)
 }
 
-struct Project {
+pub(super) struct Project {
     name: String,
-    repo: Option<String>,
+    pub(super) repo: Option<String>,
     task: Option<Uuid>,
     /// The project is a task of the person asking.
     mine: bool,
@@ -96,7 +96,7 @@ struct Project {
 }
 
 impl Project {
-    fn can_edit(&self, m: &Member, p: Perm) -> bool {
+    pub(super) fn can_edit(&self, m: &Member, p: Perm) -> bool {
         m.can(p) || (self.mine && m.can(Perm::TaskStart))
     }
 }
@@ -110,7 +110,7 @@ fn site_of(r: &PgRow) -> Value {
 
 /// A project the person may see: a repository's, as its own page is; a
 /// task's, for whoever may read the task.
-async fn find(state: &AppState, auth: &perm::Authed, m: &Member, id: Uuid) -> AppResult<Project> {
+pub(super) async fn find(state: &AppState, auth: &perm::Authed, m: &Member, id: Uuid) -> AppResult<Project> {
     let none = || AppError::NotFound("no such project".into());
     let r = sqlx::query("select * from projects where id = $1 and workspace_id = $2").bind(id).bind(m.workspace_id).fetch_optional(&state.db).await?.ok_or_else(none)?;
     let repo: Option<String> = r.get("repo");
@@ -181,27 +181,21 @@ pub async fn home(State(state): State<AppState>, headers: HeaderMap, Path(id): P
     .bind(m.workspace_id)
     .fetch_all(db)
     .await?;
+    let looked = super::launch::looked(&state, id, tasks.iter().take(3).map(|r| (r.get("user_id"), r.get("id")))).await?;
     let own = sqlx::query(
         "select name, bool_or(env = 'test') as test, bool_or(env = 'live') as live, max(updated_at) as at from project_secrets where project_id = $1 group by name order by name",
     )
     .bind(id)
     .fetch_all(db)
     .await?;
-    // The workspace's shared secrets that this repository's agents get too.
-    let shared: Vec<String> = match &p.repo {
-        Some(repo) => sqlx::query_scalar(
-            "select name from secrets s where workspace_id = $1 and exposure = 'agents'
-               and (scope = 'all' or (scope = 'repos' and $2 = any(scope_list))
-                    or (scope = 'groups' and exists (select 1 from group_repos gr where gr.group_id::text = any(s.scope_list) and lower(gr.repo) = $2)))
-               and not exists (select 1 from project_secrets o where o.project_id = $3 and o.name = s.name and o.env = 'test') order by name",
-        )
-        .bind(m.workspace_id)
-        .bind(repo)
-        .bind(id)
-        .fetch_all(db)
-        .await?,
-        None => Vec::new(),
-    };
+    // The workspace's shared secrets that its agents get too.
+    let shared: Vec<String> = sqlx::query_scalar(
+        "select s.name from secrets s join projects p on p.id = $1 where s.workspace_id = p.workspace_id and s.exposure = 'agents' and secret_reaches(s, p.repo)
+           and not exists (select 1 from project_secrets o where o.project_id = p.id and o.name = s.name and o.env = 'test') order by s.name",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
     let env: Option<String> = sqlx::query_scalar("select status from environments where workspace_id = $1 and repo = $2").bind(m.workspace_id).bind(&p.repo).fetch_optional(db).await?;
     let runner: Option<String> = sqlx::query_scalar("select mode from runner_placement where workspace_id = $1 and repo = $2").bind(m.workspace_id).bind(&p.repo).fetch_optional(db).await?;
     let can_start = m.can(Perm::TaskStart)
@@ -218,6 +212,9 @@ pub async fn home(State(state): State<AppState>, headers: HeaderMap, Path(id): P
         })).collect::<Vec<_>>(),
         "secrets": own.iter().map(|r| json!({ "name": r.get::<String, _>("name"), "test": r.get::<bool, _>("test"), "live": r.get::<bool, _>("live"), "at": r.get::<When, _>("at") })).collect::<Vec<_>>(),
         "shared": shared,
+        "values": super::launch::values(db, id).await?,
+        "looked": looked,
+        "canShare": m.can(Perm::RepoSecrets),
         "environment": env.unwrap_or_else(|| "none".into()),
         "runner": runner.unwrap_or_else(|| "cloud".into()),
         "hosts": hosts::choices(db, m.workspace_id, Some(id)).await.map_err(|e| AppError::Internal(e.to_string()))?,
@@ -492,6 +489,7 @@ pub async fn moved_to_repo(db: &PgPool, task: Uuid, repo: &str) -> sqlx::Result<
     .bind(&repo)
     .execute(&mut *tx)
     .await?;
+    sqlx::query("insert into project_shared_secrets (project_id, name, added_by) select a.id, l.name, l.added_by from projects a join projects b on b.workspace_id = a.workspace_id and b.repo = $2 join project_shared_secrets l on l.project_id = b.id where a.conversation_id = $1 on conflict do nothing").bind(task).bind(&repo).execute(&mut *tx).await?;
     sqlx::query("delete from projects b using projects a where a.conversation_id = $1 and b.workspace_id = a.workspace_id and b.repo = $2").bind(task).bind(&repo).execute(&mut *tx).await?;
     sqlx::query("update projects set repo = $2, conversation_id = null where conversation_id = $1").bind(task).bind(&repo).execute(&mut *tx).await?;
     tx.commit().await

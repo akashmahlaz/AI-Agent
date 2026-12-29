@@ -6,11 +6,13 @@ import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
 import { Gl } from '@/app/integrations/glyphs'
-import { bare, said } from '@/app/projects/data'
+import { bare, projectsApi, said } from '@/app/projects/data'
+import { MiniLine } from '@/app/projects/launch-line'
+import { Need } from '@/app/projects/needs'
 import { useMenu } from '@/app/use-menu'
 import { ago } from '@/lib/time'
 import { ConnectHost } from './connect-host'
-import { HOST_NAME, backToPublish, fixPrompt, hostsApi, publishAfter, publishQuery, targetName, type HostId, type Publishing, type Target } from './data'
+import { HOST_NAME, askedToOpen, backToPublish, fixPrompt, hostsApi, publishAfter, publishQuery, targetName, type HostId, type Publishing, type Target } from './data'
 
 const DomainDialog = lazy(() => import('./domain-dialog'))
 
@@ -28,6 +30,7 @@ export function Publish({ id, busy, onAsk }: { id: string; busy: boolean; onAsk:
   // Back from a host's page: go on where they left.
   const { setOpen: setMenu } = menu
   useEffect(() => {
+    if (askedToOpen(id)) setMenu(true)
     const host = backToPublish(id)
     if (!host) return
     setPicked(host)
@@ -92,6 +95,9 @@ function Panel({ id, d, busy, picked, onPick, onAsk, onOpen }: {
 }) {
   const qc = useQueryClient()
   const [typed, setTyped] = useState<string | null>(null)
+  const [values, setValues] = useState<Record<string, string>>({})
+  const left = (d.values ?? []).filter((v) => v.left)
+  const filled = left.filter((v) => values[v.name])
   const name = typed ?? d.project!.name
   // Every host is listed; one that isn't connected yet is connected from here.
   const more = d.canConnect ? d.hosts.filter((h) => !h.connected && !d.choices.includes(h.id) && (!d.needsServer || h.id === 'vercel')).map((h) => h.id) : []
@@ -100,7 +106,10 @@ function Panel({ id, d, busy, picked, onPick, onAsk, onOpen }: {
   const connected = !!host && d.choices.includes(host)
   const first = !d.used.length && !d.repo
   const publish = useMutation({
-    mutationFn: () => hostsApi.publish(id, host!, first ? name.trim() || undefined : undefined),
+    mutationFn: async () => {
+      for (const v of filled) await projectsApi.setSecret(d.project!.id, v.name, { live: values[v.name] })
+      return hostsApi.publish(id, host!, first ? name.trim() || undefined : undefined)
+    },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['publish', id] })
       for (const key of ['project', 'project-deploys', 'projects']) void qc.invalidateQueries({ queryKey: [key] })
@@ -108,7 +117,6 @@ function Panel({ id, d, busy, picked, onPick, onAsk, onOpen }: {
   })
   const l = d.last
   const building = l?.state === 'building'
-  const missing = d.secrets.missing
   const about = (h: Target) => {
     if (h === 'lovecode') return 'Free address, nothing to connect'
     if (h === 'hook') return 'Builds what is on GitHub'
@@ -118,6 +126,7 @@ function Panel({ id, d, busy, picked, onPick, onAsk, onOpen }: {
   }
   return (
     <div className="pop" role="dialog" aria-label="Publish">
+      <MiniLine project={d.project!.id} left={left.length} live={!!d.site || l?.state === 'live'} />
       {l && (
         <div className="shipline">
           {building ? <span className="spin" /> : <span className={l.state === 'failed' ? 'shipdot no' : 'shipdot ok'} />}
@@ -185,17 +194,21 @@ function Panel({ id, d, busy, picked, onPick, onAsk, onOpen }: {
             ))}
           </div>
           <div className="gh end">
-            {connected && missing.length > 0 && (
-              <p className="say">
-                {missing.join(', ')} {missing.length === 1 ? 'has' : 'have'} no live value yet, so that part won’t work on the site.{' '}
-                <Link to="/projects/$id" params={{ id: d.project!.id }}>
-                  Add {missing.length === 1 ? 'it' : 'them'}
-                </Link>
-              </p>
+            {connected && left.length > 0 && (
+              <>
+                <p className="say">{d.canSecrets ? `The app reads ${left.length === 1 ? 'this' : 'these'}. Without ${left.length === 1 ? 'it' : 'them'}, that part won’t work on the site.` : `${left.map((v) => v.name).join(', ')} ${left.length === 1 ? 'has' : 'have'} no live value yet. A workspace admin can add ${left.length === 1 ? 'it' : 'them'}.`}</p>
+                {d.canSecrets && (
+                  <div className="lneeds">
+                    {left.map((v) => (
+                      <Need key={v.name} project={d.project!.id} v={v} canShare={!!d.canShare} typed={values[v.name] ?? ''} onType={(x) => setValues((o) => ({ ...o, [v.name]: x }))} onChanged={() => void qc.invalidateQueries({ queryKey: ['publish', id] })} />
+                    ))}
+                  </div>
+                )}
+              </>
             )}
             {connected ? (
-              <button type="button" className={l?.state === 'failed' ? 'btn wide' : 'btn ink wide'} disabled={busy || publish.isPending || (first && !name.trim())} onClick={() => publish.mutate()}>
-                {publish.isPending ? 'Starting…' : l?.state === 'failed' ? 'Publish again' : 'Publish'}
+              <button type="button" className={l?.state === 'failed' || filled.length < left.length ? 'btn wide' : 'btn ink wide'} disabled={busy || publish.isPending || (first && !name.trim())} onClick={() => publish.mutate()}>
+                {publish.isPending ? 'Starting…' : filled.length < left.length ? `Publish without ${left.length - filled.length === 1 ? left.find((v) => !values[v.name])!.name : `${left.length - filled.length} of them`}` : filled.length ? 'Save and publish' : l?.state === 'failed' ? 'Publish again' : 'Publish'}
               </button>
             ) : (
               <button type="button" className="btn ink wide" onClick={() => onOpen(host as HostId)}>

@@ -29,6 +29,7 @@ mod ship;
 mod sites;
 mod notices;
 mod hosts;
+pub(crate) mod launch;
 pub(crate) mod hub;
 pub(crate) mod hooks;
 mod run_states;
@@ -371,6 +372,7 @@ pub fn router(state: AppState) -> Router {
         .merge(automations::routes())
         .merge(hub::routes())
         .merge(hosts::routes())
+        .merge(launch::routes())
         .merge(actions::routes())
         .merge(repos::routes())
         .merge(projects::routes())

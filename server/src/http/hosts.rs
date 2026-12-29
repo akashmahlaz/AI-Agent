@@ -551,8 +551,10 @@ pub async fn show(State(state): State<AppState>, headers: HeaderMap, Path(id): P
     .map_err(internal)?;
     let Some(p) = projects::of_task(&state.db, id).await? else { return Ok(Json(json!({ "project": null }))) };
     let deploys = hosts::recent(&state.db, p.id, 1).await.map_err(internal)?;
-    let live: Vec<String> = sqlx::query_scalar("select name from project_secrets where project_id = $1 and env = 'live' order by name").bind(p.id).fetch_all(&state.db).await?;
-    let missing: Vec<String> = sqlx::query_scalar("select name from project_secrets where project_id = $1 group by name having not bool_or(env = 'live') order by name").bind(p.id).fetch_all(&state.db).await?;
+    super::launch::note(&state.db, p.id, &at).await?;
+    let values = super::launch::values(&state.db, p.id).await?;
+    let names = |live: bool| values.iter().filter(|v| if live { !v["live"].is_null() } else { v["left"] == true }).map(|v| v["name"].clone()).collect::<Vec<_>>();
+    let secrets = json!({ "live": names(true), "missing": names(false) });
     let choices = hosts::choices(&state.db, p.workspace, Some(p.id)).await.map_err(internal)?;
     // An app with its own server can't go where only files are served.
     let (choices, never): (Vec<String>, Vec<String>) = choices.into_iter().partition(|h| files || matches!(h.as_str(), "vercel" | "hook") || h.starts_with("custom:"));
@@ -570,7 +572,10 @@ pub async fn show(State(state): State<AppState>, headers: HeaderMap, Path(id): P
         "used": used,
         "site": projects::site(&state.db, p.id).await?,
         "last": deploys.first(),
-        "secrets": { "live": live, "missing": missing },
+        "secrets": secrets,
+        "values": values,
+        "canSecrets": projects::find(&state, &auth, &task.member, p.id).await.is_ok_and(|x| x.can_edit(&task.member, Perm::RepoSecrets)),
+        "canShare": task.member.can(Perm::RepoSecrets),
         "agentPublishes": !p.team,
         "canPublish": task.is_mine() && task.member.can(Perm::PrOpen),
         "canConnect": task.member.is_admin(),

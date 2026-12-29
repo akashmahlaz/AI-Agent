@@ -16,6 +16,7 @@
 mod aws;
 pub mod domains;
 pub mod naming;
+pub mod needs;
 mod netlify;
 pub mod ours;
 pub mod pack;
@@ -597,6 +598,12 @@ async fn live_secrets(db: &PgPool, project: Uuid) -> Result<Vec<(String, String)
         let value = kms::open(db, r.get("ciphertext")).await.map_err(|_| Fail::from(format!("The live value of {name} couldn’t be opened. Set it again.")))?;
         out.push((name, value));
     }
+    // The workspace's own, where a person let this project's site have them.
+    for r in sqlx::query(crate::http::launch::SHARED_LIVE).bind(project).fetch_all(db).await? {
+        let name: String = r.get("name");
+        let value = kms::open(db, r.get("ciphertext")).await.map_err(|_| Fail::from(format!("The workspace’s value of {name} couldn’t be opened. Set it again.")))?;
+        out.push((name, value));
+    }
     Ok(out)
 }
 
@@ -687,7 +694,8 @@ pub async fn tool(ctx: &AgentContext, input: &Value) -> Result<Value> {
     let hosts = choices(&ctx.db, project.workspace, Some(project.id)).await?;
     if input["status_only"] == true {
         let site = projects::site(&ctx.db, project.id).await?;
-        return Ok(json!({ "connected": hosts, "site": site, "deploys": recent(&ctx.db, project.id, 5).await? }));
+        let without = crate::http::launch::left(&ctx.db, &project, ctx.workspace.root()).await?;
+        return Ok(json!({ "connected": hosts, "site": site, "deploys": recent(&ctx.db, project.id, 5).await?, "noLiveValue": without }));
     }
     if project.team {
         bail!("In a team workspace a person publishes, with the Publish button at the top of the task. Tell them it is ready.");
@@ -749,6 +757,7 @@ pub async fn tool(ctx: &AgentContext, input: &Value) -> Result<Value> {
     let title: String = sqlx::query_scalar("select title from conversations where id = $1").bind(task).fetch_one(&ctx.db).await?;
     let ws = project.workspace;
     let (project_id, name) = (project.id, project.name.clone());
+    let without = crate::http::launch::left(&ctx.db, &project, ctx.workspace.root()).await?;
     let id = start(Start { db: ctx.db.clone(), project, task, user: ctx.user_id, by_agent: true, host: host.clone(), title, name: input["name"].as_str().map(str::to_owned), root: ctx.workspace.root().to_path_buf(), installs }).await?;
     audit::write_logged(
         &ctx.db,
@@ -764,7 +773,13 @@ pub async fn tool(ctx: &AgentContext, input: &Value) -> Result<Value> {
             "building" => return Err(anyhow!("It is still being published after a long time. Tell the person to look at it on {}.", label(&host))),
             "failed" => bail!("The {} deploy failed: {}\n{}", label(&host), d["error"].as_str().unwrap_or("no reason given"), d["output"].as_str().unwrap_or("The host gave no log.")),
             "sent" => return Ok(json!({ "state": "sent", "note": "The host was told to build the repository as it is on GitHub now. It doesn't report back here." })),
-            _ => return Ok(json!({ "state": "live", "host": d["host"], "url": d["url"] })),
+            _ if without.is_empty() => return Ok(json!({ "state": "live", "host": d["host"], "url": d["url"] })),
+            _ => {
+                return Ok(json!({
+                    "state": "live", "host": d["host"], "url": d["url"], "noLiveValue": without,
+                    "note": "The code reads these names, but they have no live value, so what needs them won't work on the site. Tell the person to add them with the Publish button at the top. Never ask for a value in the chat.",
+                }));
+            }
         }
     }
 }

@@ -39,6 +39,25 @@ export interface ProjectSecret {
   live: boolean
   at: string
 }
+/** One name the app reads or has, never its value. */
+export interface Value {
+  name: string
+  /** Where the code reads it. */
+  file: string | null
+  line: number | null
+  /** Set here, or shared by the workspace. */
+  test: 'own' | 'shared' | null
+  live: 'own' | 'shared' | null
+  at: string | null
+  /** The project has a value of its own. */
+  own: boolean
+  /** The workspace has one it could use. */
+  shared: boolean
+  needed: boolean
+  skipped: boolean
+  /** Still to add before it goes live. */
+  left: boolean
+}
 export interface Project {
   id: string
   name: string
@@ -49,6 +68,12 @@ export interface Project {
   secrets: ProjectSecret[]
   /** Names of the workspace's shared secrets its agents get too. */
   shared: string[]
+  /** Missing from an older server. */
+  values?: Value[]
+  /** Its code was looked at for the names it reads. */
+  looked?: boolean
+  /** May give the live site a shared secret. */
+  canShare?: boolean
   environment: string
   runner: string
   /** Connected hosts it can be published to. */
@@ -98,6 +123,8 @@ export const projectsApi = {
   runAgain: (id: string, run: number) => api(`/projects/${id}/actions/${run}/again`, { method: 'POST' }),
   rename: (id: string, name: string) => api(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   setSecret: (id: string, name: string, v: { test?: string; live?: string }) => api(`/projects/${id}/secrets/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(v) }),
+  share: (id: string, name: string, on: boolean) => api(`/projects/${id}/secrets/${encodeURIComponent(name)}/shared`, { method: 'PUT', body: JSON.stringify({ on }) }),
+  skip: (id: string, name: string, on: boolean) => api(`/projects/${id}/secrets/${encodeURIComponent(name)}/skip`, { method: 'PUT', body: JSON.stringify({ on }) }),
   deleteSecret: (id: string, name: string) => api(`/projects/${id}/secrets/${encodeURIComponent(name)}`, { method: 'DELETE' }),
 }
 

@@ -7,16 +7,18 @@ import { useToast } from '@/app/ui-kit/toast'
 import { connectGitHub } from '@/lib/github'
 import { ago } from '@/lib/time'
 import { parseEnv } from './env'
-import { actionsQuery, bare, deploysQuery, projectQuery, projectsApi, said, type Deploy, type Project, type ProjectSecret, type ProjectTask } from './data'
-import { domainsQuery, fixPrompt, hostsApi, hostsQuery, targetName } from '@/app/hosts/data'
+import { actionsQuery, bare, deploysQuery, projectQuery, projectsApi, said, type Deploy, type Project, type ProjectTask, type Value } from './data'
+import { LaunchLine, stepsOf, type StepId } from './launch-line'
+import { Need, where } from './needs'
+import { domainsQuery, fixPrompt, hostsApi, hostsQuery, openPublish, targetName } from '@/app/hosts/data'
 import { ConnectHost } from '@/app/hosts/connect-host'
 import { useWorkspaceId } from '@/app/org/workspace'
 import { Failed, Mark, ProjectsFrame } from './frame'
 
 const DomainDialog = lazy(() => import('@/app/hosts/domain-dialog'))
 
-// /projects/$id: one app. What is live, the tasks that change it, its
-// deploys, its secrets, and what it is connected to.
+// /projects/$id: one app. The line from its code to its live site, the tasks
+// that change it and its deploys.
 
 export function ProjectHome({ id }: { id: string }) {
   const q = useQuery({ ...projectQuery(id), refetchInterval: (s) => (s.state.data?.tasks.some((t) => t.state === 'running') ? 5000 : false) })
@@ -32,14 +34,21 @@ function Body({ p }: { p: Project }) {
   const qc = useQueryClient()
   const [toastNode, toast] = useToast()
   const [naming, setNaming] = useState(false)
-  const [secret, setSecret] = useState<ProjectSecret | 'new' | 'many' | null>(null)
+  const [secret, setSecret] = useState<Value | 'new' | 'many' | null>(null)
   const d = useQuery({ ...deploysQuery(p.id), refetchInterval: (s) => (s.state.data?.deploys.some((x) => x.state === 'pending' && Date.now() - Date.parse(x.at) < 30 * 60_000) ? 8000 : false) })
   const site = d.data?.site ?? p.site
   // "Not live" only when GitHub was asked and said so.
   const asked = !p.repo || p.hosts.length > 0 || (!!d.data && !d.data.why)
+  const going = !!d.data?.deploys.some((x) => x.id && x.state === 'pending')
+  const steps = stepsOf(p, site, asked, going)
+  const left = (p.values ?? []).filter((v) => v.left)
+  // What is missing shows without a press.
+  const [opened, setOpened] = useState<StepId | null | undefined>()
+  const step = opened === undefined ? (left.length ? 'secrets' : null) : opened
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['project', p.id] })
     void qc.invalidateQueries({ queryKey: ['projects'] })
+    void qc.invalidateQueries({ queryKey: ['publish'] })
   }
   const rename = useMutation({
     mutationFn: (name: string) => projectsApi.rename(p.id, name),
@@ -78,75 +87,32 @@ function Body({ p }: { p: Project }) {
               Open site
             </a>
           )}
-          {p.canStart && <StartTask p={p} />}
+          {!site && asked && !going && p.canStart && <GoLive p={p} left={left.length} onLeft={() => {
+              setOpened('secrets')
+              requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.lneed input')?.focus())
+            }} />}
+          {p.canStart && <StartTask p={p} main={!!site || !asked || going || !from(p)} />}
         </div>
       </div>
+
+      <LaunchLine steps={steps} open={step} onOpen={setOpened}>
+        {step === 'code' && <CodePanel p={p} />}
+        {step === 'secrets' && <SecretsPanel p={p} left={left} onEdit={setSecret} refresh={refresh} />}
+        {step === 'runs' && <RunsPanel p={p} />}
+        {step === 'live' && <LivePanel p={p} site={site} asked={asked} loading={!!p.repo && d.isPending} />}
+      </LaunchLine>
 
       <div className="pcols">
         <div className="pcol">
           <Block title="Tasks">
             {p.tasks.length ? p.tasks.slice(0, 12).map((t) => <TaskLine key={t.id} t={t} />) : <div className="empty">No tasks yet.</div>}
           </Block>
+        </div>
+        <div className="pcol">
           <Block title="Deploys">
             <DeployList p={p} data={d.data} failed={d.isError} />
           </Block>
           {p.repo && <Checks p={p} />}
-        </div>
-        <div className="pcol">
-          <Block
-            title="Secrets"
-            action={
-              p.canSecrets && (
-                <span className="acts">
-                  <button type="button" className="btn sm ghost" onClick={() => setSecret('many')}>
-                    Paste .env
-                  </button>
-                  <button type="button" className="btn sm" onClick={() => setSecret('new')}>
-                    Add
-                  </button>
-                </span>
-              )
-            }
-          >
-            {p.secrets.map((s) => (
-              <div className="prow" key={s.name}>
-                <span className="rl">
-                  <code>{s.name}</code>
-                  <small>
-                    <span className={s.test ? 'sv on' : 'sv'}>Test {s.test ? 'set' : 'missing'}</span>
-                    <span className={s.live ? 'sv on' : 'sv'}>Live {s.live ? 'set' : 'missing'}</span>
-                    <span>{said(ago(s.at))}</span>
-                  </small>
-                </span>
-                {p.canSecrets && (
-                  <button type="button" className="btn sm ghost" aria-label={`Change ${s.name}`} onClick={() => setSecret(s)}>
-                    Change
-                  </button>
-                )}
-              </div>
-            ))}
-            {!p.secrets.length && <div className="empty">Keys and passwords the app needs, like a payment or database key. The agent uses the test values; live values are never given to it.</div>}
-            {p.shared.length > 0 && (
-              <div className="cfoot">
-                <small>
-                  Also from your workspace: <span className="mono">{p.shared.join(', ')}</span>
-                </small>
-                <Link className="btn sm ghost" to="/environments">
-                  Manage
-                </Link>
-              </div>
-            )}
-          </Block>
-          <Block
-            title="Connections"
-            action={
-              <Link className="btn sm ghost" to="/integrations">
-                All accounts
-              </Link>
-            }
-          >
-            <Connected p={p} site={site} asked={asked} loading={!!p.repo && d.isPending} />
-          </Block>
         </div>
       </div>
 
@@ -218,14 +184,34 @@ function Block({ title, action, children }: { title: string; action?: ReactNode;
   )
 }
 
+/** The task whose code goes live: its starter publishes it. */
+const from = (p: Project) => p.task ?? p.tasks.find((t) => t.mine)?.id
+
+/** Not live yet: what is missing first, then Publish. */
+function GoLive({ p, left, onLeft }: { p: Project; left: number; onLeft: () => void }) {
+  const task = from(p)
+  if (!task) return null
+  if (left && p.canSecrets)
+    return (
+      <button type="button" className="btn pri" onClick={onLeft}>
+        Add {left} {left === 1 ? 'secret' : 'secrets'} to publish
+      </button>
+    )
+  return (
+    <Link className="btn pri" to="/chat/$id" params={{ id: task }} onClick={() => openPublish(task)}>
+      Publish
+    </Link>
+  )
+}
+
 /** A repository takes many tasks; code without one lives in its own task. */
-function StartTask({ p }: { p: Project }) {
+function StartTask({ p, main }: { p: Project; main: boolean }) {
   return p.repo ? (
-    <Link className="btn pri" to="/chat" search={{ repo: p.repo }}>
+    <Link className={main ? 'btn pri' : 'btn'} to="/chat" search={{ repo: p.repo }}>
       New task
     </Link>
   ) : (
-    <Link className="btn pri" to="/chat/$id" params={{ id: p.task! }}>
+    <Link className={main ? 'btn pri' : 'btn'} to="/chat/$id" params={{ id: p.task! }}>
       Continue building
     </Link>
   )
@@ -437,10 +423,140 @@ function Checks({ p }: { p: Project }) {
   )
 }
 
-const RUNNER: Record<string, string> = { cloud: 'lovecode’s cloud', only: 'Your company’s runners only', first: 'Your company’s runners first' }
+const RUNNER: Record<string, string> = { cloud: 'lovecode’s cloud', only: 'your company’s runners only', first: 'your company’s runners first' }
 const SETUP: Record<string, string> = { ok: 'Works', fail: 'Setup is failing', draft: 'Not finished', none: 'Standard, nothing to set up' }
 
-function Connected({ p, site, asked, loading }: { p: Project; site: Project['site']; asked: boolean; loading: boolean }) {
+function CodePanel({ p }: { p: Project }) {
+  return (
+    <div className="prow">
+      <span className="rl">
+        <b>{p.repo ? p.repo : 'Kept in your account'}</b>
+        <small>{p.repo ? 'Every task works on a branch of its own' : 'Download it or put it on GitHub from its task'}</small>
+      </span>
+      {p.repo ? (
+        <a className="btn sm" href={`https://github.com/${p.repo}`} target="_blank" rel="noreferrer">
+          Open on GitHub
+        </a>
+      ) : (
+        <Link className="btn sm" to="/chat/$id" params={{ id: p.task! }}>
+          Get the code
+        </Link>
+      )}
+    </div>
+  )
+}
+
+function SecretsPanel({ p, left, onEdit, refresh }: { p: Project; left: Value[]; onEdit: (s: Value | 'new' | 'many') => void; refresh: () => void }) {
+  const rest = (p.values ?? []).filter((v) => !v.left && (v.own || v.needed || v.live))
+  const flip = useMutation({ mutationFn: (f: () => Promise<unknown>) => f(), onSuccess: refresh })
+  return (
+    <>
+      {left.length > 0 && (
+        <>
+          <p className="lhead">{p.canSecrets ? 'The code reads these. Without them, what they are for won’t work on the live site.' : 'The code reads these, and they have no live value yet. A workspace admin can add them.'}</p>
+          {left.map((v) =>
+            p.canSecrets ? (
+              <Need key={v.name} project={p.id} v={v} canShare={!!p.canShare} onChanged={refresh} />
+            ) : (
+              <div className="lneed" key={v.name}>
+                <div className="t">
+                  <code>{v.name}</code>
+                  <small>{where(v)}</small>
+                </div>
+              </div>
+            ),
+          )}
+        </>
+      )}
+      {rest.map((v) => (
+        <div className="prow" key={v.name}>
+          <span className="rl">
+            <code>{v.name}</code>
+            <small>
+              {v.skipped && !v.live ? (
+                <span>Not needed, you said</span>
+              ) : (
+                <>
+                  <span className={v.test ? 'sv on' : 'sv'}>Test {v.test === 'shared' ? 'from the workspace' : v.test ? 'set' : 'missing'}</span>
+                  <span className={v.live ? 'sv on' : 'sv'}>Live {v.live === 'shared' ? 'from the workspace' : v.live ? 'set' : 'missing'}</span>
+                  {v.at && <span>{said(ago(v.at))}</span>}
+                </>
+              )}
+            </small>
+          </span>
+          {p.canSecrets && v.skipped && !v.live && (
+            <button type="button" className="btn sm ghost" disabled={flip.isPending} aria-label={`${v.name} is needed after all`} onClick={() => flip.mutate(() => projectsApi.skip(p.id, v.name, false))}>
+              It is needed
+            </button>
+          )}
+          {p.canShare && v.live === 'shared' && (
+            <button type="button" className="btn sm ghost" disabled={flip.isPending} aria-label={`Stop using the workspace’s ${v.name}`} onClick={() => flip.mutate(() => projectsApi.share(p.id, v.name, false))}>
+              Stop using it
+            </button>
+          )}
+          {p.canSecrets && !(v.skipped && !v.live) && (
+            <button type="button" className="btn sm ghost" aria-label={`Change ${v.name}`} onClick={() => onEdit(v)}>
+              Change
+            </button>
+          )}
+        </div>
+      ))}
+      {!left.length && !rest.length && <div className="empty">{p.looked ? 'The code asks for no keys or passwords.' : 'No keys or passwords yet.'} When the code reads one, like for payments or a database, they show here by themselves.</div>}
+      {flip.error && (
+        <p className="lhead" role="alert" style={{ color: 'var(--del)', paddingBottom: 14 }}>
+          {flip.error.message}
+        </p>
+      )}
+      <div className="cfoot">
+        <small>
+          {p.shared.length > 0 ? (
+            <>
+              The agent also gets from your workspace: <span className="mono">{p.shared.join(', ')}</span>. <Link to="/environments">Manage</Link>
+            </>
+          ) : (
+            'The agent only ever gets test values.'
+          )}
+        </small>
+        {p.canSecrets && (
+          <>
+            <button type="button" className="btn sm ghost" onClick={() => onEdit('many')}>
+              Paste .env
+            </button>
+            <button type="button" className="btn sm" onClick={() => onEdit('new')}>
+              Add
+            </button>
+          </>
+        )}
+      </div>
+    </>
+  )
+}
+
+function RunsPanel({ p }: { p: Project }) {
+  return (
+    <>
+      <div className="prow">
+        <span className="rl">
+          <b>Tasks run on {RUNNER[p.runner] ?? p.runner}</b>
+          <small>Where the agent works, builds and tests</small>
+        </span>
+      </div>
+      {p.repo && (
+        <div className="prow">
+          <span className="rl">
+            <b>Setup before a task</b>
+            <small>{SETUP[p.environment] ?? p.environment}</small>
+          </span>
+          <Link className="btn sm" to="/environments">
+            Open
+          </Link>
+        </div>
+      )}
+    </>
+  )
+}
+
+function LivePanel({ p, site, asked, loading }: { p: Project; site: Project['site']; asked: boolean; loading: boolean }) {
   const ws = useWorkspaceId() ?? ''
   const { data: h } = useQuery({ ...hostsQuery(ws), enabled: !!ws })
   const [open, setOpen] = useState<'host' | 'hook' | 'domain' | null>(null)
@@ -449,21 +565,6 @@ function Connected({ p, site, asked, loading }: { p: Project; site: Project['sit
   const hooked = p.hosts.includes('hook')
   return (
     <>
-      <div className="prow">
-        <span className="rl">
-          <b>Code</b>
-          <small>{p.repo ? `GitHub · ${p.repo}` : 'Kept in your account'}</small>
-        </span>
-        {p.repo ? (
-          <a className="btn sm ghost" href={`https://github.com/${p.repo}`} target="_blank" rel="noreferrer">
-            Open
-          </a>
-        ) : (
-          <Link className="btn sm ghost" to="/chat/$id" params={{ id: p.task! }}>
-            Get the code
-          </Link>
-        )}
-      </div>
       <div className="prow">
         <span className="rl">
           <b>Host</b>
@@ -506,23 +607,6 @@ function Connected({ p, site, asked, loading }: { p: Project; site: Project['sit
         </Suspense>
       )}
       {open === 'hook' && <HookDialog id={p.id} hooked={hooked} onClose={() => setOpen(null)} />}
-      <div className="prow">
-        <span className="rl">
-          <b>Tasks run on</b>
-          <small>{RUNNER[p.runner] ?? p.runner}</small>
-        </span>
-      </div>
-      {p.repo && (
-        <div className="prow">
-          <span className="rl">
-            <b>Setup before a task</b>
-            <small>{SETUP[p.environment] ?? p.environment}</small>
-          </span>
-          <Link className="btn sm ghost" to="/environments">
-            Open
-          </Link>
-        </div>
-      )}
     </>
   )
 }
@@ -586,7 +670,7 @@ function HookDialog({ id, hooked, onClose }: { id: string; hooked: boolean; onCl
 function EnvDialog({ p, onClose, onDone }: { p: Project; onClose: () => void; onDone: (msg: string) => void }) {
   const qc = useQueryClient()
   const [text, setText] = useState('')
-  const [env, setEnv] = useState<'test' | 'live'>('test')
+  const [env, setEnv] = useState<'test' | 'live'>(p.values?.some((v) => v.left) ? 'live' : 'test')
   const found = useMemo(() => parseEnv(text), [text])
   const over = found.filter((f) => p.secrets.some((s) => s.name === f.name && s[env]))
   const save = useMutation({
@@ -654,7 +738,7 @@ function EnvDialog({ p, onClose, onDone }: { p: Project; onClose: () => void; on
   )
 }
 
-function SecretDialog({ p, secret, onClose, onDone }: { p: Project; secret: ProjectSecret | null; onClose: () => void; onDone: (msg: string) => void }) {
+function SecretDialog({ p, secret, onClose, onDone }: { p: Project; secret: Value | null; onClose: () => void; onDone: (msg: string) => void }) {
   const [name, setName] = useState(secret?.name ?? '')
   const [test, setTest] = useState('')
   const [live, setLive] = useState('')
@@ -679,7 +763,7 @@ function SecretDialog({ p, secret, onClose, onDone }: { p: Project; secret: Proj
         return v === 'cancel' ? undefined : false
       }}
       left={
-        secret && (
+        secret?.own && (
           <button className="btn red sm" value="delete" formNoValidate disabled={busy}>
             {sure ? 'Delete both values?' : 'Delete'}
           </button>
@@ -704,12 +788,12 @@ function SecretDialog({ p, secret, onClose, onDone }: { p: Project; secret: Proj
       )}
       <div className="fld">
         <label htmlFor="stest">Test value</label>
-        <input id="stest" className="inp mono" type="password" autoComplete="new-password" value={test} placeholder={secret?.test ? 'Set. Paste a new one to replace it' : ''} onChange={(e) => setTest(e.target.value)} />
+        <input id="stest" className="inp mono" type="password" autoComplete="new-password" value={test} placeholder={secret?.test === 'own' ? 'Set. Paste a new one to replace it' : ''} onChange={(e) => setTest(e.target.value)} />
         <span className="hint">The agent’s commands use this one while it builds and tests.</span>
       </div>
       <div className="fld">
         <label htmlFor="slive">Live value</label>
-        <input id="slive" className="inp mono" type="password" autoComplete="new-password" value={live} placeholder={secret?.live ? 'Set. Paste a new one to replace it' : ''} onChange={(e) => setLive(e.target.value)} />
+        <input id="slive" className="inp mono" type="password" autoComplete="new-password" value={live} placeholder={secret?.live === 'own' ? 'Set. Paste a new one to replace it' : ''} onChange={(e) => setLive(e.target.value)} />
         <span className="hint">Never given to the agent. Sent to your host when the app is published from here.</span>
       </div>
       {error && (
