@@ -1,4 +1,4 @@
-// Usage: workspace hours this month and last from the workspace's own runs
+// Plan and usage: the plan, then workspace hours this month and last from the workspace's own runs
 // (GET /me/usage), a bar chart per day with a tooltip and a table view,
 // splits by agent and repository, and limits. Prices and the included pool
 // follow the plan. Limits and alerts are the workspace's (PUT /billing/cap,
@@ -10,6 +10,7 @@ import { NAME } from '@/lib/brand'
 import { PERIODS, PLANS, REPO_SHARES, sum, tasksOn, type Period, type PeriodId } from '../settings.data'
 import s from '../settings.module.css'
 import { cx, fmt, money, n0, Sec, useActive, useStore } from '../store'
+import { PlanCard } from './plan'
 
 const dayName = (month: number, d: number, year = new Date().getFullYear() - (month > new Date().getMonth() ? 1 : 0)) => new Date(year, month, d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 
@@ -109,6 +110,7 @@ export function Usage() {
 
   return (
     <Sec id="usage" desc="A workspace hour is the time a task's private workspace is running, counted by the minute. Waiting for you costs nothing.">
+      <PlanCard canChange={admin} />
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <div className={s.seg} role="group" aria-label="Billing period">
           {(['dec', 'nov'] as const).map((p) => (
@@ -182,75 +184,77 @@ export function Usage() {
           </div>
         </div>
       </div>
-      <div className={s.blk}>
-        <h2>Limits and alerts</h2>
-        <div className={s.card}>
-          <div className={s.row}>
-            <div className={s.rl}>
-              <b>Email me at 80% and 100% of included hours</b>
-              <small>Sent to {store.email || 'you'} and every admin.</small>
-            </div>
-            <div className={s.rc}>
-              <input
-                type="checkbox"
-                className={s.sw}
-                checked={limitsQ.data?.poolAlerts ?? true}
-                aria-label="Alert at 80 and 100 percent"
-                onChange={(e) => (limitsQ.data ? void saveLimit('alerts', { on: e.target.checked }, e.target.checked ? 'Alerts on at 80% and 100%' : 'Alerts off') : undefined)}
-              />
-            </div>
-          </div>
-          <div className={s.row}>
-            <div className={s.rl}>
-              <b>When included hours run out</b>
-              <small>Running tasks always finish their current step either way.</small>
-            </div>
-            <div className={s.rc}>
-              <select
-                key={`${extraRate ?? 'none'}-${limitsQ.data ? 'live' : 'plan'}`}
-                className={s.sel}
-                style={{ width: 290, maxWidth: '100%' }}
-                aria-label="When included hours run out"
-                value={limitsQ.data ? (extraRate && cap ? 'go' : 'pause') : undefined}
-                defaultValue={limitsQ.data ? undefined : extraRate ? 'go' : 'pause'}
-                onChange={(e) => {
-                  if (!limitsQ.data) return
-                  const d = e.target.value === 'go' ? capDollars() || 50 : 0
-                  if (d) setCapText(String(d))
-                  void saveLimit('cap', { dollars: d }, d ? `Extra hours on, up to $${d} a month` : 'New tasks pause when included hours run out')
-                }}
-              >
-                <option value="go" disabled={!extraRate}>
-                  {extraRate ? `Keep going at $${extraRate.toFixed(2)} per extra hour` : 'Extra hours are not available on Free'}
-                </option>
-                <option value="pause">Pause new tasks until next month</option>
-              </select>
-            </div>
-          </div>
-          <div className={s.row}>
-            <div className={s.rl}>
-              <b>Monthly spending cap for extra hours</b>
-            </div>
-            <div className={s.rc}>
-              <div style={{ position: 'relative' }}>
-                <span style={{ position: 'absolute', left: 12, top: 9, color: 'var(--faint)' }}>$</span>
+      {admin && (
+        <div className={s.blk}>
+          <h2>Limits and alerts</h2>
+          <div className={s.card}>
+            <div className={s.row}>
+              <div className={s.rl}>
+                <b>Email me at 80% and 100% of included hours</b>
+                <small>Sent to {store.email || 'you'} and every admin.</small>
+              </div>
+              <div className={s.rc}>
                 <input
-                  className={cx(s.inp, 'mono')}
-                  value={capText}
-                  onChange={(e) => setCapText(e.target.value)}
-                  onBlur={commitCap}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitCap()
-                  }}
-                  style={{ width: 110, paddingLeft: 24 }}
-                  aria-label="Spending cap in dollars"
-                  inputMode="numeric"
+                  type="checkbox"
+                  className={s.sw}
+                  checked={limitsQ.data?.poolAlerts ?? true}
+                  aria-label="Alert at 80 and 100 percent"
+                  onChange={(e) => (limitsQ.data ? void saveLimit('alerts', { on: e.target.checked }, e.target.checked ? 'Alerts on at 80% and 100%' : 'Alerts off') : undefined)}
                 />
+              </div>
+            </div>
+            <div className={s.row}>
+              <div className={s.rl}>
+                <b>When included hours run out</b>
+                <small>Running tasks always finish their current step either way.</small>
+              </div>
+              <div className={s.rc}>
+                <select
+                  key={`${extraRate ?? 'none'}-${limitsQ.data ? 'live' : 'plan'}`}
+                  className={s.sel}
+                  style={{ width: 290, maxWidth: '100%' }}
+                  aria-label="When included hours run out"
+                  value={limitsQ.data ? (extraRate && cap ? 'go' : 'pause') : undefined}
+                  defaultValue={limitsQ.data ? undefined : extraRate ? 'go' : 'pause'}
+                  onChange={(e) => {
+                    if (!limitsQ.data) return
+                    const d = e.target.value === 'go' ? capDollars() || 50 : 0
+                    if (d) setCapText(String(d))
+                    void saveLimit('cap', { dollars: d }, d ? `Extra hours on, up to $${d} a month` : 'New tasks pause when included hours run out')
+                  }}
+                >
+                  <option value="go" disabled={!extraRate}>
+                    {extraRate ? `Keep going at $${extraRate.toFixed(2)} per extra hour` : 'Extra hours are not available on Free'}
+                  </option>
+                  <option value="pause">Pause new tasks until next month</option>
+                </select>
+              </div>
+            </div>
+            <div className={s.row}>
+              <div className={s.rl}>
+                <b>Monthly spending cap for extra hours</b>
+              </div>
+              <div className={s.rc}>
+                <div style={{ position: 'relative' }}>
+                  <span style={{ position: 'absolute', left: 12, top: 9, color: 'var(--faint)' }}>$</span>
+                  <input
+                    className={cx(s.inp, 'mono')}
+                    value={capText}
+                    onChange={(e) => setCapText(e.target.value)}
+                    onBlur={commitCap}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitCap()
+                    }}
+                    style={{ width: 110, paddingLeft: 24 }}
+                    aria-label="Spending cap in dollars"
+                    inputMode="numeric"
+                  />
+                </div>
               </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
     </Sec>
   )
 }

@@ -37,7 +37,7 @@
 .pg-roles .perm .risk{display:inline-block;font-size:10.5px;color:var(--warn);background:var(--warnbg);border-radius:5px;padding:0 5px;margin-left:6px;line-height:17px;vertical-align:1px}
 .pg-roles .limits{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:14px 18px 18px}
 /* preview side */
-.pg-roles .pside{position:sticky;top:64px;display:flex;flex-direction:column;gap:12px}
+.pg-roles .pside{position:sticky;top:calc(var(--abar) + 15px);display:flex;flex-direction:column;gap:12px}
 .pg-roles .sentence{position:relative;isolation:isolate;padding:18px;border-radius:16px;background:var(--card);border:1px solid var(--line);overflow:hidden}
 .pg-roles .sentence::before{content:"";position:absolute;inset:0;background:var(--glow);opacity:.22;z-index:-1}
 .pg-roles .sentence small{color:var(--faint);font-size:12px;display:block;margin-bottom:6px}

@@ -26,6 +26,7 @@ export const Key = (p: P) => <Svg {...p}><circle cx="5" cy="11" r="2.8" /><path 
 export const Card = (p: P) => <Svg {...p}><rect x="1.8" y="3.5" width="12.4" height="9" rx="2" /><path d="M1.8 6.5h12.4M4.5 10h2.5" /></Svg>
 export const Bars = (p: P) => <Svg {...p}><path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5" /></Svg>
 export const Warn = (p: P) => <Svg w={1.6} {...p}><path d="M8 2l6.5 11.5h-13z" /><path d="M8 6.5v3M8 11.6v.1" /></Svg>
+export const Shield = (p: P) => <Svg {...p}><path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z" /></Svg>
 export const Doc = (p: P) => <Svg {...p}><path d="M3.5 2h6l3 3v9h-9z" /><path d="M9.5 2v3h3M5.5 8.5h5M5.5 11h3.5" /></Svg>
 export const Spark = (p: P) => <Svg {...p}><path d="M8 1.8l1.6 4.6 4.6 1.6-4.6 1.6L8 14.2l-1.6-4.6L1.8 8l4.6-1.6z" /></Svg>
 export const Check = (p: P) => <Svg s={14} w={2} {...p}><path d="M3.5 8.5l3 3 6-7" /></Svg>

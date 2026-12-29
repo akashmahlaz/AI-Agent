@@ -580,7 +580,8 @@ pub struct DetailsBody {
 /// PUT /workspaces/{id}/billing/details: contacts (up to 6), legal name,
 /// country, address, tax ID and purchase order number.
 pub async fn set_details(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>, Json(b): Json<DetailsBody>) -> AppResult<Json<Value>> {
-    let (auth, _) = manager(&state, &headers, ws).await?;
+    // A personal workspace has invoices too, so its owner can say who they are for.
+    let (auth, _) = reader(&state, &headers, ws).await?;
     let email = regex::Regex::new(r"^[^\s@]+@[^\s@]+\.[a-z]{2,}$").expect("email pattern");
     let mut contacts: Vec<String> = Vec::new();
     for c in &b.contacts {
@@ -803,7 +804,7 @@ pub async fn alerts(state: &AppState) -> AppResult<()> {
                 if first_time(state, ws, "pool", hit).await? {
                     let people = admins(state, ws, &mut admins_cache).await?;
                     let body = if hit == 100 {
-                        format!("The workspace has used all {pool} included hours this month. What happens next follows Settings → Usage.")
+                        format!("The workspace has used all {pool} included hours this month. What happens next follows the limits under Plan and usage.")
                     } else {
                         format!("The workspace has used {used:.0} of its {pool} included hours this month ({hit}%).")
                     };

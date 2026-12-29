@@ -27,6 +27,8 @@
 .root :where(code),.mono{font-family:var(--mono);font-size:12.5px}
 .root :where(p,h1,h2,h3){margin:0}
 .root :where(svg){flex:none;display:inline;vertical-align:baseline}
+/* a section shown inside another page (Connections, the admin console) */
+.embed{flex:none;display:block;overflow:visible;background:none}
 .hidden{display:none!important}
 
 /* shared bits of the main window */
@@ -152,7 +154,7 @@
 
 /* account */
 .profile{display:flex;gap:18px;align-items:center;padding:18px;border-bottom:1px solid var(--line)}
-.profile .meta{flex:1}
+.profile .meta{flex:1 1 200px}
 .profile .meta b{font:500 17px var(--sans);display:block}
 .profile .meta small{color:var(--faint)}
 
@@ -263,7 +265,7 @@ tr.revoking td{opacity:.45;text-decoration:line-through}
 .agentnode{display:grid;grid-template-columns:34px 1fr;gap:4px 12px;align-items:center;background:var(--card);border:1px solid var(--line2);border-radius:14px;padding:10px 12px;box-shadow:0 1px 2px #0000000a}
 .agentnode .ag{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font:600 13px var(--sans);grid-row:span 2}
 .agentnode b{font-weight:500;font-size:13.5px}
-.agentnode .pick{display:flex;gap:6px}
+.agentnode .pick{display:flex;gap:6px;grid-column:2}
 .agentnode select{height:28px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);font-size:12.5px;padding:0 6px;max-width:150px;cursor:pointer}
 .provnode{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line2);border-radius:14px;padding:10px 12px;transition:border-color .2s,box-shadow .2s}
 .provnode b{font-weight:500;font-size:13.5px;flex:1}

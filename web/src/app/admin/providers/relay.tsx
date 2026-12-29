@@ -42,7 +42,7 @@ export function Relay(props: {
   const trayDots = inPool('wait')
   const dotsIn = (id: string) =>
     inPool(id).map((t) => (
-      <span key={t.i} ref={props.dotRef(t.i)} className={cx('dot', t.pin && 'pin')} title={`${t.t} · ${t.r} · ${G[t.g].n}`} />
+      <span key={t.i} ref={props.dotRef(t.i)} className={cx('dot', t.pin && 'pin')} title={[t.t, t.r, G[t.g]?.n].filter(Boolean).join(' · ')} />
     ))
 
   return (
@@ -159,7 +159,7 @@ export function Relay(props: {
       <div className={cx('tray', (loading || (!waiting.length && !trayDots.length)) && 'hidden')}>
         <div className="pool">
           {trayDots.map((t) => (
-            <span key={t.i} ref={props.dotRef(t.i)} className={cx('dot', t.pin && 'pin')} title={`${t.t} · ${t.r} · ${G[t.g].n}`} />
+            <span key={t.i} ref={props.dotRef(t.i)} className={cx('dot', t.pin && 'pin')} title={[t.t, t.r, G[t.g]?.n].filter(Boolean).join(' · ')} />
           ))}
         </div>
         <span>

@@ -223,7 +223,7 @@ export function SupportPage() {
             sev={sev}
             onSev={setSev}
             onSend={send}
-            live={live && wsId ? { load: (aff, repo) => supportApi.caseFile(wsId, aff, repo), copies: 'Copies go to you, and to the task’s group lead if it has one.' } : undefined}
+            live={live && wsId ? { load: async (aff, repo) => (drawn ? supportApi.caseFile(wsId, aff, repo) : null), copies: 'Copies go to you, and to the task’s group lead if it has one.' } : undefined}
           />
           <Tickets
             view={view === 'empty' ? 'filled' : view}

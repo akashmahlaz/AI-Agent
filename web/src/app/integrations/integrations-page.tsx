@@ -1,12 +1,15 @@
 import '@/app/ui-kit/kit.css'
 import { SetupFrame, SetupTop } from '@/app/setup-nav/setup-nav'
 import './integrations.css'
-import { Link } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useWorkspaces } from '@/app/org/workspace'
 import { groupsQuery } from '@/app/org/api'
-import { githubReposQuery } from '@/lib/queries'
+import { githubReposQuery, providersQuery } from '@/lib/queries'
+import { EmbeddedSection } from '@/app/settings/embed'
+import { GitHubSection } from '@/app/settings/sections/github'
+import { Providers } from '@/app/settings/sections/providers'
 import { HOST_NAME, cameBackHost, hostsQuery, type CustomHost, type HostId } from '@/app/hosts/data'
 import { ConnectHost } from '@/app/hosts/connect-host'
 import { listen } from '@/lib/live'
@@ -24,19 +27,22 @@ import { Gate } from './gate'
 import { Sheet } from './sheet'
 import { ConnectDialog, DisconnectDialog, RequestDialog } from './dialogs'
 
-// /integrations: the tools the team works in, connected through one gate.
+// /integrations, called Connections: everything a workspace is connected to in
+// one place: AI models, code, hosts and tools. ?open=models and ?open=github open
+// those two here in full; the tools go through one gate.
 // The live gate, the directory, the manage sheet and the connect flows.
 // Live from the server (live.ts) once it answers; the design's sample until then.
 
+const VIEW_NAME = { models: 'Model providers', github: 'GitHub' } as const
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, reducedMotion() ? 0 : ms))
 
 function Card({ x, flash, onAct }: { x: Integration; flash: boolean; onAct: (k: 'manage' | 'connect' | 'soon') => void }) {
   const line =
     x.st === 'on' ? (
-      <>
-        <i />
-        {x.idp ? 'Single sign-on and SCIM' : 'Connected'}
-      </>
+        <>
+            <i />
+            {x.idp ? 'Single sign-on and SCIM' : 'Connected'}
+        </>
     ) : x.st === 'attn' ? (
       <>
         <i />
@@ -126,7 +132,36 @@ function OwnHost({ h, canEdit, onEdit }: { h: CustomHost; canEdit: boolean; onEd
   )
 }
 
-export function IntegrationsPage() {
+/** The person's own model keys, or the way to the company's. */
+function ModelsCard({ title, line, on, text, link }: { title: string; line: string; on: boolean; text: string; link: ReactNode }) {
+  return (
+    <article className={cx('it', on ? 'on' : 'off')}>
+      <div className="ih">
+        <span className="gl ai">
+          <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden>
+            <path d="M8 1.8l1.6 4.6 4.6 1.6-4.6 1.6L8 14.2l-1.6-4.6L1.8 8l4.6-1.6z" />
+          </svg>
+        </span>
+        <div>
+          <b>{title}</b>
+          <small>
+            <i />
+            {line}
+          </small>
+        </div>
+      </div>
+      <p>{text}</p>
+      <div className="if">
+        <span className="sp" />
+        {link}
+      </div>
+    </article>
+  )
+}
+
+export type ConnectionsView = 'models' | 'github'
+
+export function IntegrationsPage({ view }: { view?: ConnectionsView }) {
   const [list, setList] = useState<Integration[]>(() => (import.meta.env.DEV ? structuredClone(INT) : blankList()))
   const [filt, setFilt] = useState<FilterId>('all')
   const [query, setQuery] = useState('')
@@ -142,6 +177,9 @@ export function IntegrationsPage() {
   const qc = useQueryClient()
   const { current: wsNow } = useWorkspaces()
   const ws = wsNow?.id ?? ''
+  const lead = wsNow?.kind === 'team' && (wsNow.role === 'owner' || wsNow.role === 'admin')
+  const keys = useQuery(providersQuery).data?.profiles.length ?? 0
+  const navigate = useNavigate()
   const iq = useQuery({ ...intsQuery(ws), enabled: !!ws })
   const lq = useQuery({ ...gateQuery(ws), enabled: !!ws })
   const hq = useQuery({ ...hostsQuery(ws), enabled: !!ws })
@@ -201,6 +239,8 @@ export function IntegrationsPage() {
 
   const act = (x: Integration, k: 'manage' | 'connect' | 'soon') => {
     if (x.host) return hq.data?.canEdit ? setHostId(x.host) : toast('A workspace admin connects the hosts.')
+    // GitHub has a page of its own: repositories, branches and pull requests.
+    if (k === 'manage' && x.id === 'github') return void navigate({ to: '/integrations', search: { open: 'github' } })
     if (k === 'manage') setSheetId(x.id)
     if (k === 'connect') setConId(x.id)
     if (k === 'soon') {
@@ -235,18 +275,34 @@ export function IntegrationsPage() {
     <SetupFrame
       page="integrations"
       top={
-        <SetupTop title="Integrations" sub={`${wsNow?.name ?? (import.meta.env.DEV ? WORKSPACE.name : '')} · Setup · ${connected} connected`}>
+        <SetupTop title="Connections" sub={`${wsNow?.name ?? (import.meta.env.DEV ? WORKSPACE.name : '')} · ${view ? VIEW_NAME[view] : `${connected} connected`}`}>
           <button type="button" className="btn" onClick={() => setReq({ open: true, name: '' })}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
               <path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z" />
             </svg>
-            <span className="lbl">Ask for an integration</span>
+            <span className="lbl">Ask for a tool</span>
           </button>
         </SetupTop>
       }
     >
+      {view ? (
+        <>
+          <div className="cback">
+            <Link to="/integrations" className="btn sm ghost">
+              ← All connections
+            </Link>
+            {view === 'github' && get('github')?.perms && (
+              <button type="button" className="btn sm" onClick={() => setSheetId('github')}>
+                What agents may do there
+              </button>
+            )}
+          </div>
+          <EmbeddedSection>{view === 'models' ? <Providers /> : <GitHubSection />}</EmbeddedSection>
+        </>
+      ) : (
+      <>
       <div className="shead">
-        <h1>Integrations</h1>
+        <h1>Connections</h1>
         <p>
           Connect an account once and every project can use it. Then press Publish in a task, or just tell the agent “put it live on Vercel”, and it does the rest.
         </p>
@@ -265,19 +321,50 @@ export function IntegrationsPage() {
             <circle cx="7" cy="7" r="4.5" />
             <path d="M10.5 10.5L14 14" />
           </svg>
-          <input className="inp" placeholder="Search integrations" aria-label="Search integrations" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className="inp" placeholder="Search connections" aria-label="Search connections" value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
       </div>
 
       <div className="content" style={{ gap: 26 }}>
+        {filt === 'all' && (!q || 'ai models model providers keys anthropic openai gemini'.includes(q)) && (
+          <section className="cat">
+            <h2>AI models</h2>
+            <div className="grid">
+              <ModelsCard
+                title={wsNow?.kind === 'team' ? 'Your model keys' : 'Model providers'}
+                on={keys > 0}
+                line={keys ? `${keys} connected` : 'Not connected'}
+                text="Bring your own key for Anthropic, OpenAI, Google and others, and choose which model does what."
+                link={
+                  <Link className="btn sm" to="/integrations" search={{ open: 'models' }}>
+                    {keys ? 'Manage' : 'Connect'}
+                  </Link>
+                }
+              />
+              {lead && (
+                <ModelsCard
+                  title="Company model keys"
+                  on={false}
+                  line="For everyone in the workspace"
+                  text="Sealed keys the whole team uses without seeing them, with budgets and a fallback when one fails."
+                  link={
+                    <Link className="btn sm" to="/admin/providers">
+                      Open
+                    </Link>
+                  }
+                />
+              )}
+            </div>
+          </section>
+        )}
         {!groups.length || (filt !== 'host' && !shown.length && !customs.length) ? (
           <div className="card">
             <div className="emptybox">
-              <b>No integration called “{q}” yet</b>
+              <b>Nothing called “{q}” yet</b>
               <p>Tell us what the agents should do there, and we'll let you know when it's ready.</p>
               <div className="btns">
                 <button type="button" className="btn pri" onClick={() => setReq({ open: true, name: q })}>
-                  Ask for {q || 'an integration'}
+                  Ask for {q || 'a tool'}
                 </button>
                 <button type="button" className="btn" onClick={() => setQuery('')}>
                   Clear search
@@ -338,6 +425,9 @@ export function IntegrationsPage() {
           </section>
         )}
       </div>
+
+      </>
+      )}
 
       {(hostId || own) && (
         <ConnectHost

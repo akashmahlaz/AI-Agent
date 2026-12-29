@@ -197,3 +197,7 @@
   .pg-integrations .sh, .pg-integrations .sbd, .pg-integrations .sft { padding-left: 16px; padding-right: 16px; }
 }
 .pg-integrations .cat .why { margin: -4px 0 12px; max-width: 64ch; color: var(--soft); font-size: 13px; line-height: 1.5; }
+/* one connection opened in full */
+.pg-integrations .cback { display: flex; justify-content: space-between; gap: 12px; margin-bottom: -10px; }
+.pg-integrations .cback .ghost { margin-left: -10px; }
+.pg-integrations .gl.ai { background: var(--chip); color: var(--ink); }

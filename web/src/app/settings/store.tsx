@@ -20,13 +20,14 @@ function useStoreValue(toast: (t: string) => void, dialog: ReturnType<typeof use
   const wsId = wsQ.data?.currentId ?? ''
   const current = wsQ.data?.workspaces.find((w) => w.id === wsId)
   const team = current?.kind === 'team'
-  const membersQ = useQuery({ ...membersQuery(wsId), enabled: team })
-  const invitesQ = useQuery({ ...invitesQuery(wsId), enabled: team && (current?.role === 'owner' || current?.role === 'admin'), retry: 0 })
+  // Only owners and admins may read who is in the workspace; everyone knows how many.
+  const lead = !!team && (current?.role === 'owner' || current?.role === 'admin')
+  const membersQ = useQuery({ ...membersQuery(wsId), enabled: lead })
+  const invitesQ = useQuery({ ...invitesQuery(wsId), enabled: lead, retry: 0 })
   const meRow: Member = { n: me, m: email, r: current ? ROLE_NAME[current.role] : 'Owner', a: 'Now', g: '', id: user?.id }
   const members: Member[] = team && membersQ.data ? toMembers(membersQ.data, invitesQ.data ?? [], user?.id) : [meRow]
   // The workspace's own plan (switching plans waits for payments).
-  const [picked, setPlan] = useState<PlanName | null>(null)
-  const plan: PlanName = picked ?? planOf(current?.plan, team)
+  const plan: PlanName = planOf(current?.plan, team)
   const [paused, setPaused] = useState(false)
   // Your API keys in this workspace (personal tokens), with the page's own marks.
   const keysQ = useQuery({
@@ -36,7 +37,7 @@ function useStoreValue(toast: (t: string) => void, dialog: ReturnType<typeof use
   })
   const [marks, setMarks] = useState<Record<string, { confirm?: boolean; gone?: boolean }>>({})
   const keys: (ApiKey & { id: string; confirm?: boolean; gone?: boolean })[] = (keysQ.data ?? []).map((t) => ({ ...toKey(t), ...marks[t.id] }))
-  const billed = members.filter((u) => !u.pending).length
+  const billed = lead && membersQ.data ? members.filter((u) => !u.pending).length : (current?.members ?? 1)
   const P = PLANS[plan]
   const includedHours = P.perMember ? P.hrs * billed : P.hrs
   const monthlyCost = P.perMember ? P.m * billed : P.m
@@ -50,11 +51,12 @@ function useStoreValue(toast: (t: string) => void, dialog: ReturnType<typeof use
     workspace: (email.split('@')[0] || me).toLowerCase(),
     wsId,
     team,
+    /** Runs this team workspace: its people, money and rules are in the admin console. */
+    lead,
     current,
     members,
     refetchMembers: () => Promise.all([membersQ.refetch(), invitesQ.refetch()]),
     plan,
-    setPlan,
     billed,
     includedHours,
     monthlyCost,

@@ -4,7 +4,7 @@ import "./setup.css";
 // integrations): the page's top bar, then a scrolling body with the
 // "Setup / Organization" section list on the left and the page on the right.
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useSidebar } from "@/lib/sidebar";
 import { useWorkspaces } from "@/app/org/workspace";
 import { route } from "@/app/org/routes";
@@ -61,7 +61,7 @@ const SETUP: { id: SetupPageId; label: string; to: string; icon: ReactNode }[] =
     },
     {
       id: "integrations",
-      label: "Integrations",
+      label: "Connections",
       to: "/integrations",
       icon: (
         <svg {...svg}>
@@ -74,46 +74,17 @@ const SETUP: { id: SetupPageId; label: string; to: string; icon: ReactNode }[] =
 const ORGANIZATION: {
   label: string;
   to: string;
-  count?: number;
+  /** Only for a team's owners and admins. */
+  lead?: boolean;
   icon: ReactNode;
 }[] = [
   {
     label: "Admin console",
     to: "/admin",
+    lead: true,
     icon: (
       <svg {...svg}>
         <path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z" />
-      </svg>
-    ),
-  },
-  {
-    label: "Members",
-    to: "/admin/members",
-    count: -1,
-    icon: (
-      <svg {...svg}>
-        <circle cx="5.5" cy="6" r="2.2" />
-        <circle cx="11" cy="6.5" r="1.8" />
-        <path d="M1.8 13c.5-2.2 2-3.2 3.7-3.2S8.7 10.8 9.2 13M9.6 9.8c1.9-.4 3.9.4 4.6 3.2" />
-      </svg>
-    ),
-  },
-  {
-    label: "Policies",
-    to: "/admin/policies",
-    icon: (
-      <svg {...svg}>
-        <path d="M3.5 2h6l3 3v9h-9z" />
-        <path d="M6 9.2l1.5 1.5 3-3" />
-      </svg>
-    ),
-  },
-  {
-    label: "Audit log",
-    to: "/admin/audit",
-    icon: (
-      <svg {...svg}>
-        <path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.1M2.5 8h.1M2.5 12h.1" />
       </svg>
     ),
   },
@@ -131,10 +102,15 @@ const ORGANIZATION: {
 
 /** The "Setup / Organization" section list (a row of pills on narrow screens). */
 export function SetupNav({ current }: { current: SetupPageId }) {
-  // The member count is the current workspace's (-1 marks it in the list).
-  const members = useWorkspaces().current?.members;
+  const ws = useWorkspaces().current;
+  const lead = ws?.kind === "team" && (ws.role === "owner" || ws.role === "admin");
+  // On a phone the list is a row: bring the open page into view.
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    nav.current?.querySelector("[aria-current=page]")?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [current]);
   return (
-    <nav className="snav" aria-label="Setup">
+    <nav className="snav" aria-label="Setup" ref={nav}>
       <div className="lab">Setup</div>
       {SETUP.map((s) => (
         <Link
@@ -147,11 +123,10 @@ export function SetupNav({ current }: { current: SetupPageId }) {
         </Link>
       ))}
       <div className="lab">Organization</div>
-      {ORGANIZATION.map((o) => (
+      {ORGANIZATION.filter((o) => lead || !o.lead).map((o) => (
         <Link key={o.label} to={route(o.to)}>
           {o.icon}
           {o.label}
-          {o.count === -1 ? members != null && <span className="ct">{members}</span> : o.count != null && <span className="ct">{o.count}</span>}
         </Link>
       ))}
     </nav>

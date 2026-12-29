@@ -235,7 +235,7 @@ export function ProjectsNav() {
         <svg {...svg(1.5)}>
           <path d="M6 2v3M10 2v3M4.5 5h7v3a3.5 3.5 0 01-7 0zM8 11.5V14" />
         </svg>
-        <span>Integrations</span>
+        <span>Connections</span>
         <span />
       </Link>
     </nav>

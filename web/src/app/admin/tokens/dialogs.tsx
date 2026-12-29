@@ -481,7 +481,7 @@ export function NewDialog({
     return false
   }
 
-  const g = choices.groups.find((x) => x.id === group) ?? { id: group, n: G.payments.n, repos: [] as string[] }
+  const g = choices.groups.find((x) => x.id === group) ?? { id: group, n: G.payments?.n ?? 'a group', repos: [] as string[] }
   return (
     <Dialog
       open={open}

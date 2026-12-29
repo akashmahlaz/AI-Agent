@@ -423,7 +423,7 @@ export function PoliciesPage() {
             />
           </div>
           <Check
-            who={P[person]!.first}
+            who={P[person]?.first ?? ME.first}
             act={act}
             obj={obj}
             onAct={(a) => {

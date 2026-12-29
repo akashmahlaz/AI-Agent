@@ -1048,7 +1048,7 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
             // Every request to a connected tool passes the gate first.
             super::gate::check(ctx, name, input).await?;
             let token = ctx.github_token.as_deref().ok_or_else(|| {
-                anyhow!("GitHub is not connected for this user. Tell them to press Get the code at the top of the task and connect it there (or on the Integrations page); you can't do that for them.")
+                anyhow!("GitHub is not connected for this user. Tell them to press Get the code at the top of the task and connect it there (or on the Connections page); you can't do that for them.")
             })?;
             if let Some(allowed) = &ctx.allowed_repos {
                 if let Some(answer) = team_repo_guard(allowed, name, input)? {

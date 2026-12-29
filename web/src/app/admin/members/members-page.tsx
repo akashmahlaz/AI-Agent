@@ -25,7 +25,6 @@ import { FilterChips, MembersTable, Tools, type FilterKey, type FilterOption, ty
 import { MemberDrawer } from './member-drawer'
 import { GroupDialog, GroupsPanel } from './groups'
 import { InvitesPanel, type InviteAction } from './invites'
-import { RolesMatrix } from './roles-matrix'
 import { InviteDialog, type InviteResult } from './invite-dialog'
 import { BulkGroupDialog, ConfirmDialog, RoleDialog, type Confirm } from './role-dialog'
 
@@ -37,7 +36,7 @@ const STATES = [
 ] as const
 type View = (typeof STATES)[number][0]
 
-const TABS = ['people', 'groups', 'invites', 'roles'] as const
+const TABS = ['people', 'groups', 'invites'] as const
 type Tab = (typeof TABS)[number]
 
 // The starting data; every state starts from a fresh copy.
@@ -145,6 +144,8 @@ export function MembersPage() {
       if (!loaded.current) {
         loaded.current = true
         const { hash, search: s } = router.state.location
+        // What each role can do is on the Roles page.
+        if (hash === 'roles') void router.navigate({ to: '/admin/roles', hash: 'compare', replace: true })
         if ((TABS as readonly string[]).includes(hash) && hash !== 'people') setTab(hash as Tab)
         if ((s as Record<string, unknown>).invite) setDialog({ k: 'invite', pre: [] })
       }
@@ -529,7 +530,7 @@ export function MembersPage() {
     ;(e.currentTarget.querySelector(`[data-p=${n}]`) as HTMLElement | null)?.focus()
   }
 
-  const tabLabel: Record<Tab, [string, number | null]> = { people: ['People', members.length], groups: ['Groups', groups.length], invites: ['Pending invites', invites.length], roles: ['Roles', null] }
+  const tabLabel: Record<Tab, [string, number | null]> = { people: ['People', members.length], groups: ['Groups', groups.length], invites: ['Pending invites', invites.length] }
   const dlgIds = dialog && (dialog.k === 'role' || dialog.k === 'group') ? byId(dialog.ids) : []
   const editing = dialog?.k === 'edit' && dialog.id ? (gm[dialog.id] ?? null) : null
 
@@ -650,10 +651,6 @@ export function MembersPage() {
 
       <section id="p-invites" role="tabpanel" aria-labelledby="t-invites" className={cx(tab !== 'invites' && 'hidden')}>
         <InvitesPanel view={view} invites={invites} gm={gm} gone={gone} resending={busy === 'resend'} onAction={onInvite} onResendAll={resendAll} />
-      </section>
-
-      <section id="p-roles" role="tabpanel" aria-labelledby="t-roles" className={cx(tab !== 'roles' && 'hidden')}>
-        <RolesMatrix members={members} />
       </section>
 
       <div className={cx('bulk', selected.size > 0 && 'on')} role="toolbar" aria-label="Bulk actions">

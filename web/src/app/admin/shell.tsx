@@ -2,7 +2,8 @@ import '@/app/ui-kit/kit.css'
 import './admin.css'
 // The admin console's shell, shared by every /admin page: the top bar
 // ("Admin console", the breadcrumb, the page's buttons on the right) and the
-// sticky 14-tab bar, above a scrolling page area. Each page renders only its
+// sticky bar of six groups with the open group's pages under it, above a
+// scrolling page area. Each page renders only its
 // own content, and fills the top bar with <AdminTop>.
 import { Link, Outlet, useLocation, useNavigate } from '@tanstack/react-router'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -10,7 +11,8 @@ import { createPortal } from 'react-dom'
 import { useSidebar } from '@/lib/sidebar'
 import { useWorkspaces } from '@/app/org/workspace'
 import { route } from '@/app/org/routes'
-import { ADMIN_TABS, tabForPath } from './tabs'
+import { ADMIN_GROUPS, ADMIN_TABS, tabForPath, tabsOf, type AdminTab } from './tabs'
+import { cx } from '@/app/ui-kit/cx'
 
 interface Head {
   title?: string
@@ -63,11 +65,16 @@ export function AdminShell() {
   useEffect(() => {
     if (!loading && ws && !allowed) void navigate({ to: '/chat', replace: true })
   }, [loading, ws, allowed, navigate])
+  // One person's own plan and invoices are in Settings; these pages count seats.
+  const own = ws?.kind === 'personal' && tab.group === 'billing'
+  useEffect(() => {
+    if (own) void navigate({ to: '/settings', search: { section: tab.id === 'plan' ? 'usage' : 'billing' }, replace: true })
+  }, [own, tab.id, navigate])
   // A new admin page opens at its top, as a new page does in the design.
   useEffect(() => scroller?.scrollTo({ top: 0, behavior: 'instant' }), [pathname, scroller])
   return (
     <AdminContext.Provider value={{ slot, setHead, scroller }}>
-      <div className="kit kpage adm">
+      <div className={cx('kit kpage adm', tabsOf(tab.group).length > 1 && 'two')}>
         <div className="top">
           <button type="button" className="iconbtn menu" aria-label="Open sidebar" onClick={sidebar.show}>
             <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
@@ -88,8 +95,8 @@ export function AdminShell() {
           <div ref={setSlot} style={{ display: 'contents' }} />
         </div>
         <div className="sbody" ref={setScroller}>
-          {/* The enterprise account has its own tab bar in place of the 14 (design: body tab "enterprise"). */}
-          {tab.id !== 'workspaces' && <AdminTabs active={tab.id} members={ws?.members} />}
+          {/* The enterprise account has its own tab bar in place of these (design: body tab "enterprise"). */}
+          {tab.id !== 'workspaces' && <AdminTabs active={tab} members={ws?.members} />}
           {allowed && <Outlet />}
         </div>
       </div>
@@ -97,30 +104,49 @@ export function AdminShell() {
   )
 }
 
-/** The 14 tabs. The active one comes from the route; on a phone the bar scrolls sideways. */
-function AdminTabs({ active, members }: { active: string; members?: number }) {
-  const bar = useRef<HTMLElement>(null)
-  // Centre the active tab when the bar scrolls sideways (a phone), as the
-  // designs do; on a wide screen nothing moves.
+const Icon = ({ children }: { children: ReactNode }) => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+    {children}
+  </svg>
+)
+
+/** The groups, and the open group's pages under them. On a phone each row scrolls sideways. */
+function AdminTabs({ active, members }: { active: AdminTab; members?: number }) {
+  const bar = useRef<HTMLDivElement>(null)
+  // Centre what is open when a row scrolls sideways (a phone); on a wide screen nothing moves.
   useEffect(() => {
-    const b = bar.current
-    const a = b?.querySelector<HTMLElement>('[aria-current=page]')
-    if (!b || !a || b.scrollWidth <= b.clientWidth) return
-    b.scrollTo({ left: a.offsetLeft - (b.clientWidth - a.offsetWidth) / 2, behavior: 'instant' })
+    for (const row of bar.current?.querySelectorAll<HTMLElement>('nav') ?? []) {
+      const a = row.querySelector<HTMLElement>('[aria-current]')
+      if (a && row.scrollWidth > row.clientWidth) row.scrollTo({ left: a.offsetLeft - (row.clientWidth - a.offsetWidth) / 2, behavior: 'instant' })
+    }
   }, [active])
+  const pages = tabsOf(active.group)
   return (
-    <nav className="atabs" aria-label="Admin console" ref={bar}>
-      {ADMIN_TABS.map((t) => (
-        // The router marks a link active (aria-current) for its sub-pages too,
-        // so Overview (/admin) must match exactly.
-        <Link key={t.id} to={route(t.to)} activeOptions={{ exact: t.id === 'org' }} aria-current={t.id === active ? 'page' : undefined}>
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
-            {t.icon}
-          </svg>
-          {t.label}
-          {t.count !== undefined && (t.id !== 'members' || members !== undefined) && <span className="ct">{t.id === 'members' ? members : t.count}</span>}
-        </Link>
-      ))}
-    </nav>
+    <div className="abar" ref={bar}>
+      <nav className="atabs" aria-label="Admin console">
+        {ADMIN_GROUPS.map((g) => (
+          <Link key={g.id} to={route(tabsOf(g.id)[0]!.to)} activeOptions={{ exact: true }} aria-current={g.id === active.group ? 'true' : undefined}>
+            <Icon>{ADMIN_TABS.find((t) => t.id === g.icon)!.icon}</Icon>
+            {g.label}
+          </Link>
+        ))}
+      </nav>
+      {pages.length > 1 && (
+        <nav className="asub" aria-label={ADMIN_GROUPS.find((g) => g.id === active.group)!.label}>
+          {pages.map((t) => (
+            <Link key={t.id} to={route(t.to)} activeOptions={{ exact: true }} aria-current={t.id === active.id ? 'page' : undefined}>
+              {t.label}
+              {t.id === 'members' && members !== undefined && <span className="ct">{members}</span>}
+            </Link>
+          ))}
+          {/* Everything else a workspace connects has its own page, for everyone. */}
+          {active.group === 'connections' && (
+            <Link to="/integrations" className="out">
+              GitHub, hosting and tools
+            </Link>
+          )}
+        </nav>
+      )}
+    </div>
   )
 }

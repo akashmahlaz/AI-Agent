@@ -1,22 +1,14 @@
-// Billing: the plan and its switcher, the card on file, billing details and
-// invoices. Invoices and billing details are the workspace's (switching plans waits for payments).
-import { Link } from '@tanstack/react-router'
+// Billing of a personal workspace: the card on file, billing details and
+// invoices. A team's are in the admin console, under Billing.
 import { useEffect, useState, type FormEvent } from 'react'
-import { Check } from '../icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import type { ApiInvoice } from '@/app/admin/billing/billing.api'
-import { COUNTRIES, INVOICES, invoiceTotal, PLAN_RANK, PLANS, type Invoice, type PlanName } from '../settings.data'
+import { COUNTRIES, INVOICES, invoiceTotal, PLANS, type Invoice } from '../settings.data'
 import s from '../settings.module.css'
-import { cx, emailOk, money, n0, plural, Sec, useStore, wait } from '../store'
+import { cx, emailOk, Sec, useStore } from '../store'
 
 type Details = { contacts: string[]; legalName: string | null; country: string | null; taxId: string | null; poNumber: string | null; owner: string | null }
-
-/** "January 1, 2027": the first of next month, when the plan renews. */
-const firstOfNext = () => {
-  const d = new Date()
-  return new Date(d.getFullYear(), d.getMonth() + 1, 1).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
-}
 
 /** An invoice row: the server's drafted invoices for the workspace, or the design's sample in development. */
 type Row = Invoice & { total: number; status: string; seatPrice: number; extraRate: number }
@@ -34,11 +26,10 @@ const fromApi = (i: ApiInvoice): Row => ({
 
 export function Billing() {
   const store = useStore()
-  const admin = store.current?.role === 'owner' || store.current?.role === 'admin'
   const bq = useQuery({
     queryKey: ['billing-summary', store.wsId],
     queryFn: () => api<{ invoices: ApiInvoice[] }>(`/workspaces/${store.wsId}/billing`),
-    enabled: store.team && admin && !!store.wsId,
+    enabled: !!store.wsId,
     retry: 0,
     staleTime: 60_000,
   })
@@ -47,22 +38,16 @@ export function Billing() {
     : import.meta.env.DEV
       ? INVOICES.map((i) => ({ ...i, total: invoiceTotal(i), status: 'paid', seatPrice: PLANS.Team.m, extraRate: PLANS.Team.extra ?? 0 }))
       : []
-  const { plan, billed, members } = store
-  const P = PLANS[plan]
-  const [picker, setPicker] = useState(false)
-  const [pick, setPick] = useState<PlanName>(plan)
-  const [switching, setSwitching] = useState(false)
   const [billName, setBillName] = useState(import.meta.env.DEV ? 'Kirana Labs' : '')
   const [billMail, setBillMail] = useState(import.meta.env.DEV ? 'accounts@example.com' : '')
   const [billTax, setBillTax] = useState('')
   const [billCountry, setBillCountry] = useState<string>(COUNTRIES[0] ?? 'India')
   const [mailBad, setMailBad] = useState(false)
-  // The workspace's billing details (the same ones as Admin → Billing).
   const qc = useQueryClient()
   const dq = useQuery({
     queryKey: ['billing-details', store.wsId],
     queryFn: () => api<Details>(`/workspaces/${store.wsId}/billing/details`),
-    enabled: store.team && admin && !!store.wsId,
+    enabled: !!store.wsId,
     retry: 0,
   })
   useEffect(() => {
@@ -74,36 +59,13 @@ export function Billing() {
     if (d.country && (COUNTRIES as readonly string[]).includes(d.country)) setBillCountry(d.country)
   }, [dq.data, store.current?.name])
 
-  const n = members.length
-  const Q = PLANS[pick]
-  const up = PLAN_RANK[pick] > PLAN_RANK[plan] ? ' Upgrades start right away and are prorated.' : ''
-  const diff =
-    pick === plan
-      ? `You're on ${pick}${pick === 'Free' ? '.' : `, billed monthly. Yearly billing is $${Q.y} ${Q.perMember ? 'per member ' : ''}a month${pick === 'Team' ? ', 20% less' : ''}.`}`
-      : pick === 'Team'
-        ? `Team for ${plural(billed, 'member')} is ${money(Q.m * billed)} a month, with ${n0(Q.hrs * billed)} pooled hours.${up}`
-        : n > 1
-          ? `${pick} is for one person. Remove ${plural(n - 1, 'member')} first.`
-          : pick === 'Free'
-            ? 'Free keeps your tasks, with 20 workspace hours a month and 1 task at a time.'
-            : `Pro is $${Q.m} a month, with 150 workspace hours and 3 tasks in parallel.${up}`
-  const canApply = pick !== plan && (pick === 'Team' || n <= 1)
-
-  const apply = async () => {
-    setSwitching(true)
-    await wait(1200)
-    store.setPlan(pick)
-    setSwitching(false)
-    setPicker(false)
-    store.toast(`You're on ${pick} now`)
-  }
   const saveDetails = async (e: FormEvent) => {
     e.preventDefault()
     const mail = billMail.trim().toLowerCase()
     const ok = emailOk(mail)
     setMailBad(!ok)
     if (!ok) return
-    if (!dq.data) return store.toast('Billing details saved')
+    if (!dq.data) return store.toast('Your billing details haven\u2019t loaded yet. Try again in a moment.')
     // The first contact is where invoices go; the others stay.
     const contacts = [mail, ...dq.data.contacts.slice(1).filter((c) => c !== mail)]
     try {
@@ -160,106 +122,8 @@ export function Billing() {
       .then((r) => r === 'print' && print())
   }
 
-  const perks = [
-    P.perMember ? `${plural(billed, 'member')} · ${money(store.monthlyCost)} a month` : `1 person · ${plan === 'Free' ? 'no charge' : money(P.m) + ' a month'}`,
-    P.perMember ? `${n0(store.includedHours)} workspace hours, pooled (${P.hrs} per member)` : `${P.hrs} workspace hours a month`,
-    P.perMember ? `${P.par} tasks in parallel per member, ${P.par * billed} in all` : P.par === 1 ? '1 task at a time' : `${P.par} tasks in parallel`,
-    plan === 'Free' ? `Hours reset ${firstOfNext()}` : `Renews ${firstOfNext()}`,
-  ]
-
   return (
     <Sec id="billing" desc="You pay us for the agent and the private workspaces it works in. Model costs go straight to your providers on your own keys.">
-      <div className={s.plan}>
-        <div className={s.top2}>
-          <div>
-            <div className={s.nm}>Current plan</div>
-            <div className={s.price}>
-              {plan === 'Free' ? (
-                <>
-                  Free <small>· no charge, no card needed</small>
-                </>
-              ) : (
-                <>
-                  {plan}{' '}
-                  <small>
-                    · ${P.m} {P.perMember ? 'per member ' : ''}a month, billed monthly
-                  </small>
-                </>
-              )}
-            </div>
-          </div>
-          <div className={s.acts}>
-            <button type="button" className={s.btn} onClick={() => setPicker((o) => !o)}>
-              Change plan
-            </button>
-          </div>
-        </div>
-        <ul>
-          {perks.map((t) => (
-            <li key={t}>
-              <Check />
-              <span>{t}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-      {picker && (
-        <div className={s.card}>
-          <div className={s.plans} role="radiogroup" aria-label="Plans">
-            {(
-              [
-                ['Free', '1 person · 20 workspace hours a month · 1 task at a time', '$0', ''],
-                ['Pro', '1 person · 150 workspace hours a month · 3 tasks in parallel · $0.30 per extra hour', '$24', '/ month'],
-                ['Team', 'No member limit · 250 hours per member, pooled · 6 tasks in parallel per member · $0.25 per extra hour', '$40', '/ member'],
-              ] as const
-            ).map(([v, d, price, per]) => (
-              <label key={v} className={s.planopt}>
-                <input type="radio" name="plan" value={v} checked={pick === v} onChange={() => setPick(v)} />
-                <span>
-                  <b>{v}</b>
-                  <small>{d}</small>
-                </span>
-                <span className={s.pr}>
-                  {price} {per && <small>{per}</small>}
-                </span>
-              </label>
-            ))}
-            <Link className={s.planopt} to="/enterprise">
-              <span />
-              <span>
-                <b>Enterprise</b>
-                <small>Single sign-on and SCIM · data residency in the US, EU or India · annual agreement</small>
-              </span>
-              <span className={s.pr} style={{ fontSize: 13.5 }}>
-                Talk to us →
-              </span>
-            </Link>
-          </div>
-          <div className={s.cfoot}>
-            <small>{diff}</small>
-            <button
-              type="button"
-              className={s.btn}
-              onClick={() => {
-                setPicker(false)
-                setPick(plan)
-              }}
-            >
-              Cancel
-            </button>
-            <button type="button" className={cx(s.btn, s.pri)} disabled={!canApply || switching} onClick={() => void apply()}>
-              {switching ? (
-                <>
-                  <span className={s.spin} />
-                  Switching
-                </>
-              ) : (
-                'Switch plan'
-              )}
-            </button>
-          </div>
-        </div>
-      )}
       <div className={s.blk}>
         <h2>Payment method</h2>
         <div className={s.card}>
