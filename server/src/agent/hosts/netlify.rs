@@ -18,6 +18,19 @@ pub async fn check(token: &str) -> Result<(Value, String), Fail> {
     Ok((key, name))
 }
 
+/// Exchanges a Netlify OAuth authorization code for an access token, then verifies it.
+pub async fn exchange(id: &str, secret: &str, code: &str, redirect: &str) -> Result<(Value, String), Fail> {
+    let res = ask(
+        http()
+            .post(format!("{}/oauth/token", base("netlify")))
+            .form(&[("grant_type", "authorization_code"), ("client_id", id), ("client_secret", secret), ("code", code), ("redirect_uri", redirect)]),
+        "Netlify",
+    )
+    .await?;
+    let token = res["access_token"].as_str().filter(|s| !s.is_empty()).ok_or("Netlify didn’t return an access token.")?;
+    check(token).await
+}
+
 async fn project(key: &Value, site: &Site) -> Result<Value, Fail> {
     if let Some(id) = site.remote["siteId"].as_str() {
         match ask(call(key, Method::GET, &format!("/sites/{}", urlencoding::encode(id))), "Netlify").await {

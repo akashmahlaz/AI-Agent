@@ -27,16 +27,31 @@ const OWN_MENU = [
   '/states', '/emails', '/mobile',
 ]
 
+function readCollapsed(): boolean {
+  try {
+    return localStorage.getItem('lc-side-collapsed') === '1'
+  } catch {
+    return false
+  }
+}
+
 function AppLayout() {
   // On a wide screen the sidebar can be hidden (Cmd/Ctrl+B); under 820px it
   // is a drawer that slides over the page.
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useState(readCollapsed)
   const [drawer, setDrawer] = useState(false)
   // Design mode takes the whole width, a side panel all but a rail: the
   // sidebar opens over the page instead.
   const [folded, setFolded] = useState<Folded | null>(null)
   const { pathname } = useLocation()
   useEffect(() => setDrawer(false), [pathname])
+  useEffect(() => {
+    try {
+      localStorage.setItem('lc-side-collapsed', collapsed ? '1' : '0')
+    } catch {
+      // Ignore storage errors (private mode, quota).
+    }
+  }, [collapsed])
   // Cmd/Ctrl+B shows or hides the sidebar, from anywhere, the message box
   // included. Cmd/Ctrl+K opens the search and command palette (PaletteHost).
   useEffect(() => {
@@ -79,7 +94,10 @@ function AppLayout() {
       <PaletteHost>
       <div className={'lcw' + (folded ? ' focused' + (rail ? ' railed' : '') : collapsed ? ' collapsed' : '')}>
         <aside className={'side' + (drawer ? ' open' : '')} aria-label="Workspace and tasks">
-          <Sidebar onClose={() => setDrawer(false)} />
+          <Sidebar
+            onClose={() => setDrawer(false)}
+            onCollapse={() => (phone() || folded ? setDrawer(false) : setCollapsed(true))}
+          />
           <Grip of="tasks" label="Width of the sidebar" />
         </aside>
         <div className={'scrim' + (drawer ? ' open' : '')} onClick={() => setDrawer(false)} aria-hidden />

@@ -76,3 +76,4 @@ export const Text = (p: P) => <I w={1.6} {...p}><path d="M3.5 4V3h9v1M8 3v10M6 1
 export const Square = (p: P) => <I w={1.5} {...p}><rect x="3" y="3" width="10" height="10" rx="2" /></I>
 export const Note = (p: P) => <I w={1.5} {...p}><path d="M3 3h10v6.5L9.5 13H3z" /><path d="M9.5 13V9.5H13" /></I>
 export const Grid = (p: P) => <I w={1.4} {...p}><path d="M2.5 6h11M2.5 10h11M6 2.5v11M10 2.5v11" /></I>
+export const PanelLeft = (p: P) => <I s={15} w={1.5} {...p}><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M6 2.5v11" /></I>

@@ -641,7 +641,8 @@ fn all_tool_definitions() -> Vec<Value> {
                 "required": ["name"],
                 "properties": {
                     "name":    { "type": "string", "description": "`name`, or `owner/name` for an organization." },
-                    "private": { "type": "boolean", "default": true }
+                    "private": { "type": "boolean", "default": true },
+                    "existing": { "type": "boolean", "description": "The person has made the empty repository on GitHub themselves, after you gave them the link." }
                 }
             }),
         ),
@@ -1213,13 +1214,15 @@ async fn create_repo(ctx: &AgentContext, input: &Value) -> Result<Value> {
     if let Some(r) = repo.filter(|r| !r.is_empty()) {
         bail!("This task already works on {r}; commit there with publish_changes. A new repository needs a new task without one.");
     }
-    if !super::publish::person_said(&ctx.db, task, ctx.user_id, ctx.run_id, super::publish::asks_for_repo).await {
+    // "Done, I made it" goes on with what they asked a moment ago.
+    let existing = input["existing"] == true;
+    if !super::publish::person_said(&ctx.db, task, ctx.user_id, ctx.run_id, super::publish::asks_for_repo).await && !(existing && super::publish::repo_asked_before(&ctx.db, task, ctx.user_id).await) {
         bail!("The person hasn't asked for a repository. Tell them the button at the top of the task puts the code on GitHub.");
     }
     let private = input["private"].as_bool().unwrap_or(true);
     let done = async {
         let place = Place::find(&ctx.db, ctx.user_id, input["name"].as_str().unwrap_or_default()).await?;
-        place.fill(&ctx.db, task, ctx.workspace.root().to_path_buf(), private, false).await
+        place.fill(&ctx.db, task, ctx.workspace.root().to_path_buf(), private, existing).await
     };
     match done.await {
         Ok((full, private)) => {
@@ -1228,7 +1231,9 @@ async fn create_repo(ctx: &AgentContext, input: &Value) -> Result<Value> {
             Ok(json!({ "repo": full, "url": format!("https://github.com/{full}"), "private": private, "branch": super::git::FIRST_BRANCH, "note": "The code is there. From the person's next message on, this is a repository task." }))
         }
         // Only the person can make one in a personal account.
-        Err(AppError::Detail(_, "create_on_github", why, more)) => Ok(json!({ "created": false, "why": why, "url": more["url"], "next": "Give the person this link. Once they made it, the button at the top of the task puts the code there." })),
+        Err(AppError::Detail(_, "create_on_github", why, more)) => Ok(json!({ "created": false, "why": why, "url": more["url"], "next": "Give the person this link. Once they say they made it, call this again with the same name and `existing`." })),
+        // A card in the chat connects it.
+        Err(AppError::Detail(_, "connect_github" | "reconnect_github", why, _)) => Ok(json!({ "status": "auth_required", "provider": "github", "label": "GitHub", "pending_action": "github_create_repo", "message": why })),
         Err(e) => Err(anyhow!("{e}")),
     }
 }

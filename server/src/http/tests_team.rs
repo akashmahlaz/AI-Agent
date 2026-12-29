@@ -281,7 +281,15 @@ async fn a_task_plans_asks_hands_off_and_finishes() {
     assert!(events.iter().any(|e| e.frame["type"] == "tool-call-start" && e.frame["agent"]["key"] == "G"));
 
     // The stored state: the checks, and the inbox item done.
-    let c = sqlx::query("select task_state, team_state, checks from conversations where id = $1").bind(task).fetch_one(&st.db).await.unwrap();
+    // Written just after the run's last event.
+    let mut c = sqlx::query("select task_state, team_state, checks from conversations where id = $1").bind(task).fetch_one(&st.db).await.unwrap();
+    for _ in 0..50 {
+        if c.get::<String, _>("task_state") != "running" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        c = sqlx::query("select task_state, team_state, checks from conversations where id = $1").bind(task).fetch_one(&st.db).await.unwrap();
+    }
     assert_eq!(c.get::<String, _>("task_state"), "idle", "no repository, so nothing to review");
     assert_eq!(c.get::<Value, _>("team_state"), json!({ "G": "done" }));
     assert_eq!(c.get::<Value, _>("checks")["passed"], 3);

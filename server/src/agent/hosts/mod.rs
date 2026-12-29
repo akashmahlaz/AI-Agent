@@ -15,12 +15,14 @@
 
 mod aws;
 pub mod domains;
+pub mod naming;
 mod netlify;
 pub mod ours;
 pub mod pack;
 mod vercel;
 
 pub use aws::role_link;
+pub use netlify::exchange as netlify_exchange;
 pub use vercel::exchange as vercel_exchange;
 
 use std::path::PathBuf;
@@ -41,12 +43,17 @@ const LIMIT: Duration = Duration::from_secs(40 * 60);
 /// A deploy nobody follows any more: its server stopped.
 const QUIET: i32 = 90;
 
+pub fn custom_id(host: &str) -> Option<Uuid> {
+    host.strip_prefix("custom:").and_then(|s| Uuid::parse_str(s).ok())
+}
+
 pub fn label(host: &str) -> &'static str {
     match host {
         "lovecode" => "lovecode",
         "vercel" => "Vercel",
         "netlify" => "Netlify",
         "aws" => "AWS",
+        h if h.starts_with("custom:") => "Custom host",
         _ => "Deploy hook",
     }
 }
@@ -278,14 +285,20 @@ pub async fn check(host: &str, given: &Value, workspace: Uuid) -> Result<(Value,
             aws::check_role(&account, text("region"), &workspace.to_string()).await
         }
         "aws" => {
-            let (id, secret, region) = (text("accessKeyId"), text("secretAccessKey"), text("region"));
+            let (id, secret, session_token, region) = (text("accessKeyId"), text("secretAccessKey"), text("sessionToken"), text("region"));
             if bad(id) || bad(secret) {
                 return Err("Paste the access key ID and the secret access key.".into());
+            }
+            let tok = (!session_token.is_empty()).then_some(session_token);
+            if let Some(t) = tok {
+                if t.len() < 16 || t.len() > 4096 || t.chars().any(|c| c.is_whitespace() || !c.is_ascii()) {
+                    return Err("Check the AWS session token—it looks incomplete or has spaces.".into());
+                }
             }
             if !aws::valid_region(region) {
                 return Err("Pick the AWS region, like ap-south-1.".into());
             }
-            aws::check(id, secret, region).await
+            aws::check(id, secret, tok, region).await
         }
         _ if bad(text("token")) => Err(format!("Paste the {} token.", label(host)).into()),
         "vercel" => vercel::check(text("token")).await,
@@ -310,6 +323,9 @@ pub async fn choices(db: &PgPool, workspace: Uuid, project: Option<Uuid>) -> Res
         "select host from (
            select i.provider as host, (select max(d.created_at) from deploys d where d.project_id = $2 and d.host = i.provider) as used
              from workspace_integrations i where i.workspace_id = $1 and i.provider = any($3) and i.token_ciphertext is not null
+           union all
+           select 'custom:' || c.id::text as host, coalesce((select max(d.created_at) from deploys d where d.project_id = $2 and d.host = 'custom:' || c.id::text), c.updated_at) as used
+             from custom_hosts c where c.workspace_id = $1 and (c.project_id is null or c.project_id = $2)
            union all
            select 'hook', coalesce((select max(d.created_at) from deploys d where d.project_id = $2 and d.host = 'hook'), h.updated_at)
              from project_hosts h where h.project_id = $2 and h.hook_ciphertext is not null
@@ -358,19 +374,24 @@ pub struct Start {
     pub by_agent: bool,
     pub host: String,
     pub title: String,
+    /// What the person or the agent calls it now.
+    pub name: Option<String>,
     pub root: PathBuf,
     pub installs: Vec<String>,
 }
 
 /// Starts publishing; it goes on by itself. Gives the deploy's id.
-pub async fn start(s: Start) -> Result<Uuid> {
+pub async fn start(mut s: Start) -> Result<Uuid> {
+    s.project.name = projects::settle_name(&s.db, &s.project, &s.root, s.name.take().as_deref()).await?;
     let db = &s.db;
     pick_up(db, s.project.id).await?;
     if s.host == "hook" && s.project.repo.is_none() {
         bail!("A deploy hook makes its host build from a repository. Put the code on GitHub first.");
     }
+    let custom = custom_id(&s.host);
     let app = match s.host.as_str() {
         "hook" => None,
+        _ if custom.is_some() => None,
         _ => {
             let root = s.root.clone();
             Some(tokio::task::spawn_blocking(move || pack::app(&root)).await?.context("There is no web app here to publish yet.")?)
@@ -394,9 +415,10 @@ pub async fn start(s: Start) -> Result<Uuid> {
     tokio::spawn(async move {
         let db = s.db.clone();
         let (workspace, host) = (s.project.workspace, s.host.clone());
-        let done = match app {
-            None => hook(&db, s.project.id).await,
-            Some(app) => beating(&db, id, work(s, app, id)).await,
+        let done = match (app, custom) {
+            (None, Some(cid)) => custom_hook(&db, workspace, cid, id).await,
+            (None, None) => hook(&db, s.project.id).await,
+            (Some(app), _) => beating(&db, id, work(s, app, id)).await,
         };
         finish(&db, id, workspace, &host, done).await;
     });
@@ -425,7 +447,7 @@ async fn work(s: Start, app: pack::App, id: Uuid) -> Result<Option<String>, Fail
     let db = s.db;
     let key = key(&db, s.project.workspace, &s.host).await?;
     let live = live_secrets(&db, s.project.id).await?;
-    redact::register(id, live.iter().map(|(_, v)| v.clone()).chain(["token", "secretAccessKey"].iter().filter_map(|k| key[*k].as_str().map(str::to_owned))));
+    redact::register(id, live.iter().map(|(_, v)| v.clone()).chain(["token", "secretAccessKey", "sessionToken"].iter().filter_map(|k| key[*k].as_str().map(str::to_owned))));
     let remote: Option<Value> = sqlx::query_scalar("select remote from project_hosts where project_id = $1 and host = $2").bind(s.project.id).bind(&s.host).fetch_optional(&db).await?;
     let site = Site {
         db: db.clone(),
@@ -473,6 +495,42 @@ async fn hook(db: &PgPool, project: Uuid) -> Result<Option<String>, Fail> {
     match r.status() {
         s if s.is_success() => Ok(None),
         s => Err(format!("The host answered its deploy hook with an error ({}). Make a new hook there and paste it again.", s.as_u16()).into()),
+    }
+}
+
+async fn custom_hook(db: &PgPool, workspace: Uuid, custom_id: Uuid, deploy_id: Uuid) -> Result<Option<String>, Fail> {
+    let row = sqlx::query("select name, method, url_ciphertext, headers_ciphertext, live_url from custom_hosts where id = $1 and workspace_id = $2")
+        .bind(custom_id)
+        .bind(workspace)
+        .fetch_optional(db)
+        .await?
+        .ok_or("This custom host no longer exists.")?;
+    let name: String = row.get("name");
+    let method_str: String = row.get("method");
+    let url_ct: String = row.get("url_ciphertext");
+    let headers_ct: Option<String> = row.get("headers_ciphertext");
+    let live_url: Option<String> = row.get("live_url");
+    let url = kms::open(db, &url_ct).await?;
+    let method = if method_str.eq_ignore_ascii_case("GET") { reqwest::Method::GET } else { reqwest::Method::POST };
+    let mut req = net_guard::client().request(method, &url);
+    let mut secrets = vec![url.clone()];
+    if let Some(hct) = headers_ct {
+        let plain = kms::open(db, &hct).await?;
+        if let Ok(map) = serde_json::from_str::<serde_json::Map<String, Value>>(&plain) {
+            for (k, v) in map {
+                if let Some(vs) = v.as_str() {
+                    secrets.push(vs.to_owned());
+                    req = req.header(k, vs);
+                }
+            }
+        }
+    }
+    redact::register(deploy_id, secrets.into_iter());
+    step(db, deploy_id, &format!("Triggering {name}")).await;
+    let r = req.send().await.map_err(|_| Fail::from(format!("{name} didn’t answer its deploy webhook.")))?;
+    match r.status() {
+        s if s.is_success() => Ok(live_url.filter(|u| u.starts_with("https://") || u.starts_with("http://"))),
+        s => Err(format!("{name} answered with an error ({}). Check its webhook URL and headers.", s.as_u16()).into()),
     }
 }
 
@@ -615,7 +673,8 @@ pub fn tool_definition() -> Value {
         "parameters": {
             "type": "object",
             "properties": {
-                "host": { "type": "string", "enum": ["lovecode", "vercel", "netlify", "aws", "hook"], "description": "Only if the person named one. Default: where this project was published last, or the one that is connected, or lovecode." },
+                "host": { "type": "string", "description": "Only if the person named one: lovecode, vercel, netlify, aws, hook, or a custom host id (custom:<uuid>). Default: where this project was published last, or the one that is connected, or lovecode." },
+                "name": { "type": "string", "description": "The app's short name, as its visitors know it (\"Ravi Chai\"). The free address is made from it the first time. Default: the page's title." },
                 "status_only": { "type": "boolean" }
             }
         }
@@ -639,7 +698,15 @@ pub async fn tool(ctx: &AgentContext, input: &Value) -> Result<Value> {
     let host = match input["host"].as_str() {
         Some(h) if hosts.iter().any(|x| x == h) => h.to_owned(),
         Some("lovecode") => bail!("This server doesn't host sites itself. Tell the person to connect Vercel, Netlify or AWS with the Publish button."),
-        Some(h) if HOSTS.contains(&h) || h == "hook" => bail!("{} isn't connected. Tell the person to press Publish at the top of the task and connect it there; you can't do that for them.", label(h)),
+        Some(h) if HOSTS.contains(&h) || h == "hook" => {
+            return Ok(json!({
+                "status": "auth_required",
+                "provider": h,
+                "label": label(h),
+                "pending_action": "deploy_app",
+                "message": format!("{} isn't connected yet. Connect it to continue publishing.", label(h)),
+            }));
+        }
         Some(h) => bail!("Unknown host `{h}`."),
         None => {
             let used: bool = sqlx::query_scalar("select exists(select 1 from deploys where project_id = $1)").bind(project.id).fetch_one(&ctx.db).await?;
@@ -651,11 +718,27 @@ pub async fn tool(ctx: &AgentContext, input: &Value) -> Result<Value> {
             // connected; an app with a server can't go to a host of files.
             let root = ctx.workspace.root().to_path_buf();
             let files = tokio::task::spawn_blocking(move || pack::app(&root).is_none_or(|a| a.is_files(&root))).await?;
-            let fits: Vec<String> = hosts.iter().filter(|h| files || matches!(h.as_str(), "vercel" | "hook")).cloned().collect();
+            let fits: Vec<String> = hosts.iter().filter(|h| files || matches!(h.as_str(), "vercel" | "hook") || h.starts_with("custom:")).cloned().collect();
             let theirs: Vec<String> = fits.iter().filter(|h| used || *h != "lovecode").cloned().collect();
             match if theirs.is_empty() { fits.as_slice() } else { theirs.as_slice() } {
-                [] if !files => bail!("This app has its own server, so it needs a host that runs one. Tell the person to press Publish at the top of the task and connect Vercel there; you can't do that for them."),
-                [] => bail!("No host is connected. Tell the person to press Publish at the top of the task and connect Vercel, Netlify or AWS there; you can't do that for them."),
+                [] if !files => {
+                    return Ok(json!({
+                        "status": "auth_required",
+                        "provider": "vercel",
+                        "label": "Vercel",
+                        "pending_action": "deploy_app",
+                        "message": "This app has its own server, so it needs a host that runs one. Connect Vercel to continue publishing.",
+                    }));
+                }
+                [] => {
+                    return Ok(json!({
+                        "status": "auth_required",
+                        "provider": "vercel",
+                        "label": "Vercel",
+                        "pending_action": "deploy_app",
+                        "message": "No host is connected yet. Connect Vercel, Netlify or AWS to continue publishing.",
+                    }));
+                }
                 [one] => one.clone(),
                 [first, ..] if used => first.clone(),
                 many => bail!("Several hosts are connected ({}). Ask the person which one.", many.join(", ")),
@@ -666,7 +749,7 @@ pub async fn tool(ctx: &AgentContext, input: &Value) -> Result<Value> {
     let title: String = sqlx::query_scalar("select title from conversations where id = $1").bind(task).fetch_one(&ctx.db).await?;
     let ws = project.workspace;
     let (project_id, name) = (project.id, project.name.clone());
-    let id = start(Start { db: ctx.db.clone(), project, task, user: ctx.user_id, by_agent: true, host: host.clone(), title, root: ctx.workspace.root().to_path_buf(), installs }).await?;
+    let id = start(Start { db: ctx.db.clone(), project, task, user: ctx.user_id, by_agent: true, host: host.clone(), title, name: input["name"].as_str().map(str::to_owned), root: ctx.workspace.root().to_path_buf(), installs }).await?;
     audit::write_logged(
         &ctx.db,
         audit::Audit::person(ctx.user_id, "project.published").workspace(ws).target("project", project_id, Some(&name)).after(json!({ "host": label(&host), "by": "agent, asked by the person" })),

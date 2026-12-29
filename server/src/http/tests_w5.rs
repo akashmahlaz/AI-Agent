@@ -1239,7 +1239,8 @@ async fn projects_go_live_on_a_connected_host() {
     assert_eq!(tool(json!({ "status_only": true })).await.unwrap()["connected"], json!(["vercel", "lovecode"]));
     assert!(tool(json!({})).await.unwrap_err().to_string().contains("hasn't asked"));
     sqlx::query("insert into messages (id, conversation_id, user_id, role, content) values ($1, $2, $3, 'user', 'theek hai, live kar do')").bind(Uuid::now_v7()).bind(id).bind(p.id).execute(&st.db).await.unwrap();
-    assert!(tool(json!({ "host": "aws" })).await.unwrap_err().to_string().contains("AWS isn't connected"));
+    let r = tool(json!({ "host": "aws" })).await.unwrap();
+    assert_eq!((&r["status"], &r["provider"]), (&json!("auth_required"), &json!("aws")), "a card in the chat connects it");
     let r = tool(json!({})).await.unwrap_err().to_string();
     assert!(r.starts_with("The Vercel deploy failed: Command") && r.contains("\nbuilding") && r.ends_with("[sealed] is missing"), "{r}");
     // The site from before stays.
@@ -1361,4 +1362,46 @@ async fn projects_go_live_on_a_connected_host() {
     }
     assert!(!show().await.unwrap().0["choices"].as_array().unwrap().contains(&json!("vercel")));
     std::fs::remove_dir_all(root).ok();
+}
+
+/// A project is called what its app is called, not the first message, until
+/// somebody names it.
+#[tokio::test]
+async fn a_project_takes_its_apps_name() {
+    use super::projects;
+    let st = st!();
+    let p = person(&st, "Namer").await;
+    let task = Uuid::now_v7();
+    let ws: Uuid = sqlx::query_scalar("select workspace_id from workspace_members where user_id = $1 limit 1").bind(p.id).fetch_one(&st.db).await.unwrap();
+    sqlx::query("insert into conversations (id, user_id, workspace_id, title, channel) values ($1, $2, $3, 'create a website for dating in punjab', 'coding')").bind(task).bind(p.id).bind(ws).execute(&st.db).await.unwrap();
+    let project = projects::of_task(&st.db, task).await.unwrap().unwrap();
+    let root = std::env::temp_dir().join(format!("lc-name-{task}"));
+    std::fs::create_dir_all(&root).unwrap();
+    assert_eq!(projects::better_name(&st.db, &project, &root).await.unwrap(), "Dating in punjab");
+    std::fs::write(root.join("index.html"), "<title>Punjab Hearts — Meet someone</title>").unwrap();
+    assert_eq!(projects::settle_name(&st.db, &project, &root, None).await.unwrap(), "Punjab Hearts");
+    // It stays that when the title changes, and a given name wins.
+    let project = projects::of_task(&st.db, task).await.unwrap().unwrap();
+    std::fs::write(root.join("index.html"), "<title>Something else</title>").unwrap();
+    assert_eq!(projects::settle_name(&st.db, &project, &root, None).await.unwrap(), "Punjab Hearts");
+    assert_eq!(projects::settle_name(&st.db, &project, &root, Some(" Dil Punjabi ")).await.unwrap(), "Dil Punjabi");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// "I made it" goes on with the repository asked for before; a no doesn't.
+#[tokio::test]
+async fn a_repository_asked_for_before_still_counts() {
+    use crate::agent::publish::repo_asked_before;
+    let st = st!();
+    let p = person(&st, "Repo").await;
+    let id = Uuid::now_v7();
+    sqlx::query("insert into conversations (id, user_id, title, channel) values ($1, $2, 'Shop', 'coding')").bind(id).bind(p.id).execute(&st.db).await.unwrap();
+    let say = |text: &'static str| sqlx::query("insert into messages (id, conversation_id, user_id, role, content) values ($1, $2, $3, 'user', $4)").bind(Uuid::now_v7()).bind(id).bind(p.id).bind(text).execute(&st.db);
+    say("ok, I made it").await.unwrap();
+    assert!(!repo_asked_before(&st.db, id, p.id).await);
+    say("mere github pe daal do").await.unwrap();
+    say("ho gaya, bana diya").await.unwrap();
+    assert!(repo_asked_before(&st.db, id, p.id).await);
+    say("no wait, don't").await.unwrap();
+    assert!(!repo_asked_before(&st.db, id, p.id).await);
 }

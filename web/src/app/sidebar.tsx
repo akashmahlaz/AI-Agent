@@ -114,7 +114,7 @@ export function useTaskGroups() {
   return { groups, isLoading }
 }
 
-export function Sidebar({ onClose }: { onClose: () => void }) {
+export function Sidebar({ onClose, onCollapse }: { onClose: () => void; onCollapse?: () => void }) {
   const navigate = useNavigate()
   const params = useParams({ strict: false }) as { id?: string }
   // Search is the ⌘K palette (it finds tasks, repositories, people,
@@ -146,7 +146,7 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <WorkspaceSwitcher ws={ws} list={wsList} onSwitch={setWs} onClose={onClose} initial={initialOf(getUser())} />
+      <WorkspaceSwitcher ws={ws} list={wsList} onSwitch={setWs} onClose={onCollapse ?? onClose} initial={initialOf(getUser())} />
       <Link to="/chat" className="newtask">
         <Ic.Plus />
         New task

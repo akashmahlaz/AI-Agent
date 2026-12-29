@@ -24,6 +24,7 @@ pub mod registry;
 pub mod render;
 pub mod relay;
 pub mod runner;
+pub mod runners;
 pub mod sandbox;
 pub mod states;
 pub mod task_files;

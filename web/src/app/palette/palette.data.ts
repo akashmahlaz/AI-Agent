@@ -138,7 +138,7 @@ const RAW_SETTINGS: [string, string, string, string, string, string][] = [
   ['Billing and budgets', 'Admin console · Money', 'Seats, hours per group, invoices', '/admin/billing', 'invoice usage hours money cost seats', 'Owners'],
   ['Environments and secrets', 'Setup', 'Setup commands, secrets vault and base image per repository', '/environments', 'secret env vault docker', 'Admins and leads'],
   ['Network allowlist', 'Setup · Environments', 'Domains sandboxes may reach, per repository', '/environments', 'network domain internet allow', 'Owners and admins'],
-  ['Integrations', 'Setup', 'GitHub, Slack, Linear, Jira, PagerDuty, Sentry', '/integrations', 'slack linear jira github', 'Admins'],
+  ['Integrations', 'Setup', 'Vercel, Netlify, AWS, GitHub, Slack, Linear, Jira', '/integrations', 'connect host hosting vercel netlify aws deploy domain slack linear jira github', 'Admins'],
   ['Model providers', 'Settings · Workspace', 'Which providers tasks run on, keys and gateways', '/settings', 'provider keys', 'Owners and admins'],
   ['Notifications', 'Settings · You', 'Email, desktop and phone, per kind of event', '/settings', 'email alerts', 'You'],
   ['Agents and instructions', 'Setup', 'Limits, your own agents, per-repository rules', '/agents', 'limits skills custom rules AGENTS.md', 'Admins and leads'],

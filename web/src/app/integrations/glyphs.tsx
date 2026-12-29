@@ -23,7 +23,7 @@ const PATHS: Record<GlyphId, { sw?: number; cap?: boolean; join?: boolean; body:
 }
 
 export function GlyphIcon({ id, size = 18 }: { id: GlyphId; size?: number }) {
-  const g = PATHS[id]
+  const g = PATHS[id] ?? PATHS.wh
   return (
     <svg
       width={size}
