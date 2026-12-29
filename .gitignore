@@ -48,6 +48,7 @@ pnpm-lock.yaml
 # Rust server build + sqlx + nested git
 server/.git/
 server/target/
+cli/target/
 server/.sqlx/
 server/**/*.log
 

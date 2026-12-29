@@ -106,6 +106,12 @@ pub struct Extra {
     pub machine: Option<String>,
     /// A preview: the port the app may listen on, and how the server gets in.
     pub serve: Option<Serve>,
+    /// More folders a command may read, on a person's own computer: their
+    /// toolchains, which sit in their home folder.
+    pub read: Vec<std::path::PathBuf>,
+    /// Paths inside the workspace no command may write: git's settings and
+    /// hooks, which would run later, outside the sandbox.
+    pub locked: Vec<std::path::PathBuf>,
 }
 
 /// The way in to an app running in a sandbox (agent/preview.rs).
@@ -145,9 +151,16 @@ fn bwrap_in(command: &str, root: &Path, cwd: &Path, extra: &Extra) -> Command {
     let root = root.to_string_lossy().into_owned();
     let cwd = cwd.to_string_lossy().into_owned();
     let mut cmd = Command::new(BWRAP);
-    cmd.args(base_args())
-        .args(["--bind", &root, &root])
-        .args(["--chdir", &cwd])
+    cmd.args(base_args());
+    for p in &extra.read {
+        cmd.arg("--ro-bind-try").arg(p).arg(p);
+    }
+    // After them: the workspace may stand inside one of these folders.
+    cmd.args(["--bind", &root, &root]);
+    for p in &extra.locked {
+        cmd.arg("--ro-bind-try").arg(p).arg(p);
+    }
+    cmd.args(["--chdir", &cwd])
         .args(["--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin"])
         .args(["--setenv", "HOME", &root])
         .args(["--setenv", "LANG", "C.UTF-8"])
@@ -381,6 +394,14 @@ mod seatbelt {
                     profile.push_str(&format!("(allow file-read* (subpath (param \"TOOL{i}\")))\n"));
                 }
             }
+        }
+        for (i, p) in extra.read.iter().enumerate() {
+            params.push((format!("READ{i}"), real(p)));
+            profile.push_str(&format!("(allow file-read* (subpath (param \"READ{i}\")))\n"));
+        }
+        for (i, p) in extra.locked.iter().enumerate() {
+            params.push((format!("LOCKED{i}"), real(p)));
+            profile.push_str(&format!("(deny file-write* (subpath (param \"LOCKED{i}\")))\n"));
         }
         if let Some(cache) = &extra.cache {
             params.push(("CACHE".into(), real(cache)));

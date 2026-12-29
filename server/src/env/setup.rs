@@ -332,7 +332,7 @@ pub async fn run(db: &PgPool, input: Input, progress: Option<mpsc::UnboundedSend
         cache_writable: true,
         proxy_socket: Some(proxy.socket.clone()),
         machine: Some(recipe.machine_size.clone()),
-        serve: None,
+        ..Extra::default()
     };
     let deadline = Instant::now() + SETUP_LIMIT;
     let mut failed: Option<(String, Option<String>)> = None;
@@ -562,7 +562,7 @@ pub async fn agent_extra(db: &PgPool, workspace_id: Uuid, repo: &str, cache_enab
         .filter(|(k, _)| !RESERVED.contains(&k.as_str()))
         .collect();
     let dir = super::cache_dir(workspace_id, repo);
-    Ok(Extra { env, cache: (cache_enabled && dir.is_dir()).then_some(dir), cache_writable: false, proxy_socket: None, machine: machine.map(str::to_owned), serve: None })
+    Ok(Extra { env, cache: (cache_enabled && dir.is_dir()).then_some(dir), cache_writable: false, proxy_socket: None, machine: machine.map(str::to_owned), ..Extra::default() })
 }
 
 /// The same for a task without a repository: its project's test values.
