@@ -1,5 +1,6 @@
 // Hosts: where an app goes live. Connected once for a workspace; every
 // project can publish there. The key itself never comes back from the server.
+import type { Value } from '@/app/projects/data'
 import { api, post } from '@/lib/api'
 
 export type HostId = 'vercel' | 'netlify' | 'aws'
@@ -59,6 +60,10 @@ export interface Publishing {
   site: { url: string | null; host: string | null } | null
   last: OwnDeploy | null
   secrets: { live: string[]; missing: string[] }
+  /** Missing from an older server. */
+  values?: Value[]
+  canSecrets?: boolean
+  canShare?: boolean
   agentPublishes: boolean
   canPublish: boolean
   canConnect: boolean
@@ -162,6 +167,25 @@ export function backToPublish(task: string): 'vercel' | 'netlify' | null {
     return null
   }
   return cameBackHost()
+}
+
+const OPEN_FOR = 'operon:open-publish'
+/** The task's page opens with its Publish menu open. */
+export function openPublish(task: string) {
+  try {
+    sessionStorage.setItem(OPEN_FOR, task)
+  } catch {
+    // They press Publish there.
+  }
+}
+export function askedToOpen(task: string): boolean {
+  try {
+    if (sessionStorage.getItem(OPEN_FOR) !== task) return false
+    sessionStorage.removeItem(OPEN_FOR)
+    return true
+  } catch {
+    return false
+  }
 }
 
 export interface CustomHostInput {

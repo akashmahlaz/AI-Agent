@@ -149,17 +149,21 @@ pub async fn secrets_for(db: &sqlx::PgPool, workspace_id: Uuid, repo: &str, phas
     Ok(out.into_iter().collect())
 }
 
-/// The test values of a project that is one task without a repository.
+/// The test values of a project that is one task without a repository, over
+/// the secrets the workspace shares with everything in it.
 pub async fn secrets_for_task(db: &sqlx::PgPool, workspace_id: Uuid, conversation: Uuid) -> Result<Vec<(String, String)>> {
     if let Err(e) = crate::http::kms::unlock(db, workspace_id).await {
         tracing::warn!(workspace = %workspace_id, "the workspace's encryption key didn't answer: {e}");
     }
+    let shared = sqlx::query("select name, ciphertext from secrets where workspace_id = $1 and exposure = 'agents' and scope = 'all'").bind(workspace_id).fetch_all(db).await?;
+    let mut out = opened(shared)?;
     let rows = sqlx::query("select s.name, s.ciphertext from project_secrets s join projects p on p.id = s.project_id where p.workspace_id = $1 and p.conversation_id = $2 and s.env = 'test'")
         .bind(workspace_id)
         .bind(conversation)
         .fetch_all(db)
         .await?;
-    Ok(opened(rows)?.into_iter().collect())
+    out.extend(opened(rows)?);
+    Ok(out.into_iter().collect())
 }
 
 fn opened(rows: Vec<sqlx::postgres::PgRow>) -> Result<std::collections::BTreeMap<String, String>> {

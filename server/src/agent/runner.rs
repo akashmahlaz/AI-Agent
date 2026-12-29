@@ -606,6 +606,10 @@ pub(crate) fn spawn_watched(spec: RunnerSpec) -> (RunHandle, broadcast::Receiver
                     tracing::warn!(run_id = %task_handle.run_id, error = %err, "could not keep the task's files in the account");
                 }
             }
+            // The project's page tells what its code needs to go live.
+            if let Err(err) = crate::http::launch::look(&db, conversation, &root).await {
+                tracing::warn!(run_id = %task_handle.run_id, error = %err, "could not note what the app needs");
+            }
             if let Err(err) = team::finish(&db, conversation, &root, has_repo, ok).await {
                 tracing::warn!(run_id = %task_handle.run_id, error = %err, "storing the task's state failed");
             }

@@ -1334,6 +1334,8 @@ pub async fn run_move(state: &AppState, id: Uuid) -> AppResult<bool> {
             .await?;
             // Its project too; the one listed there before gives way.
             sqlx::query("delete from projects where workspace_id = $1 and repo = $2 and exists (select 1 from projects where workspace_id = $3 and repo = $2)").bind(to).bind(&repo).bind(from).execute(&mut *tx).await?;
+            // Another workspace's shared secrets were not chosen for its site.
+            sqlx::query("delete from project_shared_secrets l using projects p where p.id = l.project_id and p.workspace_id = $1 and p.repo = $2").bind(from).bind(&repo).execute(&mut *tx).await?;
             sqlx::query("with p as (update projects set workspace_id = $2 where workspace_id = $1 and repo = $3 returning id) update project_secrets s set workspace_id = $2 from p where s.project_id = p.id").bind(from).bind(to).bind(&repo).execute(&mut *tx).await?;
             sqlx::query("update workspaces set policy_version = policy_version + 1 where id = any($1)").bind(vec![from, to]).execute(&mut *tx).await?;
         }
