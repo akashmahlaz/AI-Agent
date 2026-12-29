@@ -263,6 +263,19 @@ pub async fn person_asked_for_push(db: &PgPool, conversation: Uuid, user: Uuid, 
     person_said(db, conversation, user, run, |t| asks_for_push(t, base)).await
 }
 
+/// Whether the person asked for a repository in their last few messages, and
+/// the newest doesn't take it back.
+pub async fn repo_asked_before(db: &PgPool, conversation: Uuid, user: Uuid) -> bool {
+    let said: Vec<String> = sqlx::query_scalar("select content from messages where conversation_id = $1 and user_id = $2 and role = 'user' and not starts_with(content, $3) order by created_at desc limit 4")
+        .bind(conversation)
+        .bind(user)
+        .bind(super::recovery::RESUME_PROMPT)
+        .fetch_all(db)
+        .await
+        .unwrap_or_default();
+    said.first().is_some_and(|t| !words(t).iter().any(|w| NOT.contains(&w.as_str()))) && said.iter().any(|t| asks_for_repo(t))
+}
+
 /// Whether those words ask for something, as `asks` reads them.
 pub async fn person_said(db: &PgPool, conversation: Uuid, user: Uuid, run: Option<Uuid>, asks: impl Fn(&str) -> bool) -> bool {
     // A run that goes on after a restart starts with our words in the

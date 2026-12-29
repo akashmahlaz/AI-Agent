@@ -1,14 +1,42 @@
 // Collapsed tool rows: an icon, what was done, how long it took and a short
 // tail of the output; a click shows the whole output or the code written.
 import { useState, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Markdown } from '@/components/markdown'
 import * as Ic from '@/components/icons'
 import { patchFiles } from '@/lib/diff'
 import { duration } from '@/lib/time'
+import { connectGitHub } from '@/lib/github'
+import { githubQuery } from '@/lib/queries'
+import { useAsk } from './ask'
+import { ConnectHost } from './hosts/connect-host'
+import { hostsQuery, type HostId } from './hosts/data'
+import { useWorkspaceId } from './org/workspace'
 import { Step } from './cards'
 import { Elapsed } from './elapsed'
 import { argsOf, changesOf, exitOf, outputText, readPath, tailOf, type ToolBlock } from './reply'
 import { agentOfKey } from './team'
+
+interface AuthRequiredPayload {
+  status: 'auth_required'
+  provider: string
+  label?: string
+  pending_action?: string
+  message?: string
+}
+
+function authRequiredOf(b: ToolBlock): AuthRequiredPayload | null {
+  if (b.state === 'running' || !b.result || typeof b.result !== 'object') return null
+  const r = b.result as Record<string, unknown>
+  if (r.status !== 'auth_required' || typeof r.provider !== 'string') return null
+  return {
+    status: 'auth_required',
+    provider: r.provider,
+    label: typeof r.label === 'string' ? r.label : undefined,
+    pending_action: typeof r.pending_action === 'string' ? r.pending_action : undefined,
+    message: typeof r.message === 'string' ? r.message : undefined,
+  }
+}
 
 // How long a tool took is known only while it streams; kept for the visit.
 const toolMs = new Map<string, number>()
@@ -179,6 +207,8 @@ function Row(props: {
 
 export function ToolRow({ block, live }: { block: ToolBlock; live?: boolean }) {
   const [open, setOpen] = useState(false)
+  const authReq = authRequiredOf(block)
+  if (authReq) return <ConnectProviderRow block={block} auth={authReq} />
   if (live && block.ms !== undefined) toolMs.set(block.id, block.ms)
   const ms = live ? block.ms : (toolMs.get(block.id) ?? block.ms)
   const code = open ? editAsCode(block) : null
@@ -205,6 +235,44 @@ export function ToolRow({ block, live }: { block: ToolBlock; live?: boolean }) {
         </div>
       )}
     </Row>
+  )
+}
+
+/** The agent needs an account it doesn't have: connected here, then it goes on. */
+function ConnectProviderRow({ block, auth }: { block: ToolBlock; auth: AuthRequiredPayload }) {
+  const ask = useAsk()
+  const ws = useWorkspaceId() ?? ''
+  const [open, setOpen] = useState(false)
+  const isHost = auth.provider === 'vercel' || auth.provider === 'netlify' || auth.provider === 'aws'
+  const label = auth.label || auth.provider.charAt(0).toUpperCase() + auth.provider.slice(1)
+  const hosts = useQuery({ ...hostsQuery(ws), enabled: isHost && !!ws }).data
+  const gh = useQuery({ ...githubQuery, enabled: auth.provider === 'github' }).data
+  // Also true after coming back from the host's own page.
+  const done = isHost ? !!hosts?.hosts.some((h) => h.id === auth.provider && h.connected) : !!gh?.connected
+  const again = auth.pending_action ?? block.name
+  return (
+    <Step icon={isHost ? <Ic.Globe className="ic" /> : <Ic.GitHub />}>
+      <div className="connect">
+        <span>
+          <b>{done ? `${label} is connected` : `Connect ${label} to go on`}</b>
+          <small>{done ? 'For every project from now on.' : (auth.message ?? 'Once, for every project.')}</small>
+        </span>
+        {done ? (
+          ask && (
+            <button type="button" className="btn sm pri" onClick={() => ask(again === 'deploy_app' ? `${label} is connected. Publish it there now.` : `${label} is connected. Go on and put the code on GitHub.`)}>
+              {again === 'deploy_app' ? `Publish to ${label}` : 'Go on'}
+            </button>
+          )
+        ) : isHost && hosts && !hosts.canEdit ? (
+          <small>A workspace admin connects it.</small>
+        ) : (
+          <button type="button" className="btn sm pri" onClick={() => (isHost ? setOpen(true) : void connectGitHub())}>
+            Connect {label}
+          </button>
+        )}
+      </div>
+      {open && hosts && <ConnectHost host={auth.provider as HostId} hosts={hosts.hosts} onClose={() => setOpen(false)} onDone={() => setOpen(false)} />}
+    </Step>
   )
 }
 

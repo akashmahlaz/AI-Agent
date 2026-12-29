@@ -78,7 +78,7 @@ export default function DomainDialog({ project, onClose }: { project: string; on
               </div>
             )}
             {d.domains.map((x) => (
-              <One key={x.name} d={x} canEdit={d.canEdit} busy={busy} onRemove={() => drop.mutate(x.name)} />
+              <One key={x.name} d={x} canEdit={d.canEdit} busy={busy} onRemove={() => drop.mutate(x.name)} onVerify={() => void q.refetch()} />
             ))}
             {d.whyNot ? (
               <p className="muted">{d.whyNot}</p>
@@ -103,15 +103,30 @@ export default function DomainDialog({ project, onClose }: { project: string; on
   )
 }
 
-function One({ d, canEdit, busy, onRemove }: { d: Domain; canEdit: boolean; busy: boolean; onRemove: () => void }) {
+function One({ d, canEdit, busy, onRemove, onVerify }: { d: Domain; canEdit: boolean; busy: boolean; onRemove: () => void; onVerify: () => void }) {
   const [sure, setSure] = useState(false)
   const [copied, setCopied] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
   const live = d.state === 'live'
   return (
     <section aria-label={d.name} style={{ border: '1px solid var(--line)', borderRadius: 12, padding: '10px 12px', display: 'grid', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <b style={{ fontWeight: 500, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{live ? <a href={`https://${d.name}`} target="_blank" rel="noreferrer">{d.name}</a> : d.name}</b>
         <span className={live ? 'tag ok' : 'tag'}>{live ? 'Live' : 'Waiting for the records'}</span>
+        {!live && (
+          <button
+            type="button"
+            className="btn sm"
+            disabled={busy || checking}
+            onClick={() => {
+              setChecking(true)
+              onVerify()
+              setTimeout(() => setChecking(false), 1200)
+            }}
+          >
+            {checking ? 'Checking…' : 'Verify DNS'}
+          </button>
+        )}
         {canEdit && (
           <button type="button" className="btn sm ghost" disabled={busy} onClick={() => (sure ? onRemove() : setSure(true))}>
             {sure ? 'Remove it?' : 'Remove'}

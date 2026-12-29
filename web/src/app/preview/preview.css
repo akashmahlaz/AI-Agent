@@ -1,6 +1,7 @@
 /* The running app beside the chat. It is what people look at now, so it gets
    all but a narrow chat, unless they dragged its edge. */
 .lcw .panel.pv { width: min(var(--w-preview, 100% - clamp(340px, 30%, 460px)), 100% - 340px); }
+.lcw .panel.pv.expanded { position: fixed; inset: 0; width: 100vw; max-width: 100vw; height: 100vh; z-index: 60; border-left: 0; }
 .lcw .pvbar { display: flex; align-items: center; gap: 2px; height: 56px; padding: 0 10px 0 18px; border-bottom: 1px solid var(--line); flex: none; }
 .lcw .pvbar b { font-weight: 500; margin-right: 8px; }
 .lcw .pvbar .sp { flex: 1; }

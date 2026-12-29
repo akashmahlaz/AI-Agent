@@ -196,3 +196,4 @@
   .pg-integrations .lab2 { flex-wrap: wrap; }
   .pg-integrations .sh, .pg-integrations .sbd, .pg-integrations .sft { padding-left: 16px; padding-right: 16px; }
 }
+.pg-integrations .cat .why { margin: -4px 0 12px; max-width: 64ch; color: var(--soft); font-size: 13px; line-height: 1.5; }

@@ -12,6 +12,7 @@ import { conversationsQuery, githubQuery, githubReposQuery, providersQuery, type
 import { agentRef, applyParts, contextLines, cancelRun, createRun, emptyStream, followRun, respondRun, uploadFile, type StreamState } from '@/lib/stream'
 import { api, post } from '@/lib/api'
 import { reasoningFor, type ReasoningLevel } from '@/lib/reasoning'
+import { AskContext } from './ask'
 import { Composer, type Attachment } from './composer'
 import { EmptyState } from './empty-state'
 import { ChatList, liveTurns, type AnswerFn, type ChatActions } from './thread'
@@ -460,6 +461,11 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
     />
   )
 
+  // The same function every time, or every turn in the thread draws again.
+  const sendNow = useRef(send)
+  sendNow.current = send
+  const ask = useCallback((prompt: string) => void sendNow.current(prompt), [])
+
   return (
     <div className={designing && !empty ? `col designing${designSide?.folded ? ' folded' : ''}${arriving ? ' arriving' : ''}` : empty && newDesign.on ? 'col newdesign' : 'col'}>
       <TopBar
@@ -498,6 +504,7 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
           {designing && designSide?.files}
           <div ref={scroller} className={designing && designSide?.files ? 'scroll away' : 'scroll'}>
             <div className="said">
+            <AskContext value={busy ? null : ask}>
             <ChatList
               scroller={scroller}
               conversationId={conversationId}
@@ -511,6 +518,7 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
               question={openQuestion}
               onReview={conversation?.repo ? panel?.onReview : undefined}
             />
+            </AskContext>
             <div className="after">
               {conversationId && <RunStateCard conversationId={conversationId} busy={busy} wait={stream?.wait} onRun={setActiveRun} />}
               {afterThread}

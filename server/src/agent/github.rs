@@ -9,7 +9,22 @@ use anyhow::{Result, anyhow};
 use reqwest::{Client, header};
 use serde_json::{Value, json};
 
-const API_BASE: &str = "https://api.github.com";
+/// GitHub's API, written into addresses as `{API_BASE}`. A development build
+/// can be sent to a stand-in with `OPERON_GITHUB_API`.
+pub struct At(&'static str, &'static str);
+pub const API_BASE: At = At("https://api.github.com", "");
+/// Its website, for the sign-in's own requests.
+pub const WEB_BASE: At = At("https://github.com", "/web");
+
+impl std::fmt::Display for At {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(debug_assertions)]
+        if let Ok(at) = std::env::var("OPERON_GITHUB_API") {
+            return write!(f, "{at}{}", self.1);
+        }
+        f.write_str(self.0)
+    }
+}
 const USER_AGENT: &str = "operon-agent";
 
 fn auth_headers(token: &str) -> Result<header::HeaderMap> {

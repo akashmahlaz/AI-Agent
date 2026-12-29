@@ -1,17 +1,18 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Suspense, lazy, useState, type ReactNode } from 'react'
+import { Suspense, lazy, useMemo, useState, type ReactNode } from 'react'
 import * as Ic from '@/components/icons'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { useToast } from '@/app/ui-kit/toast'
 import { connectGitHub } from '@/lib/github'
 import { ago } from '@/lib/time'
+import { parseEnv } from './env'
 import { actionsQuery, bare, deploysQuery, projectQuery, projectsApi, said, type Deploy, type Project, type ProjectSecret, type ProjectTask } from './data'
-import { HOST_NAME, domainsQuery, fixPrompt, hostsApi, hostsQuery } from '@/app/hosts/data'
+import { domainsQuery, fixPrompt, hostsApi, hostsQuery, targetName } from '@/app/hosts/data'
+import { ConnectHost } from '@/app/hosts/connect-host'
 import { useWorkspaceId } from '@/app/org/workspace'
 import { Failed, Mark, ProjectsFrame } from './frame'
 
-const HostDialog = lazy(() => import('@/app/hosts/host-dialog'))
 const DomainDialog = lazy(() => import('@/app/hosts/domain-dialog'))
 
 // /projects/$id: one app. What is live, the tasks that change it, its
@@ -31,7 +32,7 @@ function Body({ p }: { p: Project }) {
   const qc = useQueryClient()
   const [toastNode, toast] = useToast()
   const [naming, setNaming] = useState(false)
-  const [secret, setSecret] = useState<ProjectSecret | 'new' | null>(null)
+  const [secret, setSecret] = useState<ProjectSecret | 'new' | 'many' | null>(null)
   const d = useQuery({ ...deploysQuery(p.id), refetchInterval: (s) => (s.state.data?.deploys.some((x) => x.state === 'pending' && Date.now() - Date.parse(x.at) < 30 * 60_000) ? 8000 : false) })
   const site = d.data?.site ?? p.site
   // "Not live" only when GitHub was asked and said so.
@@ -96,9 +97,14 @@ function Body({ p }: { p: Project }) {
             title="Secrets"
             action={
               p.canSecrets && (
-                <button type="button" className="btn sm" onClick={() => setSecret('new')}>
-                  Add
-                </button>
+                <span className="acts">
+                  <button type="button" className="btn sm ghost" onClick={() => setSecret('many')}>
+                    Paste .env
+                  </button>
+                  <button type="button" className="btn sm" onClick={() => setSecret('new')}>
+                    Add
+                  </button>
+                </span>
               )
             }
           >
@@ -107,7 +113,9 @@ function Body({ p }: { p: Project }) {
                 <span className="rl">
                   <code>{s.name}</code>
                   <small>
-                    Test {s.test ? 'set' : 'missing'} · Live {s.live ? 'set' : 'missing'}
+                    <span className={s.test ? 'sv on' : 'sv'}>Test {s.test ? 'set' : 'missing'}</span>
+                    <span className={s.live ? 'sv on' : 'sv'}>Live {s.live ? 'set' : 'missing'}</span>
+                    <span>{said(ago(s.at))}</span>
                   </small>
                 </span>
                 {p.canSecrets && (
@@ -129,7 +137,14 @@ function Body({ p }: { p: Project }) {
               </div>
             )}
           </Block>
-          <Block title="Connected">
+          <Block
+            title="Connections"
+            action={
+              <Link className="btn sm ghost" to="/integrations">
+                All accounts
+              </Link>
+            }
+          >
             <Connected p={p} site={site} asked={asked} loading={!!p.repo && d.isPending} />
           </Block>
         </div>
@@ -161,7 +176,18 @@ function Body({ p }: { p: Project }) {
           {rename.error && <span className="err">{rename.error.message}</span>}
         </div>
       </Dialog>
-      {secret && (
+      {secret === 'many' && (
+        <EnvDialog
+          p={p}
+          onClose={() => setSecret(null)}
+          onDone={(msg) => {
+            setSecret(null)
+            refresh()
+            toast(msg)
+          }}
+        />
+      )}
+      {secret && secret !== 'many' && (
         <SecretDialog
           key={secret === 'new' ? 'new' : secret.name}
           p={p}
@@ -419,7 +445,7 @@ function Connected({ p, site, asked, loading }: { p: Project; site: Project['sit
   const { data: h } = useQuery({ ...hostsQuery(ws), enabled: !!ws })
   const [open, setOpen] = useState<'host' | 'hook' | 'domain' | null>(null)
   const dom = useQuery(domainsQuery(p.id)).data
-  const to = p.hosts.filter((x) => x !== 'hook').map((x) => HOST_NAME[x])
+  const to = p.hosts.filter((x) => x !== 'hook').map((x) => targetName(x, h?.customHosts))
   const hooked = p.hosts.includes('hook')
   return (
     <>
@@ -457,24 +483,22 @@ function Connected({ p, site, asked, loading }: { p: Project; site: Project['sit
       </div>
       <div className="prow">
         <span className="rl">
-          <b>Can be published to</b>
+          <b>Publish to</b>
           <small>{[...to, ...(hooked ? ['a deploy hook'] : [])].join(', ') || 'No host connected'}</small>
         </span>
         {p.repo && p.canSecrets && (
           <button type="button" className="btn sm ghost" onClick={() => setOpen('hook')}>
-            {hooked ? 'Hook' : 'Add a hook'}
+            {hooked ? 'Hook' : 'Add hook'}
           </button>
         )}
         {h?.canEdit && (
           <button type="button" className="btn sm ghost" onClick={() => setOpen('host')}>
-            {p.hosts.some((x) => x !== 'hook' && x !== 'lovecode') ? 'Change' : 'Connect a host'}
+            Connect
           </button>
         )}
       </div>
       {open === 'host' && h && (
-        <Suspense fallback={null}>
-          <HostDialog hosts={h.hosts} onClose={() => setOpen(null)} onDone={() => setOpen(null)} />
-        </Suspense>
+        <ConnectHost hosts={h.hosts} onClose={() => setOpen(null)} onDone={() => setOpen(null)} />
       )}
       {open === 'domain' && (
         <Suspense fallback={null}>
@@ -551,6 +575,78 @@ function HookDialog({ id, hooked, onClose }: { id: string; hooked: boolean; onCl
       </div>
       {save.error && (
         <span role="alert" style={{ color: 'var(--del)', fontSize: 13 }}>
+          {save.error.message}
+        </span>
+      )}
+    </Dialog>
+  )
+}
+
+/** A whole .env at once, as test or as live values. */
+function EnvDialog({ p, onClose, onDone }: { p: Project; onClose: () => void; onDone: (msg: string) => void }) {
+  const qc = useQueryClient()
+  const [text, setText] = useState('')
+  const [env, setEnv] = useState<'test' | 'live'>('test')
+  const found = useMemo(() => parseEnv(text), [text])
+  const over = found.filter((f) => p.secrets.some((s) => s.name === f.name && s[env]))
+  const save = useMutation({
+    mutationFn: async () => {
+      // One by one, so a refused name says which one it was; saving again is harmless.
+      for (const { name, value } of found) {
+        try {
+          await projectsApi.setSecret(p.id, name, { [env]: value })
+        } catch (e) {
+          throw new Error(`${name}: ${e instanceof Error ? e.message : 'could not be saved'}`)
+        }
+      }
+    },
+    onError: () => void qc.invalidateQueries({ queryKey: ['project', p.id] }),
+    onSuccess: () => onDone(`${found.length} ${found.length === 1 ? 'secret' : 'secrets'} saved`),
+  })
+  return (
+    <Dialog
+      open
+      title="Paste a .env"
+      sub="Each line becomes one secret, encrypted when you save it. Nobody can read it here again, you included."
+      onClose={onClose}
+      onSubmit={(v) => {
+        if (v === 'save' && !save.isPending) save.mutate()
+        return v === 'cancel' ? undefined : false
+      }}
+      actions={
+        <>
+          <button className="btn" value="cancel" formNoValidate>
+            Cancel
+          </button>
+          <button className="btn pri" value="save" disabled={save.isPending || !found.length}>
+            {save.isPending ? 'Saving…' : found.length ? `Save ${found.length}` : 'Save'}
+          </button>
+        </>
+      }
+    >
+      <div className="fld">
+        <span className="lbl">These are</span>
+        <div className="seg" role="group" aria-label="Which values">
+          <button type="button" aria-pressed={env === 'test'} onClick={() => setEnv('test')}>
+            Test values
+          </button>
+          <button type="button" aria-pressed={env === 'live'} onClick={() => setEnv('live')}>
+            Live values
+          </button>
+        </div>
+        <span className="hint">{env === 'test' ? 'The agent’s commands use these while it builds and tests.' : 'Never given to the agent. Sent to your host when the app is published from here.'}</span>
+      </div>
+      <div className="fld">
+        <label htmlFor="senv">The file’s text</label>
+        <textarea id="senv" className="inp mono" rows={7} value={text} placeholder={'STRIPE_KEY=…\nDATABASE_URL=…'} autoComplete="off" spellCheck={false} autoFocus onChange={(e) => setText(e.target.value)} />
+        {found.length > 0 && (
+          <span className="hint">
+            Found {found.map((f) => f.name).join(', ')}.{over.length > 0 && ` Replaces ${over.map((f) => f.name).join(', ')}.`}
+          </span>
+        )}
+      </div>
+      {save.error && (
+        <span className="err" role="alert" style={{ color: 'var(--del)', fontSize: 13 }}>
           {save.error.message}
         </span>
       )}

@@ -36,3 +36,9 @@
   .pg-projects .pcols { grid-template-columns: minmax(0, 1fr); }
   .pg-projects .wrap { padding: 22px 18px 80px; }
 }
+.pg-projects .acts { display: flex; gap: 6px; }
+.pg-projects .prow .sv { margin-right: 10px; }
+.pg-projects .prow .sv::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--line2); margin-right: 5px; vertical-align: 1px; }
+.pg-projects .prow .sv.on::before { background: var(--add); }
+.pg-projects .fld textarea { height: auto; padding: 9px 11px; resize: vertical; line-height: 1.5; }
+.pg-projects .fld .lbl { font-weight: 500; }

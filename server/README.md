@@ -48,10 +48,12 @@ The API listens on `127.0.0.1:8080` by default. In development, if that port is 
 | `OPERON_SITES_DOMAIN` | `localhost` when `OPERON_WEB_ORIGIN` is local, else no hosting | The domain published sites live on, each at `<address>.<domain>`. Needs a wildcard DNS record and certificate that lead to this server, and must not be the app's own domain or a parent of it. |
 | `OPERON_SITES_IP` | unset | This server's public IPv4 address, for people's own domains without a subdomain (`chai.com` can't have a CNAME record). |
 | `VERCEL_INTEGRATION_SLUG`, `VERCEL_CLIENT_ID`, `VERCEL_CLIENT_SECRET` | unset | A Vercel integration, so people connect Vercel with one press instead of a token. Its redirect URL is `<OPERON_OAUTH_REDIRECT_BASE>/auth/oauth/vercel/callback`; it needs read and write on deployments, projects, all project environment variables and domains, and read on team and user, with long-lived keys. |
+| `NETLIFY_CLIENT_ID`, `NETLIFY_CLIENT_SECRET` | unset | A Netlify OAuth app, so people connect Netlify with one press instead of pasting a token. Its redirect URL is `<OPERON_OAUTH_REDIRECT_BASE>/auth/oauth/netlify/callback`. |
 | `OPERON_AWS_TEMPLATE_URL` | unset | The public S3 address of `aws/lovecode-deploy.yaml`. With `OPERON_AWS_ACCOUNT_ID` and the server's own AWS credentials, people connect AWS by making a role instead of pasting a key. |
 | `OPERON_PREVIEW_MAX` | 20 | Apps shown at once on this server. One person has at most 3; an unused one stops after 30 minutes. |
 | `OPERON_HOST_EXEC` | off | `1` runs shell commands directly on the host when there is no sandbox. Keep it off on any shared server. Child processes always start with an empty environment. |
 | `OPERON_GIT_REMOTE_BASE` | `https://github.com` | Where coding chats clone from and push to. Only for tests with a local remote. |
+| `OPERON_GITHUB_API` | `https://api.github.com` | A stand-in for GitHub's API (and for github.com at `<it>/web`). Only for tests; release builds ignore it. |
 | `OPERON_MIGRATE` | off | `1` applies `migrations/` at startup. Off by default so a database set up by hand isn't touched. |
 | `OPERON_<PROVIDER>_BASE_URL` | built-in | Overrides a provider's API base URL, for example `OPERON_DEEPSEEK_BASE_URL`. Useful for a gateway or a local mock model. |
 | `RESEND_API_KEY` | unset | Sends email through Resend. Without it (or without `EMAIL_FROM`) every email is only written to the log and `sent_emails`. |
@@ -111,7 +113,14 @@ with "Request user authorization (OAuth) during installation" on. The
 server checks with GitHub which installations the user can reach (the
 `installation_id` in a URL can be forged), then works with installation
 tokens it mints for an hour at a time. Repository permissions needed:
-Contents and Pull requests, read and write.
+Contents, Pull requests and Administration, read and write; Workflows, write;
+Actions, read and write.
+
+Administration is what makes new repositories in a person's own account
+("Put on GitHub"). Without it they make the empty repository on GitHub's page
+themselves, and the code is pushed once it exists. Workflows is needed to push
+code that has `.github/workflows`. After adding a permission, each person
+accepts it on GitHub and connects once more.
 
 A user's own provider endpoint (Settings > Providers, Base URL) must be
 https on a public address; runs call it through a client that only

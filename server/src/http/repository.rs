@@ -109,42 +109,110 @@ impl Place {
         let full = self.full();
         let Place { user, token, status, owner, name } = self;
         let http = net_guard::client();
+        let user_auth = github_app::user_token_in(db, user).await.ok().flatten();
+        let mut created_info: Option<Value> = None;
+
         if !existing {
-            if let Err(err) = github::create_repo_in(http, &token, &owner, status["app"] == true, &name, private).await {
-                tracing::info!(error = %err, "GitHub didn't let the server make a repository");
-                if err.to_string().contains("already exists") {
-                    return Err(AppError::Conflict(format!("{full} already exists on GitHub. Pick another name.")));
+            // Prefer the user's own OAuth token so personal repos can be created
+            // directly via POST /user/repos (installation tokens can't do that).
+            let created = if let Some((installation, ref utok)) = user_auth {
+                match github::create_repo_in(http, utok, &owner, false, &name, private).await {
+                    Ok(v) => {
+                        if let Some(repo_id) = v["id"].as_i64() {
+                            github_app::add_repo_to_installation(installation, utok, repo_id).await;
+                        }
+                        Ok(v)
+                    }
+                    Err(e) if e.to_string().contains("already exists") => Err(e),
+                    Err(_) => github::create_repo_in(http, &token, &owner, status["app"] == true, &name, private).await,
                 }
-                let url = format!("https://github.com/new?owner={owner}&name={name}&visibility={}", if private { "private" } else { "public" });
-                return Err(AppError::Detail(
-                    StatusCode::CONFLICT,
-                    "create_on_github",
-                    "GitHub lets only you make a repository in your account. Make it on GitHub (leave it empty), then come back here.".into(),
-                    json!({ "url": url, "repo": full, "manageUrl": status["manageUrl"] }),
-                ));
+            } else {
+                github::create_repo_in(http, &token, &owner, status["app"] == true, &name, private).await
+            };
+            match created {
+                Ok(v) => created_info = Some(v),
+                Err(err) => {
+                    tracing::info!(error = %err, "GitHub didn't let the server make a repository");
+                    if err.to_string().contains("already exists") {
+                        return Err(AppError::Conflict(format!("{full} already exists on GitHub. Pick another name.")));
+                    }
+                    // The app may make it, but only with the person's own token,
+                    // which connections made long ago don't have.
+                    if user_auth.is_none() && github_app::may_create(db, user).await {
+                        return Err(AppError::Detail(StatusCode::CONFLICT, "reconnect_github", "Connect GitHub once more, so lovecode can make repositories for you.".into(), json!({})));
+                    }
+                    let url = format!("{}/new?owner={owner}&name={name}&visibility={}", github::WEB_BASE, if private { "private" } else { "public" });
+                    return Err(AppError::Detail(
+                        StatusCode::CONFLICT,
+                        "create_on_github",
+                        "GitHub lets only you make a repository in your account. Make it there and leave it empty; the code is pushed as soon as it exists.".into(),
+                        json!({ "url": url, "repo": full, "manageUrl": status["manageUrl"] }),
+                    ));
+                }
             }
         }
 
-        // It must be there, reachable, and empty.
-        let info = github::get_repo(http, &token, &owner, &name).await.map_err(|_| {
-            AppError::Detail(
-                StatusCode::CONFLICT,
-                "no_access",
-                format!("{full} isn't there yet, or lovecode can't open it. Check that it exists and that the GitHub app may use it."),
-                json!({ "manageUrl": status["manageUrl"] }),
-            )
-        })?;
+        // It must be there, reachable, and empty. Use the freshly created repo
+        // response or fall back to the user token if the app installation hasn't
+        // picked up the new repository yet.
+        let mut active_token = token.clone();
+        let info = match created_info {
+            Some(v) => v,
+            None => match github::get_repo(http, &token, &owner, &name).await {
+                Ok(v) => v,
+                Err(_) => {
+                    if let Some((installation, ref utok)) = user_auth {
+                        if let Ok(v) = github::get_repo(http, utok, &owner, &name).await {
+                            if let Some(repo_id) = v["id"].as_i64() {
+                                github_app::add_repo_to_installation(installation, utok, repo_id).await;
+                            }
+                            active_token = utok.clone();
+                            v
+                        } else {
+                            return Err(AppError::Detail(
+                                StatusCode::CONFLICT,
+                                "no_access",
+                                format!("{full} isn't there yet, or lovecode can't open it. Check that it exists and that the GitHub app may use it."),
+                                json!({ "manageUrl": status["manageUrl"] }),
+                            ));
+                        }
+                    } else {
+                        return Err(AppError::Detail(
+                            StatusCode::CONFLICT,
+                            "no_access",
+                            format!("{full} isn't there yet, or lovecode can't open it. Check that it exists and that the GitHub app may use it."),
+                            json!({ "manageUrl": status["manageUrl"] }),
+                        ));
+                    }
+                }
+            },
+        };
         let full = info["full_name"].as_str().unwrap_or(&full).to_owned();
-        let branches = github::list_branches(http, &token, &owner, &name).await.map_err(|e| AppError::ServiceUnavailable(format!("reading the repository: {e}")))?;
+        let branches = match github::list_branches(http, &active_token, &owner, &name).await {
+            Ok(b) => b,
+            Err(_) if user_auth.is_some() => {
+                let utok = &user_auth.as_ref().unwrap().1;
+                active_token = utok.clone();
+                github::list_branches(http, utok, &owner, &name).await.map_err(|e| AppError::ServiceUnavailable(format!("reading the repository: {e}")))?
+            }
+            Err(e) => return Err(AppError::ServiceUnavailable(format!("reading the repository: {e}"))),
+        };
         if branches.as_array().is_none_or(|b| !b.is_empty()) {
             return Err(AppError::Conflict(format!("{full} already has code in it. Use an empty repository, so nothing there is overwritten.")));
         }
 
         crate::agent::task_files::ensure(db, task, &root).await.map_err(|e| AppError::Internal(e.to_string()))?;
         let ws = Workspace::new(root).map_err(|e| AppError::Internal(e.to_string()))?;
-        let push = github_app::token_for_repo_in(db, user, &full).await?.unwrap_or(token);
+        let push = match github_app::token_for_repo_in(db, user, &full).await {
+            Ok(Some(t)) => t,
+            _ => user_auth.map(|(_, t)| t).unwrap_or(active_token),
+        };
         let sha = git::publish_new(ws.root(), &full, &push).await.map_err(|e| AppError::BadRequest(e.to_string()))?;
 
+        // From here on its name is its own, not the first message.
+        if let Some(p) = super::projects::of_task(db, task).await? {
+            super::projects::settle_name(db, &p, ws.root(), None).await?;
+        }
         sqlx::query("update conversations set repo = $2, branch = $3, updated_at = now() where id = $1 and coalesce(repo, '') = ''")
             .bind(task)
             .bind(&full)

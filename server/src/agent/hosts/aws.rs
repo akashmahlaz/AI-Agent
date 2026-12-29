@@ -19,7 +19,12 @@ async fn call(key: &Value, method: Method, path: &str, body: Option<Value>) -> R
     let region = text("region");
     let creds = match key["role"].as_str() {
         Some(role) => cloud::assume_role(role, &region, &text("external")).await.map_err(|e| Fail { why: e.to_string(), status: Some(403), ..Fail::default() })?,
-        None => cloud::Creds { access_key: text("accessKeyId"), secret_key: text("secretAccessKey"), token: None, expires: None },
+        None => cloud::Creds {
+            access_key: text("accessKeyId"),
+            secret_key: text("secretAccessKey"),
+            token: key["sessionToken"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
+            expires: None,
+        },
     };
     let url = format!("{}{path}", base("aws").replace("{region}", &region));
     let body = body.map(|b| b.to_string().into_bytes()).unwrap_or_default();
@@ -33,11 +38,16 @@ pub fn valid_region(r: &str) -> bool {
     (9..=20).contains(&r.len()) && r.split('-').count() >= 3 && r.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-pub async fn check(id: &str, secret: &str, region: &str) -> Result<(Value, String), Fail> {
-    let key = json!({ "accessKeyId": id, "secretAccessKey": secret, "region": region });
+pub async fn check(id: &str, secret: &str, session_token: Option<&str>, region: &str) -> Result<(Value, String), Fail> {
+    let mut key = json!({ "accessKeyId": id, "secretAccessKey": secret, "region": region });
+    let suffix = &id[id.len().saturating_sub(4)..];
+    let name = if let Some(tok) = session_token.map(str::trim).filter(|s| !s.is_empty()) {
+        key["sessionToken"] = json!(tok);
+        format!("…{suffix} (session) in {region}")
+    } else {
+        format!("…{suffix} in {region}")
+    };
     ask(call(&key, Method::GET, "/apps?maxResults=1", None).await?, "AWS").await?;
-    // The id's last letters tell keys apart; the rest isn't shown.
-    let name = format!("…{} in {region}", &id[id.len().saturating_sub(4)..]);
     Ok((key, name))
 }
 

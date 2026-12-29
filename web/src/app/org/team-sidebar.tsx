@@ -102,8 +102,14 @@ export function WorkspaceSwitcher({
           <path d="M5 6.5L8 3.5l3 3M5 9.5l3 3 3-3" />
         </svg>
       </button>
-      <button type="button" className="iconbtn x" aria-label="Close sidebar" onClick={onClose}>
-        <Ic.Close />
+      <button
+        type="button"
+        className="iconbtn x"
+        aria-label="Collapse sidebar"
+        title="Collapse sidebar (⌘B)"
+        onClick={onClose}
+      >
+        <Ic.PanelLeft />
       </button>
       {open && (
         <div className="wsmenu" id="wsMenu" role="menu" aria-label="Workspaces" ref={menu} onKeyDown={onMenuKey}>
@@ -223,6 +229,13 @@ export function ProjectsNav() {
           <rect x="9" y="9.5" width="5" height="5" rx="1.4" />
         </svg>
         <span>Projects</span>
+        <span />
+      </Link>
+      <Link className="nv" to="/integrations" activeProps={{ className: 'on', 'aria-current': 'page' }}>
+        <svg {...svg(1.5)}>
+          <path d="M6 2v3M10 2v3M4.5 5h7v3a3.5 3.5 0 01-7 0zM8 11.5V14" />
+        </svg>
+        <span>Integrations</span>
         <span />
       </Link>
     </nav>

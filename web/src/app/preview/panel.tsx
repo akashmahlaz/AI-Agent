@@ -17,7 +17,20 @@ export function PreviewPanel({ id, busy, changed, onAsk, onClose }: { id: string
   const qc = useQueryClient()
   const [phone, setPhone] = useState(false)
   const [output, setOutput] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [n, setN] = useState(0)
+  // Escape exits fullscreen preview before closing the panel.
+  useEffect(() => {
+    if (!expanded) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      setExpanded(false)
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [expanded])
   const q = useQuery({
     ...previewQuery(id),
     // Often while it starts; now and then after, to see that it stopped.
@@ -58,8 +71,8 @@ export function PreviewPanel({ id, busy, changed, onAsk, onClose }: { id: string
     )
 
   return (
-    <aside aria-label="Preview" className="panel pv">
-      <Grip of="preview" label="Width of the preview" />
+    <aside aria-label="Preview" className={'panel pv' + (expanded ? ' expanded' : '')}>
+      {!expanded && <Grip of="preview" label="Width of the preview" />}
       <div className="pvbar">
         <b>Preview</b>
         <span className="pvst" role="status">
@@ -74,6 +87,16 @@ export function PreviewPanel({ id, busy, changed, onAsk, onClose }: { id: string
         </button>
         <button type="button" className="iconbtn" aria-label="Output" title="What the app prints" aria-pressed={output} onClick={() => setOutput((x) => !x)}>
           <Ic.Term />
+        </button>
+        <button
+          type="button"
+          className="iconbtn wide"
+          aria-label={expanded ? 'Exit fullscreen preview' : 'Expand preview'}
+          title={expanded ? 'Exit fullscreen' : 'Expand preview'}
+          aria-pressed={expanded}
+          onClick={() => setExpanded((x) => !x)}
+        >
+          <ExpandIc expanded={expanded} />
         </button>
         {p?.url ? (
           <a className="iconbtn" href={p.url} target="_blank" rel="noreferrer" aria-label="Open in a new tab" title="Open in a new tab. Anyone with this link can see the app while it runs">
@@ -173,5 +196,25 @@ const PhoneIc = () => (
   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
     <rect x="4.5" y="1.8" width="7" height="12.4" rx="1.8" />
     <path d="M7.2 12h1.6" />
+  </svg>
+)
+
+const ExpandIc = ({ expanded }: { expanded: boolean }) => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    {expanded ? (
+      <>
+        <path d="M6 2.5v3.5H2.5" />
+        <path d="M10 13.5V10h3.5" />
+        <path d="M6 6 2.5 2.5" />
+        <path d="M10 10l3.5 3.5" />
+      </>
+    ) : (
+      <>
+        <path d="M10 2.5h3.5V6" />
+        <path d="M6 13.5H2.5V10" />
+        <path d="M13.5 2.5 9.5 6.5" />
+        <path d="M2.5 13.5l4-4" />
+      </>
+    )}
   </svg>
 )

@@ -1,31 +1,38 @@
-// The task's Publish button: puts the app live on a connected host, with the
-// project's live secrets, and says how it went. Hidden while there is no app,
-// and where a push to GitHub already updates the live site.
+// The task's Publish button: puts the app live on a host, with the project's
+// live secrets, and says how it went. Hidden while there is no app, and where
+// a push to GitHub already updates the live site.
 import { Suspense, lazy, useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
+import { Gl } from '@/app/integrations/glyphs'
 import { bare, said } from '@/app/projects/data'
 import { useMenu } from '@/app/use-menu'
 import { ago } from '@/lib/time'
-import { HOST_NAME, cameBack, fixPrompt, hostsApi, publishQuery, type Publishing } from './data'
+import { ConnectHost } from './connect-host'
+import { HOST_NAME, backToPublish, fixPrompt, hostsApi, publishAfter, publishQuery, targetName, type HostId, type Publishing, type Target } from './data'
 
-const HostDialog = lazy(() => import('./host-dialog'))
 const DomainDialog = lazy(() => import('./domain-dialog'))
+
+const GLYPH: Partial<Record<Target, 've' | 'ne' | 'aw'>> = { vercel: 've', netlify: 'ne', aws: 'aw' }
 
 export function Publish({ id, busy, onAsk }: { id: string; busy: boolean; onAsk: (prompt: string) => void }) {
   const menu = useMenu()
-  const [open, setOpen] = useState<'host' | 'domain' | null>(null)
+  const [open, setOpen] = useState<HostId | 'custom' | 'domain' | null>(null)
+  const [picked, setPicked] = useState<Target | null>(null)
   const { data: d, refetch } = useQuery({ ...publishQuery(id), refetchInterval: (q) => (q.state.data?.last?.state === 'building' ? 2500 : busy ? 10_000 : false) })
   // A run that ended may have made the app, or published it.
   useEffect(() => {
     if (!busy) void refetch()
   }, [busy, refetch])
-  // Back from Vercel's page: go on where they left.
+  // Back from a host's page: go on where they left.
   const { setOpen: setMenu } = menu
   useEffect(() => {
-    if (cameBack()) setMenu(true)
-  }, [setMenu])
+    const host = backToPublish(id)
+    if (!host) return
+    setPicked(host)
+    setMenu(true)
+  }, [id, setMenu])
   if (!d?.project || !d.app) return null
   if (d.repo && d.site && !d.used.length) return null
   const s = d.last?.state
@@ -40,17 +47,16 @@ export function Publish({ id, busy, onAsk }: { id: string; busy: boolean; onAsk:
           id={id}
           d={d}
           busy={busy}
+          picked={picked}
+          onPick={setPicked}
           onAsk={(t) => {
             menu.setOpen(false)
             onAsk(t)
           }}
-          onConnect={() => {
+          onOpen={(what) => {
             menu.setOpen(false)
-            setOpen('host')
-          }}
-          onDomain={() => {
-            menu.setOpen(false)
-            setOpen('domain')
+            if (what !== 'domain') publishAfter(id)
+            setOpen(what)
           }}
         />
       )}
@@ -59,28 +65,42 @@ export function Publish({ id, busy, onAsk }: { id: string; busy: boolean; onAsk:
           <DomainDialog project={d.project.id} onClose={() => setOpen(null)} />
         </Suspense>
       )}
-      {open === 'host' && (
-        <Suspense fallback={null}>
-          <HostDialog
-            hosts={d.hosts}
-            onClose={() => setOpen(null)}
-            onDone={() => {
-              setOpen(null)
-              menu.setOpen(true)
-            }}
-          />
-        </Suspense>
+      {open && open !== 'domain' && (
+        <ConnectHost
+          host={open === 'custom' ? undefined : open}
+          custom={open === 'custom'}
+          hosts={d.hosts}
+          onClose={() => setOpen(null)}
+          onDone={() => {
+            setOpen(null)
+            menu.setOpen(true)
+          }}
+        />
       )}
     </div>
   )
 }
 
-function Panel({ id, d, busy, onAsk, onConnect, onDomain }: { id: string; d: Publishing; busy: boolean; onAsk: (t: string) => void; onConnect: () => void; onDomain: () => void }) {
+function Panel({ id, d, busy, picked, onPick, onAsk, onOpen }: {
+  id: string
+  d: Publishing
+  busy: boolean
+  picked: Target | null
+  onPick: (t: Target) => void
+  onAsk: (t: string) => void
+  onOpen: (what: HostId | 'custom' | 'domain') => void
+}) {
   const qc = useQueryClient()
-  const [picked, setPicked] = useState<string | null>(null)
-  const host = d.choices.find((h) => h === picked) ?? d.choices[0]
+  const [typed, setTyped] = useState<string | null>(null)
+  const name = typed ?? d.project!.name
+  // Every host is listed; one that isn't connected yet is connected from here.
+  const more = d.canConnect ? d.hosts.filter((h) => !h.connected && !d.choices.includes(h.id) && (!d.needsServer || h.id === 'vercel')).map((h) => h.id) : []
+  const all: Target[] = [...d.choices, ...more]
+  const host = all.find((h) => h === picked) ?? all[0]
+  const connected = !!host && d.choices.includes(host)
+  const first = !d.used.length && !d.repo
   const publish = useMutation({
-    mutationFn: () => hostsApi.publish(id, host!),
+    mutationFn: () => hostsApi.publish(id, host!, first ? name.trim() || undefined : undefined),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['publish', id] })
       for (const key of ['project', 'project-deploys', 'projects']) void qc.invalidateQueries({ queryKey: [key] })
@@ -89,6 +109,13 @@ function Panel({ id, d, busy, onAsk, onConnect, onDomain }: { id: string; d: Pub
   const l = d.last
   const building = l?.state === 'building'
   const missing = d.secrets.missing
+  const about = (h: Target) => {
+    if (h === 'lovecode') return 'Free address, nothing to connect'
+    if (h === 'hook') return 'Builds what is on GitHub'
+    const it = d.hosts.find((x) => x.id === h)
+    if (it?.attention) return 'Needs to be connected again'
+    return it ? (it.connected ? (it.account ?? 'Connected') : 'Not connected yet') : 'Your own host'
+  }
   return (
     <div className="pop" role="dialog" aria-label="Publish">
       {l && (
@@ -107,68 +134,110 @@ function Panel({ id, d, busy, onAsk, onConnect, onDomain }: { id: string; d: Pub
         <div className="shipline">
           <Ic.Globe />
           <span>{bare(d.site.url)}</span>
+          <CopyUrl url={d.site.url} />
           <a href={d.site.url} target="_blank" rel="noreferrer">
             Visit
           </a>
         </div>
       )}
       {l?.state === 'live' && (l.hostId === 'lovecode' || l.hostId === 'vercel') && d.canPublish && (
-        <div className="gh">
-          <button type="button" className="btn wide" onClick={onDomain}>
-            {l.url && d.site?.url && bare(l.url) !== bare(d.site.url) ? 'Domains' : 'Connect your own domain'}
-          </button>
-        </div>
+        <button type="button" className="opt" onClick={() => onOpen('domain')}>
+          <Ic.Link />
+          <span>{l.url && d.site?.url && bare(l.url) !== bare(d.site.url) ? 'Domains' : l.hostId === 'lovecode' ? 'Address and own domain' : 'Use your own domain'}</span>
+        </button>
       )}
+      {l && !building && d.canPublish && <hr />}
       {!d.canPublish ? (
         !l && <p className="say">Only the person who started this task can publish it.</p>
       ) : building ? null : !host ? (
-        <div className="gh">
-          <p className="say">{d.needsServer ? `This app has its own server, so it needs a host that runs one, like Vercel.${d.canConnect ? '' : ' A workspace admin connects it under Integrations.'}` : d.canConnect ? 'Put this app on the web, in your own Vercel, Netlify or AWS account. You connect it once.' : 'No host is connected yet. A workspace admin connects one under Integrations.'}</p>
-          {d.canConnect && (
-            <button type="button" className="btn ink wide" onClick={onConnect}>
-              Connect a host
-            </button>
-          )}
-        </div>
+        <p className="say">{d.needsServer ? 'This app has its own server, so it needs a host that runs one, like Vercel.' : 'No host is connected yet.'} A workspace admin connects it under Integrations.</p>
       ) : (
-        <div className="gh">
+        <>
           {l?.state === 'failed' && (
-            <button type="button" className="btn ink wide" disabled={busy} onClick={() => onAsk(fixPrompt(l.host, d.agentPublishes))}>
-              {d.agentPublishes ? 'Let the agent fix and publish it' : 'Let the agent fix it'}
-            </button>
+            <div className="gh">
+              <button type="button" className="btn ink wide" disabled={busy} onClick={() => onAsk(fixPrompt(l.host, d.agentPublishes))}>
+                {d.agentPublishes ? 'Let the agent fix and publish it' : 'Let the agent fix it'}
+              </button>
+            </div>
           )}
-          {d.choices.length > 1 && (
-            <label>
-              <span>To</span>
-              <select value={host} onChange={(e) => setPicked(e.target.value)}>
-                {d.choices.map((h) => (
-                  <option key={h} value={h}>
-                    {h === 'hook' ? 'Your host (deploy hook)' : HOST_NAME[h]}
-                  </option>
-                ))}
-              </select>
-            </label>
+          {first && (
+            <div className="gh">
+              <label className="nm">
+                <span>Name</span>
+                <input value={name} maxLength={60} aria-label="The site’s name" onChange={(e) => setTyped(e.target.value)} />
+              </label>
+              <p className="say">Its web address is made from this.</p>
+            </div>
           )}
-          {missing.length > 0 && (
-            <p className="say">
-              {missing.join(', ')} {missing.length === 1 ? 'has' : 'have'} no live value yet, so that part won’t work on the site.{' '}
-              <Link to="/projects/$id" params={{ id: d.project!.id }}>
-                Add {missing.length === 1 ? 'it' : 'them'}
-              </Link>
-            </p>
-          )}
-          <button type="button" className={l?.state === 'failed' ? 'btn wide' : 'btn ink wide'} disabled={busy || publish.isPending} onClick={() => publish.mutate()}>
-            {l?.state === 'live' ? `Publish the latest to ${HOST_NAME[host]}` : l?.state === 'failed' ? 'Publish again' : `Publish to ${HOST_NAME[host]}`}
-          </button>
-          {publish.error && <p className="say bad">{publish.error.message}</p>}
-          <p className="say">{busy ? 'Ready as soon as the agent finishes.' : host === 'lovecode' && !l ? 'Free, on an address of its own. Anyone with the link can open it.' : host === 'hook' ? 'Your host builds what is on GitHub, so push first.' : l ? 'You can also just ask the agent to publish it.' : 'Anyone with the link can open it.'}</p>
+          <div className="lab" id={`to-${id}`}>
+            {l ? 'Publish the latest to' : 'Publish to'}
+          </div>
+          <div role="radiogroup" aria-labelledby={`to-${id}`}>
+            {all.map((h) => (
+              <button type="button" key={h} role="radio" aria-checked={h === host} className={h === host ? 'opt to on' : 'opt to'} onClick={() => onPick(h)}>
+                {GLYPH[h] ? <Gl id={GLYPH[h]} /> : h === 'lovecode' ? <span className="gl"><Ic.Globe /></span> : <Gl id="wh" />}
+                <span>
+                  {h === 'hook' ? 'Your host’s deploy hook' : targetName(h, d.customHosts)}
+                  <small>{about(h)}</small>
+                </span>
+                {h === host && <Ic.Check className="ck" />}
+              </button>
+            ))}
+          </div>
+          <div className="gh end">
+            {connected && missing.length > 0 && (
+              <p className="say">
+                {missing.join(', ')} {missing.length === 1 ? 'has' : 'have'} no live value yet, so that part won’t work on the site.{' '}
+                <Link to="/projects/$id" params={{ id: d.project!.id }}>
+                  Add {missing.length === 1 ? 'it' : 'them'}
+                </Link>
+              </p>
+            )}
+            {connected ? (
+              <button type="button" className={l?.state === 'failed' ? 'btn wide' : 'btn ink wide'} disabled={busy || publish.isPending || (first && !name.trim())} onClick={() => publish.mutate()}>
+                {publish.isPending ? 'Starting…' : l?.state === 'failed' ? 'Publish again' : 'Publish'}
+              </button>
+            ) : (
+              <button type="button" className="btn ink wide" onClick={() => onOpen(host as HostId)}>
+                Connect {HOST_NAME[host as HostId]}
+              </button>
+            )}
+            {publish.error && <p className="say bad">{publish.error.message}</p>}
+            <p className="say">{busy ? 'Ready as soon as the agent finishes.' : !connected ? 'Once, for all your projects. Then you publish from here, or ask the agent to.' : l ? 'You can also just ask the agent to publish it.' : 'Anyone with the link can open it.'}</p>
+          </div>
           {d.canConnect && (
-            <button type="button" className="btn wide" onClick={onConnect}>
-              {d.hosts.some((h) => h.connected) ? 'Another host' : 'Use Vercel, Netlify or AWS'}
-            </button>
+            <div className="foot">
+              <button type="button" onClick={() => onOpen('custom')}>
+                Add another host
+              </button>
+              <Link to="/integrations">Manage connections</Link>
+            </div>
           )}
-        </div>
+        </>
       )}
     </div>
+  )
+}
+
+function CopyUrl({ url }: { url: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      type="button"
+      className="iconbtn"
+      aria-label={copied ? 'Copied' : 'Copy the address'}
+      title={copied ? 'Copied' : 'Copy the address'}
+      onClick={() =>
+        void navigator.clipboard.writeText(url).then(
+          () => {
+            setCopied(true)
+            setTimeout(() => setCopied(false), 1500)
+          },
+          () => setCopied(false),
+        )
+      }
+    >
+      {copied ? <Ic.Check /> : <Ic.Copy />}
+    </button>
   )
 }

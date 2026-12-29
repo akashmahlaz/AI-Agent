@@ -60,7 +60,8 @@
 
 .lcw .brand a:not(:where(.kit *)) { display: contents; color: inherit; }
 .lcw .mark:not(:where(.kit *)) { width: 20px; height: 20px; border-radius: 6px; background: conic-gradient(from 200deg, #ff8a5c, #ff5c8a, #7a8cff, #ffb35c, #ff8a5c); box-shadow: inset 0 0 0 4.5px #fff6; flex: none; }
-.lcw .brand .x:not(:where(.kit *)) { margin-left: auto; color: var(--faint); display: none; }
+.lcw .brand .x:not(:where(.kit *)) { margin-left: auto; color: var(--faint); display: grid; }
+.lcw .brand .x:hover:not(:where(.kit *)) { color: var(--ink); }
 .lcw .newtask:not(:where(.kit *)) { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--line2); box-shadow: 0 1px 2px #0000000a; font-weight: 500; }
 .lcw .newtask kbd:not(:where(.kit *)) { margin-left: auto; font: 11px var(--mono); color: var(--faint); }
 .lcw .search:not(:where(.kit *)) { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; color: var(--faint); border-radius: 10px; margin-bottom: 6px; }
@@ -133,6 +134,12 @@
 .lcw .review:not(:where(.kit *)) { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line2); background: var(--card); font-weight: 500; }
 .lcw .a:not(:where(.kit *)) { color: var(--add); font: 12px var(--mono); }
 .lcw .d:not(:where(.kit *)) { color: var(--del); font: 12px var(--mono); }
+/* What only shows something is quiet; the code and Publish are the actions. */
+.lcw .top:not(:where(.kit *)) { gap: 8px; }
+.lcw .top .review:not(:where(.kit *)) { background: none; border-color: transparent; color: var(--soft); padding: 0 10px; }
+.lcw .top .review:hover:not(:where(.kit *)), .lcw .top .review[aria-pressed=true]:not(:where(.kit *)) { background: var(--hover); color: var(--ink); }
+.lcw .top .review + .save:not(:where(.kit *)) { margin-left: 4px; }
+.lcw .top .save > .pr[aria-expanded=true]:not(:where(.kit *)) { box-shadow: 0 0 0 3px var(--sel); }
 .lcw .review svg:not(:where(.kit *)) { color: var(--soft); }
 .lcw .review[aria-pressed=true]:not(:where(.kit *)) { background: var(--sel); }
 /* The design's Open PR buttons are links and keep the link underline. */
@@ -326,6 +333,29 @@
 .lcw .save .shipdot.no:not(:where(.kit *)) { background: var(--del); }
 .lcw .save .pr.calm:not(:where(.kit *)) { background: none; color: var(--ink); border: 1px solid var(--line2); }
 .lcw .save .pr.calm:hover:not(:where(.kit *)) { background: var(--hover); opacity: 1; }
+/* Where to publish: each host with what it needs. */
+.lcw .save .gl:not(:where(.kit *)) { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex: none; background: var(--chip); color: var(--soft); }
+.lcw .save .opt.to:not(:where(.kit *)) { padding: 7px 10px; }
+.lcw .save .opt.to > span:nth-child(2):not(:where(.kit *)) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lcw .save .opt.on:not(:where(.kit *)) { background: var(--sel); }
+.lcw .save .opt .ck:not(:where(.kit *)) { flex: none; }
+.lcw .save .gh.end:not(:where(.kit *)) { padding-top: 8px; }
+.lcw .save .nm:not(:where(.kit *)) { height: 36px; border-radius: 9px; background: var(--chip); padding-left: 10px; }
+.lcw .save .nm:focus-within:not(:where(.kit *)) { box-shadow: 0 0 0 1.5px var(--ink); }
+.lcw .save .nm input:not(:where(.kit *)) { flex: 1; padding-left: 0; background: none; }
+.lcw .save .wait:not(:where(.kit *)) { display: flex; align-items: center; gap: 8px; }
+.lcw .save .btn.ghosted:not(:where(.kit *)) { border-color: transparent; color: var(--soft); }
+.lcw .save .btn.ghosted:hover:not(:where(.kit *)) { background: var(--hover); }
+.lcw .save .shipline .iconbtn:not(:where(.kit *)) { width: 26px; height: 26px; flex: none; }
+.lcw .save .foot:not(:where(.kit *)) { display: flex; justify-content: space-between; gap: 12px; margin: 2px -6px -6px; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 12.5px; }
+.lcw .save .foot :is(a, button):not(:where(.kit *)) { color: var(--soft); }
+.lcw .save .foot :is(a, button):hover:not(:where(.kit *)) { color: var(--ink); }
+/* The agent asks for an account it doesn't have. */
+.lcw .connect:not(:where(.kit *)) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; border: 1px solid var(--line2); border-radius: 12px; background: var(--card); padding: 10px 12px; line-height: 1.45; }
+.lcw .connect > span:not(:where(.kit *)) { flex: 1; min-width: 180px; }
+.lcw .connect b:not(:where(.kit *)) { display: block; font-weight: 500; color: var(--ink); }
+.lcw .connect small:not(:where(.kit *)) { color: var(--soft); font-size: 12.5px; }
+.lcw .connect .btn:not(:where(.kit *)) { height: 32px; padding: 0 12px; border-radius: 9px; background: var(--ink); color: var(--bg); font-weight: 500; font-size: 13px; }
 .lcw .col.designing .save:not(:where(.kit *)) { display: none; }
 
 /* the New task page */

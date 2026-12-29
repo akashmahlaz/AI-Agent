@@ -2,12 +2,13 @@ import '@/app/ui-kit/kit.css'
 import { SetupFrame, SetupTop } from '@/app/setup-nav/setup-nav'
 import './integrations.css'
 import { Link } from '@tanstack/react-router'
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useWorkspaces } from '@/app/org/workspace'
 import { groupsQuery } from '@/app/org/api'
 import { githubReposQuery } from '@/lib/queries'
-import { cameBack, hostsQuery, type HostId } from '@/app/hosts/data'
+import { HOST_NAME, cameBackHost, hostsQuery, type CustomHost, type HostId } from '@/app/hosts/data'
+import { ConnectHost } from '@/app/hosts/connect-host'
 import { listen } from '@/lib/live'
 import { getUser } from '@/lib/api'
 import { connectGitHub } from '@/lib/github'
@@ -26,8 +27,6 @@ import { ConnectDialog, DisconnectDialog, RequestDialog } from './dialogs'
 // /integrations: the tools the team works in, connected through one gate.
 // The live gate, the directory, the manage sheet and the connect flows.
 // Live from the server (live.ts) once it answers; the design's sample until then.
-
-const HostDialog = lazy(() => import('@/app/hosts/host-dialog'))
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, reducedMotion() ? 0 : ms))
 
@@ -74,7 +73,7 @@ function Card({ x, flash, onAct }: { x: Integration; flash: boolean; onAct: (k: 
       </button>
     )
   const tag =
-    x.st === 'on' && x.scope ? (
+    x.st === 'on' && x.scope?.list.length ? (
       <span className="tag">
         {x.scope.list.length} {x.scope.lab.toLowerCase()}
       </span>
@@ -100,6 +99,33 @@ function Card({ x, flash, onAct }: { x: Integration; flash: boolean; onAct: (k: 
   )
 }
 
+/** A host of their own, started by its deploy address. */
+function OwnHost({ h, canEdit, onEdit }: { h: CustomHost; canEdit: boolean; onEdit: () => void }) {
+  return (
+    <article className="it on">
+      <div className="ih">
+        <Gl id="wh" />
+        <div>
+          <b>{h.name}</b>
+          <small>
+            <i />
+            Connected
+          </small>
+        </div>
+      </div>
+      <p>{h.liveUrl ? `Starts a deploy there. Live at ${h.liveUrl.replace(/^https?:\/\//, '')}.` : 'Starts a deploy there with the address you gave.'}</p>
+      <div className="if">
+        <span className="sp" />
+        {canEdit && (
+          <button type="button" className="btn sm" onClick={onEdit}>
+            Manage
+          </button>
+        )}
+      </div>
+    </article>
+  )
+}
+
 export function IntegrationsPage() {
   const [list, setList] = useState<Integration[]>(() => (import.meta.env.DEV ? structuredClone(INT) : blankList()))
   const [filt, setFilt] = useState<FilterId>('all')
@@ -120,17 +146,20 @@ export function IntegrationsPage() {
   const lq = useQuery({ ...gateQuery(ws), enabled: !!ws })
   const hq = useQuery({ ...hostsQuery(ws), enabled: !!ws })
   const [hostId, setHostId] = useState<HostId | null>(null)
-  // Back from Vercel's page.
-  const [back, setBack] = useState(false)
+  const [own, setOwn] = useState<{ existing?: CustomHost } | null>(null)
+  // Back from Vercel or Netlify OAuth.
+  const [backHost, setBackHost] = useState<'vercel' | 'netlify' | null>(null)
   useEffect(() => {
-    if (cameBack()) setBack(true)
+    const h = cameBackHost()
+    if (h) setBackHost(h)
   }, [])
-  const vercelOn = hq.data?.hosts.find((h) => h.id === 'vercel')?.connected
+  const backConnected = backHost ? hq.data?.hosts.find((h) => h.id === backHost)?.connected : undefined
   useEffect(() => {
-    if (!back || vercelOn === undefined) return
-    setBack(false)
-    toast(vercelOn ? 'Vercel is connected' : 'Vercel was not connected. Try once more.')
-  }, [back, vercelOn, toast])
+    if (!backHost || backConnected === undefined) return
+    const label = HOST_NAME[backHost]
+    setBackHost(null)
+    toast(backConnected ? `${label} is connected` : `${label} was not connected. Try once more.`)
+  }, [backHost, backConnected, toast])
   const gq = useQuery({ ...groupsQuery(ws), enabled: !!ws && wsNow?.kind === 'team' })
   const rq = useQuery({ ...githubReposQuery, enabled: !!ws && wsNow?.kind === 'personal' })
   const live = !!iq.data
@@ -166,8 +195,9 @@ export function IntegrationsPage() {
 
   const q = query.trim().toLowerCase()
   const shown = list.filter((x) => matches(x, filt) && (!q || `${x.n} ${x.what} ${CATS[x.cat]}`.toLowerCase().includes(q)))
-  const connected = list.filter((x) => x.st === 'on' || x.st === 'attn').length
-  const groups: Cat[] = filt === 'all' || filt === 'connected' ? (Object.keys(CATS) as Cat[]).filter((c) => shown.some((x) => x.cat === c)) : [filt]
+  const customs = (hq.data?.customHosts ?? []).filter((h) => !q || `${h.name} ${h.provider}`.toLowerCase().includes(q))
+  const connected = list.filter((x) => x.st === 'on' || x.st === 'attn').length + (hq.data?.customHosts?.length ?? 0)
+  const groups: Cat[] = filt === 'all' || filt === 'connected' ? (Object.keys(CATS) as Cat[]).filter((c) => shown.some((x) => x.cat === c) || (c === 'host' && customs.length > 0)) : [filt]
 
   const act = (x: Integration, k: 'manage' | 'connect' | 'soon') => {
     if (x.host) return hq.data?.canEdit ? setHostId(x.host) : toast('A workspace admin connects the hosts.')
@@ -218,12 +248,9 @@ export function IntegrationsPage() {
       <div className="shead">
         <h1>Integrations</h1>
         <p>
-          Connect the tools your team already works in. The agents never reach them from their sandbox, which stays offline. They ask, and{' '}
-          <span>{NAME}</span> acts for them, only within the permissions you set here. Every request is written to the audit log.
+          Connect an account once and every project can use it. Then press Publish in a task, or just tell the agent “put it live on Vercel”, and it does the rest.
         </p>
       </div>
-
-      <Gate script={gate?.script} seed={gate?.seed} on={live ? new Set(list.filter((x) => x.st === 'on' || x.st === 'attn').map((x) => x.id)) : undefined} />
 
       <div className="tools">
         <div className="seg" role="group" aria-label="Show">
@@ -243,7 +270,7 @@ export function IntegrationsPage() {
       </div>
 
       <div className="content" style={{ gap: 26 }}>
-        {!shown.length ? (
+        {!groups.length || (filt !== 'host' && !shown.length && !customs.length) ? (
           <div className="card">
             <div className="emptybox">
               <b>No integration called “{q}” yet</b>
@@ -262,6 +289,7 @@ export function IntegrationsPage() {
           groups.map((c) => (
             <section key={c} className="cat">
               <h2>{CATS[c]}</h2>
+              {c === 'host' && <p className="why">Our own free address needs no account. Connect these to publish to your own.</p>}
               <div className="grid">
                 {shown
                   .filter((x) => x.cat === c)
@@ -273,25 +301,61 @@ export function IntegrationsPage() {
                       onAct={(k) => act(x, k)}
                     />
                   ))}
+                {c === 'host' && customs.map((h) => <OwnHost key={h.id} h={h} canEdit={!!hq.data?.canEdit} onEdit={() => setOwn({ existing: h })} />)}
+                {c === 'host' && filt !== 'connected' && (
+                  <article className="it off">
+                    <div className="ih">
+                      <Gl id="wh" />
+                      <div>
+                        <b>Any other host</b>
+                        <small>
+                          <i />
+                          Render, Railway, Coolify, your server
+                        </small>
+                      </div>
+                    </div>
+                    <p>Add the address your host gives to start a deploy, and publish there the same way.</p>
+                    <div className="if">
+                      <span className="sp" />
+                      <button type="button" className="btn sm" onClick={() => (hq.data?.canEdit ? setOwn({}) : toast('A workspace admin adds hosts.'))}>
+                        Add a host
+                      </button>
+                    </div>
+                  </article>
+                )}
               </div>
             </section>
           ))
         )}
+
+        {filt === 'all' && !q && (
+          <section className="cat">
+            <h2>How the agents reach them</h2>
+            <p className="why">
+              Agents never hold your keys and their sandbox stays offline. They ask, and {NAME} acts for them, only within the permissions you set here. Every request is in the audit log.
+            </p>
+            <Gate script={gate?.script} seed={gate?.seed} on={live ? new Set(list.filter((x) => x.st === 'on' || x.st === 'attn').map((x) => x.id)) : undefined} />
+          </section>
+        )}
       </div>
 
-      {hostId && (
-        <Suspense fallback={null}>
-          <HostDialog
-            host={hostId}
-            hosts={hq.data?.hosts ?? []}
-            onClose={() => setHostId(null)}
-            onDone={(m) => {
-              doFlash(hostId)
-              setHostId(null)
-              toast(m)
-            }}
-          />
-        </Suspense>
+      {(hostId || own) && (
+        <ConnectHost
+          host={hostId ?? undefined}
+          custom={!!own}
+          existing={own?.existing}
+          hosts={hq.data?.hosts ?? []}
+          onClose={() => {
+            setHostId(null)
+            setOwn(null)
+          }}
+          onDone={(m) => {
+            if (hostId) doFlash(hostId)
+            setHostId(null)
+            setOwn(null)
+            toast(m)
+          }}
+        />
       )}
       <Sheet
         x={sheetX}

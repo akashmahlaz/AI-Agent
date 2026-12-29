@@ -132,6 +132,13 @@ async fn find(state: &AppState, auth: &perm::Authed, m: &Member, id: Uuid) -> Ap
 pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<Value>> {
     let (auth, m) = me(&state, &headers).await?;
     let repos = sync(&state, &m).await?;
+    // The first message isn't a name.
+    let raw: Vec<(Uuid, String)> = sqlx::query_as("select p.id, c.title from projects p join conversations c on c.id = p.conversation_id where p.workspace_id = $1 and c.user_id = $2 and p.repo is null and p.name = left(c.title, 80)").bind(m.workspace_id).bind(auth.user_id).fetch_all(&state.db).await?;
+    let short: Vec<(Uuid, String)> = raw.into_iter().map(|(id, t)| (id, hosts::naming::of_request(&t), t)).filter(|(_, s, t)| s != t).map(|(id, s, _)| (id, s)).collect();
+    if !short.is_empty() {
+        let (ids, names): (Vec<Uuid>, Vec<String>) = short.into_iter().unzip();
+        sqlx::query("update projects p set name = n.name from unnest($1::uuid[], $2::text[]) n(id, name) where p.id = n.id").bind(&ids).bind(&names).execute(&state.db).await?;
+    }
     let rows = sqlx::query(
         "select p.*, t.n, t.busy, t.ready, t.title as last_title, coalesce(t.at, p.created_at) as at
            from projects p
@@ -436,6 +443,31 @@ pub async fn of_task(db: &PgPool, task: Uuid) -> sqlx::Result<Option<Ref>> {
     .fetch_optional(db)
     .await?;
     Ok(row.map(|r| Ref { id: r.get("id"), workspace: r.get("workspace_id"), name: r.get("name"), repo: r.get("repo"), team: r.get("team") }))
+}
+
+/// What to call a project: the name somebody gave it or, while it still has
+/// the first message for a name, what the app calls itself.
+pub async fn better_name(db: &PgPool, p: &Ref, root: &std::path::Path) -> sqlx::Result<String> {
+    let title: Option<String> = sqlx::query_scalar("select c.title from projects p join conversations c on c.id = p.conversation_id where p.id = $1 and p.repo is null").bind(p.id).fetch_optional(db).await?;
+    let Some(title) = title else { return Ok(p.name.clone()) };
+    let short = hosts::naming::of_request(&title);
+    if p.name != title.chars().take(80).collect::<String>() && p.name != short {
+        return Ok(p.name.clone());
+    }
+    let root = root.to_path_buf();
+    Ok(tokio::task::spawn_blocking(move || hosts::naming::of_app(&root)).await.ok().flatten().unwrap_or(short))
+}
+
+/// Gives the project its name before it goes live.
+pub async fn settle_name(db: &PgPool, p: &Ref, root: &std::path::Path, given: Option<&str>) -> sqlx::Result<String> {
+    let name = match given.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => n.chars().take(80).collect(),
+        None => better_name(db, p, root).await?,
+    };
+    if name != p.name {
+        sqlx::query("update projects set name = $2 where id = $1").bind(p.id).bind(&name).execute(db).await?;
+    }
+    Ok(name)
 }
 
 /// Where a project is live, as last seen.

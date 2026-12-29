@@ -10,8 +10,8 @@ export type Glyph = 'gh' | 'gl2' | 'sl' | 'tm' | 'li' | 'ji' | 'se' | 'dd' | 'pd
 export type Status = 'on' | 'off' | 'attn' | 'soon'
 
 export const CATS: Record<Cat, string> = {
-  code: 'Source code',
-  host: 'Publishing',
+  host: 'Where your apps go live',
+  code: 'Code',
   chat: 'Chat',
   issues: 'Issues',
   mon: 'Monitoring and on-call',
@@ -121,7 +121,7 @@ export const INT: Integration[] = [
 
 export type FilterId = 'all' | 'connected' | Cat
 export const FILTS: [FilterId, string][] = [
-  ['all', 'All'], ['connected', 'Connected'], ['code', 'Code'], ['host', 'Publishing'], ['chat', 'Chat'], ['issues', 'Issues'], ['mon', 'Monitoring'], ['id', 'Identity'], ['other', 'Other'],
+  ['all', 'All'], ['connected', 'Connected'], ['host', 'Hosting'], ['code', 'Code'], ['chat', 'Chat'], ['issues', 'Issues'], ['mon', 'Monitoring'], ['id', 'Identity'], ['other', 'Other'],
 ]
 export const matches = (x: Integration, f: FilterId) => f === 'all' || (f === 'connected' ? x.st === 'on' || x.st === 'attn' : x.cat === f)
 

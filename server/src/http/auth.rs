@@ -665,15 +665,14 @@ pub async fn github_oauth_start(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<GithubOAuthStartQuery>,
-) -> AppResult<(HeaderMap, Redirect)> {
+) -> AppResult<Redirect> {
     let token = query
         .token
         .as_deref()
         .or_else(|| token_from_headers(&headers))
         .ok_or(AppError::Unauthorized)?;
     let user_id = super::session::check(&state, token).await?.user_id;
-    let (cookie, url) = super::github_app::start(&state, user_id)?;
-    Ok((cookie, Redirect::temporary(&url)))
+    Ok(Redirect::temporary(&super::github_app::start(&state, user_id, None)?))
 }
 
 #[derive(Deserialize)]

@@ -109,17 +109,29 @@ function Task({ id }: { id: string }) {
     }
   }, [changes])
 
-  // Escape closes the open panel before it can stop the running reply.
+  // Remember the last open side panel so Cmd/Ctrl+\ can toggle it back.
+  const lastPanel = useRef<'review' | 'files' | 'preview' | 'thread'>('preview')
   useEffect(() => {
-    if (!panel) return
+    if (panel) lastPanel.current = panel
+  }, [panel])
+
+  // Escape closes the open panel before it can stop the running reply.
+  // Cmd/Ctrl+\ toggles the active side panel (preview, review, files, or thread).
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
-      e.preventDefault()
-      setPanel(null)
+      if (e.key === 'Escape' && panel && !e.defaultPrevented) {
+        e.preventDefault()
+        setPanel(null)
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === '\\' && !dm.open) {
+        e.preventDefault()
+        setPanel((p) => (p ? null : lastPanel.current))
+      }
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
-  }, [panel])
+  }, [panel, dm.open])
 
   // Replaces all but the last 8 messages with a summary. The server streams
   // progress; only the end result matters here.
