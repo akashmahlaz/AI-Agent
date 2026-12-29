@@ -649,6 +649,19 @@ fn to_responses_tools(tools: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+/// Text and pictures as the Responses API names them.
+fn responses_parts(content: &Value) -> Value {
+    let Some(parts) = content.as_array() else { return content.clone() };
+    parts
+        .iter()
+        .map(|p| match p["type"].as_str() {
+            Some("text") => serde_json::json!({ "type": "input_text", "text": p["text"] }),
+            Some("image_url") => serde_json::json!({ "type": "input_image", "image_url": p.pointer("/image_url/url") }),
+            _ => p.clone(),
+        })
+        .collect()
+}
+
 fn to_responses_input(messages: &[ChatMessage]) -> (Option<String>, Vec<Value>) {
     let mut instructions = None;
     let mut input = Vec::new();
@@ -672,7 +685,7 @@ fn to_responses_input(messages: &[ChatMessage]) -> (Option<String>, Vec<Value>) 
                     if !is_empty {
                         input.push(serde_json::json!({
                             "role": message.role,
-                            "content": value,
+                            "content": responses_parts(value),
                         }));
                     }
                 }

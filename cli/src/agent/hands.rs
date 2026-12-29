@@ -315,7 +315,7 @@ fn visible(s: &str) -> String {
 }
 
 /// The person's own shell environment, for what they said yes to.
-fn open_shell(command: &str, cwd: &Path) -> Command {
+pub fn open_shell(command: &str, cwd: &Path) -> Command {
     let mut c = Command::new("/bin/sh");
     c.arg("-c").arg(command).current_dir(cwd).env("TERM", "dumb").env("NO_COLOR", "1").env("GIT_TERMINAL_PROMPT", "0").env("PAGER", "cat");
     c

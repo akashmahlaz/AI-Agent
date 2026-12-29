@@ -189,6 +189,8 @@ pub enum Act {
     Ran { test: bool, counts: Option<(i32, i32)>, ok: bool, at: Option<(String, usize, String)> },
     Ask { question: String, command: Vec<String>, aside: String },
     Done { headline: String, says: Vec<(String, String)>, long: Option<String> },
+    /// What came of a command the person ran.
+    Own { ok: bool, long: String },
     /// It can't go on, or waits for the model.
     Trouble { headline: String, why: String, waits: bool },
 }
@@ -229,6 +231,8 @@ pub struct World {
     pub light: Light,
     pub said: String,
     pub said_at: f32,
+    /// What was said before, by the agent and by you.
+    pub log: Vec<(bool, String)>,
     pub fact: Fact,
     pub t: f32,
     /// How quickly the light's heart beats.
@@ -261,6 +265,7 @@ impl World {
             light: Light { x: 18.0, y: 4.0, tx: 18.0, ty: 4.0, mood: 0.0 },
             said: String::new(),
             said_at: 0.0,
+            log: vec![],
             fact: Fact::None,
             t: 0.0,
             beat: 1.0,
@@ -307,10 +312,23 @@ impl World {
     }
 
     /// The person spoke or the work goes on: what was finished no longer is.
-    pub fn again(&mut self) {
+    pub fn again(&mut self, words: &str) {
         (self.done, self.long, self.ask) = (false, None, None);
         self.fact = Fact::None;
+        if !self.said.is_empty() {
+            let was = std::mem::take(&mut self.said);
+            self.log.push((false, was));
+        }
+        self.heard(words);
         self.say("Let me *look.*".to_owned());
+    }
+
+    /// The person's own words, among what was said.
+    pub fn heard(&mut self, text: &str) {
+        self.log.push((true, text.to_owned()));
+        if self.log.len() > 60 {
+            self.log.remove(0);
+        }
     }
 
     /// Forgets what was still to be shown (the person stopped the agent).
@@ -352,6 +370,10 @@ impl World {
 
     fn say(&mut self, text: String) {
         if text != self.said {
+            if !self.said.is_empty() {
+                let was = std::mem::take(&mut self.said);
+                self.log.push((false, was));
+            }
             self.said = text;
             self.said_at = self.t;
         }
@@ -446,11 +468,10 @@ impl World {
     /// Begins to show one thing the agent did.
     fn start(&mut self, a: Act) {
         let hurry = self.hurry();
-        if let Some(f) = self.unsaved.map(|i| &self.files[i].path) {
-            if !matches!(&a, Act::Write { path, .. } | Act::Near { path, .. } if path == f) {
+        if let Some(f) = self.unsaved.map(|i| &self.files[i].path)
+            && !matches!(&a, Act::Write { path, .. } | Act::Near { path, .. } if path == f) {
                 self.unwrite();
             }
-        }
         match a {
             Act::Say(s) => {
                 self.say(s);
@@ -534,6 +555,11 @@ impl World {
                     None if self.touched().is_empty() => Fact::None,
                     None => Fact::Text("No tests ran on this.".to_owned()),
                 };
+            }
+            Act::Own { ok, long } => {
+                self.say(if ok { "There you *are.*" } else { "It did not *work.*" }.to_owned());
+                self.long = Some(long);
+                self.done = true;
             }
             Act::Trouble { headline, why, waits } => {
                 self.say(headline);

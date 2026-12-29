@@ -1,16 +1,16 @@
 //! The terminal as a sheet of cells. A cell has one character, one text
-//! colour and one background; an empty cell can show two colours (▀), and big
-//! letters are cut from block characters, two colours a cell. Each frame only
-//! the cells that changed are sent.
+//! colour and one background; an empty cell can show two colours (▀). Big
+//! letters and pictures lie over the cells (pictures.rs). Each frame only the
+//! cells that changed are sent.
 
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 use unicode_width::UnicodeWidthChar;
 
-use crate::glyphs::Dots;
 use crate::letters::Letter;
-use crate::light::grain;
+use crate::light::{grain, smooth};
+use crate::pictures::Pictures;
 
 pub type Rgb = [f32; 3];
 
@@ -38,14 +38,13 @@ pub struct Cell {
     pub bold: bool,
     pub a: f32,
     pub bg: Option<Rgb>,
-    /// A piece of a big letter.
-    pub bits: u8,
-    pub big: Rgb,
+    /// A letter of the code, which makes way for words.
+    pub code: bool,
     /// The right half of a wide character.
     tail: bool,
 }
 
-const EMPTY: Cell = Cell { ch: '\0', fg: [0.0; 3], bold: false, a: 1.0, bg: None, bits: 0, big: [0.0; 3], tail: false };
+const EMPTY: Cell = Cell { ch: '\0', fg: [0.0; 3], bold: false, a: 1.0, bg: None, code: false, tail: false };
 
 /// What a cell looks like on the terminal.
 #[derive(Clone, Copy, PartialEq)]
@@ -63,18 +62,28 @@ const NOTHING: Shown = Shown { ch: '\0', fg: [0; 3], bg: [0; 3], bold: false };
 pub enum Click {
     Key(super::window::Key),
     File(usize),
+    /// A row of the list that is open.
+    Row(usize),
+    /// A word of the row under the input.
+    Chip(usize),
+    Effort(usize),
+    Input,
 }
 
 pub struct Screen {
     pub cols: i32,
     pub rows: i32,
-    pub dots: Dots,
     depth: Depth,
+    /// What the terminal can lay over its cells, if it can.
+    pub over: Option<Pictures>,
     /// The light, two samples a cell: its upper half, then its lower.
     pub glow: Vec<Rgb>,
     /// How brightly each cell is lit, for the words in it.
     pub lum: Vec<f32>,
     pub cells: Vec<Cell>,
+    /// Where words stand, 0 to 1: the light steps back from there.
+    cov: Vec<f32>,
+    need: Vec<f32>,
     pub hits: Vec<(i32, i32, i32, i32, Click)>,
     shown: Vec<Shown>,
     out: Vec<u8>,
@@ -85,8 +94,8 @@ pub struct Screen {
 }
 
 impl Screen {
-    pub fn new(cols: u16, rows: u16, dots: Dots, depth: Depth) -> Self {
-        let mut s = Screen { cols: 0, rows: 0, dots, depth, glow: vec![], lum: vec![], cells: vec![], hits: vec![], shown: vec![], out: vec![], slack: 1, slow: 0.0 };
+    pub fn new(cols: u16, rows: u16, over: Option<Pictures>, depth: Depth) -> Self {
+        let mut s = Screen { cols: 0, rows: 0, depth, over, glow: vec![], lum: vec![], cells: vec![], cov: vec![], need: vec![], hits: vec![], shown: vec![], out: vec![], slack: 1, slow: 0.0 };
         s.size(cols, rows);
         s
     }
@@ -98,11 +107,25 @@ impl Screen {
         self.lum = vec![0.0; n];
         self.cells = vec![EMPTY; n];
         self.shown = vec![NOTHING; n];
+        self.cov = vec![0.0; n];
+        self.need = vec![0.0; n];
+        if let Some(o) = &mut self.over {
+            o.resized(cols, rows);
+        }
+    }
+
+    /// How many times taller than wide a cell is.
+    pub fn tall(&self) -> f32 {
+        self.over.as_ref().map_or(2.1, |o| o.cell.1 as f32 / o.cell.0 as f32)
     }
 
     pub fn clear(&mut self) {
         self.cells.fill(EMPTY);
         self.hits.clear();
+        self.cov.fill(0.0);
+        if let Some(o) = &mut self.over {
+            o.begin();
+        }
     }
 
     fn at(&self, x: i32, y: i32) -> Option<usize> {
@@ -123,21 +146,41 @@ impl Screen {
         if w == 0 || (w == 2 && self.at(x + 1, y).is_none()) {
             return w;
         }
-        if let Some(c) = self.cell(x, y) {
-            *c = Cell { ch, fg, a, bold, ..EMPTY };
+        if let Some(i) = self.at(x, y) {
+            self.cells[i] = Cell { ch, fg, a, bold, ..EMPTY };
+            self.cov[i] = 1.0;
         }
-        if w == 2 {
-            if let Some(c) = self.cell(x + 1, y) {
-                *c = Cell { tail: true, ..EMPTY };
+        if w == 2
+            && let Some(i) = self.at(x + 1, y) {
+                self.cells[i] = Cell { tail: true, ..EMPTY };
+                self.cov[i] = 1.0;
             }
-        }
         w
     }
 
+    /// Writes a letter of the code: the light doesn't step back for it.
+    pub fn faint(&mut self, x: i32, y: i32, ch: char, fg: Rgb, a: f32, bold: bool) {
+        let w = ch.width().unwrap_or(0) as i32;
+        if w == 0 || (w == 2 && self.at(x + 1, y).is_none()) {
+            return;
+        }
+        if let Some(c) = self.cell(x, y) {
+            *c = Cell { ch, fg, a, bold, code: true, ..EMPTY };
+        }
+        if w == 2
+            && let Some(c) = self.cell(x + 1, y) {
+                *c = Cell { tail: true, ..EMPTY };
+            }
+    }
+
     /// Writes text and returns where it ended.
-    pub fn put(&mut self, mut x: i32, y: i32, text: &str, fg: Rgb) -> i32 {
+    pub fn put(&mut self, x: i32, y: i32, text: &str, fg: Rgb) -> i32 {
+        self.write(x, y, text, fg, false)
+    }
+
+    pub fn write(&mut self, mut x: i32, y: i32, text: &str, fg: Rgb, bold: bool) -> i32 {
         for ch in text.chars() {
-            x += if ch == ' ' { 1 } else { self.set(x, y, ch, fg, 1.0, false) };
+            x += if ch == ' ' { 1 } else { self.set(x, y, ch, fg, 1.0, bold) };
         }
         x
     }
@@ -150,31 +193,89 @@ impl Screen {
         self.hits.iter().rev().find(|h| x >= h.0 && x < h.0 + h.2 && y >= h.1 && y < h.1 + h.3).map(|h| h.4)
     }
 
-    /// Big letters. `reveal` is how far they have been written.
-    pub fn big(&mut self, x: i32, y: i32, map: &Letter, fg: impl Fn(f32) -> Rgb, a: f32, reveal: f32) {
-        for j in 0..map.rows {
-            for i in 0..map.cols {
-                let k = (j * map.cols + i) as usize;
-                if map.bits[k] == 0 || map.col[k] > reveal {
-                    continue;
-                }
-                let lit = self.lit(x + i, y + j);
-                if let Some(c) = self.cell(x + i, y + j) {
-                    *c = Cell { bits: map.bits[k], big: fg(lit), a: a * ((reveal - map.col[k]) / 6.0).clamp(0.0, 1.0), ..EMPTY };
+    /// The place something stands on: the light steps back from it, and code
+    /// makes way.
+    pub fn quiet(&mut self, x: i32, y: i32, w: i32, h: i32, v: f32) {
+        for j in y.max(0)..(y + h).min(self.rows) {
+            for i in x.max(0)..(x + w).min(self.cols) {
+                let k = (j * self.cols + i) as usize;
+                self.cov[k] = self.cov[k].max(v);
+                if self.cells[k].code && v > 0.6 {
+                    self.cells[k] = EMPTY;
                 }
             }
         }
     }
 
-    /// Clears the code from behind words, so they can be read.
-    pub fn blank(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        for j in y..y + h {
-            for i in x..x + w {
-                if let Some(c) = self.cell(i, j) {
-                    if c.bits == 0 {
-                        *c = EMPTY;
-                    }
-                }
+    /// Big letters, one picture a word. `seen` is how many words are there.
+    pub fn big(&mut self, x: i32, y: i32, l: &Letter, ink: Rgb, seen: f32, a: f32) {
+        if seen > -1.0 {
+            let v = ((seen + 1.0) / 2.0).clamp(0.0, 1.0) * (a * 2.0).clamp(0.0, 1.0);
+            for (i, wide) in l.lines.iter().enumerate() {
+                let last = i + 1 == l.lines.len();
+                self.quiet(x, y + i as i32 * l.lh, wide.ceil() as i32, l.lh + i32::from(last), v);
+            }
+        }
+        let (cols, rows) = (self.cols, self.rows);
+        let Some(over) = &mut self.over else { return };
+        for (i, w) in l.words.iter().enumerate() {
+            let a = a * (seen - i as f32).clamp(0.0, 1.0);
+            if a > 0.0 {
+                over.word(w, l, x, y, ink, a, (cols, rows));
+            }
+        }
+    }
+
+    /// Wherever words stand, the light behind them is kept low enough to read
+    /// them easily (ink 11 to 1, small words 4.5 to 1), and code makes way.
+    pub fn settle(&mut self, dark: bool, base: Rgb) {
+        let (cols, rows) = (self.cols as usize, self.rows as usize);
+        let li = |v: f32| (v / 255.0).powf(2.2);
+        let lum = |g: Rgb| 0.2126 * li(g[0]) + 0.7152 * li(g[1]) + 0.0722 * li(g[2]);
+        for i in 0..self.cov.len() {
+            self.need[i] = 0.0;
+            if self.cov[i] > 0.0 {
+                let (a, b) = (lum(self.glow[i * 2]), lum(self.glow[i * 2 + 1]));
+                let l = if dark { a.max(b) } else { a.min(b) };
+                let n = if dark { ((l / 0.028).ln() * 0.4545).max(0.0) } else { ((0.78 - l) / (0.98 - l)).clamp(0.0, 1.0) };
+                self.need[i] = if n.is_finite() { n * self.cov[i] } else { 0.0 };
+            }
+        }
+        // It fades out from the words, further to the sides than up and down.
+        let (need, cov) = (&mut self.need, &mut self.cov);
+        let mut from = |i: usize, side: Option<usize>, over: Option<usize>| {
+            if let Some(s) = side {
+                need[i] = need[i].max(need[s] * 0.94);
+                cov[i] = cov[i].max(cov[s] - 0.05);
+            }
+            if let Some(o) = over {
+                need[i] = need[i].max(need[o] * 0.87);
+                cov[i] = cov[i].max(cov[o] - 0.12);
+            }
+        };
+        for y in 0..rows {
+            for x in 0..cols {
+                let i = y * cols + x;
+                from(i, (x > 0).then(|| i - 1), (y > 0).then(|| i - cols));
+            }
+        }
+        for y in (0..rows).rev() {
+            for x in (0..cols).rev() {
+                let i = y * cols + x;
+                from(i, (x + 1 < cols).then(|| i + 1), (y + 1 < rows).then(|| i + cols));
+            }
+        }
+        for i in 0..self.cov.len() {
+            if self.cells[i].code && self.cov[i] > 0.7 {
+                self.cells[i].a *= 1.0 - smooth(0.72, 0.97, self.cov[i]);
+            }
+            let v = self.need[i];
+            if v < 0.004 {
+                continue;
+            }
+            let f = (-v).exp();
+            for g in &mut self.glow[i * 2..i * 2 + 2] {
+                *g = if dark { g.map(|c| c * f) } else { mix(*g, base, v) };
             }
         }
     }
@@ -185,9 +286,7 @@ impl Screen {
         let one = c.bg.unwrap_or_else(|| mix(top, low, 0.5));
         let (x, y) = (i as i32 % self.cols, i as i32 / self.cols);
         let to = |c: Rgb, s: i32| self.colour(c, x, y * 2 + s);
-        if c.bits != 0 {
-            Shown { ch: self.dots.glyph(c.bits), fg: to(mix(one, c.big, c.a), 0), bg: to(one, 0), bold: false }
-        } else if c.ch != '\0' {
+        if c.ch != '\0' {
             let fg = if c.a < 1.0 { mix(one, c.fg, c.a) } else { c.fg };
             Shown { ch: c.ch, fg: to(fg, 0), bg: to(one, 0), bold: c.bold }
         } else if c.bg.is_some() {
@@ -234,6 +333,7 @@ impl Screen {
         let near = |a: [u8; 3], b: [u8; 3]| (0..3).all(|i| (i16::from(a[i]) - i16::from(b[i])).abs() <= slack);
         let (mut fg, mut bg, mut bold) = (None, None, false);
         let mut pen: Option<usize> = None;
+        let mut over = self.over.take();
         for i in 0..self.cells.len() {
             if self.cells[i].tail {
                 // The wide character on its left covers this one.
@@ -265,8 +365,15 @@ impl Screen {
             let mut buf = [0u8; 4];
             self.out.extend_from_slice(now.ch.encode_utf8(&mut buf).as_bytes());
             self.shown[i] = now;
+            if let Some(o) = &mut over {
+                o.wiped(x, y);
+            }
             pen = Some(i + if wide { 2 } else { 1 });
         }
+        if let Some(o) = &mut over {
+            o.lay(&mut self.out);
+        }
+        self.over = over;
         if self.out.len() == begun {
             return Ok(());
         }

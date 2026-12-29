@@ -10,9 +10,24 @@ cd your/project
 love
 ```
 
-The first start asks for an API key (OpenRouter, Anthropic or OpenAI). It is
-kept in `~/.config/lovecode/config.json`, which only you can read. `love --help`
-lists the rest.
+The first start brings you a model: sign in to OpenRouter in your browser, use
+a key that is already in your shell, paste one, or pick a model that runs on
+this computer with Ollama or LM Studio. `/connect` adds more later. On a Mac
+keys rest in the Keychain; elsewhere in `~/.config/lovecode/config.json`,
+which only you can read. `love --help` lists the rest.
+
+A model on this computer needs room for a whole task. Ollama gives it little
+by itself, so start it with `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`.
+
+## Your line
+
+| Type | What it does |
+| --- | --- |
+| `/` | Every command: connect, model, new, permissions, review, cloud, init, copy |
+| `@` | Points at a file, and shows its first lines |
+| `!command` | Runs it yourself; the agent sees what came out |
+| tab | The row under it: branch, model and effort, how freely, files |
+| ctrl+v, or drop a file | Shows it a picture |
 
 ## Keys
 
@@ -25,6 +40,7 @@ lists the rest.
 | ctrl+g | Send the work to the cloud |
 | ctrl+z | Put everything back |
 | alt+enter, ctrl+j | A new line in your message |
+| ctrl+o | Opens the page a key is made on |
 | ctrl+c | Leave |
 
 ## How freely it works
@@ -53,13 +69,17 @@ it once.
 - `src/agent/mod.rs` compiles in the server's own files (`server/src/agent`):
   the model clients, the file tools, the edits, the sandbox, the test counts
   and the rules for when work is done. A fix there is a fix here.
-- `src/light.rs`, `letters.rs`, `screen.rs`: the light, the serif cut into
-  block characters, and the cells sent to the terminal.
+- `src/light.rs`, `screen.rs`: the light, and the cells sent to the terminal.
+  The light steps back from wherever words stand, so they can be read.
+- `src/letters.rs`, `pictures.rs`: the serif, set as pictures over the cells.
+- `src/providers.rs`, `keys.rs`, `config.rs`: who can think, and their keys.
 - `src/world.rs`: shows what the agent did, one thing after another.
-- `src/window.rs`: the views, keys and words.
+- `src/window/`: the views, keys and words; its lists; and `/connect`.
+- `src/reach.rs`: what the window asks for that takes a while.
 
-Ghostty, Kitty and foot draw the letters exactly as designed (2 × 4 dots a
-cell). Others get 2 × 3 or 2 × 2; `LOVE_LETTERS=octant`, `sextant` or
-`quadrant` decides it by hand. Below 24-bit colour the light comes in steps.
+Ghostty, Kitty, WezTerm and iTerm2 show the real letters, by the Kitty
+graphics protocol; love asks the terminal whether it can. Others get the same
+words in their own font, bold. `LOVE_LETTERS=plain` keeps to that by hand.
+Below 24-bit colour the light comes in steps.
 
 The letters are Instrument Serif (`fonts/`, SIL Open Font License).

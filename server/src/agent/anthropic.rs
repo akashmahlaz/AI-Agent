@@ -103,10 +103,13 @@ fn to_anthropic_messages(messages: &[ChatMessage]) -> Value {
                                         .pointer("/image_url/url")
                                         .and_then(|u| u.as_str())
                                         .unwrap_or("");
-                                    json!({
-                                        "type": "image",
-                                        "source": { "type": "url", "url": url },
-                                    })
+                                    // A picture that comes along in the message.
+                                    let inline = url.strip_prefix("data:").and_then(|d| d.split_once(";base64,"));
+                                    let source = match inline {
+                                        Some((kind, data)) => json!({ "type": "base64", "media_type": kind, "data": data }),
+                                        None => json!({ "type": "url", "url": url }),
+                                    };
+                                    json!({ "type": "image", "source": source })
                                 } else {
                                     // Pass through {type:"text",text} and any
                                     // other already-Anthropic-shaped parts.
@@ -155,6 +158,18 @@ fn anthropic_thinking_budget(level: Option<&str>) -> Option<u32> {
     }
 }
 
+/// Claude 4.6 and later, by the version in the name: `claude-sonnet-5-6`,
+/// `claude-opus-4.8`, `claude-sonnet-5`.
+fn takes_effort(model: &str) -> bool {
+    let name = model.to_ascii_lowercase();
+    let Some((_, rest)) = name.split_once("claude-") else { return false };
+    let mut parts = rest.split(['-', '.', '@']).skip_while(|p| p.parse::<u32>().is_err()).map_while(|p| p.parse::<u32>().ok());
+    // `claude-3-5-sonnet` and a date after the version are older names.
+    let major = parts.next().unwrap_or(0);
+    let minor = parts.next().filter(|m| *m < 100).unwrap_or(0);
+    major < 100 && (major, minor) >= (4, 6)
+}
+
 /// The same against an Anthropic-compatible endpoint: `base` is its base
 /// URL (…/v1), `auth_header` the header its key goes in (x-api-key when
 /// None; Authorization sends a Bearer token).
@@ -182,7 +197,14 @@ pub async fn stream_chat_at(
         "anthropic_stream_start"
     );
 
-    let thinking_budget = anthropic_thinking_budget(reasoning_level);
+    // From Claude 4.6 on a model decides itself how long it thinks, within an
+    // effort; it refuses a budget.
+    let effort = reasoning_level.filter(|_| takes_effort(model)).map(|l| match l.to_ascii_lowercase().as_str() {
+        "low" => "low",
+        "high" => "high",
+        _ => "medium",
+    });
+    let thinking_budget = if takes_effort(model) { None } else { anthropic_thinking_budget(reasoning_level) };
     let mut max_tokens = super::openai::claude_max_tokens(model, super::openai::draws_pages(tools));
     if let Some(budget) = thinking_budget {
         // Anthropic requires max_tokens > thinking.budget_tokens.
@@ -202,6 +224,10 @@ pub async fn stream_chat_at(
     if !tools.is_empty() {
         body["tools"] = to_anthropic_tools(tools);
         body["tool_choice"] = json!({ "type": "auto" });
+    }
+    if let Some(effort) = effort.filter(|_| reasoning_level != Some("none")) {
+        body["thinking"] = json!({ "type": "adaptive" });
+        body["output_config"] = json!({ "effort": effort });
     }
     if let Some(budget) = thinking_budget {
         body["thinking"] = json!({ "type": "enabled", "budget_tokens": budget });

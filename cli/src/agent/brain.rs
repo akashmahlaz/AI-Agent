@@ -11,18 +11,21 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use futures::{Stream, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
 use super::context::{self, Cut};
-use super::hands::{Hands, failed};
+use super::files;
+use super::hands::{Hands, failed, open_shell};
 use super::keep_going::{Did, Ending, Patience, Stale, Watch};
 use super::openai::{self, ChatMessage, OpenAiEvent, ToolCall};
-use super::{anthropic, counts, model_facts, redact, relay, sandbox, snapshot, voice};
-use crate::config::Config;
-use crate::told::{Job, Told, Wire};
+use super::{anthropic, counts, model_facts, redact, relay, render, sandbox, snapshot, voice};
+use crate::config::{Config, Effort, Mind};
+use crate::told::{Job, Shown, Told, Wire};
 use crate::world::Act;
 
 /// Times in a row a reply may come back empty or cut off.
@@ -41,6 +44,8 @@ struct Turn {
 
 pub struct Brain {
     config: Config,
+    /// Who thinks now.
+    mind: Mind,
     root: PathBuf,
     http: reqwest::Client,
     hands: Hands,
@@ -59,6 +64,17 @@ pub struct Brain {
 
 fn message(role: &str, text: String) -> ChatMessage {
     ChatMessage { role: role.to_owned(), content: Some(Value::String(text)), name: None, tool_call_id: None, tool_calls: None, reasoning: None }
+}
+
+/// The person's words, with the pictures they show.
+fn spoken(text: String, shown: &[Shown]) -> ChatMessage {
+    if shown.is_empty() {
+        return message("user", text);
+    }
+    let pictures = shown.iter().map(|s| json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{}", s.mime, STANDARD.encode(s.bytes.as_slice())) } }));
+    let mut m = message("user", String::new());
+    m.content = Some(pictures.chain([json!({ "type": "text", "text": text })]).collect());
+    m
 }
 
 fn note(text: &str) -> ChatMessage {
@@ -113,9 +129,9 @@ fn partial(args: &str, key: &str) -> Option<String> {
 /// A provider's error in the person's words.
 fn in_words(e: &str) -> (String, String) {
     let (head, why) = match relay::status_of(e) {
-        401 | 403 => ("The model didn’t take the *key.*", "Leave with ctrl+c and run: love key"),
-        402 => ("The model is out of *credit.*", "Add credit with your provider, then say go on"),
-        404 => ("I can’t find that *model.*", "Leave with ctrl+c and run: love model <name>"),
+        401 | 403 => ("The model didn’t take the *key.*", "Set it again with /connect"),
+        402 => ("The model is out of *credit.*", "Add credit with your provider, or pick another with /model"),
+        404 => ("I can’t find that *model.*", "Pick another with /model"),
         0 => ("I can’t reach the *model.*", "Check the connection, then say go on"),
         _ => ("The model won’t *answer.*", "Say go on to try again"),
     };
@@ -125,7 +141,7 @@ fn in_words(e: &str) -> (String, String) {
 impl Brain {
     pub fn new(config: Config, root: PathBuf, wire: Arc<Wire>, tell: Sender<Told>) -> Result<Self> {
         let run = Uuid::now_v7();
-        redact::register(run, [config.key.clone(), config.cloud_key.clone()]);
+        redact::register(run, [config.cloud_key.clone()]);
         let hands = Hands::new(root, wire.clone(), tell.clone(), run)?;
         let root = hands.ws.root().to_path_buf();
         // As the server's: long streams are fine as long as something comes.
@@ -138,6 +154,7 @@ impl Brain {
             .build()?;
         let mut b = Brain {
             config,
+            mind: Mind::default(),
             root,
             http,
             hands,
@@ -191,21 +208,22 @@ impl Brain {
             };
             match job {
                 None => return,
-                Some(Job::Task(text)) => {
+                Some(Job::Task(text, shown)) => {
                     self.paused = false;
                     self.asked.push(text.clone());
-                    self.messages.push(message("user", text));
+                    self.messages.push(spoken(text, &shown));
                     self.work().await;
                 }
+                Some(Job::Own(command)) => self.own(command).await,
                 Some(Job::Fresh) => self.fresh(),
                 Some(Job::Keep) => self.keep().await,
                 Some(Job::Undo) => self.undo().await,
                 Some(Job::Up) => self.up().await,
                 Some(Job::ForgetCloud) => {
-                    let mut saved = Config::load();
-                    if saved.cloud_tasks.remove(&self.root.to_string_lossy().into_owned()).is_some() {
-                        let _ = saved.save();
-                    }
+                    let here = self.root.to_string_lossy().into_owned();
+                    let _ = Config::change(|c| {
+                        c.cloud_tasks.remove(&here);
+                    });
                 }
             }
         }
@@ -232,9 +250,9 @@ impl Brain {
         let mut watch = Watch::default();
         let mut empty = 0u8;
         loop {
-            for said in self.wire.heard() {
+            for (said, shown) in self.wire.heard() {
                 self.asked.push(said.clone());
-                self.messages.push(message("user", said));
+                self.messages.push(spoken(said, &shown));
             }
             if *stop.borrow() {
                 self.paused = true;
@@ -263,7 +281,7 @@ impl Brain {
                 if turn.cut_off || said_text.is_empty() {
                     empty += 1;
                     if empty > MOST_EMPTY {
-                        bail!("the model keeps stopping without an answer; try another with: love model <name>");
+                        bail!("the model keeps stopping without an answer; try another with /model");
                     }
                     self.think_less |= turn.cut_off;
                     // Two messages of the person's side in a row are refused by some.
@@ -362,13 +380,27 @@ impl Brain {
 
     /* ---------- the model ---------- */
 
+    /// The person may have picked someone else to think, even halfway.
+    fn change_mind(&mut self) -> Result<()> {
+        let Some(m) = self.wire.mind() else { bail!("no key: nobody is connected (error 401)") };
+        if (&m.choice, &m.key, &m.base) != (&self.mind.choice, &self.mind.key, &self.mind.base) {
+            redact::register(self.hands.run, [m.key.clone()]);
+            // One model's thoughts are not another's.
+            self.messages.iter_mut().for_each(|m| m.reasoning = None);
+            (self.limit, self.scale, self.think_less) = (None, 1.0, false);
+        }
+        self.mind = m;
+        Ok(())
+    }
+
     /// One reply of the model, however often it takes to get it.
     async fn think(&mut self) -> Result<Turn> {
         let mut patience = Patience::default();
         let mut cuts = 0u8;
-        model_facts::refresh(&self.http, &self.config.base()).await;
+        self.change_mind()?;
+        model_facts::refresh(&self.http, &self.mind.base).await;
         loop {
-            let limit = self.limit.unwrap_or_else(|| context::model_context_limit(&self.config.provider, &self.config.model));
+            let limit = self.limit.unwrap_or_else(|| context::model_context_limit(&self.mind.choice.provider, &self.mind.choice.model));
             if context::trim(&mut self.messages, &self.tools, limit, self.scale) == Cut::NeedsMore {
                 context::drop_old(&mut self.messages, &self.tools, limit, self.scale, None);
             }
@@ -396,12 +428,17 @@ impl Brain {
     }
 
     async fn open(&self) -> Result<Pin<Box<dyn Stream<Item = Result<OpenAiEvent>> + Send>>> {
-        let (c, m) = (&self.config, &self.config.model);
-        let effort = self.think_less.then_some("low");
-        Ok(match c.provider.as_str() {
-            "anthropic" => Box::pin(anthropic::stream_chat_at(&self.http, Some(c.base_url.as_str()).filter(|b| !b.is_empty()), None, &c.key, m, &self.messages, &self.tools, effort).await?),
-            "openai" if openai::requires_responses_api(m) => Box::pin(openai::stream_responses(&self.http, &c.key, &c.base(), m, &self.messages, &self.tools, effort).await?),
-            _ => Box::pin(openai::stream_chat_with(&self.http, &c.key, None, &c.base(), m, &self.messages, &self.tools, effort).await?),
+        let (c, model) = (&self.mind, &self.mind.choice.model);
+        let maker = c.choice.provider.as_str();
+        let effort = if self.think_less { Effort::Fast } else { c.effort };
+        // The ones known to take an effort get it. Others keep their own way,
+        // unless they are asked to think longest.
+        let takes = c.anthropic || maker == "openrouter" || (maker == "openai" && !model.starts_with("gpt-4") && !model.starts_with("gpt-3"));
+        let effort = (takes || effort == Effort::High).then(|| effort.level());
+        Ok(match maker {
+            _ if c.anthropic => Box::pin(anthropic::stream_chat_at(&self.http, Some(c.base.as_str()), None, &c.key, model, &self.messages, &self.tools, effort).await?),
+            "openai" if openai::requires_responses_api(model) => Box::pin(openai::stream_responses(&self.http, &c.key, &c.base, model, &self.messages, &self.tools, effort).await?),
+            _ => Box::pin(openai::stream_chat_with(&self.http, &c.key, None, &c.base, model, &self.messages, &self.tools, effort).await?),
         })
     }
 
@@ -459,6 +496,34 @@ impl Brain {
             bail!("the reply broke off before it was finished");
         }
         Ok(turn)
+    }
+
+    /// A command the person runs themselves, as in any shell. The agent is
+    /// told of it, so they can talk about what came out.
+    async fn own(&mut self, command: String) {
+        self.hands.settle().await;
+        self.act(Act::Run { command: command.clone(), test: false, say: Some("As you *say.*".to_owned()) });
+        let mut stop = self.wire.stopped();
+        let run = open_shell(&command, &self.root);
+        let done = tokio::select! {
+            biased;
+            () = stopped(&mut stop) => None,
+            r = files::run(run, &command, Some(1800)) => Some(r),
+        };
+        self.wire.stop(false);
+        let (ok, printed) = match done {
+            None => (false, "You stopped it.".to_owned()),
+            Some(Err(e)) => (false, format!("{e:#}")),
+            Some(Ok(v)) => {
+                let text = |k: &str| v[k].as_str().unwrap_or("").trim_end().to_owned();
+                (!counts::failed(&v), [text("stdout"), text("stderr")].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"))
+            }
+        };
+        self.act(Act::Ran { test: false, counts: None, ok, at: None });
+        let told = redact::text(Some(self.hands.run), &render::middle_cut(&printed, 12_000)).into_owned();
+        self.messages.push(note(&format!("The person ran this themselves: `{command}`\n{told}")));
+        let long = if printed.trim().is_empty() { "It printed nothing.".to_owned() } else { printed };
+        self.act(Act::Own { ok, long });
     }
 
     /* ---------- afterwards ---------- */
@@ -529,11 +594,13 @@ impl Brain {
 
     async fn up(&mut self) {
         self.hands.settle().await;
+        self.config = Config::load();
         match crate::cloud::up(&self.root, &self.config, &self.changed(), &self.brief()).await {
             Ok(id) => {
-                let mut saved = Config::load();
-                saved.cloud_tasks.insert(self.root.to_string_lossy().into_owned(), id);
-                let _ = saved.save();
+                let here = self.root.to_string_lossy().into_owned();
+                let _ = Config::change(|c| {
+                    c.cloud_tasks.insert(here, id);
+                });
                 let _ = self.tell.send(Told::Up);
             }
             Err(e) => self.toast(format!("{e:#}")),
