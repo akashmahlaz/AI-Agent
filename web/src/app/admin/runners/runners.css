@@ -1,6 +1,6 @@
 /* The admin "Runners and data region" page (design: runners.html), scoped under
    .pg-runners. Exact design values; keyframes prefixed with run-. */
-.pg-runners .sec{display:flex;flex-direction:column;gap:12px;scroll-margin-top:70px}
+.pg-runners .sec{display:flex;flex-direction:column;gap:12px;scroll-margin-top:calc(var(--abar) + 21px)}
 .pg-runners .sec+.sec{margin-top:40px}
 .pg-runners .shead{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap}
 .pg-runners .shead .tx{flex:1 1 360px}

@@ -1,6 +1,6 @@
 /* The admin "Security" page (design: org-security.html), scoped under
    .pg-security. Exact design values; keyframes prefixed with sec-. */
-.pg-security .sec{display:flex;flex-direction:column;gap:12px;scroll-margin-top:70px}
+.pg-security .sec{display:flex;flex-direction:column;gap:12px;scroll-margin-top:calc(var(--abar) + 21px)}
 .pg-security .sec+.sec{margin-top:40px}
 .pg-security .shead{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap}
 .pg-security .shead .tx{flex:1 1 360px}

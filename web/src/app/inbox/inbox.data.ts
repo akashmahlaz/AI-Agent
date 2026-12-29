@@ -142,7 +142,7 @@ export const ITEMS: Item[] = [
       { label: 'Approve', say: 'Approved. Payments now runs on the company gateway' },
       { label: 'Decline', say: 'Declined. Priya got your reason', ask: 'reason' },
     ],
-    pri: 0, open: { label: 'Open providers', to: '/settings' },
+    pri: 0, open: { label: 'Open providers', to: '/integrations' },
   },
   {
     id: 'budget', kind: 'alert', lead: { tone: 'budget', cls: 'sys warn' }, who: 'Budget', task: 'Mobile group', repo: '82% of monthly hours', when: '1d',

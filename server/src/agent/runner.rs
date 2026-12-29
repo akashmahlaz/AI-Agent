@@ -902,7 +902,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         let token = spec
             .github_token
             .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("GitHub is not connected. Add a GitHub token in Settings to work on {repo}."))?;
+            .ok_or_else(|| anyhow::anyhow!("GitHub is not connected. Connect it on the Connections page to work on {repo}."))?;
         let fresh = !spec.workspace.root().join(".git").exists();
         if fresh {
             handle.emit(&events::progress(&format!("Cloning {repo}…"))).await?;

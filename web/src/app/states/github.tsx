@@ -96,7 +96,7 @@ export function GithubState({ onMenu }: StateProps) {
             back ? (
               <>
                 <small>Nothing was lost while GitHub was away.</small>
-                <Link className={s.btn} to="/settings" search={{ section: 'github' }}>
+                <Link className={s.btn} to="/integrations" search={{ open: 'github' }}>
                   GitHub settings
                 </Link>
               </>

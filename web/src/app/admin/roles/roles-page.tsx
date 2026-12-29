@@ -445,6 +445,9 @@ export function RolesPage() {
               Compare side by side <small>Pick up to four roles. Rows that differ are tinted.</small>
             </h2>
             <Compare options={options} cols={cols} onlyDiff={onlyDiff} nameOf={nameOf} colorOf={colorOf} permsOf={roleP} onToggle={toggleCmp} onOnlyDiff={setOnlyDiff} />
+            <p className="muted" style={{ fontSize: 13, marginTop: 12 }}>
+              Agents act with the permissions of the person who started the task, inside that person's groups. Nobody's agents can push to a repository; a person opens every pull request.
+            </p>
           </div>
         </div>
       )}

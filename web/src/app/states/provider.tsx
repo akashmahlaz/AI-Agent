@@ -97,7 +97,7 @@ export function ProviderState({ onMenu }: StateProps) {
             moved ? (
               <>
                 <small>Want this to happen without asking next time?</small>
-                <Link className={s.btn} to="/settings" search={{ section: 'providers' }}>
+                <Link className={s.btn} to="/integrations" search={{ open: 'models' }}>
                   Turn on automatic fallback
                 </Link>
               </>
@@ -109,7 +109,7 @@ export function ProviderState({ onMenu }: StateProps) {
                   </BusyLabel>
                 </button>
                 <span className={s.sp} />
-                <Lnk to="/settings" search={{ section: 'providers' }}>
+                <Lnk to="/integrations" search={{ open: 'models' }}>
                   {d.l}
                 </Lnk>
               </>

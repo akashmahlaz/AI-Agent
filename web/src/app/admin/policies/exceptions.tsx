@@ -106,7 +106,7 @@ type Errs = Partial<Record<'xv' | 'xu' | 'xw', string>>
 
 /** The "Add an exception" dialog. Opens on Lucía Fernández and Tasks at once, as designed. */
 export function ExceptionDialog({ open, pol, groupsOf, onClose, onAdd }: { open: boolean; pol: Policy; groupsOf: (id: string) => string[]; onClose: () => void; onAdd: (x: Exception) => void }) {
-  const [person, setPerson] = useState(firstPerson)
+  const [picked, setPerson] = useState(firstPerson)
   const [rule, setRule] = useState<Exception['rule']>('personTasks')
   const [val, setVal] = useState('')
   const [until, setUntil] = useState('')
@@ -126,7 +126,9 @@ export function ExceptionDialog({ open, pol, groupsOf, onClose, onAdd }: { open:
     }
   }
   const r = R[rule]
-  const p = P[person]!
+  // The list of people changes when the live workspace loads, also while this is closed.
+  const person = P[picked] ? picked : firstPerson()
+  const p = P[person] ?? ME
   const groups = groupsOf(person)
   const grp = groupVal(pol, groups, rule)
   const ws = pol.WS[rule] as number
@@ -157,7 +159,7 @@ export function ExceptionDialog({ open, pol, groupsOf, onClose, onAdd }: { open:
       noValidate
       title="Add an exception"
       sub="Loosen one rule for one person, for a while. It can never go past the workspace."
-      left={`${p.first} and the ${groups[0]} lead are told when it ends.`}
+      left={groups[0] ? `${p.first} and the ${groups[0]} lead are told when it ends.` : `${p.first} is told when it ends.`}
       actions={
         <>
           <button className="btn" value="cancel" formNoValidate>

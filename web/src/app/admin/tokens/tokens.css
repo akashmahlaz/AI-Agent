@@ -27,7 +27,7 @@
 
 /* accounts: list + detail */
 .pg-tokens .sagrid{display:grid;grid-template-columns:330px 1fr;gap:16px;align-items:start}
-.pg-tokens .salist{display:flex;flex-direction:column;gap:8px;position:sticky;top:64px}
+.pg-tokens .salist{display:flex;flex-direction:column;gap:8px;position:sticky;top:calc(var(--abar) + 15px)}
 .pg-tokens .sa{display:grid;grid-template-columns:36px 1fr auto;gap:12px;align-items:center;padding:12px 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);text-align:left;width:100%;transition:border-color .2s,box-shadow .2s}
 .pg-tokens .sa:hover{border-color:var(--line2)}
 .pg-tokens .sa[aria-selected=true]{border-color:var(--ink);box-shadow:0 10px 30px -22px #0006}

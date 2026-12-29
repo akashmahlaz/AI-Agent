@@ -16,7 +16,7 @@
 .pg-sso .pstep b{font-weight:500;display:block;line-height:1.3;font-size:13.5px}
 .pg-sso .pstep small{color:var(--faint);font-size:12px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pg-sso .pstep>span:last-child{overflow:hidden}
-.pg-sso .sec{scroll-margin-top:70px;display:flex;flex-direction:column;gap:12px}
+.pg-sso .sec{scroll-margin-top:calc(var(--abar) + 21px);display:flex;flex-direction:column;gap:12px}
 .pg-sso .sec+.sec{margin-top:40px}
 .pg-sso .shead{display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap}
 .pg-sso .shead .tx{flex:1 1 360px}

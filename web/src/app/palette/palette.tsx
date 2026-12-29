@@ -178,7 +178,8 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
 
   const go = (to: string) => {
     onClose()
-    void navigate({ to: route(to) })
+    const [path, query] = to.split('?')
+    void navigate({ to: route(path!), search: Object.fromEntries(new URLSearchParams(query)) as never })
   }
 
   // "Start task": the task starts on the server, in the repository guessed
