@@ -214,7 +214,8 @@ pub async fn home(State(state): State<AppState>, headers: HeaderMap, Path(id): P
         "shared": shared,
         "values": super::launch::values(db, id).await?,
         "looked": looked,
-        "canShare": m.can(Perm::RepoSecrets),
+        "canShare": m.can(Perm::RepoSecrets) && m.can(Perm::RepoLive),
+        "canLive": p.can_edit(&m, Perm::RepoLive),
         "environment": env.unwrap_or_else(|| "none".into()),
         "runner": runner.unwrap_or_else(|| "cloud".into()),
         "hosts": hosts::choices(db, m.workspace_id, Some(id)).await.map_err(|e| AppError::Internal(e.to_string()))?,
@@ -337,11 +338,33 @@ pub struct SecretBody {
 }
 
 pub(super) async fn secret_editor(state: &AppState, headers: &HeaderMap, id: Uuid) -> AppResult<(perm::Authed, Member)> {
+    editor(state, headers, id, &[Perm::RepoSecrets]).await
+}
+
+/// Someone who may do all of this in the project.
+async fn editor(state: &AppState, headers: &HeaderMap, id: Uuid, needs: &[Perm]) -> AppResult<(perm::Authed, Member)> {
     let (auth, m) = me(state, headers).await?;
-    if !find(state, &auth, &m, id).await?.can_edit(&m, Perm::RepoSecrets) {
-        m.require(Perm::RepoSecrets)?;
+    let p = find(state, &auth, &m, id).await?;
+    for need in needs {
+        if !p.can_edit(&m, *need) {
+            if *need == Perm::RepoLive && !m.can(*need) {
+                return Err(AppError::Forbidden("Your role here changes test values only, not the live ones.".into()));
+            }
+            m.require(*need)?;
+        }
     }
     Ok((auth, m))
+}
+
+/// Someone who may see the project.
+pub(super) async fn seen(state: &AppState, headers: &HeaderMap, id: Uuid) -> AppResult<(perm::Authed, Member)> {
+    editor(state, headers, id, &[]).await
+}
+
+/// The permission each kind of value takes: test ones are for the agents,
+/// live ones for the site people use.
+fn needed(env: &str) -> Perm {
+    if env == "live" { Perm::RepoLive } else { Perm::RepoSecrets }
 }
 
 /// A project's repository, for someone who may see it.
@@ -359,7 +382,8 @@ pub(super) async fn reader(state: &AppState, headers: &HeaderMap, id: Uuid) -> A
 
 /// A value left out stays as it is.
 pub async fn set_secret(State(state): State<AppState>, headers: HeaderMap, Path((id, name)): Path<(Uuid, String)>, Json(b): Json<SecretBody>) -> AppResult<Json<Value>> {
-    let (auth, m) = secret_editor(&state, &headers, id).await?;
+    let given: Vec<Perm> = [("test", &b.test), ("live", &b.live)].into_iter().filter(|(_, v)| v.as_ref().is_some_and(|v| !v.is_empty())).map(|(e, _)| needed(e)).collect();
+    let (auth, m) = editor(&state, &headers, id, &given).await?;
     if !crate::env::valid_secret_name(&name) {
         return Err(AppError::BadRequest("Start with a letter, then use capital letters, numbers and underscores.".into()));
     }
@@ -397,9 +421,12 @@ pub async fn set_secret(State(state): State<AppState>, headers: HeaderMap, Path(
 }
 
 pub async fn delete_secret(State(state): State<AppState>, headers: HeaderMap, Path((id, name)): Path<(Uuid, String)>) -> AppResult<Json<Value>> {
-    let (auth, m) = secret_editor(&state, &headers, id).await?;
+    let (auth, m) = seen(&state, &headers, id).await?;
     let mut tx = state.db.begin().await?;
-    if sqlx::query("delete from project_secrets where project_id = $1 and name = $2").bind(id).bind(&name).execute(&mut *tx).await?.rows_affected() == 0 {
+    let gone: Vec<String> = sqlx::query_scalar("delete from project_secrets where project_id = $1 and name = $2 returning env").bind(id).bind(&name).fetch_all(&mut *tx).await?;
+    // Nothing is gone unless they may change every value it had.
+    editor(&state, &headers, id, &gone.iter().map(|e| needed(e)).collect::<Vec<_>>()).await?;
+    if gone.is_empty() {
         return Err(AppError::NotFound(format!("no secret called {name}")));
     }
     audit::write(&mut *tx, Audit::person(auth.user_id, "project.secret_deleted").workspace(m.workspace_id).target("project", id, Some(&name)).before(json!({ "name": name })).req(&headers)).await?;

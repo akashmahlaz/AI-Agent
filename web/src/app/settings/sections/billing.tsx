@@ -1,5 +1,5 @@
 // Billing of a personal workspace: the card on file, billing details and
-// invoices. A team's are in the admin console, under Billing.
+// invoices. A team's are under Workspace.
 import { useEffect, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'

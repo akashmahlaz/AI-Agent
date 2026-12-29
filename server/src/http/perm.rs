@@ -4,7 +4,7 @@
 //! (`task`), and so does the agent when it opens a repository
 //! (`repo_allowed`).
 //!
-//! The permissions are the 22 the roles design builds roles from. The four
+//! The permissions are the 23 roles are built from. The four
 //! built-in roles are fixed here; a custom role (the `roles` table) given to
 //! someone replaces what their built-in role allows until it ends.
 
@@ -34,6 +34,8 @@ pub enum Perm {
     RepoEnv,
     /// Add and rotate repository secrets.
     RepoSecrets,
+    /// Change the values live sites get.
+    RepoLive,
     /// Connect new repositories.
     RepoConnect,
     /// Open pull requests from finished tasks.
@@ -68,13 +70,14 @@ pub enum Perm {
     AuditExport,
 }
 
-pub const ALL_PERMS: [Perm; 22] = [
+pub const ALL_PERMS: [Perm; 23] = [
     Perm::TaskRead,
     Perm::TaskStart,
     Perm::TaskAll,
     Perm::TaskStop,
     Perm::RepoEnv,
     Perm::RepoSecrets,
+    Perm::RepoLive,
     Perm::RepoConnect,
     Perm::PrOpen,
     Perm::PrApprove,
@@ -102,6 +105,7 @@ impl Perm {
             Perm::TaskStop => "t.stop",
             Perm::RepoEnv => "r.env",
             Perm::RepoSecrets => "r.secrets",
+            Perm::RepoLive => "r.live",
             Perm::RepoConnect => "r.connect",
             Perm::PrOpen => "p.open",
             Perm::PrApprove => "p.approve",
@@ -125,7 +129,7 @@ impl Perm {
     pub const fn area(self) -> &'static str {
         match self {
             Perm::TaskRead | Perm::TaskStart | Perm::TaskAll | Perm::TaskStop => "tasks",
-            Perm::RepoEnv | Perm::RepoSecrets | Perm::RepoConnect => "repos",
+            Perm::RepoEnv | Perm::RepoSecrets | Perm::RepoLive | Perm::RepoConnect => "repos",
             Perm::PrOpen | Perm::PrApprove | Perm::PrRelease => "prs",
             Perm::MemberInvite | Perm::MemberRoles | Perm::MemberRemove | Perm::MemberTokens | Perm::Ownership => "members",
             Perm::BillingUsage | Perm::BillingManage => "billing",
@@ -142,6 +146,7 @@ impl Perm {
             Perm::TaskAll
             | Perm::RepoEnv
             | Perm::RepoSecrets
+            | Perm::RepoLive
             | Perm::RepoConnect
             | Perm::PrRelease
             | Perm::MemberTokens
@@ -600,10 +605,10 @@ mod tests {
 
     #[test]
     fn built_in_roles_match_the_design() {
-        assert_eq!(BaseRole::Owner.perms().keys().len(), 22);
+        assert_eq!(BaseRole::Owner.perms().keys().len(), 23);
         let admin = BaseRole::Admin.perms();
         assert!(!admin.has(Perm::Ownership) && !admin.has(Perm::BillingManage));
-        assert_eq!(admin.keys().len(), 20);
+        assert_eq!(admin.keys().len(), 21);
         assert_eq!(BaseRole::Member.perms().keys(), vec!["t.read", "t.start", "p.open", "b.usage", "po.read"]);
         assert_eq!(BaseRole::Viewer.perms().keys(), vec!["t.read", "po.read"]);
         assert!(!BaseRole::Viewer.perms().has(Perm::TaskStart));

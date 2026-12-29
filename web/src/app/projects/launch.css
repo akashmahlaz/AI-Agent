@@ -57,3 +57,19 @@
   .lpanel .cfoot { flex-wrap: wrap; }
   .lpanel .cfoot small { flex: 1 1 100%; }
 }
+
+/* Where a secret was used. */
+.uses { list-style: none; margin: 0; padding: 0; max-height: 46vh; overflow-y: auto; }
+.uses li { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.uses li + li { border-top: 1px solid var(--line); }
+.uses li > span:first-child { flex: 1; min-width: 0; }
+.uses b { display: block; font-weight: 500; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uses b a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line2); }
+.uses small { color: var(--faint); font-size: 12.5px; }
+.prow small .lnk { margin-left: 9px; font-size: inherit; color: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line2); }
+.prow small .lnk:hover { color: var(--ink); }
+@container (max-width: 860px) {
+  /* When it was used must not be cut off on a phone. */
+  .pg-projects .prow small:has(.lnk) { white-space: normal; }
+  .prow small:has(.lnk) > * { display: inline-block; white-space: nowrap; margin: 0 10px 0 0; }
+}

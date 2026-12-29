@@ -266,6 +266,26 @@ pub fn describe(action: &str, target: Option<&str>, before: &Option<Value>, afte
         "session.revoked" => "signed out one session".into(),
         "session.revoked_all" => "signed out everywhere".into(),
         "session.expired" => "was signed out when the session ran out".into(),
+        "secret.used" => {
+            let names = after.as_ref().and_then(|a| a["names"].as_array()).map(|n| n.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+            let values = s(after, "values").unwrap_or_default();
+            match s(after, "for").as_deref() {
+                Some("publish") => format!("published with the {values} values of {names}"),
+                Some("setup") => format!("ran a setup with {names}"),
+                Some("preview") => format!("opened a preview with the {values} values of {names}"),
+                _ => format!("got the {values} values of {names} for a task"),
+            }
+        }
+        "project.secret_set" => {
+            let set = after.as_ref().and_then(|a| a["set"].as_array()).map(|n| n.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" and ")).unwrap_or_default();
+            format!("changed the {set} value of {t}")
+        }
+        "secret.created" => format!("added the shared secret {t}"),
+        "secret.replaced" => format!("replaced the shared secret {t}"),
+        "secret.deleted" => format!("deleted the shared secret {t}"),
+        "project.secret_deleted" => format!("deleted the project secret {t}"),
+        "project.shared_secret_added" => format!("let a live site use the shared secret {t}"),
+        "project.shared_secret_removed" => format!("stopped a live site using the shared secret {t}"),
         "member.joined" => "joined the workspace".into(),
         "member.role_changed" => format!(
             "changed {}'s role{}",
@@ -760,5 +780,7 @@ mod tests {
         let c = changes(&Some(json!({ "role": "member" })), &Some(json!({ "role": "admin", "new": 1 })));
         assert_eq!(c.len(), 2);
         assert_eq!(describe("member.role_changed", Some("Rohan"), &Some(json!({ "role": "member" })), &Some(json!({ "role": "admin" }))), "changed Rohan's role from member to admin");
+        let used = Some(json!({ "names": ["PAY_KEY", "MAIL_KEY"], "values": "live", "for": "publish" }));
+        assert_eq!(describe("secret.used", None, &None, &used), "published with the live values of PAY_KEY, MAIL_KEY");
     }
 }

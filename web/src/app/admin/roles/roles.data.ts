@@ -55,7 +55,8 @@ export const AREAS: Area[] = [
   ]),
   area('repos', 'Repositories', [
     ['r.env', 'Edit setup commands and the network allowlist', 'In environments for their groups', 1],
-    ['r.secrets', 'Add and rotate repository secrets', 'Values stay sealed, even from them', 1],
+    ['r.secrets', 'Add and rotate secrets', 'Test values and shared ones; sealed, even from them', 1],
+    ['r.live', 'Change what live sites get', 'Live values, and shared secrets live sites use', 1],
     ['r.connect', 'Connect new repositories', 'From your GitHub organization', 1],
   ]),
   area('prs', 'Pull requests', [

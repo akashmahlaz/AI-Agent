@@ -4,7 +4,8 @@ import { Link, Navigate } from '@tanstack/react-router'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { route } from '@/app/org/routes'
 import { useSidebar } from '@/lib/sidebar'
-import { Back, Bars, Bell, Card, Doc, Key, Menu, Person, Route, Shield, Spark, Team, Warn } from './icons'
+import { Back, Menu } from './icons'
+import { SettingsBody, whoIs, type Who } from './nav'
 import { SECTION_NAMES, type SectionId } from './settings.data'
 import s from './settings.module.css'
 import { ActiveContext, cx, StoreProvider, useStore } from './store'
@@ -27,29 +28,8 @@ export function SettingsPage({ section }: { section: SectionId }) {
   )
 }
 
-type Item = { lab: string } | { id: SectionId; icon: ReactNode; count?: 'team' | 'keys'; danger?: boolean } | { to: string; icon: ReactNode; label: string }
-
-const YOU: Item[] = [
-  { lab: 'You' },
-  { id: 'account', icon: <Person /> },
-  { id: 'notifications', icon: <Bell /> },
-  { id: 'instructions', icon: <Doc /> },
-  { id: 'memory', icon: <Spark /> },
-  { id: 'keys', icon: <Key />, count: 'keys' },
-  { lab: 'Workspace' },
-  { to: '/integrations', icon: <Route />, label: 'Connections' },
-]
-const DANGER: Item = { id: 'danger', icon: <Warn />, danger: true }
-
-/** Each thing has one place: a team's people, money and rules are in the admin console. */
-const NAV: Record<'solo' | 'member' | 'lead', Item[]> = {
-  solo: [...YOU, { id: 'usage', icon: <Bars /> }, { id: 'billing', icon: <Card /> }, { to: '/workspace/new', icon: <Team />, label: 'Create a team' }, DANGER],
-  member: [...YOU, { id: 'team', icon: <Team />, count: 'team' }, { id: 'usage', icon: <Bars /> }, DANGER],
-  lead: [...YOU, { to: '/admin', icon: <Shield />, label: 'Admin console' }, DANGER],
-}
-
 /** Where a section went, for whoever opens an old link to it. */
-function movedTo(section: SectionId, who: keyof typeof NAV): { to: string; search?: object } | null {
+function movedTo(section: SectionId, who: Who): { to: string; search?: object } | null {
   if (section === 'providers') return { to: '/integrations', search: { open: 'models' } }
   if (section === 'github') return { to: '/integrations', search: { open: 'github' } }
   if (section === 'team' && who !== 'member') return { to: who === 'lead' ? '/admin/members' : '/workspace/new' }
@@ -58,19 +38,19 @@ function movedTo(section: SectionId, who: keyof typeof NAV): { to: string; searc
   return null
 }
 
+const YOU: SectionId[] = ['account', 'notifications', 'instructions', 'memory', 'keys', 'danger']
+const SHOWN: Record<Who, SectionId[]> = { solo: [...YOU, 'usage', 'billing'], member: [...YOU, 'team', 'usage'], lead: YOU }
+
 function Shell({ section }: { section: SectionId }) {
   const store = useStore()
   const sidebar = useSidebar()
   const body = useRef<HTMLDivElement>(null)
-  const nav = useRef<HTMLElement>(null)
   useEffect(() => {
     if (body.current) body.current.scrollTop = 0
-    nav.current?.querySelector('[aria-current=page]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
   }, [section])
-  const who = store.team ? (store.lead ? 'lead' : 'member') : 'solo'
+  const who = whoIs(store.current)
   const moved = store.current ? movedTo(section, who) : null
   if (moved) return <Navigate to={route(moved.to)} search={(moved.search ?? {}) as never} replace />
-  const counts = { team: store.billed, keys: store.keys.length }
   return (
     <>
       <div className={s.top}>
@@ -87,46 +67,13 @@ function Shell({ section }: { section: SectionId }) {
           </small>
         </div>
       </div>
-      <div className={s.sbody} ref={body}>
-        <div className={s.layout}>
-          <nav className={s.snav} ref={nav} aria-label="Settings sections">
-            {NAV[who].map((item, i) =>
-              'lab' in item ? (
-                <div key={i} className={s.lab}>
-                  {item.lab}
-                </div>
-              ) : 'to' in item ? (
-                <Link key={item.to} to={route(item.to)} activeProps={{}}>
-                  {item.icon}
-                  {item.label}
-                  <span className={s.ct} aria-hidden>
-                    ↗
-                  </span>
-                </Link>
-              ) : (
-                <Link
-                  key={item.id}
-                  to="/settings"
-                  search={{ section: item.id }}
-                  className={item.danger ? s.danger : undefined}
-                  aria-current={section === item.id ? 'page' : undefined}
-                  activeProps={{}}
-                >
-                  {item.icon}
-                  {SECTION_NAMES[item.id]}
-                  {item.count && <span className={s.ct}>{counts[item.count]}</span>}
-                </Link>
-              ),
-            )}
-          </nav>
-          <div className={s.content}>
+      <SettingsBody>
+        <div className={s.sbody} ref={body}>
+          <div className={s.layout}>
             {/* Every section stays mounted, as in the design, so what you
                 change in one is still there when you come back to it. */}
-            {NAV[who].map((item) => {
-              if (!('id' in item)) return null
-              const { id } = item
-              const View = SECTION_VIEWS[id]
-              if (!View) return null
+            {SHOWN[who].map((id) => {
+              const View = SECTION_VIEWS[id]!
               return (
                 <ActiveContext.Provider key={id} value={id === section}>
                   <View />
@@ -135,7 +82,7 @@ function Shell({ section }: { section: SectionId }) {
             })}
           </div>
         </div>
-      </div>
+      </SettingsBody>
     </>
   )
 }

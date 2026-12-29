@@ -36,6 +36,7 @@ export function SentenceText({ d, name }: { d: Draft; name: string }) {
   else if (h('p.release')) can.push(['open pull requests to release branches'])
   if (h('p.approve')) can.push([{ b: 'sign off' }, ' for their group'])
   const rp = ['r.env', 'r.secrets', 'r.connect'].filter(h).length
+  if (h('r.live')) can.push([{ b: 'change live secrets' }])
   if (rp) can.push([rp === 3 ? 'set up repositories, secrets included' : 'change repository setup'])
   const mp = ['m.invite', 'm.roles', 'm.remove'].filter(h)
   if (mp.length === 3) can.push([{ b: 'manage people' }])

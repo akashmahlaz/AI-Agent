@@ -49,6 +49,8 @@ export interface Value {
   test: 'own' | 'shared' | null
   live: 'own' | 'shared' | null
   at: string | null
+  /** When a task or a publish last got it. */
+  used?: string | null
   /** The project has a value of its own. */
   own: boolean
   /** The workspace has one it could use. */
@@ -74,6 +76,8 @@ export interface Project {
   looked?: boolean
   /** May give the live site a shared secret. */
   canShare?: boolean
+  /** May change what the live site gets. Missing from an older server. */
+  canLive?: boolean
   environment: string
   runner: string
   /** Connected hosts it can be published to. */

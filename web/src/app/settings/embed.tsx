@@ -1,5 +1,5 @@
-// One settings section inside another page: Connections shows the model
-// providers and GitHub, the admin console the plan and usage.
+// One settings section inside another page: /integrations shows the model
+// providers and GitHub, /admin/plan the plan and usage.
 import type { ReactNode } from 'react'
 import s from './settings.module.css'
 import { ActiveContext, cx, StoreProvider } from './store'

@@ -51,7 +51,7 @@ function useStoreValue(toast: (t: string) => void, dialog: ReturnType<typeof use
     workspace: (email.split('@')[0] || me).toLowerCase(),
     wsId,
     team,
-    /** Runs this team workspace: its people, money and rules are in the admin console. */
+    /** Runs this team workspace: its people, money and rules are in /admin. */
     lead,
     current,
     members,

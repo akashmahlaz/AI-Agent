@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::{Phase, Recipe, proxy::Proxy};
 use crate::agent::sandbox::{self, Extra};
+use crate::http::uses::{self, Use};
 
 /// One command may run this long; a whole setup this long.
 const COMMAND_LIMIT: Duration = Duration::from_secs(20 * 60);
@@ -321,6 +322,7 @@ pub async fn run(db: &PgPool, input: Input, progress: Option<mpsc::UnboundedSend
         .into_iter()
         .filter(|(k, _)| !RESERVED.contains(&k.as_str()))
         .collect();
+    uses::note(db, Use { workspace: workspace_id, kind: uses::Kind::Setup, task: conversation_id, deploy: None, user: started_by, repo: Some(&repo) }, &env).await?;
     env.push(("LOVECODE_SETUP".into(), "1".into()));
     let (refusals_tx, mut refusals) = mpsc::unbounded_channel::<String>();
     let proxy = Proxy::start(super::proxy::socket_path(&super::socket_dir(), run_id), recipe.hosts.clone(), refusals_tx)?;
@@ -605,9 +607,12 @@ pub async fn before_agents(
     policy_hosts: Option<&[String]>,
 ) -> Result<()> {
     use crate::agent::events;
+    let given = Use { workspace: workspace_id, kind: uses::Kind::Task, task: Some(conversation_id), deploy: None, user: Some(user_id), repo: Some(repo) };
     let Some(recipe) = super::recipe(db, workspace_id, repo).await?.map(|r| r.within_policy(policy_hosts)) else {
         // No environment: agents still get the secrets meant for them.
-        ws.set_extra(agent_extra(db, workspace_id, &repo.to_ascii_lowercase(), false, None).await?);
+        let extra = agent_extra(db, workspace_id, &repo.to_ascii_lowercase(), false, None).await?;
+        uses::note(db, given, &extra.env).await?;
+        ws.set_extra(extra);
         return Ok(());
     };
     if fresh && recipe.status != "draft" && (!recipe.commands.is_empty() || !recipe.services.is_empty()) {
@@ -637,6 +642,8 @@ pub async fn before_agents(
         }
         handle.emit(&events::progress_done(&format!("Sandbox sealed. Agents started with no network. Setup took {}.", fmt_secs(o.total_secs)))).await?;
     }
-    ws.set_extra(agent_extra(db, workspace_id, &recipe.repo, recipe.cache_enabled, Some(&recipe.machine_size)).await?);
+    let extra = agent_extra(db, workspace_id, &recipe.repo, recipe.cache_enabled, Some(&recipe.machine_size)).await?;
+    uses::note(db, given, &extra.env).await?;
+    ws.set_extra(extra);
     Ok(())
 }

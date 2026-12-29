@@ -64,6 +64,7 @@ export interface Publishing {
   values?: Value[]
   canSecrets?: boolean
   canShare?: boolean
+  canLive?: boolean
   agentPublishes: boolean
   canPublish: boolean
   canConnect: boolean

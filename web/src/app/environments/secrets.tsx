@@ -1,4 +1,6 @@
 import { getUser } from "@/lib/api";
+import { ago } from "@/lib/time";
+import { said } from "@/app/projects/data";
 import {
   useEffect,
   useRef,
@@ -59,12 +61,19 @@ function ScopeChips({ s }: { s: Secret }) {
 export function Secrets({
   secrets,
   flash,
+  canEdit,
+  canLive,
+  onUses,
   onAdd,
   onReplace,
   onDelete,
 }: {
   secrets: Secret[];
   flash: string | null;
+  canEdit: boolean;
+  /** May change a secret that live sites get. */
+  canLive: boolean;
+  onUses: (name: string) => void;
   onAdd: () => void;
   onReplace: (s: Secret) => void;
   onDelete: (s: Secret) => void;
@@ -76,10 +85,12 @@ export function Secrets({
         Secrets
         <small>Shared by the whole workspace, scoped where you choose</small>
         <span className="sp" />
-        <button type="button" className="btn sm" onClick={onAdd}>
-          <Plus />
-          Add a secret
-        </button>
+        {canEdit && (
+          <button type="button" className="btn sm" onClick={onAdd}>
+            <Plus />
+            Add a secret
+          </button>
+        )}
       </h2>
       <div className="callout info">
         <Lock style={{ marginTop: 2 }} />
@@ -112,6 +123,15 @@ export function Secrets({
                     <div className="sval">
                       <span className="dots">••••••••</span>write-only
                     </div>
+                    {s.used && (
+                      <button
+                        type="button"
+                        className="used"
+                        onClick={() => onUses(s.n)}
+                      >
+                        Used {said(ago(s.used))}
+                      </button>
+                    )}
                   </td>
                   <td>
                     {s.x === "agents" ? (
@@ -123,6 +143,11 @@ export function Secrets({
                   <td>
                     <div className="chips">
                       <ScopeChips s={s} />
+                      {!!s.sites && (
+                        <span className="tag ok">
+                          {s.sites === 1 ? "1 live site" : `${s.sites} live sites`}
+                        </span>
+                      )}
                     </div>
                   </td>
                   <td className="hide-s">
@@ -131,11 +156,11 @@ export function Secrets({
                     <small className="muted">{s.at}</small>
                   </td>
                   <td>
-                    <div className="rowacts">
+                    <div className="rowacts" hidden={!canEdit || (!!s.sites && !canLive)}>
                       {asking === s.n ? (
                         <>
                           <span className="muted" style={{ fontSize: 12.5 }}>
-                            Delete? Setups that use it will fail.
+                            {s.sites ? `Delete? ${s.sites === 1 ? "A live site" : `${s.sites} live sites`} will miss it.` : "Delete? Setups that use it will fail."}
                           </span>
                           <button
                             type="button"

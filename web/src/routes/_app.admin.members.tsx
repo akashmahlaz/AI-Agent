@@ -6,6 +6,6 @@ import { MembersPage } from '@/app/admin/members/members-page'
 // empty|error previews the page's other states; ?invite=1 opens the invite
 // dialog; #groups and #invites open that tab.
 export const Route = createFileRoute('/_app/admin/members')({
-  head: () => ({ meta: [{ title: `Members · Admin console · ${NAME}` }] }),
+  head: () => ({ meta: [{ title: `Members · Settings · ${NAME}` }] }),
   component: MembersPage,
 })

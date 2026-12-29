@@ -10,6 +10,7 @@ import { parseEnv } from './env'
 import { actionsQuery, bare, deploysQuery, projectQuery, projectsApi, said, type Deploy, type Project, type ProjectTask, type Value } from './data'
 import { LaunchLine, stepsOf, type StepId } from './launch-line'
 import { Need, where } from './needs'
+import { UsesDialog } from './uses'
 import { domainsQuery, fixPrompt, hostsApi, hostsQuery, openPublish, targetName } from '@/app/hosts/data'
 import { ConnectHost } from '@/app/hosts/connect-host'
 import { useWorkspaceId } from '@/app/org/workspace'
@@ -447,15 +448,17 @@ function CodePanel({ p }: { p: Project }) {
 }
 
 function SecretsPanel({ p, left, onEdit, refresh }: { p: Project; left: Value[]; onEdit: (s: Value | 'new' | 'many') => void; refresh: () => void }) {
+  const canLive = p.canLive ?? p.canSecrets
+  const [uses, setUses] = useState<string | null>(null)
   const rest = (p.values ?? []).filter((v) => !v.left && (v.own || v.needed || v.live))
   const flip = useMutation({ mutationFn: (f: () => Promise<unknown>) => f(), onSuccess: refresh })
   return (
     <>
       {left.length > 0 && (
         <>
-          <p className="lhead">{p.canSecrets ? 'The code reads these. Without them, what they are for won’t work on the live site.' : 'The code reads these, and they have no live value yet. A workspace admin can add them.'}</p>
+          <p className="lhead">{canLive ? 'The code reads these. Without them, what they are for won’t work on the live site.' : 'The code reads these, and they have no live value yet. A workspace admin can add them.'}</p>
           {left.map((v) =>
-            p.canSecrets ? (
+            canLive ? (
               <Need key={v.name} project={p.id} v={v} canShare={!!p.canShare} onChanged={refresh} />
             ) : (
               <div className="lneed" key={v.name}>
@@ -479,7 +482,12 @@ function SecretsPanel({ p, left, onEdit, refresh }: { p: Project; left: Value[];
                 <>
                   <span className={v.test ? 'sv on' : 'sv'}>Test {v.test === 'shared' ? 'from the workspace' : v.test ? 'set' : 'missing'}</span>
                   <span className={v.live ? 'sv on' : 'sv'}>Live {v.live === 'shared' ? 'from the workspace' : v.live ? 'set' : 'missing'}</span>
-                  {v.at && <span>{said(ago(v.at))}</span>}
+                  {v.at && <span>Changed {said(ago(v.at))}</span>}
+                  {v.used && (
+                    <button type="button" className="lnk" onClick={() => setUses(v.name)}>
+                      Used {said(ago(v.used))}
+                    </button>
+                  )}
                 </>
               )}
             </small>
@@ -494,7 +502,7 @@ function SecretsPanel({ p, left, onEdit, refresh }: { p: Project; left: Value[];
               Stop using it
             </button>
           )}
-          {p.canSecrets && !(v.skipped && !v.live) && (
+          {(p.canSecrets || canLive) && !(v.skipped && !v.live) && (
             <button type="button" className="btn sm ghost" aria-label={`Change ${v.name}`} onClick={() => onEdit(v)}>
               Change
             </button>
@@ -511,13 +519,14 @@ function SecretsPanel({ p, left, onEdit, refresh }: { p: Project; left: Value[];
         <small>
           {p.shared.length > 0 ? (
             <>
-              The agent also gets from your workspace: <span className="mono">{p.shared.join(', ')}</span>. <Link to="/environments">Manage</Link>
+              The agent also gets from your workspace: <span className="mono">{p.shared.join(', ')}</span>. <Link to="/secrets">Manage</Link>
             </>
           ) : (
             'The agent only ever gets test values.'
           )}
         </small>
-        {p.canSecrets && (
+        {uses && <UsesDialog name={uses} of={p.id} onClose={() => setUses(null)} />}
+        {(p.canSecrets || canLive) && (
           <>
             <button type="button" className="btn sm ghost" onClick={() => onEdit('many')}>
               Paste .env
@@ -670,7 +679,8 @@ function HookDialog({ id, hooked, onClose }: { id: string; hooked: boolean; onCl
 function EnvDialog({ p, onClose, onDone }: { p: Project; onClose: () => void; onDone: (msg: string) => void }) {
   const qc = useQueryClient()
   const [text, setText] = useState('')
-  const [env, setEnv] = useState<'test' | 'live'>(p.values?.some((v) => v.left) ? 'live' : 'test')
+  const canLive = p.canLive ?? p.canSecrets
+  const [env, setEnv] = useState<'test' | 'live'>(!p.canSecrets || (canLive && p.values?.some((v) => v.left)) ? 'live' : 'test')
   const found = useMemo(() => parseEnv(text), [text])
   const over = found.filter((f) => p.secrets.some((s) => s.name === f.name && s[env]))
   const save = useMutation({
@@ -711,14 +721,14 @@ function EnvDialog({ p, onClose, onDone }: { p: Project; onClose: () => void; on
       <div className="fld">
         <span className="lbl">These are</span>
         <div className="seg" role="group" aria-label="Which values">
-          <button type="button" aria-pressed={env === 'test'} onClick={() => setEnv('test')}>
+          <button type="button" aria-pressed={env === 'test'} disabled={!p.canSecrets} onClick={() => setEnv('test')}>
             Test values
           </button>
-          <button type="button" aria-pressed={env === 'live'} onClick={() => setEnv('live')}>
+          <button type="button" aria-pressed={env === 'live'} disabled={!canLive} onClick={() => setEnv('live')}>
             Live values
           </button>
         </div>
-        <span className="hint">{env === 'test' ? 'The agent’s commands use these while it builds and tests.' : 'Never given to the agent. Sent to your host when the app is published from here.'}</span>
+        <span className="hint">{!canLive ? 'Your role changes test values only. ' : ''}{env === 'test' ? 'The agent’s commands use these while it builds and tests.' : 'Never given to the agent. Sent to your host when the app is published from here.'}</span>
       </div>
       <div className="fld">
         <label htmlFor="senv">The file’s text</label>
@@ -748,6 +758,9 @@ function SecretDialog({ p, secret, onClose, onDone }: { p: Project; secret: Valu
     onSuccess: () => onDone(`${name} saved`),
   })
   const remove = useMutation({ mutationFn: () => projectsApi.deleteSecret(p.id, name), onSuccess: () => onDone(`${name} deleted`) })
+  const canLive = p.canLive ?? p.canSecrets
+  // Deleting takes the permission for every value it has.
+  const canDelete = !!secret?.own && (p.canSecrets || secret.test !== 'own') && (canLive || secret.live !== 'own')
   const taken = !secret && p.secrets.some((s) => s.name === name)
   const error = taken ? `${name} is already here. Close this and press Change next to it.` : (save.error ?? remove.error)?.message
   const busy = save.isPending || remove.isPending
@@ -763,7 +776,7 @@ function SecretDialog({ p, secret, onClose, onDone }: { p: Project; secret: Valu
         return v === 'cancel' ? undefined : false
       }}
       left={
-        secret?.own && (
+        canDelete && (
           <button className="btn red sm" value="delete" formNoValidate disabled={busy}>
             {sure ? 'Delete both values?' : 'Delete'}
           </button>
@@ -788,12 +801,12 @@ function SecretDialog({ p, secret, onClose, onDone }: { p: Project; secret: Valu
       )}
       <div className="fld">
         <label htmlFor="stest">Test value</label>
-        <input id="stest" className="inp mono" type="password" autoComplete="new-password" value={test} placeholder={secret?.test === 'own' ? 'Set. Paste a new one to replace it' : ''} onChange={(e) => setTest(e.target.value)} />
+        <input id="stest" className="inp mono" type="password" autoComplete="new-password" disabled={!p.canSecrets} value={test} placeholder={!p.canSecrets ? 'Your role changes live values only' : secret?.test === 'own' ? 'Set. Paste a new one to replace it' : ''} onChange={(e) => setTest(e.target.value)} />
         <span className="hint">The agent’s commands use this one while it builds and tests.</span>
       </div>
       <div className="fld">
         <label htmlFor="slive">Live value</label>
-        <input id="slive" className="inp mono" type="password" autoComplete="new-password" value={live} placeholder={secret?.live === 'own' ? 'Set. Paste a new one to replace it' : ''} onChange={(e) => setLive(e.target.value)} />
+        <input id="slive" className="inp mono" type="password" autoComplete="new-password" disabled={!canLive} value={live} placeholder={!canLive ? 'Your role changes test values only' : secret?.live === 'own' ? 'Set. Paste a new one to replace it' : ''} onChange={(e) => setLive(e.target.value)} />
         <span className="hint">Never given to the agent. Sent to your host when the app is published from here.</span>
       </div>
       {error && (

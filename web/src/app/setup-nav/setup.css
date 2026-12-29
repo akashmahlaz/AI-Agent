@@ -1,7 +1,5 @@
-/* What the four setup designs (agents, environments, automations,
-   integrations) share beyond ui-kit/kit.css: the two-column layout with the
-   "Setup / Organization" section list, the section heading, callouts, the
-   empty box and a few small pieces. Scoped under .setup (the page root is
+/* What these pages share beyond ui-kit/kit.css: the section heading,
+   callouts, the empty box and a few small pieces. Scoped under .setup (the page root is
    <div class="kit kpage setup pg-x">). Values exactly as the designs. */
 
 .setup .top .acts {
@@ -11,62 +9,12 @@
   flex: none;
 }
 .setup .layout {
-  display: grid;
-  grid-template-columns: 212px minmax(0, 1fr);
-  gap: 48px;
-  max-width: 1120px;
+  max-width: 924px;
+  padding: 28px 32px 120px;
+}
+.setup.pg-automations .layout {
+  max-width: 1000px;
   margin: 0 auto;
-  padding: 32px 32px 120px;
-}
-
-/* section list */
-.setup .snav {
-  position: sticky;
-  top: 32px;
-  align-self: start;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.setup .snav .lab {
-  font: 500 12px var(--sans);
-  color: var(--faint);
-  padding: 12px 10px 6px;
-}
-.setup .snav .lab:first-child {
-  padding-top: 0;
-}
-.setup .snav a {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 9px;
-  color: var(--soft);
-  font-size: 14px;
-  white-space: nowrap;
-}
-.setup .snav a svg {
-  color: var(--faint);
-}
-.setup .snav a:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-.setup .snav a[aria-current="page"] {
-  background: var(--sel);
-  color: var(--ink);
-  font-weight: 500;
-}
-.setup .snav a[aria-current="page"] svg {
-  color: var(--ink);
-}
-.setup .snav .ct {
-  margin-left: auto;
-  font: 11.5px var(--mono);
-  color: var(--faint);
-  font-weight: 400;
 }
 
 /* section scaffolding */
@@ -236,42 +184,7 @@
 
 @container (max-width: 900px) {
   .setup .layout {
-    grid-template-columns: 1fr;
-    gap: 20px;
-    padding: 0 20px 100px;
-  }
-  .setup .snav {
-    position: sticky;
-    top: 0;
-    z-index: 8;
-    flex-direction: row;
-    overflow-x: auto;
-    gap: 4px;
-    margin: 0 -20px;
-    padding: 10px 20px;
-    background: var(--bg);
-    border-bottom: 1px solid var(--line);
-    scrollbar-width: none;
-  }
-  .setup .snav::-webkit-scrollbar {
-    display: none;
-  }
-  .setup .snav .lab {
-    display: none;
-  }
-  .setup .snav a {
-    flex: none;
-    height: 32px;
-    border: 1px solid var(--line2);
-    border-radius: 999px;
-  }
-  .setup .snav a[aria-current="page"] {
-    background: var(--ink);
-    color: var(--bg);
-    border-color: var(--ink);
-  }
-  .setup .snav a[aria-current="page"] svg {
-    color: var(--bg);
+    padding: 20px 20px 100px;
   }
 }
 @container (max-width: 640px) {

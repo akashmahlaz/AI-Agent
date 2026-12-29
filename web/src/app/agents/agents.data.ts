@@ -13,7 +13,7 @@ export const ROUTES: [Route, string][] = [
   ['Deep', 'Slower, for hard problems and careful review'],
   ['Balanced', 'A good default for most steps'],
   ['Fast', 'Quick, for routine steps'],
-  ['Your provider key', 'Uses the key in Connections, billed by your provider'],
+  ['Your provider key', 'Uses the key in Settings, billed by your provider'],
 ]
 export const routeNote = (r: Route) => ROUTES.find((x) => x[0] === r)![1]
 

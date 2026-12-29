@@ -130,19 +130,22 @@ export const PEOPLE: PersonEntry[] = RAW_PEOPLE.map(([k, role, mail]) => {
 
 // title, where it lives, what it does, link, more words, who can change it
 const RAW_SETTINGS: [string, string, string, string, string, string][] = [
-  ['Members and roles', 'Admin console', 'Invite people, change roles, remove access', '/admin/members', 'people invite team seats', 'Owners and admins'],
-  ['Groups', 'Admin console', 'Payments, Storefront, Platform, Mobile, Data, Security', '/admin/members', 'teams', 'Owners and admins'],
-  ['Single sign-on and SCIM', 'Admin console · Security', 'Okta, Google Workspace or Microsoft Entra ID, verified domains', '/admin/sso', 'sso saml okta login domain', 'Owners'],
-  ['Agent and repository policies', 'Admin console · Security', 'What agents may change, who may open pull requests', '/admin/policies', 'rules permissions', 'Owners and admins'],
-  ['Audit log', 'Admin console · Security', 'Every sign-in, approval and pull request, exportable', '/admin/audit', 'history events', 'Owners and admins'],
-  ['Billing and budgets', 'Admin console · Billing', 'Seats, hours per group, invoices', '/admin/billing', 'invoice usage hours money cost seats', 'Owners'],
-  ['Environments and secrets', 'Setup', 'Setup commands, secrets vault and base image per repository', '/environments', 'secret env vault docker', 'Admins and leads'],
-  ['Network allowlist', 'Setup · Environments', 'Domains sandboxes may reach, per repository', '/environments', 'network domain internet allow', 'Owners and admins'],
-  ['Connections', 'Setup', 'AI models, GitHub, Vercel, Netlify, AWS, Slack, Linear, Jira', '/integrations', 'integrations connect host hosting vercel netlify aws deploy domain slack linear jira github', 'Admins'],
-  ['Model providers', 'Connections', 'Which providers tasks run on, keys and gateways', '/integrations?open=models', 'provider keys models', 'You'],
+  ['Members and roles', 'Settings · Workspace', 'Invite people, change roles, remove access', '/admin/members', 'people invite team seats', 'Owners and admins'],
+  ['Groups', 'Settings · Workspace', 'Payments, Storefront, Platform, Mobile, Data, Security', '/admin/members', 'teams', 'Owners and admins'],
+  ['Single sign-on and SCIM', 'Settings · Security', 'Okta, Google Workspace or Microsoft Entra ID, verified domains', '/admin/sso', 'sso saml okta login domain', 'Owners'],
+  ['Agent and repository policies', 'Settings · Security', 'What agents may change, who may open pull requests', '/admin/policies', 'rules permissions', 'Owners and admins'],
+  ['Audit log', 'Settings · Security', 'Every sign-in, approval and pull request, exportable', '/admin/audit', 'history events', 'Owners and admins'],
+  ['Billing and budgets', 'Settings · Workspace', 'Seats, hours per group, invoices', '/admin/billing', 'invoice usage hours money cost seats', 'Owners'],
+  ['Environments', 'Settings · Build and ship', 'Setup commands and base image per repository', '/environments', 'env docker setup', 'Admins and leads'],
+  ['Shared secrets', 'Settings · Build and ship', 'Keys more than one project uses, sealed', '/secrets', 'secret env vault key token variable', 'Admins and leads'],
+  ['Network allowlist', 'Settings · Environments', 'Domains sandboxes may reach, per repository', '/environments', 'network domain internet allow', 'Owners and admins'],
+  ['Hosting', 'Settings · Build and ship', 'Vercel, Netlify, AWS or your own host', '/integrations?open=hosting', 'connections connect host vercel netlify aws deploy domain publish', 'Admins'],
+  ['Code', 'Settings · Build and ship', 'GitHub, its repositories and what agents may do there', '/integrations?open=github', 'connections github git repositories', 'You'],
+  ['AI models', 'Settings · Build and ship', 'Which providers tasks run on, keys and gateways', '/integrations?open=models', 'connections model provider providers keys anthropic openai gemini', 'You'],
+  ['Tools', 'Settings · Build and ship', 'Slack, Linear, Jira, Sentry and others', '/integrations', 'connections integrations connect slack linear jira webhooks', 'Admins'],
   ['Notifications', 'Settings · You', 'Email, desktop and phone, per kind of event', '/settings?section=notifications', 'email alerts', 'You'],
-  ['Plan and usage', 'Workspace', 'Your plan, hours this month and limits', '/settings?section=usage', 'billing usage hours cost cap', 'Everyone'],
-  ['Agents and instructions', 'Setup', 'Limits, your own agents, per-repository rules', '/agents', 'limits skills custom rules AGENTS.md', 'Admins and leads'],
+  ['Plan and usage', 'Settings · Workspace', 'Your plan, hours this month and limits', '/settings?section=usage', 'billing usage hours cost cap', 'Everyone'],
+  ['Agents and instructions', 'Settings · Build and ship', 'Limits, your own agents, per-repository rules', '/agents', 'limits skills custom rules AGENTS.md', 'Admins and leads'],
 ]
 export const SETTINGS: SettingEntry[] = RAW_SETTINGS.map(([title, path, d, href, kw, who], n) => ({
   type: 'setting',
@@ -168,7 +171,7 @@ export const CMDS: CmdEntry[] = [
   cmd({ id: 'c-inbox', title: 'Go to inbox', sub: '3 things waiting on you', kw: 'approvals questions', href: '/inbox', ic: 'inbox', key: 'G I' }),
   cmd({ id: 'c-board', title: 'Go to the board', sub: 'Everyone’s tasks this week', kw: 'kanban columns', href: '/board', ic: 'board', key: 'G B' }),
   cmd({ id: 'c-analytics', title: 'Go to analytics', sub: 'Pull requests, hours saved, review pass rate', kw: 'stats metrics', href: '/analytics', ic: 'chart', key: 'G A' }),
-  cmd({ id: 'c-admin', title: 'Open the admin console', sub: 'Owners and admins', kw: 'org settings organization', href: '/admin', ic: 'shield' }),
+  cmd({ id: 'c-admin', title: 'Open the workspace overview', sub: 'Owners and admins', kw: 'admin console org settings organization', href: '/admin', ic: 'shield' }),
   cmd({ id: 'c-stop', title: 'Stop this task', sub: 'Add UPI payments at checkout · work so far is kept', kw: 'cancel halt pause', act: 'stop', ic: 'stop', danger: true }),
 ]
 export const cmdById = (id: string) => CMDS.find((c) => c.id === id)!

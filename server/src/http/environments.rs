@@ -581,18 +581,35 @@ pub async fn dismiss_blocked(State(state): State<AppState>, headers: HeaderMap, 
 
 // ── secrets ────────────────────────────────────────────────────────────
 
+/// Someone who may see which secrets the workspace shares.
+pub(super) async fn secret_reader(state: &AppState, headers: &HeaderMap) -> AppResult<(perm::Authed, Member)> {
+    let (auth, m) = me(state, headers).await?;
+    if !m.can(Perm::RepoEnv) {
+        m.require(Perm::RepoSecrets)?;
+    }
+    Ok((auth, m))
+}
+
+/// A shared secret that live sites get changes with their permission only.
+async fn on_live(state: &AppState, m: &Member, name: &str) -> AppResult<()> {
+    let live: bool = sqlx::query_scalar("select exists(select 1 from project_shared_secrets l join projects p on p.id = l.project_id where p.workspace_id = $1 and l.name = $2)").bind(m.workspace_id).bind(name).fetch_one(&state.db).await?;
+    if live && !m.can(Perm::RepoLive) {
+        return Err(AppError::Forbidden(format!("Live sites use {name}. Your role here doesn't allow changing what they get.")));
+    }
+    Ok(())
+}
+
 /// GET /secrets — names, where they can be used and who changed them last.
 /// Never a value.
 pub async fn secrets(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<Value>> {
-    let (_, m) = me(&state, &headers).await?;
-    if !(m.can(Perm::RepoEnv) || m.can(Perm::RepoSecrets)) {
-        m.require(Perm::RepoSecrets)?;
-    }
+    let (_, m) = secret_reader(&state, &headers).await?;
     let rows = sqlx::query(
         "select s.name, s.exposure, s.scope, s.updated_at,
                 coalesce(u.display_name, u.email, '') as by,
                 case when s.scope = 'groups' then coalesce((select array_agg(g.name order by g.name) from groups g where g.id::text = any(s.scope_list)), '{}')
-                     else s.scope_list end as list
+                     else s.scope_list end as list,
+                (select max(x.last_at) from secret_uses x where x.workspace_id = s.workspace_id and x.name = s.name and x.source = 'workspace') as used,
+                (select count(*) from project_shared_secrets l join projects p on p.id = l.project_id where p.workspace_id = s.workspace_id and l.name = s.name) as sites
            from secrets s left join users u on u.id = s.updated_by
           where s.workspace_id = $1 order by s.updated_at desc",
     )
@@ -603,8 +620,10 @@ pub async fn secrets(State(state): State<AppState>, headers: HeaderMap) -> AppRe
         "secrets": rows.iter().map(|r| json!({
             "n": r.get::<String, _>("name"), "x": r.get::<String, _>("exposure"), "scope": r.get::<String, _>("scope"),
             "list": r.get::<Vec<String>, _>("list"), "by": r.get::<String, _>("by"), "at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+            "used": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("used"), "sites": r.get::<i64, _>("sites"),
         })).collect::<Vec<_>>(),
         "canEdit": m.can(Perm::RepoSecrets),
+        "canLive": m.can(Perm::RepoLive),
     })))
 }
 
@@ -710,6 +729,7 @@ pub async fn add_secret(State(state): State<AppState>, headers: HeaderMap, Json(
 pub async fn replace_secret(State(state): State<AppState>, headers: HeaderMap, Path(name): Path<String>, Json(b): Json<SecretBody>) -> AppResult<Json<Value>> {
     let (auth, m) = me(&state, &headers).await?;
     m.require(Perm::RepoSecrets)?;
+    on_live(&state, &m, &name).await?;
     check_secret(&b)?;
     let list = scope_list(&state, &m, &b.scope, &b.list).await?;
     let sealed = crate::http::kms::seal(&state.db, m.workspace_id, &b.value).await.map_err(|e| AppError::Internal(e.to_string()))?;
@@ -737,6 +757,7 @@ pub async fn replace_secret(State(state): State<AppState>, headers: HeaderMap, P
 pub async fn delete_secret(State(state): State<AppState>, headers: HeaderMap, Path(name): Path<String>) -> AppResult<Json<Value>> {
     let (auth, m) = me(&state, &headers).await?;
     m.require(Perm::RepoSecrets)?;
+    on_live(&state, &m, &name).await?;
     let mut tx = state.db.begin().await?;
     let n = sqlx::query("delete from secrets where workspace_id = $1 and name = $2").bind(m.workspace_id).bind(&name).execute(&mut *tx).await?.rows_affected();
     if n == 0 {

@@ -408,7 +408,7 @@ export function WorkspacesPage() {
                 timers.current.push(setTimeout(() => setState('filled'), 900))
               }}
               onOpen={(w) => {
-                toast('Opening the ' + w.n + ' admin console')
+                toast('Opening ' + w.n)
                 const target = live ? wQ.data?.workspaces.find((x) => x.id === w.id) : undefined
                 if (!target) return
                 if (!target.canOpen) return toast(`You're not an admin in ${w.n}`)

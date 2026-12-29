@@ -92,7 +92,7 @@ merged it is the same as `to="/admin/members"`.
 ## 4. The admin shell — `@/app/admin/shell`
 
 The layout route `routes/_app.admin.tsx` renders `AdminShell`: the top bar
-(menu button on phones, shield + "Admin console", the breadcrumb, an action
+(menu button on phones, back arrow + "Settings", the breadcrumb, an action
 slot on the right) and the sticky 14-tab bar (`app/admin/tabs.tsx`,
 `ADMIN_TABS`, active tab from the route, sideways scrolling on phones), above
 the scrolling page area (`.sbody`). Your page is a child route:
@@ -100,7 +100,7 @@ the scrolling page area (`.sbody`). Your page is a child route:
 ```tsx
 // routes/_app.admin.members.tsx
 export const Route = createFileRoute('/_app/admin/members')({
-  head: () => ({ meta: [{ title: `Members · Admin console · ${NAME}` }] }),
+  head: () => ({ meta: [{ title: `Members · Settings · ${NAME}` }] }),
   component: MembersPage,
 })
 
@@ -137,7 +137,7 @@ export function MembersPage() {
 
 `app/sidebar.tsx` now draws the team designs' sidebar: the workspace switcher
 (`org/team-sidebar.tsx` `WorkspaceSwitcher`; Kirana Labs · Team, Personal,
-Create a workspace → /workspace/new, Admin console → /admin, Your settings,
+Create a workspace → /workspace/new, Your settings,
 home), the team nav (`TeamNav`: Inbox with badge → /inbox, Board, Automations,
 Analytics; the active one from the route), the real task list and the real
 user with "Owner · Kirana Labs". Choosing Personal (stored in localStorage

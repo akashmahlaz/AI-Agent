@@ -58,6 +58,11 @@ async fn serve() -> Result<()> {
         db::migrate(&pool).await?;
         tracing::info!("database migrations applied");
     }
+    // Everything sealed moves to the key that is for secrets only, when there is one.
+    let moved = tools::crypto::reseal(&pool).await?;
+    if moved > 0 {
+        tracing::info!(moved, "stored secrets sealed with the new key");
+    }
     // Provider keys saved before encryption at rest are encrypted now.
     match http::settings::encrypt_plain_provider_keys(&pool).await {
         Ok((0, 0)) => {}

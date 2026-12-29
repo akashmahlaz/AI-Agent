@@ -349,6 +349,10 @@ export interface Secret {
   list: string[];
   by: string;
   at: string;
+  /** When a task last got it. */
+  used?: string | null;
+  /** How many projects' live sites get it. */
+  sites?: number;
 }
 export const SECRETS: Secret[] = [
   {

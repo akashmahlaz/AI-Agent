@@ -269,7 +269,7 @@ export function AutomationsPage() {
       top={
         <SetupTop
           title="Automations"
-          sub={`${wsNow?.name ?? (import.meta.env.DEV ? WORKSPACE.name : '')} · Setup · ${autos.length} automation${autos.length === 1 ? '' : 's'}`}
+          sub={`${wsNow?.name ?? (import.meta.env.DEV ? WORKSPACE.name : '')} · ${autos.length} automation${autos.length === 1 ? '' : 's'}`}
         >
           <button type="button" className="btn pri" onClick={() => openBuilder(null)}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>

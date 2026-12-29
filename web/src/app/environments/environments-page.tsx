@@ -4,33 +4,29 @@ import { Link } from "@tanstack/react-router";
 import "./environments.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { WORKSPACE, GROUPS } from "@/app/org/data";
+import { WORKSPACE } from "@/app/org/data";
 import { useWorkspaces } from "@/app/org/workspace";
-import { groupsQuery } from "@/app/org/api";
 import { SetupFrame, SetupTop } from "@/app/setup-nav/setup-nav";
 import { useToast } from "@/app/ui-kit/toast";
 import { reducedMotion } from "@/app/ui-kit/cx";
 import {
   ENVS,
   ENV_REPOS,
-  SECRETS,
   SUGGESTED,
   fmtDur,
   statusLabel,
   type Env,
-  type Secret,
 } from "./environments.data";
 import { useReplay } from "./use-replay";
 import { Replay } from "./replay";
 import { Cache, Commands, Machine, RECIPE_NOTE, UNSAVED } from "./recipe";
 import { Network } from "./network";
 import { EmptyEnv } from "./empty-env";
-import { SecretDialog, Secrets } from "./secrets";
-import { envApi, envsQuery, secretsQuery, toEnv, toSecrets } from "./live";
+import { envApi, envsQuery, toEnv } from "./live";
 
 // /environments: each repository's sandbox recipe (setup commands, cache,
-// image and machine, the setup allowlist), its last setup replayed, and the
-// workspace's write-only secrets. Live from the server (live.ts) once it
+// image and machine, the setup allowlist) and its last setup replayed. The
+// workspace's secrets have a page of their own (secrets-page.tsx). Live from the server (live.ts) once it
 // answers; the design's sample repositories show until then.
 
 const wait = (ms: number) =>
@@ -53,12 +49,6 @@ export function EnvironmentsPage() {
   const [speed, setSpeed] = useState(6);
   const [testing, setTesting] = useState(false);
   const [dim, setDim] = useState(false);
-  const [secrets, setSecrets] = useState<Secret[]>(import.meta.env.DEV ? SECRETS : []);
-  const [flash, setFlash] = useState<string | null>(null);
-  const [dlg, setDlg] = useState<{ open: boolean; editing: Secret | null }>({
-    open: false,
-    editing: null,
-  });
   const [toastNode, toast] = useToast();
   const replay = useReplay();
   const replayRef = useRef<HTMLElement>(null);
@@ -68,15 +58,12 @@ export function EnvironmentsPage() {
   const { current: wsNow } = useWorkspaces();
   const ws = wsNow?.id ?? "";
   const eq = useQuery({ ...envsQuery(ws), enabled: !!ws });
-  const sq = useQuery({ ...secretsQuery(ws), enabled: !!ws, retry: false });
-  const gq = useQuery({ ...groupsQuery(ws), enabled: !!ws && wsNow?.kind === "team" });
   const live = !!eq.data;
   const full = useMemo(
     () => Object.fromEntries((eq.data?.repos ?? []).map((r) => [r.name, r.repo])) as Record<string, string>,
     [eq.data],
   );
   const repoList: string[] = live ? Object.keys(full) : import.meta.env.DEV ? [...ENV_REPOS] : [];
-  const groupNames = live && gq.data ? gq.data.groups.map((g: { name: string }) => g.name) : import.meta.env.DEV ? GROUPS.map((g) => g.n) : [];
   const refetch = useCallback(() => void qc.invalidateQueries({ queryKey: ["environments", ws] }), [qc, ws]);
   /** A server call behind a change already shown; a refusal says why and reloads. */
   const send = useCallback(
@@ -106,9 +93,6 @@ export function EnvironmentsPage() {
       void replay.play(keep, next[keep]!, 6);
     }
   }, [eq.data]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (sq.data) setSecrets(toSecrets(sq.data.secrets));
-  }, [sq.data]);
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
   const focusCmd = useRef<number | null>(null);
 
@@ -248,7 +232,7 @@ export function EnvironmentsPage() {
   // loading, error or "nothing yet" page.
   if (!import.meta.env.DEV && (!eq.data || !envs[cur]))
     return (
-      <SetupFrame page="environments" top={<SetupTop title="Environments" sub={`${wsNow?.name ?? ""} · Setup`} />}>
+      <SetupFrame page="environments" top={<SetupTop title="Settings" sub={`${wsNow?.name ?? ""} · Environments`} />}>
         <div className="shead">
           <h1>Environments</h1>
           <p>
@@ -288,10 +272,10 @@ export function EnvironmentsPage() {
       page="environments"
       top={
         <SetupTop
-          title="Environments"
+          title="Settings"
           sub={
             <>
-              {wsNow?.name ?? (import.meta.env.DEV ? WORKSPACE.name : "")} · Setup ·{" "}
+              {wsNow?.name ?? (import.meta.env.DEV ? WORKSPACE.name : "")} · Environments ·{" "}
               <span className="mono" style={{ fontSize: 11.5 }}>
                 {cur}
               </span>
@@ -511,43 +495,22 @@ export function EnvironmentsPage() {
         />
       </div>
 
-      <Secrets
-        secrets={secrets}
-        flash={flash}
-        onAdd={() => setDlg({ open: true, editing: null })}
-        onReplace={(s) => setDlg({ open: true, editing: s })}
-        onDelete={(s) => {
-          setSecrets((l) => l.filter((x) => x !== s));
-          if (live) void envApi.deleteSecret(s.n).catch((e: unknown) => toast(e instanceof Error ? e.message : "Couldn’t delete it"));
-          toast(`${s.n} deleted`);
-        }}
-      />
-      <SecretDialog
-        open={dlg.open}
-        editing={dlg.editing}
-        existing={secrets}
-        repos={repoList}
-        groups={groupNames}
-        persist={
-          live
-            ? async (rec, value) => {
-                const b = { value, exposure: rec.x, scope: rec.scope, list: rec.list };
-                await (dlg.editing ? envApi.replaceSecret(rec.n, b) : envApi.addSecret({ name: rec.n, ...b }));
-                void qc.invalidateQueries({ queryKey: ["secrets", ws] });
-              }
-            : undefined
-        }
-        onClose={() => setDlg((d) => ({ ...d, open: false }))}
-        onSave={(rec) => {
-          setSecrets((l) =>
-            dlg.editing
-              ? l.map((x) => (x === dlg.editing ? rec : x))
-              : [rec, ...l],
-          );
-          setFlash(null);
-          requestAnimationFrame(() => setFlash(rec.n));
-        }}
-      />
+      <div className="card">
+        <div className="row">
+          <div className="rl">
+            <b>Secrets</b>
+            <small>Setup and agents get the values your workspace shares, and each project's own.</small>
+          </div>
+          <div className="rc">
+            <Link className="btn sm" to="/secrets">
+              Shared secrets
+            </Link>
+            <Link className="btn sm" to="/projects">
+              Projects
+            </Link>
+          </div>
+        </div>
+      </div>
       {toastNode}
     </SetupFrame>
   );

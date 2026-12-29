@@ -285,6 +285,9 @@ function Me({ line }: { line: string }) {
         </span>
         <Ic.UpDown className="ud" />
       </button>
+      <Link to="/settings" className="iconbtn gear" aria-label="Settings" title="Settings">
+        <Ic.Gear />
+      </Link>
       {open && (
         <div className="pop" role="menu" aria-label="Account">
           {user?.email && <div className="lab">{user.email}</div>}

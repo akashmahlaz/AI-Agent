@@ -1,5 +1,5 @@
 // People: who is in the team and what each role can do. Inviting, roles and
-// removing are in the admin console, for owners and admins.
+// removing are in /admin/members, for owners and admins.
 import { Check } from '../icons'
 import { ROLES } from '../settings.data'
 import s from '../settings.module.css'
