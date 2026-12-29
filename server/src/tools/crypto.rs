@@ -3,8 +3,12 @@
 //! Matches the legacy Next.js encryption format from `lib/services/auth-profiles.ts`:
 //! `v1:iv_base64url:tag_base64url:ciphertext_base64url` (AES-256-GCM).
 //!
-//! The encryption key is derived with SHA-256 from `OPERON_JWT_SECRET`
-//! (or `AUTH_SECRET` fallback), matching the old Node.js implementation.
+//! The key is derived with SHA-256 from `OPERON_SECRETS_KEY`, which is for
+//! stored secrets only, so what signs people in can't open them. Without it
+//! the sign-in secret (`OPERON_JWT_SECRET`, or `AUTH_SECRET`) is used, as the
+//! old Node.js service did. Values sealed before the key was set, or with the
+//! one before it (`OPERON_SECRETS_KEY_OLD`), still open, and are sealed again
+//! with the new one when the server starts ([`reseal`]).
 //! Every value is encrypted with its own random 96-bit nonce.
 
 use aes_gcm::{
@@ -27,7 +31,7 @@ fn derive_key(secret: &str) -> [u8; 32] {
 
 /// Encrypt a secret for storage, in the format [`decrypt_token`] reads.
 pub fn encrypt_token(plaintext: &str) -> Result<String> {
-    encrypt_with(&jwt_secret(), plaintext)
+    encrypt_with(&keys()[0], plaintext)
 }
 
 // ---------------------------------------------------------------------------
@@ -111,9 +115,9 @@ fn encrypt_with(secret: &str, plaintext: &str) -> Result<String> {
 }
 
 /// Whether a stored value is in the encrypted format and opens with the
-/// server's key. Anything else (a legacy plain value) is not.
+/// one of the server's keys. Anything else (a legacy plain value) is not.
 pub fn is_encrypted(stored: &str) -> bool {
-    looks_encrypted(stored) && decrypt_with(&jwt_secret(), stored).is_ok()
+    looks_encrypted(stored) && open_any(&keys(), stored).is_ok()
 }
 
 /// Whether a stored value has the shape of an encrypted one. Plain API
@@ -132,7 +136,7 @@ pub fn looks_encrypted(stored: &str) -> bool {
 /// Format: `v1:iv_base64url:tag_base64url:ciphertext_base64url`.
 /// Non-v1 tokens are treated as legacy plaintext values.
 pub fn decrypt_token(encrypted: &str) -> Result<String> {
-    decrypt_with(&jwt_secret(), encrypted)
+    open_any(&keys(), encrypted)
 }
 
 fn decrypt_with(secret: &str, encrypted: &str) -> Result<String> {
@@ -192,6 +196,76 @@ fn decode_field(field: &str) -> Result<Vec<u8>, base64ct::Error> {
     Base64Url::decode_vec(field).or_else(|_| Base64UrlUnpadded::decode_vec(field))
 }
 
+/// Opens a value with the first key that fits; a wrong one never does (GCM
+/// checks what it opens).
+fn open_any(keys: &[String], stored: &str) -> Result<String> {
+    let mut last = Err(anyhow!("no encryption key"));
+    for k in keys {
+        last = decrypt_with(k, stored);
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
+}
+
+/// The keys values may be sealed with, the one for new values first.
+fn keys() -> Vec<String> {
+    let own = |name| std::env::var(name).ok().map(|k| k.trim().to_owned()).filter(|k| !k.is_empty());
+    let mut keys: Vec<String> = [own("OPERON_SECRETS_KEY"), own("OPERON_SECRETS_KEY_OLD")].into_iter().flatten().collect();
+    keys.push(jwt_secret());
+    keys
+}
+
+/// At start: refuses a weak key, and seals everything stored with an older
+/// key again with the new one. Returns how many values.
+pub async fn reseal(db: &sqlx::PgPool) -> Result<u64> {
+    let Some(key) = std::env::var("OPERON_SECRETS_KEY").ok().filter(|k| !k.trim().is_empty()) else {
+        tracing::warn!("OPERON_SECRETS_KEY is not set: stored secrets are sealed with the sign-in secret");
+        return Ok(0);
+    };
+    if key.trim().len() < 32 {
+        anyhow::bail!("OPERON_SECRETS_KEY is too short: use at least 32 characters, such as from `openssl rand -base64 48`");
+    }
+    let keys = keys();
+    let mut n = 0;
+    for (table, column) in sealed_columns(db).await? {
+        n += reseal_column(db, &table, &column, &keys).await?;
+    }
+    Ok(n)
+}
+
+/// Every column that holds sealed values, by the names they are given.
+async fn sealed_columns(db: &sqlx::PgPool) -> Result<Vec<(String, String)>> {
+    Ok(sqlx::query_as(
+        "select c.table_name::text, c.column_name::text from information_schema.columns c
+           join information_schema.tables t on t.table_schema = c.table_schema and t.table_name = c.table_name and t.table_type = 'BASE TABLE'
+          where c.table_schema = current_schema() and c.data_type = 'text' and c.column_name ~ '(ciphertext|_sealed)$' order by 1, 2",
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+async fn reseal_column(db: &sqlx::PgPool, table: &str, column: &str, keys: &[String]) -> Result<u64> {
+    let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(r#"select ctid::text, "{column}" from "{table}" where "{column}" like 'v1:%'"#))).fetch_all(db).await?;
+    let (mut n, mut lost) = (0, 0);
+    for (at, old) in rows {
+        if !looks_encrypted(&old) || decrypt_with(&keys[0], &old).is_ok() {
+            continue;
+        }
+        let Ok(plain) = open_any(&keys[1..], &old) else {
+            lost += 1;
+            continue;
+        };
+        let new = encrypt_with(&keys[0], &plain)?;
+        n += sqlx::query(sqlx::AssertSqlSafe(format!(r#"update "{table}" set "{column}" = $1 where ctid = $2::tid and "{column}" = $3"#))).bind(&new).bind(&at).bind(&old).execute(db).await?.rows_affected();
+    }
+    if lost > 0 {
+        tracing::warn!(table, column, lost, "stored secrets open with none of the keys; left as they are");
+    }
+    Ok(n)
+}
+
 fn jwt_secret() -> String {
     std::env::var("OPERON_JWT_SECRET")
         .or_else(|_| std::env::var("AUTH_SECRET"))
@@ -230,6 +304,40 @@ mod tests {
         let last = parts[3].pop().unwrap();
         parts[3].push(if last == 'A' { 'B' } else { 'A' });
         assert!(decrypt_with("one", &parts.join(":")).is_err());
+    }
+
+    #[test]
+    fn a_new_key_still_opens_what_the_old_ones_sealed() {
+        let keys = ["new-key".to_owned(), "key-before".to_owned(), "sign-in".to_owned()];
+        for k in &keys {
+            assert_eq!(open_any(&keys, &encrypt_with(k, "value").unwrap()).unwrap(), "value");
+        }
+        assert!(open_any(&keys, &encrypt_with("someone-else", "value").unwrap()).is_err());
+        assert!(open_any(&keys[..1], &encrypt_with("sign-in", "value").unwrap()).is_err());
+    }
+
+    #[tokio::test]
+    async fn stored_values_move_to_the_new_key() {
+        let Some(st) = crate::http::test_state().await else { return };
+        let all = sealed_columns(&st.db).await.unwrap();
+        for c in [("project_secrets", "ciphertext"), ("secrets", "ciphertext"), ("provider_profiles", "api_key_ciphertext"), ("workspace_integrations", "token_ciphertext"), ("company_provider_keys", "secret_sealed")] {
+            assert!(all.contains(&(c.0.to_owned(), c.1.to_owned())), "{c:?}");
+        }
+        let table = format!("reseal_{}", uuid::Uuid::now_v7().simple());
+        let sql = |q: String| sqlx::AssertSqlSafe(q);
+        sqlx::query(sql(format!("create table {table} (id int, v_sealed text)"))).execute(&st.db).await.unwrap();
+        let keys = ["new-key".to_owned(), "sign-in".to_owned()];
+        let own = "v2:left:as:it:is".to_owned();
+        let stored = [encrypt_with("sign-in", "a").unwrap(), encrypt_with("new-key", "b").unwrap(), encrypt_with("lost", "c").unwrap(), own];
+        for (i, v) in stored.iter().enumerate() {
+            sqlx::query(sql(format!("insert into {table} values ($1, $2)"))).bind(i as i32).bind(v).execute(&st.db).await.unwrap();
+        }
+        assert_eq!(reseal_column(&st.db, &table, "v_sealed", &keys).await.unwrap(), 1);
+        assert_eq!(reseal_column(&st.db, &table, "v_sealed", &keys).await.unwrap(), 0, "once is enough");
+        let now: Vec<String> = sqlx::query_scalar(sql(format!("select v_sealed from {table} order by id"))).fetch_all(&st.db).await.unwrap();
+        sqlx::query(sql(format!("drop table {table}"))).execute(&st.db).await.unwrap();
+        assert_eq!(decrypt_with("new-key", &now[0]).unwrap(), "a");
+        assert_eq!(now[1..], stored[1..]);
     }
 
     #[test]

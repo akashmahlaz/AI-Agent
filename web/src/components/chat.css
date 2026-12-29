@@ -89,8 +89,8 @@
 @keyframes lc-sp { to { transform: rotate(1turn); } }
 .lcw .dotg:not(:where(.kit *)) { width: 8px; height: 8px; border-radius: 50%; background: var(--add); margin: 0 auto; }
 .lcw .merged:not(:where(.kit *)) { color: #8a63d2; }
-.lcw .me:not(:where(.kit *)) { position: relative; padding-top: 8px; margin: 6px -10px -4px; padding-inline: 10px; border-top: 1px solid var(--line); }
-.lcw .me .who-btn:not(:where(.kit *)) { display: flex; align-items: center; gap: 10px; width: 100%; height: 46px; padding: 0 8px; text-align: left; border-radius: 10px; }
+.lcw .me:not(:where(.kit *)) { display: flex; align-items: center; gap: 2px; position: relative; padding-top: 8px; margin: 6px -10px -4px; padding-inline: 10px; border-top: 1px solid var(--line); }
+.lcw .me .who-btn:not(:where(.kit *)) { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; height: 46px; padding: 0 8px; text-align: left; border-radius: 10px; }
 .lcw .me .who-btn:hover:not(:where(.kit *)), .lcw .me .who-btn[aria-expanded="true"]:not(:where(.kit *)) { background: var(--hover); }
 .lcw .me .wn:not(:where(.kit *)) { flex: 1; display: flex; flex-direction: column; line-height: 1.3; }
 .lcw .me .wn > *:not(:where(.kit *)) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -1,18 +1,9 @@
-/* The admin console's shell (designs: org.html and the 13 admin pages): the
-   sticky bar of groups and the row of pages under it (--abar is its height,
-   for what sticks below it). The page area (.kpage), the top bar and every shared
-   control come from ui-kit/kit.css. Exact design values. */
-.adm { --abar: 49px; }
-.adm.two { --abar: 90px; }
-.kit .abar { position: sticky; top: 0; z-index: 8; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); }
-.kit .abar .atabs { position: static; background: none; backdrop-filter: none; }
-.kit .asub { display: flex; gap: 22px; height: 41px; padding: 0 29px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
-.kit .asub::-webkit-scrollbar { display: none; }
-.kit .asub a { display: inline-flex; align-items: center; gap: 7px; flex: none; color: var(--soft); font-size: 13px; white-space: nowrap; box-shadow: inset 0 -2px transparent; }
-.kit .asub a:hover { color: var(--ink); }
-.kit .asub a[aria-current=page] { color: var(--ink); font-weight: 500; box-shadow: inset 0 -2px var(--ink); }
-.kit .asub .ct { font: 11.5px var(--mono); color: var(--faint); font-weight: 400; }
-.kit .asub .out::after { content: '↗'; color: var(--faint); font-size: 12px; }
+/* What the workspace's own settings pages (/admin…) share. The page area
+   (.kpage), the top bar and every shared control come from ui-kit/kit.css,
+   the settings list from settings/nav.css. --abar is what sticks above a
+   page's own sticky parts: nothing now. */
+.adm { --abar: 0px; }
+/* a page's own tab bar (All workspaces) */
 .kit .atabs { position: sticky; top: 0; z-index: 8; display: flex; gap: 2px; padding: 8px 18px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .kit .atabs::-webkit-scrollbar { display: none; }
 .kit .atabs a { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px; border-radius: 9px; color: var(--soft); font-size: 13.5px; white-space: nowrap; flex: none; }
@@ -26,7 +17,7 @@
 .kit .ls { display: none; }
 @media (max-width: 820px) {
   .kit .atabs { padding: 8px 12px; }
-  .kit .asub { padding: 0 23px; }
+  .adm .top .back { display: none; }
   .kit .top .lw { display: none; }
   .kit .top .ls { display: inline; }
 }

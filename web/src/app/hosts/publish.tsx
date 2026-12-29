@@ -96,6 +96,7 @@ function Panel({ id, d, busy, picked, onPick, onAsk, onOpen }: {
   const qc = useQueryClient()
   const [typed, setTyped] = useState<string | null>(null)
   const [values, setValues] = useState<Record<string, string>>({})
+  const canLive = d.canLive ?? d.canSecrets
   const left = (d.values ?? []).filter((v) => v.left)
   const filled = left.filter((v) => values[v.name])
   const name = typed ?? d.project!.name
@@ -196,8 +197,8 @@ function Panel({ id, d, busy, picked, onPick, onAsk, onOpen }: {
           <div className="gh end">
             {connected && left.length > 0 && (
               <>
-                <p className="say">{d.canSecrets ? `The app reads ${left.length === 1 ? 'this' : 'these'}. Without ${left.length === 1 ? 'it' : 'them'}, that part won’t work on the site.` : `${left.map((v) => v.name).join(', ')} ${left.length === 1 ? 'has' : 'have'} no live value yet. A workspace admin can add ${left.length === 1 ? 'it' : 'them'}.`}</p>
-                {d.canSecrets && (
+                <p className="say">{canLive ? `The app reads ${left.length === 1 ? 'this' : 'these'}. Without ${left.length === 1 ? 'it' : 'them'}, that part won’t work on the site.` : `${left.map((v) => v.name).join(', ')} ${left.length === 1 ? 'has' : 'have'} no live value yet. A workspace admin can add ${left.length === 1 ? 'it' : 'them'}.`}</p>
+                {canLive && (
                   <div className="lneeds">
                     {left.map((v) => (
                       <Need key={v.name} project={d.project!.id} v={v} canShare={!!d.canShare} typed={values[v.name] ?? ''} onType={(x) => setValues((o) => ({ ...o, [v.name]: x }))} onChanged={() => void qc.invalidateQueries({ queryKey: ['publish', id] })} />
@@ -223,7 +224,7 @@ function Panel({ id, d, busy, picked, onPick, onAsk, onOpen }: {
               <button type="button" onClick={() => onOpen('custom')}>
                 Add another host
               </button>
-              <Link to="/integrations">Manage connections</Link>
+              <Link to="/integrations" search={{ open: 'hosting' }}>Manage hosts</Link>
             </div>
           )}
         </>

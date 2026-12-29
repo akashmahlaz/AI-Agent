@@ -390,7 +390,7 @@ function ProvidersSection() {
       <p className="intro">
         Bring the keys you already pay for. Add one or more providers in{' '}
         <Link className="il" to="/integrations" search={{ open: 'models' }}>
-          Connections → Model providers
+          Settings → AI models
         </Link>
         , and every agent on every task can use them. Keys are encrypted at rest and are never visible inside a workspace.
       </p>

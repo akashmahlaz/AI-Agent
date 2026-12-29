@@ -6,6 +6,6 @@ import { WorkspacesPage } from '@/app/admin/workspaces/workspaces-page'
 // company (Kirana Group): drift from the company rules, moves between
 // workspaces and one bill. ?state=loading|empty|error previews its other states.
 export const Route = createFileRoute('/_app/admin/workspaces')({
-  head: () => ({ meta: [{ title: `Enterprise account · Admin console · ${NAME}` }] }),
+  head: () => ({ meta: [{ title: `Enterprise account · Settings · ${NAME}` }] }),
   component: WorkspacesPage,
 })

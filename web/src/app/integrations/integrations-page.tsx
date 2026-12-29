@@ -2,11 +2,11 @@ import '@/app/ui-kit/kit.css'
 import { SetupFrame, SetupTop } from '@/app/setup-nav/setup-nav'
 import './integrations.css'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useWorkspaces } from '@/app/org/workspace'
 import { groupsQuery } from '@/app/org/api'
-import { githubReposQuery, providersQuery } from '@/lib/queries'
+import { githubReposQuery } from '@/lib/queries'
 import { EmbeddedSection } from '@/app/settings/embed'
 import { GitHubSection } from '@/app/settings/sections/github'
 import { Providers } from '@/app/settings/sections/providers'
@@ -27,13 +27,13 @@ import { Gate } from './gate'
 import { Sheet } from './sheet'
 import { ConnectDialog, DisconnectDialog, RequestDialog } from './dialogs'
 
-// /integrations, called Connections: everything a workspace is connected to in
-// one place: AI models, code, hosts and tools. ?open=models and ?open=github open
-// those two here in full; the tools go through one gate.
+// /integrations: what the workspace is connected to, each kind on its own
+// page of Settings: AI models (?open=models), Code (?open=github), Hosting
+// (?open=hosting) and the tools, which go through one gate.
 // The live gate, the directory, the manage sheet and the connect flows.
 // Live from the server (live.ts) once it answers; the design's sample until then.
 
-const VIEW_NAME = { models: 'Model providers', github: 'GitHub' } as const
+const VIEW_NAME = { models: 'AI models', github: 'Code', hosting: 'Hosting', tools: 'Tools' } as const
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, reducedMotion() ? 0 : ms))
 
 function Card({ x, flash, onAct }: { x: Integration; flash: boolean; onAct: (k: 'manage' | 'connect' | 'soon') => void }) {
@@ -132,36 +132,10 @@ function OwnHost({ h, canEdit, onEdit }: { h: CustomHost; canEdit: boolean; onEd
   )
 }
 
-/** The person's own model keys, or the way to the company's. */
-function ModelsCard({ title, line, on, text, link }: { title: string; line: string; on: boolean; text: string; link: ReactNode }) {
-  return (
-    <article className={cx('it', on ? 'on' : 'off')}>
-      <div className="ih">
-        <span className="gl ai">
-          <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden>
-            <path d="M8 1.8l1.6 4.6 4.6 1.6-4.6 1.6L8 14.2l-1.6-4.6L1.8 8l4.6-1.6z" />
-          </svg>
-        </span>
-        <div>
-          <b>{title}</b>
-          <small>
-            <i />
-            {line}
-          </small>
-        </div>
-      </div>
-      <p>{text}</p>
-      <div className="if">
-        <span className="sp" />
-        {link}
-      </div>
-    </article>
-  )
-}
+export type ConnectionsView = 'models' | 'github' | 'hosting'
 
-export type ConnectionsView = 'models' | 'github'
-
-export function IntegrationsPage({ view }: { view?: ConnectionsView }) {
+export function IntegrationsPage({ view: asked }: { view?: ConnectionsView }) {
+  const view = asked ?? 'tools'
   const [list, setList] = useState<Integration[]>(() => (import.meta.env.DEV ? structuredClone(INT) : blankList()))
   const [filt, setFilt] = useState<FilterId>('all')
   const [query, setQuery] = useState('')
@@ -177,8 +151,6 @@ export function IntegrationsPage({ view }: { view?: ConnectionsView }) {
   const qc = useQueryClient()
   const { current: wsNow } = useWorkspaces()
   const ws = wsNow?.id ?? ''
-  const lead = wsNow?.kind === 'team' && (wsNow.role === 'owner' || wsNow.role === 'admin')
-  const keys = useQuery(providersQuery).data?.profiles.length ?? 0
   const navigate = useNavigate()
   const iq = useQuery({ ...intsQuery(ws), enabled: !!ws })
   const lq = useQuery({ ...gateQuery(ws), enabled: !!ws })
@@ -189,8 +161,10 @@ export function IntegrationsPage({ view }: { view?: ConnectionsView }) {
   const [backHost, setBackHost] = useState<'vercel' | 'netlify' | null>(null)
   useEffect(() => {
     const h = cameBackHost()
-    if (h) setBackHost(h)
-  }, [])
+    if (!h) return
+    setBackHost(h)
+    void navigate({ to: '/integrations', search: { open: 'hosting' }, replace: true })
+  }, [navigate])
   const backConnected = backHost ? hq.data?.hosts.find((h) => h.id === backHost)?.connected : undefined
   useEffect(() => {
     if (!backHost || backConnected === undefined) return
@@ -232,15 +206,19 @@ export function IntegrationsPage({ view }: { view?: ConnectionsView }) {
   const doFlash = (id: string) => setFlash((f) => ({ id, n: (f?.n ?? 0) + 1 }))
 
   const q = query.trim().toLowerCase()
-  const shown = list.filter((x) => matches(x, filt) && (!q || `${x.n} ${x.what} ${CATS[x.cat]}`.toLowerCase().includes(q)))
-  const customs = (hq.data?.customHosts ?? []).filter((h) => !q || `${h.name} ${h.provider}`.toLowerCase().includes(q))
-  const connected = list.filter((x) => x.st === 'on' || x.st === 'attn').length + (hq.data?.customHosts?.length ?? 0)
-  const groups: Cat[] = filt === 'all' || filt === 'connected' ? (Object.keys(CATS) as Cat[]).filter((c) => shown.some((x) => x.cat === c) || (c === 'host' && customs.length > 0)) : [filt]
+  // Hosts and code have their own pages.
+  const tools = list.filter((x) => x.cat !== 'host' && x.cat !== 'code')
+  const hosts = list.filter((x) => x.cat === 'host')
+  const shown = tools.filter((x) => matches(x, filt) && (!q || `${x.n} ${x.what} ${CATS[x.cat]}`.toLowerCase().includes(q)))
+  const customs = hq.data?.customHosts ?? []
+  const on = (l: Integration[]) => l.filter((x) => x.st === 'on' || x.st === 'attn').length
+  const connected = on(view === 'hosting' ? hosts : tools) + (view === 'hosting' ? customs.length : 0)
+  const groups: Cat[] = filt === 'all' || filt === 'connected' ? (Object.keys(CATS) as Cat[]).filter((c) => shown.some((x) => x.cat === c)) : [filt]
+  const cards = (l: Integration[]) =>
+    l.map((x) => <Card key={flash?.id === x.id ? `${x.id}${flash.n}` : x.id} x={x} flash={flash?.id === x.id} onAct={(k) => act(x, k)} />)
 
   const act = (x: Integration, k: 'manage' | 'connect' | 'soon') => {
     if (x.host) return hq.data?.canEdit ? setHostId(x.host) : toast('A workspace admin connects the hosts.')
-    // GitHub has a page of its own: repositories, branches and pull requests.
-    if (k === 'manage' && x.id === 'github') return void navigate({ to: '/integrations', search: { open: 'github' } })
     if (k === 'manage') setSheetId(x.id)
     if (k === 'connect') setConId(x.id)
     if (k === 'soon') {
@@ -275,7 +253,7 @@ export function IntegrationsPage({ view }: { view?: ConnectionsView }) {
     <SetupFrame
       page="integrations"
       top={
-        <SetupTop title="Connections" sub={`${wsNow?.name ?? (import.meta.env.DEV ? WORKSPACE.name : '')} · ${view ? VIEW_NAME[view] : `${connected} connected`}`}>
+        <SetupTop title="Settings" sub={`${wsNow?.name ?? (import.meta.env.DEV ? WORKSPACE.name : '')} · ${VIEW_NAME[view]}${view === 'hosting' || view === 'tools' ? ` · ${connected} connected` : ''}`}>
           <button type="button" className="btn" onClick={() => setReq({ open: true, name: '' })}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
               <path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z" />
@@ -285,148 +263,145 @@ export function IntegrationsPage({ view }: { view?: ConnectionsView }) {
         </SetupTop>
       }
     >
-      {view ? (
+      {view === 'models' && (
+        <EmbeddedSection>
+          <Providers />
+        </EmbeddedSection>
+      )}
+
+      {view === 'github' && (
         <>
-          <div className="cback">
-            <Link to="/integrations" className="btn sm ghost">
-              ← All connections
-            </Link>
-            {view === 'github' && get('github')?.perms && (
-              <button type="button" className="btn sm" onClick={() => setSheetId('github')}>
-                What agents may do there
-              </button>
+          <EmbeddedSection>
+            <GitHubSection />
+          </EmbeddedSection>
+          {get('github')?.perms && (
+            <div className="card">
+              <div className="row">
+                <div className="rl">
+                  <b>What agents may do on GitHub</b>
+                  <small>Turn off anything you would rather do yourself. It holds from the next request.</small>
+                </div>
+                <div className="rc">
+                  <button type="button" className="btn sm" onClick={() => setSheetId('github')}>
+                    Change
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          <div className="grid">{cards(list.filter((x) => x.cat === 'code' && x.id !== 'github'))}</div>
+        </>
+      )}
+
+      {view === 'hosting' && (
+        <>
+          <div className="shead">
+            <h1>Hosting</h1>
+            <p>Where your apps go live. Connect an account once and every project can use it. Each project picks its own host on its page, or when you press Publish.</p>
+          </div>
+          <div className="grid">
+            <article className="it on">
+              <div className="ih">
+                <Gl id="wh" />
+                <div>
+                  <b>{HOST_NAME.lovecode} hosting</b>
+                  <small>
+                    <i />
+                    Ready, no account needed
+                  </small>
+                </div>
+              </div>
+              <p>A free address for any site, with your own domain when you have one.</p>
+            </article>
+            {cards(hosts)}
+            {customs.map((h) => (
+              <OwnHost key={h.id} h={h} canEdit={!!hq.data?.canEdit} onEdit={() => setOwn({ existing: h })} />
+            ))}
+            <article className="it off">
+              <div className="ih">
+                <Gl id="wh" />
+                <div>
+                  <b>Any other host</b>
+                  <small>
+                    <i />
+                    Render, Railway, Coolify, your server
+                  </small>
+                </div>
+              </div>
+              <p>Add the address your host gives to start a deploy, and publish there the same way.</p>
+              <div className="if">
+                <span className="sp" />
+                <button type="button" className="btn sm" onClick={() => (hq.data?.canEdit ? setOwn({}) : toast('A workspace admin adds hosts.'))}>
+                  Add a host
+                </button>
+              </div>
+            </article>
+          </div>
+        </>
+      )}
+
+      {view === 'tools' && (
+        <>
+          <div className="shead">
+            <h1>Tools</h1>
+            <p>The chat, issue and monitoring tools your agents may use. Connect one here and it works in every task and automation.</p>
+          </div>
+
+          <div className="tools">
+            <div className="seg" role="group" aria-label="Show">
+              {FILTS.map(([k, t]) => (
+                <button key={k} type="button" aria-pressed={filt === k} onClick={() => setFilt(k)}>
+                  {t} <span className="n">{tools.filter((x) => matches(x, k)).length}</span>
+                </button>
+              ))}
+            </div>
+            <div className="find">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="M10.5 10.5L14 14" />
+              </svg>
+              <input className="inp" placeholder="Search tools" aria-label="Search tools" value={query} onChange={(e) => setQuery(e.target.value)} />
+            </div>
+          </div>
+
+          <div className="content" style={{ gap: 26 }}>
+            {!shown.length ? (
+              <div className="card">
+                <div className="emptybox">
+                  <b>{q ? `Nothing called “${q}” yet` : 'No tool is connected yet'}</b>
+                  <p>{q ? "Tell us what the agents should do there, and we'll let you know when it's ready." : 'Pick one from All to connect it.'}</p>
+                  <div className="btns">
+                    {q && (
+                      <button type="button" className="btn pri" onClick={() => setReq({ open: true, name: q })}>
+                        Ask for {q}
+                      </button>
+                    )}
+                    <button type="button" className="btn" onClick={() => (setQuery(''), setFilt('all'))}>
+                      Show all tools
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              groups.map((c) => (
+                <section key={c} className="cat">
+                  <h2>{CATS[c]}</h2>
+                  <div className="grid">{cards(shown.filter((x) => x.cat === c))}</div>
+                </section>
+              ))
+            )}
+
+            {filt === 'all' && !q && (
+              <section className="cat">
+                <h2>How the agents reach them</h2>
+                <p className="why">
+                  Agents never hold your keys and their sandbox stays offline. They ask, and {NAME} acts for them, only within the permissions you set here. Every request is in the audit log.
+                </p>
+                <Gate script={gate?.script} seed={gate?.seed} on={live ? new Set(list.filter((x) => x.st === 'on' || x.st === 'attn').map((x) => x.id)) : undefined} />
+              </section>
             )}
           </div>
-          <EmbeddedSection>{view === 'models' ? <Providers /> : <GitHubSection />}</EmbeddedSection>
         </>
-      ) : (
-      <>
-      <div className="shead">
-        <h1>Connections</h1>
-        <p>
-          Connect an account once and every project can use it. Then press Publish in a task, or just tell the agent “put it live on Vercel”, and it does the rest.
-        </p>
-      </div>
-
-      <div className="tools">
-        <div className="seg" role="group" aria-label="Show">
-          {FILTS.map(([k, t]) => (
-            <button key={k} type="button" aria-pressed={filt === k} onClick={() => setFilt(k)}>
-              {t} <span className="n">{list.filter((x) => matches(x, k)).length}</span>
-            </button>
-          ))}
-        </div>
-        <div className="find">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
-            <circle cx="7" cy="7" r="4.5" />
-            <path d="M10.5 10.5L14 14" />
-          </svg>
-          <input className="inp" placeholder="Search connections" aria-label="Search connections" value={query} onChange={(e) => setQuery(e.target.value)} />
-        </div>
-      </div>
-
-      <div className="content" style={{ gap: 26 }}>
-        {filt === 'all' && (!q || 'ai models model providers keys anthropic openai gemini'.includes(q)) && (
-          <section className="cat">
-            <h2>AI models</h2>
-            <div className="grid">
-              <ModelsCard
-                title={wsNow?.kind === 'team' ? 'Your model keys' : 'Model providers'}
-                on={keys > 0}
-                line={keys ? `${keys} connected` : 'Not connected'}
-                text="Bring your own key for Anthropic, OpenAI, Google and others, and choose which model does what."
-                link={
-                  <Link className="btn sm" to="/integrations" search={{ open: 'models' }}>
-                    {keys ? 'Manage' : 'Connect'}
-                  </Link>
-                }
-              />
-              {lead && (
-                <ModelsCard
-                  title="Company model keys"
-                  on={false}
-                  line="For everyone in the workspace"
-                  text="Sealed keys the whole team uses without seeing them, with budgets and a fallback when one fails."
-                  link={
-                    <Link className="btn sm" to="/admin/providers">
-                      Open
-                    </Link>
-                  }
-                />
-              )}
-            </div>
-          </section>
-        )}
-        {!groups.length || (filt !== 'host' && !shown.length && !customs.length) ? (
-          <div className="card">
-            <div className="emptybox">
-              <b>Nothing called “{q}” yet</b>
-              <p>Tell us what the agents should do there, and we'll let you know when it's ready.</p>
-              <div className="btns">
-                <button type="button" className="btn pri" onClick={() => setReq({ open: true, name: q })}>
-                  Ask for {q || 'a tool'}
-                </button>
-                <button type="button" className="btn" onClick={() => setQuery('')}>
-                  Clear search
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : (
-          groups.map((c) => (
-            <section key={c} className="cat">
-              <h2>{CATS[c]}</h2>
-              {c === 'host' && <p className="why">Our own free address needs no account. Connect these to publish to your own.</p>}
-              <div className="grid">
-                {shown
-                  .filter((x) => x.cat === c)
-                  .map((x) => (
-                    <Card
-                      key={flash?.id === x.id ? `${x.id}${flash.n}` : x.id}
-                      x={x}
-                      flash={flash?.id === x.id}
-                      onAct={(k) => act(x, k)}
-                    />
-                  ))}
-                {c === 'host' && customs.map((h) => <OwnHost key={h.id} h={h} canEdit={!!hq.data?.canEdit} onEdit={() => setOwn({ existing: h })} />)}
-                {c === 'host' && filt !== 'connected' && (
-                  <article className="it off">
-                    <div className="ih">
-                      <Gl id="wh" />
-                      <div>
-                        <b>Any other host</b>
-                        <small>
-                          <i />
-                          Render, Railway, Coolify, your server
-                        </small>
-                      </div>
-                    </div>
-                    <p>Add the address your host gives to start a deploy, and publish there the same way.</p>
-                    <div className="if">
-                      <span className="sp" />
-                      <button type="button" className="btn sm" onClick={() => (hq.data?.canEdit ? setOwn({}) : toast('A workspace admin adds hosts.'))}>
-                        Add a host
-                      </button>
-                    </div>
-                  </article>
-                )}
-              </div>
-            </section>
-          ))
-        )}
-
-        {filt === 'all' && !q && (
-          <section className="cat">
-            <h2>How the agents reach them</h2>
-            <p className="why">
-              Agents never hold your keys and their sandbox stays offline. They ask, and {NAME} acts for them, only within the permissions you set here. Every request is in the audit log.
-            </p>
-            <Gate script={gate?.script} seed={gate?.seed} on={live ? new Set(list.filter((x) => x.st === 'on' || x.st === 'attn').map((x) => x.id)) : undefined} />
-          </section>
-        )}
-      </div>
-
-      </>
       )}
 
       {(hostId || own) && (

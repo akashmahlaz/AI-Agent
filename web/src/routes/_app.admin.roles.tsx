@@ -6,6 +6,6 @@ import { RolesPage } from '@/app/admin/roles/roles-page'
 // what, and compare roles side by side. ?state=loading|nocustom|error
 // previews the page's other states.
 export const Route = createFileRoute('/_app/admin/roles')({
-  head: () => ({ meta: [{ title: `Roles · Admin console · ${NAME}` }] }),
+  head: () => ({ meta: [{ title: `Roles · Settings · ${NAME}` }] }),
   component: RolesPage,
 })

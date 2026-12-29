@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::{auth, environments, error::AppError, workspaces};
 use crate::{agent::AgentRegistry, codex::CodexBridge, config::Config, email::Mailer, state::AppState};
 
-pub(super) async fn state() -> Option<AppState> {
+pub(crate) async fn state() -> Option<AppState> {
     let url = std::env::var("TEST_DATABASE_URL").ok()?;
     let db = crate::db::connect(&url).await.expect("test database");
     crate::db::migrate(&db).await.expect("migrations");
@@ -1471,4 +1471,89 @@ async fn a_repository_asked_for_before_still_counts() {
     assert!(repo_asked_before(&st.db, id, p.id).await);
     say("no wait, don't").await.unwrap();
     assert!(!repo_asked_before(&st.db, id, p.id).await);
+}
+
+/// Live values have a permission of their own, and every use is written down.
+#[tokio::test]
+async fn live_values_need_their_own_permission_and_uses_are_noted() {
+    use super::{
+        projects,
+        uses::{self, Kind, Use},
+    };
+    let st = st!();
+    let (owner, dev, other) = (person(&st, "Meera").await, person(&st, "Dev").await, person(&st, "Else").await);
+    let ws = team(&st, &owner, &[(&dev, "member")]).await;
+    team(&st, &other, &[]).await;
+    let role = workspaces::create_role(State(st.clone()), h(&owner.token), Path(ws), body(json!({ "name": "Test keys", "permissions": ["t.read", "t.start", "t.all", "r.secrets"], "people": [dev.id] }))).await.unwrap().0;
+    super::perm::changed();
+    let repo = "kirana-labs/billing-api";
+    sqlx::query("insert into group_members (group_id, user_id) select id, $2 from groups where workspace_id = $1").bind(ws).bind(dev.id).execute(&st.db).await.unwrap();
+    let task = Uuid::now_v7();
+    sqlx::query("insert into conversations (id, user_id, title, channel, repo, workspace_id) values ($1, $2, 'Refunds', 'coding', $3, $4)").bind(task).bind(owner.id).bind(repo).bind(ws).execute(&st.db).await.unwrap();
+    let list = projects::list(State(st.clone()), h(&owner.token)).await.unwrap().0;
+    let id: Uuid = serde_json::from_value(list["projects"].as_array().unwrap().iter().find(|p| p["repo"] == repo).unwrap()["id"].clone()).unwrap();
+    let home = async |t: &str| projects::home(State(st.clone()), h(t), Path(id)).await.unwrap().0;
+    let v = home(&dev.token).await;
+    assert_eq!((&v["canSecrets"], &v["canLive"], &v["canShare"]), (&json!(true), &json!(false), &json!(false)));
+
+    let set = |t: &str, n: &str, v: Value| projects::set_secret(State(st.clone()), h(t), Path((id, n.to_owned())), body(v));
+    set(&dev.token, "PAY_KEY", json!({ "test": "t1" })).await.unwrap();
+    for v in [json!({ "live": "l1" }), json!({ "test": "t2", "live": "l1" })] {
+        assert_eq!(status(&set(&dev.token, "PAY_KEY", v).await.unwrap_err()), StatusCode::FORBIDDEN);
+    }
+    set(&owner.token, "PAY_KEY", json!({ "live": "l1" })).await.unwrap();
+    let del = |t: &str| projects::delete_secret(State(st.clone()), h(t), Path((id, "PAY_KEY".into())));
+    assert_eq!(status(&del(&dev.token).await.unwrap_err()), StatusCode::FORBIDDEN);
+    let kept: i64 = sqlx::query_scalar("select count(*) from project_secrets where project_id = $1").bind(id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(kept, 2, "a refused delete takes nothing");
+
+    // A shared secret changes freely until a live site gets it.
+    let shared = json!({ "name": "MAIL_KEY", "value": "m", "exposure": "agents", "scope": "all" });
+    environments::add_secret(State(st.clone()), h(&dev.token), body(shared.clone())).await.unwrap();
+    let replace = |t: &str| environments::replace_secret(State(st.clone()), h(t), Path("MAIL_KEY".into()), body(shared.clone()));
+    replace(&dev.token).await.unwrap();
+    let share = |t: &str| super::launch::set_shared(State(st.clone()), h(t), Path((id, "MAIL_KEY".into())), body(json!({ "on": true })));
+    assert_eq!(status(&share(&dev.token).await.unwrap_err()), StatusCode::FORBIDDEN);
+    share(&owner.token).await.unwrap();
+    assert_eq!(status(&replace(&dev.token).await.unwrap_err()), StatusCode::FORBIDDEN);
+    assert_eq!(status(&environments::delete_secret(State(st.clone()), h(&dev.token), Path("MAIL_KEY".into())).await.unwrap_err()), StatusCode::FORBIDDEN);
+    replace(&owner.token).await.unwrap();
+
+    // With the permission in the role, it is allowed.
+    let rid: Uuid = serde_json::from_value(role["id"].clone()).unwrap();
+    workspaces::update_role(State(st.clone()), h(&owner.token), Path((ws, rid)), body(json!({ "permissions": ["t.read", "t.start", "r.live"] }))).await.unwrap();
+    set(&dev.token, "PAY_KEY", json!({ "live": "l2" })).await.unwrap();
+    assert_eq!(status(&set(&dev.token, "PAY_KEY", json!({ "test": "t3" })).await.unwrap_err()), StatusCode::FORBIDDEN);
+
+    // What a task got: once in the audit log, however often it runs.
+    let given = crate::env::secrets_for(&st.db, ws, repo, crate::env::Phase::Agents).await.unwrap();
+    assert_eq!(given.iter().map(|v| v.0.as_str()).collect::<Vec<_>>(), ["MAIL_KEY", "PAY_KEY"]);
+    let u = Use { workspace: ws, kind: Kind::Task, task: Some(task), deploy: None, user: Some(owner.id), repo: Some("Kirana-Labs/billing-api") };
+    uses::note(&st.db, u, &given).await.unwrap();
+    uses::note(&st.db, u, &given).await.unwrap();
+    let rows: Vec<(String, String, String, i32)> = sqlx::query_as("select name, source, env, times from secret_uses where project_id = $1 order by name").bind(id).fetch_all(&st.db).await.unwrap();
+    let row = |n: &str, s: &str, e: &str, t: i32| (n.to_owned(), s.to_owned(), e.to_owned(), t);
+    assert_eq!(rows, [row("MAIL_KEY", "workspace", "test", 2), row("PAY_KEY", "project", "test", 2)]);
+    // A publish gets the live ones, noted for the deploy.
+    let deploy = Uuid::now_v7();
+    sqlx::query("insert into deploys (id, workspace_id, project_id, conversation_id, user_id, by_agent, title, host, step) values ($1, $2, $3, $4, $5, false, 'Refunds', 'vercel', '')").bind(deploy).bind(ws).bind(id).bind(task).bind(owner.id).execute(&st.db).await.unwrap();
+    uses::note(&st.db, Use { kind: Kind::Publish, deploy: Some(deploy), ..u }, &given).await.unwrap();
+    let logged: Vec<Value> = sqlx::query_scalar("select after from audit_logs where workspace_id = $1 and action = 'secret.used' order by created_at").bind(ws).fetch_all(&st.db).await.unwrap();
+    assert_eq!(logged, [json!({ "names": ["MAIL_KEY", "PAY_KEY"], "values": "test", "for": "task" }), json!({ "names": ["MAIL_KEY", "PAY_KEY"], "values": "live", "for": "publish" })]);
+
+    let app = uses::routes().with_state(st.clone());
+    let get = async |t: &str, at: String| {
+        use tower::ServiceExt;
+        let mut r = axum::http::Request::get(at).body(axum::body::Body::empty()).unwrap();
+        *r.headers_mut() = h(t);
+        let r = app.clone().oneshot(r).await.unwrap();
+        let s = r.status();
+        (s, serde_json::from_slice::<Value>(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap())
+    };
+    let (s, v) = get(&owner.token, format!("/projects/{id}/secrets/PAY_KEY/uses")).await;
+    assert_eq!((s, &v["uses"][0]["kind"], &v["uses"][0]["host"], &v["uses"][1]["title"], &v["uses"][1]["times"]), (StatusCode::OK, &json!("publish"), &json!("Vercel"), &json!("Refunds"), &json!(2)));
+    assert_eq!(get(&owner.token, "/secrets/MAIL_KEY/uses".into()).await.1["uses"].as_array().unwrap().len(), 2);
+    assert_eq!(get(&other.token, format!("/projects/{id}/secrets/PAY_KEY/uses")).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&other.token, "/secrets/MAIL_KEY/uses".into()).await.1["uses"], json!([]), "another workspace's stay there");
+    assert!(home(&owner.token).await["values"].as_array().unwrap().iter().all(|v| v["used"].is_string()));
 }

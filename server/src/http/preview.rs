@@ -29,6 +29,7 @@ use uuid::Uuid;
 use super::{
     audit::{self, Audit},
     perm::{self, TaskAccess},
+    uses::{self, Use},
 };
 use crate::{
     agent::{
@@ -298,6 +299,7 @@ pub async fn start(State(state): State<AppState>, headers: HeaderMap, Path(id): 
         None => crate::env::setup::task_extra(&state.db, task.workspace_id, id).await,
     }
     .map_err(internal)?;
+    uses::note(&state.db, Use { workspace: task.workspace_id, kind: uses::Kind::Preview, task: Some(id), deploy: None, user: Some(auth.user_id), repo: task.repo.as_deref() }, &extra.env).await.map_err(internal)?;
     preview::start(preview::Start { task: id, user: task.owner_id, root, launch, extra, hosts }).map_err(|e| AppError::BadRequest(e.to_string()))?;
     audit::write(&state.db, Audit::person(auth.user_id, "task.preview_started").workspace(task.workspace_id).target("task", id, None).req(&headers)).await?;
     answer(&state, &headers, id, true).await

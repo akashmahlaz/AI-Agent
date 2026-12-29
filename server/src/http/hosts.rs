@@ -558,6 +558,7 @@ pub async fn show(State(state): State<AppState>, headers: HeaderMap, Path(id): P
     let choices = hosts::choices(&state.db, p.workspace, Some(p.id)).await.map_err(internal)?;
     // An app with its own server can't go where only files are served.
     let (choices, never): (Vec<String>, Vec<String>) = choices.into_iter().partition(|h| files || matches!(h.as_str(), "vercel" | "hook") || h.starts_with("custom:"));
+    let place = projects::find(&state, &auth, &task.member, p.id).await.ok();
     let used: Vec<String> = sqlx::query_scalar("select distinct host from deploys where project_id = $1").bind(p.id).fetch_all(&state.db).await?;
     Ok(Json(json!({
         "project": { "id": p.id, "name": projects::better_name(&state.db, &p, &at).await? },
@@ -574,8 +575,9 @@ pub async fn show(State(state): State<AppState>, headers: HeaderMap, Path(id): P
         "last": deploys.first(),
         "secrets": secrets,
         "values": values,
-        "canSecrets": projects::find(&state, &auth, &task.member, p.id).await.is_ok_and(|x| x.can_edit(&task.member, Perm::RepoSecrets)),
-        "canShare": task.member.can(Perm::RepoSecrets),
+        "canSecrets": place.as_ref().is_some_and(|x| x.can_edit(&task.member, Perm::RepoSecrets)),
+        "canLive": place.as_ref().is_some_and(|x| x.can_edit(&task.member, Perm::RepoLive)),
+        "canShare": task.member.can(Perm::RepoSecrets) && task.member.can(Perm::RepoLive),
         "agentPublishes": !p.team,
         "canPublish": task.is_mine() && task.member.can(Perm::PrOpen),
         "canConnect": task.member.is_admin(),

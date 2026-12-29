@@ -36,7 +36,10 @@ use sqlx::{PgPool, Row, postgres::PgRow};
 use uuid::Uuid;
 
 use super::{net_guard, redact, tools::AgentContext};
-use crate::http::{audit, kms, projects};
+use crate::http::{
+    audit, kms, projects,
+    uses::{self, Use},
+};
 
 /// The hosts with a key; `hook` is each project's own.
 pub const HOSTS: [&str; 3] = ["vercel", "netlify", "aws"];
@@ -448,6 +451,11 @@ async fn work(s: Start, app: pack::App, id: Uuid) -> Result<Option<String>, Fail
     let db = s.db;
     let key = key(&db, s.project.workspace, &s.host).await?;
     let live = live_secrets(&db, s.project.id).await?;
+    let given = Use { workspace: s.project.workspace, kind: uses::Kind::Publish, task: Some(s.task), deploy: Some(id), user: Some(s.user), repo: s.project.repo.as_deref() };
+    uses::note(&db, given, &live).await.map_err(|e| {
+        tracing::error!("the use of live values could not be noted: {e:#}");
+        Fail::from("Something went wrong here. Publish again.")
+    })?;
     redact::register(id, live.iter().map(|(_, v)| v.clone()).chain(["token", "secretAccessKey", "sessionToken"].iter().filter_map(|k| key[*k].as_str().map(str::to_owned))));
     let remote: Option<Value> = sqlx::query_scalar("select remote from project_hosts where project_id = $1 and host = $2").bind(s.project.id).bind(&s.host).fetch_optional(&db).await?;
     let site = Site {

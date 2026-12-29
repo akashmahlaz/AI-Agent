@@ -6,6 +6,6 @@ import { SsoPage } from '@/app/admin/sso/sso-page'
 // with SCIM and enforce it. ?state=fresh|error|loading previews the page's
 // other states.
 export const Route = createFileRoute('/_app/admin/sso')({
-  head: () => ({ meta: [{ title: `Single sign-on · Admin console · ${NAME}` }] }),
+  head: () => ({ meta: [{ title: `Single sign-on · Settings · ${NAME}` }] }),
   component: SsoPage,
 })

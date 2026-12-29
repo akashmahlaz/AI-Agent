@@ -68,6 +68,7 @@ mod agents_md;
 #[cfg(test)]
 mod tests_team;
 mod uploads;
+pub(crate) mod uses;
 pub(crate) mod workspaces;
 mod passkeys;
 mod task_cleanup;
@@ -80,6 +81,8 @@ mod tests_gov;
 mod tests_db;
 #[cfg(test)]
 mod tests_w5;
+#[cfg(test)]
+pub(crate) use tests_w5::state as test_state;
 #[cfg(test)]
 mod tests_w6;
 
@@ -373,6 +376,7 @@ pub fn router(state: AppState) -> Router {
         .merge(hub::routes())
         .merge(hosts::routes())
         .merge(launch::routes())
+        .merge(uses::routes())
         .merge(actions::routes())
         .merge(repos::routes())
         .merge(projects::routes())

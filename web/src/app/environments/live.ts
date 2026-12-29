@@ -63,7 +63,7 @@ export const envsQuery = (ws: string) => ({
 });
 export const secretsQuery = (ws: string) => ({
   queryKey: ["secrets", ws] as const,
-  queryFn: () => api<{ secrets: (Omit<Secret, "at"> & { at: string })[]; canEdit: boolean }>("/secrets"),
+  queryFn: () => api<{ secrets: (Omit<Secret, "at"> & { at: string })[]; canEdit: boolean; canLive?: boolean }>("/secrets"),
 });
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });

@@ -6,7 +6,7 @@ import { Usage } from '@/app/settings/sections/usage'
 
 // /admin/plan: the team's plan, its hours this month and last, and its limits.
 export const Route = createFileRoute('/_app/admin/plan')({
-  head: () => ({ meta: [{ title: `Plan and usage · Admin console · ${NAME}` }] }),
+  head: () => ({ meta: [{ title: `Plan and usage · Settings · ${NAME}` }] }),
   component: () => (
     <div className="wrap">
       <AdminTop />

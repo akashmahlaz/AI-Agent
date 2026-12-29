@@ -790,3 +790,14 @@
 .pg-environments .sealedmsg {
   white-space: nowrap;
 }
+.pg-environments .used {
+  color: var(--soft);
+  font-size: 12.5px;
+  margin-top: 5px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line2);
+}
+.pg-environments .used:hover {
+  color: var(--ink);
+}

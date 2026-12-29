@@ -434,7 +434,7 @@ async fn custom_roles_replace_built_in_permissions() {
     let st = st!();
     let (ws, _g, owner, admin, member) = crew(&st).await;
     let Json(roles) = workspaces::roles(State(st.clone()), h(&admin.token), Path(ws)).await.unwrap();
-    assert_eq!(roles["catalogue"].as_array().unwrap().len(), 22);
+    assert_eq!(roles["catalogue"].as_array().unwrap().len(), 23);
     assert_eq!(roles["roles"].as_array().unwrap().len(), 4);
     let make = |v: Value| workspaces::create_role(State(st.clone()), h(&admin.token), Path(ws), body(v));
     assert_eq!(status(&make(json!({ "name": "Admin", "permissions": ["t.read"] })).await.unwrap_err()), StatusCode::CONFLICT);

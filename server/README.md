@@ -41,6 +41,8 @@ The API listens on `127.0.0.1:8080` by default. In development, if that port is 
 
 | Variable | Default | What it does |
 | --- | --- | --- |
+| `OPERON_SECRETS_KEY` | the sign-in secret | Seals every stored secret, API key and connection, so the secret that signs people in can't open them. At least 32 characters, such as from `openssl rand -base64 48`. When it is set, the server seals what is already stored again at its next start. Keep a copy somewhere safe: without it, stored secrets can't be opened. |
+| `OPERON_SECRETS_KEY_OLD` | unset | The key before, while you change to a new one. Remove it after one start. |
 | `OPERON_WEB_DIR` | unset | Folder with the built web app (`web/dist/client`). When set, the API also serves the SPA from the same port, so no Node server and no CORS. |
 | `OPERON_SANDBOX` | on | Agent shell commands (`exec`, background tasks) run in a bubblewrap sandbox: only the conversation's workspace is writable, no network, no server files or environment. Needs `/usr/bin/bwrap`; `GET /readyz` reports `"sandbox": true` when it works. `off` turns it off. |
 | `OPERON_SANDBOX_NET` | off | macOS only: `on` lets sandboxed commands reach the internet and open ports of their own, so agents can install packages. This server's port and its database stay closed to them. |

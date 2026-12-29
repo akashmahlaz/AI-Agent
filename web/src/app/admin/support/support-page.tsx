@@ -211,7 +211,7 @@ export function SupportPage() {
       </AdminTop>
       <div className="phead">
         <div className="tx">
-          <h1>A person, with the whole story</h1>
+          <h1>Support</h1>
           <p>Point at the task or repository that went wrong and it comes with your ticket: the timeline, the sandbox, the last lines of output, with secrets sealed. Nobody asks you to explain it twice.</p>
         </div>
       </div>

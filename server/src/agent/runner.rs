@@ -902,7 +902,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         let token = spec
             .github_token
             .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("GitHub is not connected. Connect it on the Connections page to work on {repo}."))?;
+            .ok_or_else(|| anyhow::anyhow!("GitHub is not connected. Connect it in Settings, under Code, to work on {repo}."))?;
         let fresh = !spec.workspace.root().join(".git").exists();
         if fresh {
             handle.emit(&events::progress(&format!("Cloning {repo}…"))).await?;
@@ -915,7 +915,10 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             crate::env::setup::before_agents(&spec.db, &handle, &spec.workspace, ws, repo, spec.conversation_id, spec.user_id, fresh, policy_hosts).await?;
         }
     } else if let (true, Some(ws)) = (spec.is_lead(), spec.workspace_id) {
-        spec.workspace.set_extra(crate::env::setup::task_extra(&spec.db, ws, spec.conversation_id).await?);
+        use crate::http::uses::{self, Use};
+        let extra = crate::env::setup::task_extra(&spec.db, ws, spec.conversation_id).await?;
+        uses::note(&spec.db, Use { workspace: ws, kind: uses::Kind::Task, task: Some(spec.conversation_id), deploy: None, user: Some(spec.user_id), repo: None }, &extra.env).await?;
+        spec.workspace.set_extra(extra);
     }
     // What the environment holds never shows in the trace or reaches the model.
     let env = spec.workspace.extra();

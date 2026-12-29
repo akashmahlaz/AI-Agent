@@ -1,7 +1,7 @@
 /* The enterprise account (design: workspaces.html). Exact design values,
    scoped under .pg-ws; the popover lives in the body layer (.ws-pop). */
 
-/* the page's own tab bar, under the admin tabs (the shell's .atabs is 49px tall) */
+/* the page's own tab bar, at the top of the page area */
 .pg-ws .etabs{top:0;z-index:7}
 .pg-ws .atabs .sp{flex:1}
 .pg-ws .atabs a.out{color:var(--faint)}

@@ -23,7 +23,7 @@ const phone = () => matchMedia('(max-width: 820px)').matches
 // Pages whose design has its own top bar with the menu button.
 const OWN_MENU = [
   '/chat', '/review', '/settings', '/admin',
-  '/inbox', '/board', '/automations', '/analytics', '/integrations', '/agents', '/environments', '/repos', '/projects',
+  '/inbox', '/board', '/automations', '/analytics', '/integrations', '/agents', '/environments', '/secrets', '/repos', '/projects',
   '/states', '/emails', '/mobile',
 ]
 

@@ -589,7 +589,7 @@ function StepReady({ s, pay, onChange, onOpen }: { s: WsState; pay: Pay; onChang
           </div>
           <div className="foot">
             <Link className="btn ghost" to={route('/admin')}>
-              Admin console
+              Workspace settings
             </Link>
             {onOpen ? (
               <button type="button" className="btn next" onClick={onOpen}>

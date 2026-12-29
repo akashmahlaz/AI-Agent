@@ -50,19 +50,7 @@
 .title b{font-weight:500;font-size:14.5px}
 .title small{color:var(--faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sbody{flex:1;overflow-y:auto;overflow-x:hidden}
-.layout{display:grid;grid-template-columns:212px minmax(0,1fr);gap:48px;max-width:1120px;margin:0 auto;padding:32px 32px 120px}
-
-/* section list */
-.snav{position:sticky;top:32px;align-self:start;display:flex;flex-direction:column;gap:2px}
-.snav .lab{font:500 12px var(--sans);color:var(--faint);padding:12px 10px 6px}
-.snav .lab:first-child{padding-top:0}
-.snav a{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;color:var(--soft);font-size:14px;white-space:nowrap}
-.snav a svg{color:var(--faint)}
-.snav a:hover{background:var(--hover);color:var(--ink)}
-.snav a[aria-current=page]{background:var(--sel);color:var(--ink);font-weight:500}
-.snav a[aria-current=page] svg{color:var(--ink)}
-.snav a.danger{color:var(--del)}.snav a.danger svg{color:var(--del)}
-.snav .ct{margin-left:auto;font:11.5px var(--mono);color:var(--faint);font-weight:400}
+.layout{max-width:924px;padding:28px 32px 120px}
 
 /* section scaffolding */
 .sec{display:none;flex-direction:column;gap:28px;animation:st-in .3s cubic-bezier(.2,.7,.2,1)}
@@ -313,14 +301,7 @@ tr.revoking td{opacity:.45;text-decoration:line-through}
 .deleted .sp{flex:1}
 
 @container (max-width:900px){
-  .layout{grid-template-columns:1fr;gap:20px;padding:0 20px 100px}
-  .snav{position:sticky;top:0;z-index:8;flex-direction:row;overflow-x:auto;gap:4px;margin:0 -20px;padding:10px 20px;background:var(--bg);border-bottom:1px solid var(--line);scrollbar-width:none}
-  .snav::-webkit-scrollbar{display:none}
-  .snav .lab{display:none}
-  .snav a{flex:none;height:32px;border:1px solid var(--line2);border-radius:999px}
-  .snav a[aria-current=page]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-  .snav a[aria-current=page] svg{color:var(--bg)}
-  .snav .ct{display:none}
+  .layout{padding:20px 20px 100px}
   .tiles{grid-template-columns:1fr 1fr}
   .map{grid-template-columns:1fr;gap:14px}
   .wires{display:none}

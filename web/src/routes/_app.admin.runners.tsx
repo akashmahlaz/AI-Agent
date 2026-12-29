@@ -6,6 +6,6 @@ import { RunnersPage } from '@/app/admin/runners/runners-page'
 // repository runs and what crosses the company's wall.
 // ?state=loading|empty|error previews the page's other states.
 export const Route = createFileRoute('/_app/admin/runners')({
-  head: () => ({ meta: [{ title: `Runners and data region · Admin console · ${NAME}` }] }),
+  head: () => ({ meta: [{ title: `Runners and data region · Settings · ${NAME}` }] }),
   component: RunnersPage,
 })

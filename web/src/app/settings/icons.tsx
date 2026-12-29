@@ -2,7 +2,7 @@
 import type { ReactNode, SVGProps } from 'react'
 
 type P = SVGProps<SVGSVGElement> & { s?: number; w?: number }
-const Svg = ({ s = 15, w = 1.5, children, ...r }: P & { children: ReactNode }) => (
+export const Svg = ({ s = 15, w = 1.5, children, ...r }: P & { children: ReactNode }) => (
   <svg width={s} height={s} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={w} aria-hidden {...r}>
     {children}
   </svg>

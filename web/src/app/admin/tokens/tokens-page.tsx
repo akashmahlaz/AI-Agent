@@ -235,7 +235,7 @@ export function TokensPage() {
       </AdminTop>
       <div className="phead">
         <div className="tx">
-          <h1>Keys that aren't people</h1>
+          <h1>API tokens</h1>
           <p>
             Service accounts let CI, scripts and bots hand work to the agents without borrowing anyone's login. Each one has a role, a short list of repositories and an end date, and every call it makes lands in the{' '}
             <Link to={route('/admin/audit')} style={ul}>

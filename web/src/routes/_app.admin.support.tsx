@@ -6,6 +6,6 @@ import { SupportPage } from '@/app/admin/support/support-page'
 // with support. ?state=loading|empty|error previews the tickets card's
 // other states.
 export const Route = createFileRoute('/_app/admin/support')({
-  head: () => ({ meta: [{ title: `Support · Admin console · ${NAME}` }] }),
+  head: () => ({ meta: [{ title: `Support · Settings · ${NAME}` }] }),
   component: SupportPage,
 })

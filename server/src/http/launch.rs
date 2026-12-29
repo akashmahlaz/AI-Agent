@@ -51,7 +51,8 @@ pub(crate) async fn values(db: &PgPool, project: Uuid) -> sqlx::Result<Vec<Value
               ws as (select s.name, s.exposure = 'agents' as agents, s.updated_at, exists (select 1 from project_shared_secrets l where l.project_id = p.id and l.name = s.name) as linked from p join secrets s on s.workspace_id = p.workspace_id where secret_reaches(s, p.repo))
          select name, need.file, need.line, coalesce(own.test, false) as test, coalesce(own.live, false) as live, own.at, own.name is not null as own,
                 ws.name is not null as shared, coalesce(ws.agents, false) as agents, coalesce(ws.linked, false) as linked, need.name is not null as needed,
-                name = any((select needs_skipped from p)::text[]) as skipped
+                name = any((select needs_skipped from p)::text[]) as skipped,
+                (select max(x.last_at) from secret_uses x where x.project_id = $1 and x.name = name) as used
            from need full join own using (name) full join ws using (name)
           where need.name is not null or own.name is not null or ws.linked or ws.agents
           order by name",
@@ -75,6 +76,7 @@ pub(crate) async fn values(db: &PgPool, project: Uuid) -> sqlx::Result<Vec<Value
                 "file": r.get::<Option<String>, _>("file"), "line": r.get::<Option<i32>, _>("line"),
                 "test": if is("test") { Some("own") } else if is("agents") { Some("shared") } else { None },
                 "live": live,
+                "used": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("used"),
                 "at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("at"),
                 "own": is("own"), "shared": is("shared"), "needed": is("needed"), "skipped": is("skipped"),
                 // Still to do before it goes live.
@@ -141,6 +143,7 @@ pub async fn set_shared(State(state): State<AppState>, headers: HeaderMap, Path(
     let (auth, m) = projects::me(&state, &headers).await?;
     projects::find(&state, &auth, &m, id).await?;
     m.require(Perm::RepoSecrets)?;
+    m.require(Perm::RepoLive)?;
     let mut tx = state.db.begin().await?;
     let changed = if b.on {
         let there: bool = sqlx::query_scalar("select exists(select 1 from projects p join secrets s on s.workspace_id = p.workspace_id where p.id = $1 and s.name = $2 and secret_reaches(s, p.repo))").bind(id).bind(&name).fetch_one(&mut *tx).await?;
