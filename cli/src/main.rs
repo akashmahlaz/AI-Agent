@@ -1,20 +1,21 @@
-//! `love`: a coding agent in your terminal. One window, two lights: the warm
-//! one is you, the blue one is the agent.
+//! `love`: a coding agent in your terminal. One line to write in, and only
+//! the progress that matters.
 
 mod agent;
+mod app;
 mod clip;
 mod cloud;
 mod config;
+mod connect;
+mod input;
 mod keys;
-mod letters;
-mod light;
-mod pictures;
+mod pick;
 mod providers;
-mod reach;
-mod screen;
+mod scout;
+mod session;
+mod term;
+mod text;
 mod told;
-mod window;
-mod world;
 
 /// Names the shared sandbox file uses for the server's relay, which `love`
 /// never starts.
@@ -27,76 +28,46 @@ mod env {
 
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, mpsc::Sender};
+use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
-use crossterm::event::{
-    self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
-};
-use crossterm::{cursor, execute, terminal};
+use anyhow::{Result, bail};
+use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
+use crossterm::{execute, terminal};
 
+use app::App;
 use config::Config;
-use pictures::Pictures;
-use reach::Reach;
-use screen::{Depth, Screen};
-use window::{Key, Window};
+use told::Told;
 
 const HELP: &str = "\
-love, a coding agent in your terminal
+love                open it in this folder
+love \"what to do\"   open it and begin
+love -c             go on with the last chat here
+love login          sign in to lovecode, for your cloud tasks
 
-  love                open it in this folder
-  love \"what to do\"   open it and begin
-  love cloud          connect the cloud, for ctrl+g
+/ shows every command, @ points at a file, !command runs it yourself.
 
-  --light, --dark     choose the background (it follows your terminal)
-  --still             no motion
-  --version
-
-Inside, / shows every command and @ points at a file. !command runs it
-yourself. The first start brings you a model; /connect adds more.
-
-Keys: enter begins · esc stops and goes on · shift+tab how freely it works
-      tab the row under your line · ctrl+v a picture · alt+enter a new line
-      ctrl+g sends the work to the cloud · ctrl+z undoes · ctrl+c leaves";
-
-/// This computer's clock.
-fn clock() -> libc::tm {
-    // SAFETY: both calls only write to the values handed to them.
-    unsafe {
-        let now = libc::time(std::ptr::null_mut());
-        let mut tm: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&now, &mut tm);
-        tm
-    }
-}
-
-pub fn hour() -> i32 {
-    clock().tm_hour
-}
+enter               send, also while it works
+esc                 stop
+shift+tab           how freely it works
+alt+enter, ctrl+j   a new line
+up, down            what you wrote before
+ctrl+v, or a drop   show it a picture
+ctrl+c twice        leave";
 
 /// The day, as in Dec 29.
 pub fn today() -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let t = clock();
+    // SAFETY: both calls only write to the values handed to them.
+    let t = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut tm);
+        tm
+    };
     format!("{} {}", MONTHS[t.tm_mon.clamp(0, 11) as usize], t.tm_mday)
 }
-
-fn var(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
-}
-
-fn depth() -> Depth {
-    let (color, term, program) = (var("COLORTERM"), var("TERM"), var("TERM_PROGRAM"));
-    // Apple's Terminal has 24-bit colour from macOS 26 on.
-    let apple = program == "Apple_Terminal" && var("TERM_PROGRAM_VERSION").split('.').next().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) >= 460;
-    let known = ["direct", "truecolor", "ghostty", "kitty", "alacritty", "foot"].iter().any(|t| term.contains(t)) || matches!(program.as_str(), "iTerm.app" | "WezTerm" | "vscode" | "ghostty") || std::env::var_os("WT_SESSION").is_some();
-    if matches!(color.as_str(), "truecolor" | "24bit") || known || apple { Depth::True } else { Depth::Few }
-}
-
-/// Whether pictures were laid over the window, to be taken away again.
-static PICTURES: AtomicBool = AtomicBool::new(false);
 
 /// Gives the terminal back as it was, whatever happens.
 struct Stage;
@@ -105,15 +76,13 @@ impl Stage {
     fn enter() -> Result<Self> {
         terminal::enable_raw_mode()?;
         let stage = Stage;
-        execute!(io::stdout(), terminal::EnterAlternateScreen, terminal::DisableLineWrap, cursor::Hide, EnableMouseCapture, EnableBracketedPaste, EnableFocusChange, terminal::SetTitle("love"))?;
+        // Terminals that know it tell shift+enter from enter; others ignore it.
+        execute!(io::stdout(), EnableBracketedPaste, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
         Ok(stage)
     }
 
     fn leave() {
-        if PICTURES.load(Ordering::Relaxed) {
-            let _ = io::stdout().write_all(pictures::gone());
-        }
-        let _ = execute!(io::stdout(), DisableFocusChange, DisableBracketedPaste, DisableMouseCapture, cursor::Show, terminal::EnableLineWrap, terminal::LeaveAlternateScreen);
+        let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags, DisableBracketedPaste, crossterm::cursor::Show);
         let _ = terminal::disable_raw_mode();
     }
 }
@@ -124,177 +93,116 @@ impl Drop for Stage {
     }
 }
 
-/// The folder's code around the first words: what was worked on last, and
-/// all its files by name.
-fn surroundings(root: &Path) -> (Vec<(String, String)>, Vec<String>) {
-    const CODE: [&str; 34] = [
-        "rs", "ts", "tsx", "js", "jsx", "mjs", "py", "go", "rb", "php", "java", "kt", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "scala", "ex", "exs", "clj", "hs", "ml", "lua", "dart", "vue", "svelte", "css", "scss", "html", "sql", "sh",
-    ];
-    let mut all = Vec::new();
-    let mut found = Vec::new();
-    let walk = ignore::WalkBuilder::new(root).hidden(false).require_git(false).filter_entry(|e| e.file_name() != ".git" && e.file_name() != "node_modules").build();
-    for e in walk.flatten().filter(|e| e.file_type().is_some_and(|t| t.is_file())).take(50_000) {
-        all.push(e.path().strip_prefix(root).unwrap_or(e.path()).to_string_lossy().into_owned());
-        let code = e.path().extension().and_then(|x| x.to_str()).is_some_and(|x| CODE.contains(&x));
-        if let Some(m) = e.metadata().ok().filter(|m| code && (200..120_000).contains(&m.len())) {
-            found.push((m.modified().ok(), e.into_path()));
-        }
+/// Every file of the folder by name, and the branch it is on.
+fn surroundings(root: &Path, tell: &Sender<Told>) {
+    let git = std::process::Command::new("git").arg("-C").arg(root).args(["branch", "--show-current"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
+    if let Some(b) = git.ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).filter(|b| !b.is_empty()) {
+        let _ = tell.send(Told::Branch(b));
     }
-    found.sort_by_key(|f| std::cmp::Reverse(f.0));
-    let files = found.iter().filter_map(|(_, p)| Some((p.strip_prefix(root).ok()?.to_string_lossy().into_owned(), std::fs::read_to_string(p).ok()?))).take(9).collect();
+    let mut all: Vec<String> = agent::files::walk(root)
+        .build()
+        .flatten()
+        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+        .take(60_000)
+        .map(|e| e.path().strip_prefix(root).unwrap_or(e.path()).to_string_lossy().into_owned())
+        .filter(|p| !p.split('/').any(|d| d == "node_modules"))
+        .collect();
     all.sort();
-    (files, all)
+    let _ = tell.send(Told::Files(Arc::new(all)));
 }
 
-fn key_of(k: KeyEvent) -> Option<Key> {
-    let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = k.modifiers.contains(KeyModifiers::ALT);
-    Some(match k.code {
-        KeyCode::Enter if alt || k.modifiers.contains(KeyModifiers::SHIFT) => Key::Char('\n'),
-        KeyCode::Enter => Key::Enter,
-        KeyCode::Esc => Key::Esc,
-        KeyCode::Backspace if ctrl || alt => Key::Word,
-        KeyCode::Backspace => Key::Back,
-        KeyCode::Left => Key::Left,
-        KeyCode::Right => Key::Right,
-        KeyCode::Up => Key::Up,
-        KeyCode::Down => Key::Down,
-        KeyCode::Home => Key::Home,
-        KeyCode::End => Key::End,
-        KeyCode::Delete => Key::Del,
-        KeyCode::BackTab => Key::Mode,
-        KeyCode::Tab if k.modifiers.contains(KeyModifiers::SHIFT) => Key::Mode,
-        KeyCode::Tab => Key::Tab,
-        KeyCode::Char('a') if ctrl => Key::Home,
-        KeyCode::Char('e') if ctrl => Key::End,
-        KeyCode::Char('o') if ctrl => Key::Page,
-        KeyCode::Char('v') if ctrl => Key::Paste,
-        KeyCode::Char('g') if ctrl => Key::Cloud,
-        KeyCode::Char('z') if ctrl => Key::Undo,
-        KeyCode::Char('w') if ctrl => Key::Word,
-        KeyCode::Char('u') if ctrl => Key::Clear,
-        KeyCode::Char('j') if ctrl => Key::Char('\n'),
-        KeyCode::Char(c) if !ctrl && !alt => Key::Char(c),
-        _ => return None,
-    })
+struct Start {
+    first: Option<String>,
+    go_on: bool,
+    login: bool,
 }
 
-fn run(config: Config, light: Option<bool>, still: bool, first: Option<String>) -> Result<()> {
+fn run(config: Config, start: Start) -> Result<()> {
     let root = std::env::current_dir()?.canonicalize()?;
-    if root == config::home() || root.parent().is_none() {
+    if !start.login && (root == config::home() || root.parent().is_none()) {
         bail!("Open love inside a project: cd into its folder first.");
     }
-    // Asked before the window opens, while the terminal still answers.
-    let light = light.unwrap_or_else(|| matches!(terminal_colorsaurus::theme_mode(terminal_colorsaurus::QueryOptions::default()), Ok(terminal_colorsaurus::ThemeMode::Light)));
-
-    let (wire, jobs) = told::Wire::new();
-    let wire = Arc::new(wire);
     let (tell, told) = mpsc::channel();
+    let (wire, jobs) = told::Wire::new(tell.clone());
+    let wire = Arc::new(wire);
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
-    let brain = agent::brain::Brain::new(config.clone(), root.clone(), wire.clone(), tell.clone())?;
-    let reach = Reach::new(runtime.handle().clone(), tell, root.clone());
-    let working = runtime.spawn(brain.live(jobs));
 
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
         Stage::leave();
+        println!();
         hook(p);
     }));
     let stage = Stage::enter()?;
-    let over = Pictures::new();
-    PICTURES.store(over.is_some(), Ordering::Relaxed);
-    let (cols, rows) = terminal::size()?;
-    let mut w = Window::new(Screen::new(cols, rows, over, depth()), light, still, root.clone(), wire, reach, config);
-    let (found_tx, found) = mpsc::channel();
+    let mut app = App::new(term::Term::new(terminal::size()?), root.clone(), wire.clone(), runtime.handle().clone(), config);
+    app.only_login = start.login;
+    app.hello();
+    app.draw()?;
+
+    // Everything that takes a moment begins once the line is there.
+    let keys = tell.clone();
     std::thread::spawn(move || {
-        let _ = found_tx.send(surroundings(&root));
+        while let Ok(e) = event::read() {
+            if keys.send(Told::Term(e)).is_err() {
+                break;
+            }
+        }
     });
-
-    if let Some(text) = first {
-        w.begin_with(&text);
+    if start.login {
+        app.login();
+    } else {
+        app.think();
+        let brain = agent::brain::Brain::new(root.clone(), wire, session::Session::new(&root))?;
+        runtime.spawn(brain.live(jobs));
+        std::thread::spawn(move || surroundings(&root, &tell));
+        if start.go_on {
+            app.go_on();
+        }
+        if let Some(text) = start.first {
+            app.input.set(text);
+            if app.config.first().is_some() {
+                app.begin();
+            }
+        }
     }
-    let (mut last, mut focused) = (Instant::now(), true);
-    while !w.over {
-        if let Ok((files, all)) = found.try_recv() {
-            w.surround(files, all);
-        }
-        while let Ok(t) = told.try_recv() {
-            w.told(t);
-        }
-        // The agent's own thread is gone: say so rather than wait for ever.
-        if working.is_finished() {
-            drop(stage);
-            bail!("love stopped by itself. Your files are as the last step left them.");
-        }
-        let now = Instant::now();
-        w.step((now - last).as_secs_f32().min(0.25));
-        last = now;
-        w.draw()?;
 
-        let pace = match (w.lively(), focused) {
-            (true, true) => w.scr.pace(),
-            (true, false) => Duration::from_millis(100),
-            (false, true) => Duration::from_millis(66),
-            (false, false) => Duration::from_millis(250),
+    while !app.over {
+        app.draw()?;
+        let first = match app.rest() {
+            Some(d) => match told.recv_timeout(d) {
+                Ok(t) => Some(t),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+            None => told.recv().ok(),
         };
-        let until = now + pace;
-        loop {
-            let left = until.saturating_duration_since(Instant::now());
-            if !event::poll(left)? {
-                break;
-            }
-            match event::read()? {
-                Event::Key(k) if k.kind != KeyEventKind::Release => {
-                    if matches!(k.code, KeyCode::Char('c')) && k.modifiers.contains(KeyModifiers::CONTROL) {
-                        w.quit();
-                    } else if let Some(k) = key_of(k) {
-                        w.press(k);
-                    }
-                }
-                Event::Mouse(m) => match m.kind {
-                    MouseEventKind::Up(MouseButton::Left) => w.click(i32::from(m.column), i32::from(m.row)),
-                    MouseEventKind::ScrollDown => w.wheel(true),
-                    MouseEventKind::ScrollUp => w.wheel(false),
-                    _ => {}
-                },
-                Event::Paste(text) => w.paste(&text),
-                Event::Resize(c, r) => w.scr.size(c, r),
-                Event::FocusGained => {
-                    focused = true;
-                    w.scr.forget();
-                }
-                Event::FocusLost => focused = false,
-                _ => {}
-            }
-            if w.over {
-                break;
-            }
+        app.tick();
+        // All that is there already is drawn at once.
+        let mut next = first;
+        while let Some(t) = next {
+            app.told(t);
+            next = told.try_recv().ok();
         }
     }
+    app.close()?;
     drop(stage);
-    if w.unkept() {
-        println!("The changes are still in your files, not committed.");
-    }
     // A command that still runs ends with love.
-    working.abort();
-    runtime.shutdown_timeout(Duration::from_millis(400));
+    runtime.shutdown_timeout(Duration::from_millis(200));
     Ok(())
 }
 
 fn main() {
-    if let Err(e) = start() {
+    if let Err(e) = begin() {
         let _ = writeln!(io::stderr(), "{e:#}");
         std::process::exit(1);
     }
 }
 
-fn start() -> Result<()> {
-    let (mut light, mut still, mut words) = (None, !var("LOVE_STILL").is_empty(), Vec::new());
+fn begin() -> Result<()> {
+    let (mut start, mut words) = (Start { first: None, go_on: false, login: false }, Vec::new());
     for a in std::env::args().skip(1) {
         match a.as_str() {
-            "--light" => light = Some(true),
-            "--dark" => light = Some(false),
-            "--still" => still = true,
+            "-c" | "--continue" => start.go_on = true,
             "--help" | "-h" => {
                 println!("{HELP}");
                 return Ok(());
@@ -307,19 +215,17 @@ fn start() -> Result<()> {
             _ => words.push(a),
         }
     }
-    if let ["cloud"] = words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        println!("Make a key at {}/settings, under Your API keys, and paste it here.\n", Config::load().cloud());
-        let key = rpassword::prompt_password("Key: ")?.trim().to_owned();
-        if !key.starts_with("lcp_") && !key.starts_with("lcsa_") {
-            bail!("That isn't a lovecode key, so nothing was set.");
+    match words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["login"] => start.login = true,
+        ["logout"] => {
+            config::signed(None)?;
+            println!("Signed out of lovecode on this computer.");
+            return Ok(());
         }
-        Config::change(|c| c.cloud_key = key).context("I couldn't save it")?;
-        println!("Connected. While love works, ctrl+g sends the work up.");
-        return Ok(());
+        _ => start.first = Some(words.join(" ")).filter(|w| !w.trim().is_empty()),
     }
-    if !io::stdin().is_terminal() || !io::stdout().is_terminal() || var("TERM") == "dumb" {
-        bail!("love opens a window in your terminal, and this isn't one.");
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        bail!("love works in a terminal, and this isn't one.");
     }
-    let first = Some(words.join(" ")).filter(|w| !w.trim().is_empty());
-    run(Config::load(), light, still, first)
+    run(Config::load(), start)
 }

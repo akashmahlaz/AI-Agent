@@ -1,15 +1,16 @@
-//! What the window and the agent say to each other. The window draws on its
-//! own thread; the agent, and everything that waits for an answer, works on
-//! others.
+//! What the window and the agent say to each other. The window waits for one
+//! thing at a time, a key or something told; the agent works elsewhere.
 
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 
-use crate::config::Mind;
+use crate::cloud::Task;
+use crate::config::{Config, Mind};
 use crate::providers::{Fault, Model};
-use crate::world::Act;
 
 /// A picture the person shows the agent.
 #[derive(Clone, Debug)]
@@ -17,75 +18,107 @@ pub struct Shown {
     pub name: String,
     pub mime: &'static str,
     pub bytes: Arc<Vec<u8>>,
-    /// Pixels across and down, when they are known.
-    pub size: Option<(u32, u32)>,
 }
 
+/// One look at the project.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Look {
+    Read(String),
+    Search(String),
+    List(String),
+}
+
+/// A changed file, and how many lines came and went.
 #[derive(Clone, Debug)]
-pub struct Branch {
-    pub name: String,
-    pub text: String,
+pub struct Change {
+    pub path: String,
+    pub added: usize,
+    pub gone: usize,
+    pub new: bool,
 }
 
 /// To the window.
-#[derive(Debug)]
 pub enum Told {
-    Act(Act),
-    /// A new file, as far as the model has written it.
-    Live { path: String, text: String },
-    Toast(String),
-    /// The change is kept; how, in a sentence.
-    Kept(String),
-    /// Everything is back; how many files the person changed since and that
-    /// were left alone.
-    Undone(usize),
-    /// The work went to the cloud.
-    Up,
-    /// How the work in the cloud stands.
-    Cloud { headline: String, sub: String, done: bool },
-    /// What a server on this computer has. None: it isn't running.
-    Near(&'static str, Option<Vec<Model>>),
-    /// The models of a provider that is connected.
+    /// What the terminal sent.
+    Term(crossterm::event::Event),
+    /// The answer, as it is written.
+    Text(String),
+    /// The model thinks and has said nothing yet.
+    Thinking,
+    /// A file, as far as the model has written it.
+    Writing { path: String, lines: usize },
+    Looking(Vec<Look>),
+    Looked,
+    Edited(Change),
+    Running(String),
+    Ran { command: String, ok: bool, note: String, took: Duration },
+    Ask { question: String, shown: Vec<String>, always: Option<String> },
+    /// The provider is away; asked again after a while.
+    Waiting { why: String, wait: Duration },
+    Fault { what: String, help: String, whole: String },
+    /// The turn is over: what changed in it.
+    Done { files: Vec<Change> },
+    Stopped,
+    /// One quiet line.
+    Say(String),
+    /// Text that was asked for, as it is.
+    Print(String),
+    /// Every file of the folder, by name.
+    Files(Arc<Vec<String>>),
+    Branch(String),
     Models(&'static str, Vec<Model>),
     /// A key was tried; the number says which try it was.
     Tried(u32, Result<Vec<Model>, Fault>),
-    /// A key came from the browser. None: the person said no there.
+    /// OpenRouter gave a key for its code.
+    Connected(u32, String),
+    /// A code came back from the browser. None: the person said no there.
     Key(u32, Option<Result<String, Fault>>),
-    Branches { now: Option<String>, all: Vec<Branch> },
-    /// The folder is on another branch, or why it isn't.
-    Switched(String, Result<bool, String>),
+    /// The sign-in to lovecode ended.
+    Signed(u32, Result<Config, String>),
+    Cloud(Vec<Task>),
     Picture(Shown),
     Pasted(String),
 }
 
 /// From the window to the agent, one after another.
-#[derive(Debug)]
 pub enum Job {
     Task(String, Vec<Shown>),
     Undo,
-    Keep,
+    Commit(String),
+    Diff,
     Up,
     /// A command the person runs themselves.
     Own(String),
-    /// A new task: what was said before no longer counts.
     Fresh,
-    ForgetCloud,
+    /// A chat from before, to go on with.
+    Open(crate::session::Session, Vec<crate::agent::openai::ChatMessage>),
 }
 
 /// The answer to a question.
 #[derive(Debug)]
 pub enum Reply {
     Yes,
+    /// Yes, and the same for everything like it in this chat.
+    Always,
     /// No, and what the person would rather have.
     No(Option<String>),
 }
 
+/// How freely it works.
+pub const ASKS: u8 = 0;
+pub const FOLDER: u8 = 1;
+pub const ANYTHING: u8 = 2;
+
 pub struct Wire {
     jobs: mpsc::UnboundedSender<Job>,
+    pub tell: Sender<Told>,
     stop: watch::Sender<bool>,
     mode: AtomicU8,
-    /// Who thinks; the agent looks before every step.
-    mind: Mutex<Option<Mind>>,
+    /// Who thinks; the agent looks before every step. The first None: the
+    /// key is still being fetched.
+    mind: watch::Sender<Option<Option<Mind>>>,
+    /// The person writes.
+    writes: Notify,
     /// Said while the agent works; it reads them before its next step.
     said: Mutex<Vec<(String, Vec<Shown>)>>,
     asked: Mutex<Option<oneshot::Sender<Reply>>>,
@@ -96,9 +129,13 @@ fn open<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Wire {
-    pub fn new() -> (Self, mpsc::UnboundedReceiver<Job>) {
+    pub fn new(tell: Sender<Told>) -> (Self, mpsc::UnboundedReceiver<Job>) {
         let (jobs, rx) = mpsc::unbounded_channel();
-        (Wire { jobs, stop: watch::channel(false).0, mode: AtomicU8::new(1), mind: Mutex::default(), said: Mutex::default(), asked: Mutex::default() }, rx)
+        (Wire { jobs, tell, stop: watch::channel(false).0, mode: AtomicU8::new(FOLDER), mind: watch::channel(None).0, writes: Notify::new(), said: Mutex::default(), asked: Mutex::default() }, rx)
+    }
+
+    pub fn tell(&self, t: Told) {
+        let _ = self.tell.send(t);
     }
 
     pub fn job(&self, j: Job) {
@@ -122,11 +159,30 @@ impl Wire {
     }
 
     pub fn think(&self, m: Option<Mind>) {
-        *open(&self.mind) = m;
+        self.mind.send_replace(Some(m));
     }
 
-    pub fn mind(&self) -> Option<Mind> {
-        open(&self.mind).clone()
+    pub fn mind(&self) -> Option<Option<Mind>> {
+        self.mind.borrow().clone()
+    }
+
+    /// Who thinks, once that is known.
+    pub async fn ready(&self) -> Option<Mind> {
+        let mut rx = self.mind.subscribe();
+        rx.wait_for(Option::is_some).await.ok().and_then(|m| m.clone().flatten())
+    }
+
+    pub fn write(&self) {
+        self.writes.notify_one();
+    }
+
+    pub async fn writing(&self) {
+        self.writes.notified().await;
+    }
+
+    /// Whether something was said that the agent hasn't read yet.
+    pub fn waits(&self) -> bool {
+        !open(&self.said).is_empty()
     }
 
     pub fn say(&self, text: String, shown: Vec<Shown>) {

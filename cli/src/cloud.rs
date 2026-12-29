@@ -3,7 +3,7 @@
 //! and files stay exactly as they are.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use regex::Regex;
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::agent::snapshot::{said, theirs};
 use crate::config::Config;
-use crate::told::Told;
+use crate::providers::Pass;
 
 /// `owner/name` of a GitHub remote.
 fn repo_of(url: &str) -> Option<String> {
@@ -31,17 +31,15 @@ async fn answer(r: reqwest::Response) -> Result<Value> {
     }
     let why = ["/message", "/error/message", "/error"].iter().find_map(|p| v.pointer(p).and_then(Value::as_str)).unwrap_or("");
     match status.as_u16() {
-        401 => bail!("The cloud didn't take the key. Run love cloud to set it again."),
+        401 => bail!("The cloud didn't take the key. Sign in again with /login."),
         _ if why.is_empty() => bail!("The cloud answered {status}."),
         _ => bail!("{}", why.lines().next().unwrap_or(why)),
     }
 }
 
-/// Puts the work on a branch and starts the task there.
+/// Puts the work on a branch and starts the task there. Gives its page.
 pub async fn up(root: &Path, config: &Config, files: &[String], brief: &str) -> Result<String> {
-    if config.cloud_key.is_empty() {
-        bail!("Leave with ctrl+c and run love cloud once, to connect it.");
-    }
+    let key = config.cloud_token().context("Sign in to lovecode first, with /login.")?;
     let git = |args: &[&str]| theirs(root, args);
     let url = said(git(&["remote", "get-url", "--push", "origin"])).await.map_err(|_| anyhow::anyhow!("The cloud works from GitHub, and this folder has no GitHub repository."))?;
     let repo = repo_of(&url).context("The cloud works from GitHub, and this repository lives elsewhere.")?;
@@ -82,32 +80,102 @@ pub async fn up(root: &Path, config: &Config, files: &[String], brief: &str) -> 
 
     let r = client()?
         .post(format!("{}/v1/tasks", config.cloud()))
-        .bearer_auth(&config.cloud_key)
+        .bearer_auth(&key)
         .json(&json!({ "repo": repo, "branch": branch, "prompt": brief }))
         .send()
         .await
         .map_err(|_| anyhow::anyhow!("The cloud can't be reached right now."))?;
     let task = answer(r).await?;
-    task["id"].as_str().map(str::to_owned).context("The cloud gave no task back.")
+    task["url"].as_str().map(str::to_owned).context("The cloud gave no task back.")
 }
 
-/// How the work in the cloud stands, in the window's words.
-pub async fn look(config: &Config, id: &str) -> Result<Told> {
-    if config.cloud_key.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        bail!("not connected");
+/// A task in the cloud, for the list.
+#[derive(Debug, Clone)]
+pub struct Task {
+    pub title: String,
+    pub repo: String,
+    /// How it stands, in a word or two.
+    pub state: String,
+    pub at: SystemTime,
+    pub url: String,
+}
+
+/// `2026-12-29T14:16:02.5Z` as a moment; the server's times are all UTC.
+fn moment(s: &str) -> Option<SystemTime> {
+    let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i32>().ok();
+    // SAFETY: timegm only reads and tidies the value it is handed.
+    let secs = unsafe {
+        let mut t: libc::tm = std::mem::zeroed();
+        (t.tm_year, t.tm_mon, t.tm_mday) = (n(0..4)? - 1900, n(5..7)? - 1, n(8..10)?);
+        (t.tm_hour, t.tm_min, t.tm_sec) = (n(11..13)?, n(14..16)?, n(17..19)?);
+        libc::timegm(&mut t)
+    };
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs.try_into().ok()?))
+}
+
+/// The person's tasks in the cloud, the last one first.
+pub async fn tasks(config: &Config, key: &str) -> Result<Vec<Task>> {
+    let r = client()?.get(format!("{}/agent/conversations?channel=coding", config.cloud())).bearer_auth(key).send().await.map_err(|_| anyhow::anyhow!("The cloud can't be reached right now."))?;
+    let all = answer(r).await?;
+    Ok(all
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            let text = |k: &str| t[k].as_str().unwrap_or("").to_owned();
+            let id = uuid::Uuid::parse_str(t["_id"].as_str()?).ok()?;
+            let state = match t["taskState"].as_str().unwrap_or("") {
+                "running" => "working",
+                "needs_you" => "needs you",
+                "ready_for_review" => "ready to look over",
+                "pr_open" => "pull request open",
+                "merged" => "merged",
+                "closed" => "closed",
+                _ => "quiet",
+            };
+            Some(Task { title: text("title"), repo: text("repo"), state: state.into(), at: moment(t["updatedAt"].as_str()?)?, url: format!("{}/chat/{id}", config.cloud()) })
+        })
+        .collect())
+}
+
+/* ---------- signing in ---------- */
+
+/// The page where the person says yes.
+pub fn page(config: &Config, pass: &Pass, port: Option<u16>) -> String {
+    let mut u = url::Url::parse(config.cloud()).unwrap_or_else(|_| url::Url::parse(crate::config::CLOUD).expect("a fixed address"));
+    u.set_path("/cli");
+    let mut q = u.query_pairs_mut();
+    q.append_pair("challenge", &pass.challenge()).append_pair("name", &crate::config::computer());
+    if let Some(p) = port {
+        q.append_pair("port", &p.to_string()).append_pair("state", pass.state());
     }
-    let r = client()?.get(format!("{}/v1/tasks/{id}", config.cloud())).bearer_auth(&config.cloud_key).send().await?;
-    let t = answer(r).await?;
-    let text = |p: &str| t.pointer(p).and_then(Value::as_str).unwrap_or("").to_owned();
-    let url = text("/url");
-    let done = !matches!(text("/run/status").as_str(), "queued" | "running" | "paused");
-    let files = t.pointer("/changes/files").and_then(Value::as_i64).unwrap_or(0);
-    Ok(if !done {
-        let step = text("/step");
-        Told::Cloud { headline: "Still *on it.*".into(), sub: format!("{}{url}", if step.is_empty() { String::new() } else { format!("{}. ", step.trim_end_matches('.')) }), done }
-    } else if matches!(text("/run/status").as_str(), "failed" | "cancelled") {
-        Told::Cloud { headline: "It *stopped* up there.".into(), sub: format!("See why: {url}"), done }
+    drop(q);
+    u.into()
+}
+
+/// Changes what came back for a key of this computer's own: a code from the
+/// page, or an API key that was pasted. Gives the key and whose it is.
+pub async fn sign_in(config: &Config, pass: &Pass, code: &str) -> Result<(String, String)> {
+    let code = code.trim();
+    let key = if code.starts_with("lcp_") || code.starts_with("lcsa_") {
+        code.to_owned()
     } else {
-        Told::Cloud { headline: "It is *ready.*".into(), sub: format!("{files} file{} changed. Look it over: {url}", if files == 1 { "" } else { "s" }), done }
-    })
+        let r = client()?
+            .post(format!("{}/cli/token", config.cloud()))
+            .json(&json!({ "code": code, "verifier": pass.verifier() }))
+            .send()
+            .await
+            .map_err(|_| anyhow::anyhow!("lovecode can't be reached right now."))?;
+        if matches!(r.status().as_u16(), 400 | 404 | 422) {
+            bail!("That code didn't work. It holds for ten minutes, once.");
+        }
+        answer(r).await?["token"].as_str().map(str::to_owned).context("lovecode gave no key back.")?
+    };
+    let r = client()?.get(format!("{}/auth/me", config.cloud())).bearer_auth(&key).send().await.map_err(|_| anyhow::anyhow!("lovecode can't be reached right now."))?;
+    if r.status().as_u16() == 401 {
+        bail!("lovecode didn't take that key.");
+    }
+    let me = answer(r).await?;
+    let who = ["/email", "/user/email", "/displayName", "/user/displayName"].iter().find_map(|p| me.pointer(p).and_then(Value::as_str)).unwrap_or("you").to_owned();
+    Ok((key, who))
 }

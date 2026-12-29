@@ -3,7 +3,7 @@
 ## Roadmap
 
 - **Code editor:** our own, same design language as the web app, Rust core with a native macOS UI, ultra fast, with the Design option built in.
-- **CLI:** `love` (backup `lovecode`), written in Rust, same server and agents. First version is in `cli/`: the "two lights" main window, one local agent on the server's own agent code, three safety modes, undo, keep and send to the cloud. The approved main window (clear letters, the input row, the / and @ lists) and `/connect` are built too. Next: `/tasks`, once its design is approved. See `cli/README.md`.
+- **CLI:** `love` (backup `lovecode`), written in Rust, same server and agents. First version is in `cli/`: the "two lights" main window, one local agent on the server's own agent code, three safety modes, undo, keep and send to the cloud. It is one input line and plain rows now, with no design yet: it draws only what changed, streams answers, saves chats (`/sessions`, `love -c`) and signs in to lovecode (`love login`). Next: a look of its own on top, without slowing it. See `cli/README.md`.
 - **Mobile:** native Kotlin app (answer agents, approve, review, follow tasks), on the same Rust backend.
 - **Delta-style shared work:** being designed in the Design mode task first.
 - **Coding agent quality:** benchmark harness, agent loop, token and latency work (see the discussion in the task thread).

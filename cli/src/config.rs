@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::keys;
 use crate::providers::{self, Provider};
 
+/// The name lovecode's own key has in the Keychain.
+const CLOUD_KEY: &str = "lovecode-cloud";
 pub const CLOUD: &str = "https://ai-agent.fireclaw.in";
 
 /// How long a model thinks before it answers.
@@ -28,7 +30,7 @@ impl Effort {
     pub const ALL: [Effort; 3] = [Effort::Fast, Effort::Medium, Effort::High];
 
     pub fn name(self) -> &'static str {
-        ["Fast", "Medium", "High"][self as usize]
+        ["fast", "medium", "high"][self as usize]
     }
 
     /// As the shared model clients take it.
@@ -86,12 +88,12 @@ pub struct Config {
     /// Who new tasks start with.
     pub usual: Choice,
     pub effort: Effort,
-    /// An API key of lovecode, for sending work to the cloud.
+    /// The key of this computer for lovecode, where there is no Keychain.
     pub cloud_key: String,
+    /// Who is signed in to lovecode. Empty: nobody.
+    pub cloud_user: String,
     /// The lovecode server, when it isn't the usual one.
     pub cloud_url: String,
-    /// Work in the cloud, by folder.
-    pub cloud_tasks: BTreeMap<String, String>,
 }
 
 /// Who thinks now, with all it takes to ask them.
@@ -197,6 +199,18 @@ impl Config {
         Some(c)
     }
 
+    /// The key for lovecode, wherever it rests. None: not signed in.
+    pub fn cloud_token(&self) -> Option<String> {
+        if !self.cloud_key.is_empty() {
+            return Some(self.cloud_key.clone());
+        }
+        (!self.cloud_user.is_empty()).then(|| keys::get(CLOUD_KEY)).flatten()
+    }
+
+    pub fn signed_in(&self) -> bool {
+        !self.cloud_key.is_empty() || !self.cloud_user.is_empty()
+    }
+
     pub fn cloud(&self) -> &str {
         if self.cloud_url.is_empty() { CLOUD } else { self.cloud_url.trim_end_matches('/') }
     }
@@ -220,4 +234,25 @@ pub fn connected(p: &Provider, key: &str, shell: Option<&str>, base: &str, anthr
         c.have.insert(p.id.to_owned(), have);
         c.usual = model.clone();
     })
+}
+
+/// Remembers who is signed in to lovecode, or forgets them.
+pub fn signed(key: Option<(&str, &str)>) -> Result<Config> {
+    let safe = key.is_some_and(|(k, _)| keys::put(CLOUD_KEY, k));
+    if !safe {
+        keys::drop(CLOUD_KEY);
+    }
+    Config::change(|c| {
+        (c.cloud_key, c.cloud_user) = key.map(|(k, who)| (if safe { String::new() } else { k.to_owned() }, who.to_owned())).unwrap_or_default();
+    })
+}
+
+/// What this computer is called.
+pub fn computer() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: the buffer is as long as it says; the last byte stays a zero.
+    let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len() - 1) } == 0;
+    let name = String::from_utf8_lossy(buf.split(|b| *b == 0).next().unwrap_or_default()).into_owned();
+    let name = name.trim_end_matches(".local").trim_end_matches(".lan").chars().take(40).collect::<String>();
+    if ok && !name.is_empty() { name } else { "my computer".into() }
 }

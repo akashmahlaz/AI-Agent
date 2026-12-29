@@ -7,10 +7,9 @@
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures::{Stream, StreamExt};
@@ -20,43 +19,45 @@ use uuid::Uuid;
 
 use super::context::{self, Cut};
 use super::files;
-use super::hands::{Hands, failed, open_shell};
+use super::hands::{Hands, failed, open_shell, visible};
 use super::keep_going::{Did, Ending, Patience, Stale, Watch};
 use super::openai::{self, ChatMessage, OpenAiEvent, ToolCall};
-use super::{anthropic, counts, model_facts, redact, relay, render, sandbox, snapshot, voice};
+use super::{anthropic, counts, model_facts, redact, relay, render, snapshot, voice};
 use crate::config::{Config, Effort, Mind};
-use crate::told::{Job, Shown, Told, Wire};
-use crate::world::Act;
+use crate::session::Session;
+use crate::told::{ASKS, Job, Shown, Told, Wire};
 
 /// Times in a row a reply may come back empty or cut off.
 const MOST_EMPTY: u8 = 5;
-/// How often a half-written file is shown.
-const LIVE: Duration = Duration::from_millis(90);
+/// How often a file that is being written is counted again.
+const LIVE: Duration = Duration::from_millis(250);
+/// A connection is kept open this long without use.
+const OPEN: Duration = Duration::from_secs(90);
 
 struct Turn {
     text: String,
     reasoning: String,
     calls: Vec<ToolCall>,
     cut_off: bool,
-    /// The sentence was already said while the reply came.
-    said: bool,
 }
 
 pub struct Brain {
-    config: Config,
     /// Who thinks now.
     mind: Mind,
     root: PathBuf,
     http: reqwest::Client,
     hands: Hands,
     wire: Arc<Wire>,
-    tell: Sender<Told>,
+    session: Session,
     messages: Vec<ChatMessage>,
     tools: Vec<Value>,
     /// What the person asked for, all of it since the last fresh start.
     asked: Vec<String>,
-    commit: String,
-    paused: bool,
+    /// What happened since the last message, for the model to know with the
+    /// next one.
+    aside: Vec<String>,
+    /// When the provider was last spoken to.
+    warm: Option<Instant>,
     limit: Option<usize>,
     scale: f64,
     think_less: bool,
@@ -77,6 +78,14 @@ fn spoken(text: String, shown: &[Shown]) -> ChatMessage {
     m
 }
 
+/// A call's arguments. None: they came broken.
+fn arguments(call: &ToolCall) -> Option<Value> {
+    match call.function.arguments.trim() {
+        "" => Some(json!({})),
+        a => serde_json::from_str::<Value>(a).ok().filter(Value::is_object),
+    }
+}
+
 fn note(text: &str) -> ChatMessage {
     message("user", format!("{}{text}</note>", context::NOTE))
 }
@@ -84,10 +93,6 @@ fn note(text: &str) -> ChatMessage {
 /// Waits until the person stops the agent.
 async fn stopped(rx: &mut watch::Receiver<bool>) {
     let _ = rx.wait_for(|s| *s).await;
-}
-
-async fn going(rx: &mut watch::Receiver<bool>) {
-    let _ = rx.wait_for(|s| !*s).await;
 }
 
 /// The project's own notes for agents.
@@ -126,23 +131,20 @@ fn partial(args: &str, key: &str) -> Option<String> {
     Some(out)
 }
 
-/// A provider's error in the person's words.
-fn in_words(e: &str) -> (String, String) {
-    let (head, why) = match relay::status_of(e) {
-        401 | 403 => ("The model didn’t take the *key.*", "Set it again with /connect"),
-        402 => ("The model is out of *credit.*", "Add credit with your provider, or pick another with /model"),
-        404 => ("I can’t find that *model.*", "Pick another with /model"),
-        0 => ("I can’t reach the *model.*", "Check the connection, then say go on"),
-        _ => ("The model won’t *answer.*", "Say go on to try again"),
-    };
-    (head.to_owned(), why.to_owned())
+/// A provider's error in the person's words, and what helps.
+fn in_words(e: &str) -> (&'static str, &'static str) {
+    match relay::status_of(e) {
+        401 | 403 => ("The model didn't take the key.", "Set it again with /connect."),
+        402 => ("The model is out of credit.", "Add credit with your provider, or pick another with /model."),
+        404 => ("The provider doesn't have this model.", "Pick another with /model."),
+        0 => ("I couldn't finish.", "Say go on to try again."),
+        _ => ("The model answered with an error.", "Say go on to try again, or pick another with /model."),
+    }
 }
 
 impl Brain {
-    pub fn new(config: Config, root: PathBuf, wire: Arc<Wire>, tell: Sender<Told>) -> Result<Self> {
-        let run = Uuid::now_v7();
-        redact::register(run, [config.cloud_key.clone()]);
-        let hands = Hands::new(root, wire.clone(), tell.clone(), run)?;
+    pub fn new(root: PathBuf, wire: Arc<Wire>, session: Session) -> Result<Self> {
+        let hands = Hands::new(root, wire.clone(), Uuid::now_v7())?;
         let root = hands.ws.root().to_path_buf();
         // As the server's: long streams are fine as long as something comes.
         let http = reqwest::Client::builder()
@@ -150,124 +152,148 @@ impl Brain {
             .read_timeout(Duration::from_secs(360))
             .connect_timeout(Duration::from_secs(15))
             .tcp_keepalive(Duration::from_secs(30))
-            .pool_idle_timeout(Duration::from_secs(90))
+            .tcp_nodelay(true)
+            .pool_idle_timeout(OPEN)
             .build()?;
-        let mut b = Brain {
-            config,
-            mind: Mind::default(),
-            root,
-            http,
-            hands,
-            wire,
-            tell,
-            messages: vec![],
-            tools: voice::tools(),
-            asked: vec![],
-            commit: String::new(),
-            paused: false,
-            limit: None,
-            scale: 1.0,
-            think_less: false,
-        };
-        b.fresh();
-        Ok(b)
+        Ok(Brain { mind: Mind::default(), root, http, hands, wire, session, messages: vec![], tools: voice::tools(), asked: vec![], aside: vec![], warm: None, limit: None, scale: 1.0, think_less: false })
     }
 
-    fn fresh(&mut self) {
-        let system = voice::system(&self.root, project_notes(&self.root).as_deref(), sandbox::available());
-        self.messages = vec![message("system", system)];
-        self.asked.clear();
-        self.commit.clear();
-        self.paused = false;
+    /// Every message goes into the chat's file as it comes.
+    fn push(&mut self, m: ChatMessage) {
+        self.session.add(&m);
+        self.messages.push(m);
+    }
+
+    /// Puts what a new chat begins with in front.
+    async fn begin(&mut self) {
+        if self.messages.first().is_none_or(|m| m.role != "system") {
+            let system = voice::system(&self.root, project_notes(&self.root).as_deref(), self.hands.closed_in).await;
+            self.messages.insert(0, message("system", system));
+        }
+    }
+
+    fn fresh(&mut self, session: Session, messages: Vec<ChatMessage>) {
+        self.session = session;
+        self.asked = messages.iter().filter_map(crate::session::asked).map(str::to_owned).collect();
+        self.messages = messages;
+        (self.limit, self.scale, self.think_less) = (None, 1.0, false);
         self.hands.fresh();
         self.wire.heard();
     }
 
-    fn act(&self, a: Act) {
-        let _ = self.tell.send(Told::Act(a));
-    }
-
-    fn toast(&self, s: impl Into<String>) {
-        let _ = self.tell.send(Told::Toast(s.into()));
-    }
-
     /// Lives as long as the window does.
     pub async fn live(mut self, mut jobs: mpsc::UnboundedReceiver<Job>) {
-        self.see_cloud().await;
-        let mut stop = self.wire.stopped();
+        // Ready before the first message is written.
+        self.begin().await;
         loop {
+            let wire = self.wire.clone();
             let job = tokio::select! {
                 biased;
                 j = jobs.recv() => j,
-                () = going(&mut stop), if self.paused => {
-                    self.paused = false;
-                    self.messages.push(note("The person stopped you for a moment and now lets you go on. A command that was running then did not finish."));
-                    self.work().await;
+                () = wire.writing() => {
+                    self.warm_up();
                     continue;
                 }
             };
+            self.wire.stop(false);
             match job {
                 None => return,
                 Some(Job::Task(text, shown)) => {
-                    self.paused = false;
-                    self.asked.push(text.clone());
-                    self.messages.push(spoken(text, &shown));
+                    self.begin().await;
+                    self.hear(text, &shown);
                     self.work().await;
                 }
                 Some(Job::Own(command)) => self.own(command).await,
-                Some(Job::Fresh) => self.fresh(),
-                Some(Job::Keep) => self.keep().await,
-                Some(Job::Undo) => self.undo().await,
-                Some(Job::Up) => self.up().await,
-                Some(Job::ForgetCloud) => {
-                    let here = self.root.to_string_lossy().into_owned();
-                    let _ = Config::change(|c| {
-                        c.cloud_tasks.remove(&here);
-                    });
+                Some(Job::Fresh) => {
+                    let session = Session::new(&self.root);
+                    self.fresh(session, vec![]);
+                    self.begin().await;
                 }
+                Some(Job::Open(session, messages)) => {
+                    self.fresh(session, messages);
+                    self.begin().await;
+                }
+                Some(Job::Commit(title)) => self.commit(title).await,
+                Some(Job::Undo) => self.undo().await,
+                Some(Job::Diff) => {
+                    let d = self.hands.diff();
+                    self.wire.tell(if d.is_empty() { Told::Say("Nothing changed since the last commit or undo.".into()) } else { Told::Print(d) });
+                }
+                Some(Job::Up) => self.up().await,
             }
         }
+    }
+
+    /// Opens the line to the provider while the person still writes, so the
+    /// message itself doesn't wait for it. It says nothing about them.
+    fn warm_up(&mut self) {
+        let Some(Some(m)) = self.wire.mind() else { return };
+        if self.warm.is_some_and(|w| w.elapsed() < OPEN - Duration::from_secs(20)) {
+            return;
+        }
+        self.warm = Some(Instant::now());
+        let http = self.http.clone();
+        tokio::spawn(async move {
+            let Ok(mut u) = url::Url::parse(&m.base) else { return };
+            u.set_path("/");
+            let hello = http.head(u).timeout(Duration::from_secs(10)).send();
+            let _ = tokio::join!(hello, model_facts::refresh(&http, &m.base));
+        });
+    }
+
+    fn hear(&mut self, text: String, shown: &[Shown]) {
+        if let Some(first) = crate::session::asked(&message("user", text.clone())) {
+            self.asked.push(first.to_owned());
+        }
+        let aside: String = self.aside.drain(..).map(|a| format!("\n\n{}{a}</note>", context::NOTE)).collect();
+        self.push(spoken(text + &aside, shown));
     }
 
     /* ---------- the work ---------- */
 
     async fn work(&mut self) {
-        if let Err(e) = self.steps().await {
-            let said = format!("{e:#}");
-            tracing::warn!(error = %said, "the work ended with an error");
-            let (headline, why) = in_words(&said);
-            let long = redact::text(Some(self.hands.run), &said).into_owned();
-            self.act(Act::Trouble { headline, why, waits: false });
-            // What the provider said, whole, where an answer would stand.
-            if self.hands.snapshot.is_none() {
-                self.act(Act::Done { headline: in_words(&said).0, says: vec![], long: Some(format!("{}\n\n{long}", in_words(&said).1)) });
+        self.hands.touched = false;
+        let end = self.steps().await;
+        self.hands.settle().await;
+        match end {
+            Ok(true) => self.wire.tell(Told::Done { files: if self.hands.touched { self.hands.changes() } else { vec![] } }),
+            Ok(false) => {
+                self.push(message("assistant", "[The person stopped me here. A command that was running did not finish.]".into()));
+                self.wire.tell(Told::Stopped);
+            }
+            Err(e) => {
+                let said = format!("{e:#}");
+                tracing::warn!(error = %said, "the work ended with an error");
+                let (what, help) = in_words(&said);
+                let whole = redact::text(Some(self.hands.run), &said).into_owned();
+                self.wire.tell(Told::Fault { what: what.into(), help: help.into(), whole });
             }
         }
+        self.wire.stop(false);
     }
 
-    async fn steps(&mut self) -> Result<()> {
+    /// Goes on until it is done. False: the person stopped it.
+    async fn steps(&mut self) -> Result<bool> {
         let mut stop = self.wire.stopped();
         let mut watch = Watch::default();
         let mut empty = 0u8;
         loop {
             for (said, shown) in self.wire.heard() {
-                self.asked.push(said.clone());
-                self.messages.push(spoken(said, &shown));
+                self.hear(said, &shown);
             }
             if *stop.borrow() {
-                self.paused = true;
-                return Ok(());
+                return Ok(false);
             }
             let turn = tokio::select! {
                 biased;
-                () = stopped(&mut stop) => continue,
+                () = stopped(&mut stop) => return Ok(false),
                 t = self.think() => t?,
             };
 
             let calls = turn.calls;
             let said_text = turn.text.trim().to_owned();
             if !said_text.is_empty() || !calls.is_empty() {
-                self.messages.push(ChatMessage {
+                self.push(ChatMessage {
                     role: "assistant".into(),
                     content: (!turn.text.is_empty()).then(|| Value::String(turn.text.clone())),
                     name: None,
@@ -286,93 +312,83 @@ impl Brain {
                     self.think_less |= turn.cut_off;
                     // Two messages of the person's side in a row are refused by some.
                     if said_text.is_empty() {
-                        self.messages.push(message("assistant", "[no answer]".into()));
+                        self.push(message("assistant", "[no answer]".into()));
                     }
-                    self.messages.push(note(if turn.cut_off {
+                    self.push(note(if turn.cut_off {
                         "Your last reply reached its length limit before it was finished. Carry on from there, with shorter steps: one tool call at a time, one file at a time."
                     } else {
-                        "You stopped without a word or a tool call. Carry on, or call `finish` if everything is done."
+                        "You stopped without a word or a tool call. Carry on, or answer if everything is done."
                     }));
                     continue;
                 }
-                // It ended in plain words: that is the answer, once the work
-                // may end.
-                let asked = self.asked.last().cloned().unwrap_or_default();
-                if let Some(back) = watch.may_finish(&Ending { asked: &asked, said: &said_text, plan: &[] }, true) {
-                    self.messages.push(note(&back));
+                // Something more was said meanwhile: that comes first.
+                if self.wire.waits() {
                     continue;
                 }
-                let headline = voice::sentence(&said_text).unwrap_or_else(|| "That is *all.*".into());
-                let long = (said_text.chars().count() > headline.chars().count() + 4).then(|| said_text.replace("**", "").replace('`', ""));
-                self.act(Act::Done { headline, says: vec![], long });
-                return Ok(());
+                let asked = self.asked.last().cloned().unwrap_or_default();
+                let can_run = self.wire.now_mode() != ASKS;
+                if let Some(back) = watch.may_finish(&Ending { asked: &asked, said: &said_text, plan: &[] }, can_run) {
+                    self.push(note(&format!("{back} When it is done, answer again: the person reads your last message.")));
+                    continue;
+                }
+                return Ok(true);
             }
             empty = 0;
 
-            let mut say = if turn.said { None } else { voice::sentence(&said_text) };
-            let mut over = false;
-            for call in &calls {
-                let name = call.function.name.as_str();
-                let args = serde_json::from_str::<Value>(call.function.arguments.trim()).ok().filter(Value::is_object);
-                let args = if call.function.arguments.trim().is_empty() { Some(json!({})) } else { args };
-                let result = match args {
-                    _ if over => json!({ "error": "not run: the task had ended" }),
-                    _ if *stop.borrow() => json!({ "error": "not run: the person stopped you" }),
-                    None => json!({ "error": "The arguments were cut off or not valid JSON. Call it again, with shorter arguments." }),
-                    Some(args) if name == "finish" => {
-                        let text = |k: &str| args[k].as_str().unwrap_or("").trim().to_owned();
-                        let (headline, answer) = (text("headline"), text("answer"));
-                        let asked = self.asked.last().cloned().unwrap_or_default();
-                        match watch.may_finish(&Ending { asked: &asked, said: if answer.is_empty() { &headline } else { &answer }, plan: &[] }, true) {
-                            Some(back) => json!({ "not_yet": back }),
-                            None => {
-                                over = true;
-                                self.commit = text("commit");
-                                let says = args["files"].as_array().into_iter().flatten().filter_map(|f| Some((f["path"].as_str()?.trim_start_matches("./").to_owned(), voice::sentence(f["says"].as_str()?)?))).collect();
-                                let headline = voice::sentence(&headline).unwrap_or_else(|| "It is *done.*".into());
-                                self.act(Act::Done { headline, says, long: Some(answer.replace("**", "").replace('`', "")).filter(|a| !a.is_empty()) });
-                                json!({ "ok": true })
-                            }
+            let mut results: Vec<Value> = Vec::with_capacity(calls.len());
+            let mut left = calls.as_slice();
+            while let Some(first) = left.first() {
+                // What only looks and stands side by side runs side by side.
+                let together = if Hands::looks(&first.function.name) { left.iter().take_while(|c| Hands::looks(&c.function.name)).count() } else { 1 };
+                let (now, rest) = left.split_at(together);
+                left = rest;
+                if *stop.borrow() {
+                    results.extend(now.iter().map(|_| json!({ "error": "not run: the person stopped you" })));
+                    continue;
+                }
+                let args: Vec<Option<Value>> = now.iter().map(arguments).collect();
+                let good: Vec<(&str, Value)> = now.iter().zip(&args).filter_map(|(c, a)| Some((c.function.name.as_str(), a.clone()?))).collect();
+                let looks = Hands::looks(&first.function.name);
+                let mut done = tokio::select! {
+                    biased;
+                    () = stopped(&mut stop) => good.iter().map(|_| Err(anyhow::anyhow!("The person stopped you before this ended."))).collect(),
+                    r = async {
+                        match good.first() {
+                            _ if looks && !good.is_empty() => self.hands.look(good.clone()).await,
+                            Some((name, args)) => vec![self.hands.call(name, args).await],
+                            None => vec![],
                         }
+                    } => r,
+                }
+                .into_iter();
+                for (call, args) in now.iter().zip(args) {
+                    let name = call.function.name.as_str();
+                    let Some(args) = args else {
+                        results.push(json!({ "error": "The arguments were cut off or not valid JSON. Call it again, with shorter arguments." }));
+                        continue;
+                    };
+                    let done = done.next().unwrap_or_else(|| Err(anyhow::anyhow!("not run")));
+                    let key = {
+                        use std::hash::{DefaultHasher, Hash, Hasher};
+                        let mut h = DefaultHasher::new();
+                        (name, call.function.arguments.as_str(), done.as_ref().map(Value::to_string).unwrap_or_default()).hash(&mut h);
+                        h.finish()
+                    };
+                    watch.tool(key, if looks { Did::Looked } else { Did::Worked }, done.is_ok());
+                    match (&done, name) {
+                        (Ok(_), "edit_file" | "write_file" | "apply_patch") => watch.edited(),
+                        (Ok(v), "exec") => watch.ran(args["command"].as_str().unwrap_or(""), counts::failed(v)),
+                        _ => {}
                     }
-                    Some(args) => {
-                        let sentence = say.take();
-                        let done = tokio::select! {
-                            biased;
-                            () = stopped(&mut stop) => Err(anyhow!("The person stopped you before this ended.")),
-                            r = self.hands.call(name, &args, sentence) => r,
-                        };
-                        let key = {
-                            use std::hash::{DefaultHasher, Hash, Hasher};
-                            let mut h = DefaultHasher::new();
-                            (name, call.function.arguments.as_str(), done.as_ref().map(Value::to_string).unwrap_or_default()).hash(&mut h);
-                            h.finish()
-                        };
-                        let looked = matches!(name, "read_file" | "search" | "list_dir");
-                        watch.tool(key, if looked { Did::Looked } else { Did::Worked }, done.is_ok());
-                        match (&done, name) {
-                            (Ok(_), "edit_file" | "write_file" | "apply_patch") => watch.edited(),
-                            (Ok(v), "exec") => watch.ran(args["command"].as_str().unwrap_or(""), counts::failed(v)),
-                            _ => {}
-                        }
-                        done.unwrap_or_else(|e| failed(&e))
-                    }
-                };
-                self.messages.push(ChatMessage {
-                    role: "tool".into(),
-                    content: Some(Value::String(result.to_string())),
-                    name: None,
-                    tool_call_id: Some(call.id.clone()),
-                    tool_calls: None,
-                    reasoning: None,
-                });
+                    results.push(done.unwrap_or_else(|e| failed(&e)));
+                }
             }
-            if over {
-                return Ok(());
+            for (call, result) in calls.iter().zip(results) {
+                self.push(ChatMessage { role: "tool".into(), content: Some(Value::String(result.to_string())), name: None, tool_call_id: Some(call.id.clone()), tool_calls: None, reasoning: None });
             }
             match watch.step() {
                 Stale::No => {}
-                Stale::Tell => self.messages.push(note("The last steps brought nothing new. Stop and look at what you know: what is really in the way? Then take another road, or finish and say plainly what is missing.")),
+                Stale::Tell => self.push(note("The last steps brought nothing new. Stop and look at what you know: what is really in the way? Then take another road, or answer and say plainly what is missing.")),
                 Stale::Stop => bail!("the model is going round in circles; say in other words what you want"),
             }
         }
@@ -381,8 +397,8 @@ impl Brain {
     /* ---------- the model ---------- */
 
     /// The person may have picked someone else to think, even halfway.
-    fn change_mind(&mut self) -> Result<()> {
-        let Some(m) = self.wire.mind() else { bail!("no key: nobody is connected (error 401)") };
+    async fn change_mind(&mut self) -> Result<()> {
+        let Some(m) = self.wire.ready().await else { bail!("no key: nobody is connected (error 401)") };
         if (&m.choice, &m.key, &m.base) != (&self.mind.choice, &self.mind.key, &self.mind.base) {
             redact::register(self.hands.run, [m.key.clone()]);
             // One model's thoughts are not another's.
@@ -397,8 +413,8 @@ impl Brain {
     async fn think(&mut self) -> Result<Turn> {
         let mut patience = Patience::default();
         let mut cuts = 0u8;
-        self.change_mind()?;
-        model_facts::refresh(&self.http, &self.mind.base).await;
+        self.change_mind().await?;
+        self.warm = Some(Instant::now());
         loop {
             let limit = self.limit.unwrap_or_else(|| context::model_context_limit(&self.mind.choice.provider, &self.mind.choice.model));
             if context::trim(&mut self.messages, &self.tools, limit, self.scale) == Cut::NeedsMore {
@@ -421,7 +437,8 @@ impl Brain {
             }
             let Some(wait) = patience.wait(&e) else { bail!("{e}") };
             if patience.tries() > 1 {
-                self.act(Act::Trouble { headline: "The model is *busy.* I am waiting.".into(), why: format!("Trying again in {} s", wait.as_secs().max(1)), waits: true });
+                let why = if relay::status_of(&e) == 0 { "Can't reach the model" } else { "The model is busy" };
+                self.wire.tell(Told::Waiting { why: why.into(), wait });
             }
             tokio::time::sleep(wait).await;
         }
@@ -443,42 +460,29 @@ impl Brain {
     }
 
     async fn reply(&mut self, sent: usize) -> Result<Turn> {
+        self.wire.tell(Told::Thinking);
         let mut stream = self.open().await?;
-        let mut turn = Turn { text: String::new(), reasoning: String::new(), calls: vec![], cut_off: false, said: false };
-        // Calls as they are written: id, tool, and whether the light is there.
-        let mut writing: Vec<(String, String, bool)> = Vec::new();
-        let mut shown = Instant::now();
+        let mut turn = Turn { text: String::new(), reasoning: String::new(), calls: vec![], cut_off: false };
+        // Files as they are written: the call, its tool, when it was counted.
+        let mut writing: Vec<(String, String, Option<Instant>)> = Vec::new();
         let mut ended = false;
         while let Some(event) = stream.next().await {
             match event? {
-                OpenAiEvent::TextDelta(d) => turn.text.push_str(&d),
+                OpenAiEvent::TextDelta(d) => {
+                    self.wire.tell(Told::Text(redact::text(Some(self.hands.run), &d).into_owned()));
+                    turn.text.push_str(&d);
+                }
                 OpenAiEvent::ReasoningDelta(d) => turn.reasoning.push_str(&d),
-                OpenAiEvent::ToolCallBegin { id, name, .. } => writing.push((id, name, false)),
+                OpenAiEvent::ToolCallBegin { id, name, .. } if matches!(name.as_str(), "write_file" | "edit_file") => writing.push((id, name, None)),
                 OpenAiEvent::ToolCallInputDelta { id, arguments } => {
                     let Some(w) = writing.iter_mut().find(|w| w.0 == id) else { continue };
-                    // The light goes to a file as soon as the model starts to
-                    // write it, unless the person is asked first.
-                    if self.wire.now_mode() == 0 || !matches!(w.1.as_str(), "write_file" | "edit_file") {
+                    if w.2.is_some_and(|t| t.elapsed() < LIVE) || !arguments.contains(if w.1 == "write_file" { "\"contents\"" } else { "\"old_text\"" }) {
                         continue;
                     }
-                    let next = if w.1 == "write_file" { "\"contents\"" } else { "\"old_text\"" };
-                    if !arguments.contains(next) || (w.2 && (w.1 != "write_file" || shown.elapsed() < LIVE)) {
-                        continue;
-                    }
-                    let Some(path) = partial(&arguments, "path").map(|p| p.trim_start_matches("./").to_owned()) else { continue };
-                    let new = self.hands.ws.resolve(&path).is_ok_and(|p| !p.exists());
-                    if !w.2 {
-                        w.2 = true;
-                        let say = if turn.said { None } else { voice::sentence(&turn.text) };
-                        turn.said |= say.is_some();
-                        self.act(Act::Near { text: self.hands.file(&path), path: path.clone(), say });
-                    }
-                    if w.1 == "write_file" && new {
-                        shown = Instant::now();
-                        if let Some(text) = partial(&arguments, "contents") {
-                            let _ = self.tell.send(Told::Live { path, text });
-                        }
-                    }
+                    w.2 = Some(Instant::now());
+                    let Some(path) = partial(&arguments, "path") else { continue };
+                    let text = partial(&arguments, if w.1 == "write_file" { "contents" } else { "new_text" }).unwrap_or_default();
+                    self.wire.tell(Told::Writing { path: visible(path.trim_start_matches("./")), lines: text.lines().count() });
                 }
                 OpenAiEvent::Usage { prompt_tokens, .. } if prompt_tokens > 0 && sent > 0 => {
                     self.scale = (prompt_tokens as f64 / sent as f64).clamp(0.7, 2.5);
@@ -492,6 +496,7 @@ impl Brain {
                 _ => {}
             }
         }
+        self.warm = Some(Instant::now());
         if !ended && turn.text.is_empty() {
             bail!("the reply broke off before it was finished");
         }
@@ -501,14 +506,13 @@ impl Brain {
     /// A command the person runs themselves, as in any shell. The agent is
     /// told of it, so they can talk about what came out.
     async fn own(&mut self, command: String) {
-        self.hands.settle().await;
-        self.act(Act::Run { command: command.clone(), test: false, say: Some("As you *say.*".to_owned()) });
+        self.wire.tell(Told::Running(command.clone()));
+        let started = Instant::now();
         let mut stop = self.wire.stopped();
-        let run = open_shell(&command, &self.root);
         let done = tokio::select! {
             biased;
             () = stopped(&mut stop) => None,
-            r = files::run(run, &command, Some(1800)) => Some(r),
+            r = files::run(open_shell(&command, &self.root), &command, Some(1800)) => Some(r),
         };
         self.wire.stop(false);
         let (ok, printed) = match done {
@@ -519,55 +523,60 @@ impl Brain {
                 (!counts::failed(&v), [text("stdout"), text("stderr")].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"))
             }
         };
-        self.act(Act::Ran { test: false, counts: None, ok, at: None });
         let told = redact::text(Some(self.hands.run), &render::middle_cut(&printed, 12_000)).into_owned();
-        self.messages.push(note(&format!("The person ran this themselves: `{command}`\n{told}")));
-        let long = if printed.trim().is_empty() { "It printed nothing.".to_owned() } else { printed };
-        self.act(Act::Own { ok, long });
+        self.aside.push(format!("The person ran this themselves: `{command}`\n{told}"));
+        if !printed.trim().is_empty() {
+            self.wire.tell(Told::Print(printed));
+        }
+        if !ok {
+            self.wire.tell(Told::Ran { command, ok, note: String::new(), took: started.elapsed() });
+        }
+        self.wire.tell(Told::Done { files: vec![] });
     }
 
     /* ---------- afterwards ---------- */
 
     fn changed(&self) -> Vec<String> {
-        self.hands.snapshot.as_ref().map(snapshot::Snapshot::files).unwrap_or_default()
+        self.hands.changes().into_iter().map(|c| c.path).collect()
     }
 
-    async fn keep(&mut self) {
+    async fn commit(&mut self, title: String) {
         self.hands.settle().await;
         let files = self.changed();
-        let first = self.asked.first().map(|a| a.lines().next().unwrap_or("").chars().take(68).collect::<String>()).unwrap_or_default();
-        let title = if self.commit.is_empty() { first } else { self.commit.clone() };
-        let count = format!("{} file{}", files.len(), if files.len() == 1 { "" } else { "s" });
-        let tests = match self.hands.tests {
-            Some((p, 0)) => format!(", {p} tests pass"),
-            _ => String::new(),
-        };
-        match snapshot::commit(&self.root, &files, if title.trim().is_empty() { "Changes made with love" } else { &title }).await {
-            Ok(hash) => {
-                let how = hash.map_or_else(|| "Your files are ready.".to_owned(), |h| format!("Saved as {h}."));
-                self.hands.snapshot = None;
-                let _ = self.tell.send(Told::Kept(format!("{how} {count}{tests}.")));
+        let first = || self.asked.last().map(|a| a.lines().next().unwrap_or("").chars().take(68).collect::<String>()).filter(|t| !t.trim().is_empty());
+        let title = Some(title).filter(|t| !t.trim().is_empty()).or_else(first).unwrap_or_else(|| "Changes made with love".into());
+        let said = match snapshot::commit(&self.root, &files, title.trim()).await {
+            Ok(Some(hash)) => {
+                self.hands.settled();
+                format!("Committed {hash}: {}", title.trim())
             }
-            Err(e) => self.toast(format!("Git didn’t take it: {e:#}")),
-        }
+            Ok(None) => "There is nothing of mine to commit.".into(),
+            Err(e) => format!("Git didn't take it: {e:#}"),
+        };
+        self.wire.tell(Told::Say(said));
     }
 
     async fn undo(&mut self) {
         self.hands.settle().await;
-        match &mut self.hands.snapshot {
-            None => match self.hands.no_undo.take() {
-                Some(why) => self.toast(format!("I can’t undo here: {why}")),
-                None => {
-                    let _ = self.tell.send(Told::Undone(0));
-                }
-            },
-            Some(s) => match s.undo().await {
+        let n = self.changed().len();
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        let said = match &mut self.hands.snapshot {
+            None => self.hands.no_undo.as_ref().map_or_else(|| "There is nothing to undo.".to_owned(), |why| format!("I can't undo here: {why}")),
+            Some(shot) => match shot.undo().await {
                 Ok(left) => {
-                    let _ = self.tell.send(Told::Undone(left));
+                    self.hands.settled();
+                    if n > left {
+                        self.aside.push("The person undid all your changes. The files are as they were before.".into());
+                    }
+                    match left {
+                        0 => format!("{n} file{} back as before.", s(n)),
+                        l => format!("{} back as before. {l} file{} you changed since stay as they are.", n.saturating_sub(l), s(l)),
+                    }
                 }
-                Err(e) => self.toast(format!("I couldn’t put everything back: {e:#}")),
+                Err(e) => format!("I couldn't put everything back: {e:#}"),
             },
-        }
+        };
+        self.wire.tell(Told::Say(said));
     }
 
     /// What the cloud is told: the whole ask, and how far the work is.
@@ -594,26 +603,12 @@ impl Brain {
 
     async fn up(&mut self) {
         self.hands.settle().await;
-        self.config = Config::load();
-        match crate::cloud::up(&self.root, &self.config, &self.changed(), &self.brief()).await {
-            Ok(id) => {
-                let here = self.root.to_string_lossy().into_owned();
-                let _ = Config::change(|c| {
-                    c.cloud_tasks.insert(here, id);
-                });
-                let _ = self.tell.send(Told::Up);
-            }
-            Err(e) => self.toast(format!("{e:#}")),
-        }
-    }
-
-    /// Work sent up from this folder earlier.
-    async fn see_cloud(&self) {
-        if let Some(id) = self.config.cloud_tasks.get(&*self.root.to_string_lossy()) {
-            // The first task doesn't wait long for this.
-            if let Ok(Ok(t)) = tokio::time::timeout(Duration::from_secs(4), crate::cloud::look(&self.config, id)).await {
-                let _ = self.tell.send(t);
-            }
-        }
+        self.wire.tell(Told::Running("the way to the cloud".into()));
+        let said = match crate::cloud::up(&self.root, &Config::load(), &self.changed(), &self.brief()).await {
+            Ok(url) => format!("It goes on in the cloud: {url}"),
+            Err(e) => format!("{e:#}"),
+        };
+        self.wire.tell(Told::Say(said));
+        self.wire.tell(Told::Done { files: vec![] });
     }
 }

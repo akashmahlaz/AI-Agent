@@ -85,7 +85,7 @@ pub mod render {
 pub mod runner {
     use serde_json::Value;
 
-    pub const FINISH_CHECK: &str = "You changed files but ran nothing after the last change. Before you finish, run the project's own checks (its tests, build, type check or linter, whichever it has) with `exec`. If they fail, fix the code, not the checks, and run them again until they pass. If the project has no way to check this change, write a quick check of your own, run it, then remove it. Then call `finish` again.";
+    pub const FINISH_CHECK: &str = "You changed files but ran nothing after the last change. Run the project's own checks (its tests, build, type check or linter, whichever it has) with `exec`. If they fail, fix the code, not the checks, and run them again until they pass. If the project has no way to check this change, or it is only words, say so in half a sentence.";
 
     /// A past call's arguments without the whole files it wrote.
     pub fn slim_args(args: &Value) -> Value {

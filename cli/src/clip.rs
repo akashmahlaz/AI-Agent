@@ -38,7 +38,7 @@ pub fn copy(text: &str) {
 
 /// What is in the clipboard: a picture, or else its text.
 pub fn paste() -> Told {
-    let nothing = || Told::Toast("There is nothing to paste.".into());
+    let nothing = || Told::Say("There is nothing to paste.".into());
     if cfg!(target_os = "macos") {
         let file = std::env::temp_dir().join(format!("love-{}.png", std::process::id()));
         let _ = std::fs::remove_file(&file);
@@ -70,33 +70,12 @@ fn kind(b: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn size(b: &[u8], mime: &str) -> Option<(u32, u32)> {
-    let be = |i: usize| b.get(i..i + 2).map(|x| u32::from(u16::from_be_bytes([x[0], x[1]])));
-    match mime {
-        "image/png" => Some((be(16)? << 16 | be(18)?, be(20)? << 16 | be(22)?)),
-        "image/gif" => b.get(6..10).map(|x| (u32::from(u16::from_le_bytes([x[0], x[1]])), u32::from(u16::from_le_bytes([x[2], x[3]])))),
-        "image/jpeg" => {
-            let mut i = 2;
-            while *b.get(i)? == 0xff {
-                let mark = *b.get(i + 1)?;
-                // The frame header holds the size.
-                if matches!(mark, 0xc0..=0xcf) && !matches!(mark, 0xc4 | 0xc8 | 0xcc) {
-                    return Some((be(i + 7)?, be(i + 5)?));
-                }
-                i += 2 + be(i + 2)? as usize;
-            }
-            None
-        }
-        _ => None,
-    }
-}
-
 fn picture(name: &str, bytes: Vec<u8>) -> Told {
-    let Some(mime) = kind(&bytes) else { return Told::Toast("I can look at PNG, JPEG, GIF and WebP.".into()) };
+    let Some(mime) = kind(&bytes) else { return Told::Say("I can look at PNG, JPEG, GIF and WebP.".into()) };
     if bytes.len() > MOST {
-        return Told::Toast("That picture is too big. Up to 3.5 MB works.".into());
+        return Told::Say("That picture is too big. Up to 3.5 MB works.".into());
     }
-    Told::Picture(Shown { name: name.to_owned(), mime, size: size(&bytes, mime), bytes: Arc::new(bytes) })
+    Told::Picture(Shown { name: name.to_owned(), mime, bytes: Arc::new(bytes) })
 }
 
 /// The files a terminal wrote down when they were dropped on it: whole
@@ -129,7 +108,7 @@ pub fn read(path: &Path) -> Option<Told> {
     kind(&head)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if std::fs::metadata(path).ok()?.len() as usize > MOST {
-        return Some(Told::Toast("That picture is too big. Up to 3.5 MB works.".into()));
+        return Some(Told::Say("That picture is too big. Up to 3.5 MB works.".into()));
     }
     Some(picture(&name, std::fs::read(path).ok()?))
 }

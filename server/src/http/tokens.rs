@@ -50,6 +50,8 @@ pub fn routes() -> Router<AppState> {
         .route("/workspaces/{id}/personal-tokens/{tid}", delete(revoke_personal))
         .route("/me/tokens", get(my_tokens).post(create_mine))
         .route("/me/tokens/{tid}", delete(revoke_mine))
+        .route("/me/cli", post(allow_cli))
+        .route("/cli/token", post(cli_token))
 }
 
 /// What a token may do, in the design's words.
@@ -867,6 +869,82 @@ pub async fn create_mine(State(state): State<AppState>, headers: HeaderMap, Json
     audit::write(&mut *tx, Audit::person(auth.user_id, "token.created").workspace(b.workspace_id).target("token", id, Some(name)).after(json!({ "scopes": scopes, "days": days, "last4": tok.last4 })).req(&headers)).await?;
     tx.commit().await?;
     Ok(Json(json!({ "id": id, "token": tok.token, "fingerprint": tok.fingerprint, "last4": tok.last4 })))
+}
+
+// ---------------------------------------------------------------------------
+// `love login`
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AllowCli {
+    workspace_id: Uuid,
+    /// The computer, as it calls itself.
+    name: String,
+    /// S256 of the verifier only that terminal knows.
+    challenge: String,
+}
+
+/// POST /me/cli: the person said yes in the browser. Gives a code the
+/// terminal changes for a token of its own (`/cli/token`).
+pub async fn allow_cli(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<AllowCli>) -> AppResult<Json<Value>> {
+    let auth = perm::authed(&state, &headers).await?;
+    if super::token_from_request(&headers).is_some_and(is_api_token) {
+        return Err(AppError::Forbidden("a token can't make tokens".into()));
+    }
+    perm::member(&state.db, b.workspace_id, auth.user_id).await?;
+    if b.challenge.len() != 43 || !b.challenge.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
+        return Err(AppError::BadRequest("Start again with love login: this link isn't whole.".into()));
+    }
+    let name: String = b.name.chars().filter(|c| !c.is_control()).take(40).collect();
+    let name = if name.trim().is_empty() { "a terminal" } else { name.trim() };
+    let code = super::workspaces::random_token()?;
+    sqlx::query("delete from cli_logins where expires_at < now()").execute(&state.db).await?;
+    sqlx::query("insert into cli_logins (code_hash, challenge, user_id, workspace_id, name) values ($1, $2, $3, $4, $5)")
+        .bind(super::workspaces::hash_token(&code))
+        .bind(&b.challenge)
+        .bind(auth.user_id)
+        .bind(b.workspace_id)
+        .bind(name)
+        .execute(&state.db)
+        .await?;
+    Ok(Json(json!({ "code": code })))
+}
+
+#[derive(Deserialize)]
+pub struct CliCode {
+    code: String,
+    verifier: String,
+}
+
+/// POST /cli/token {code, verifier}: the terminal's own token, named after
+/// the computer and revoked in Settings like any other. No sign-in: the code
+/// and the verifier are the proof.
+pub async fn cli_token(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<CliCode>) -> AppResult<Json<Value>> {
+    use base64ct::{Base64UrlUnpadded, Encoding};
+    super::limit::check(&[(&format!("cli:{}", super::limit::ip_key(&headers)), 30, Duration::from_secs(600))])?;
+    let refused = || AppError::BadRequest("That code didn't work. It is good once, for ten minutes.".into());
+    // Taken away whatever comes next: a code is good for one try.
+    let r = sqlx::query("delete from cli_logins where code_hash = $1 returning challenge, user_id, workspace_id, name, expires_at > now() as live")
+        .bind(super::workspaces::hash_token(b.code.trim()))
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(refused)?;
+    let proof = Base64UrlUnpadded::encode_string(&Sha256::digest(b.verifier.as_bytes()));
+    if !r.try_get::<bool, _>("live")? || proof != r.try_get::<String, _>("challenge")? {
+        return Err(refused());
+    }
+    let (user, ws): (Uuid, Uuid) = (r.try_get("user_id")?, r.try_get("workspace_id")?);
+    let m = perm::member(&state.db, ws, user).await?;
+    // What love does up there, as far as the person may.
+    let scopes: Vec<String> = [("start", Perm::TaskStart), ("read", Perm::TaskRead), ("comment", Perm::TaskRead)].into_iter().filter(|(_, p)| m.can(*p)).map(|(s, _)| s.to_owned()).collect();
+    let name = format!("love on {}", r.try_get::<String, _>("name")?);
+    let tok = mint(PERSONAL_PREFIX)?;
+    let mut tx = state.db.begin().await?;
+    let id = insert_token(&mut tx, &tok, "personal", ws, user, None, &name, &scopes, MAX_DAYS, user).await?;
+    audit::write(&mut *tx, Audit::person(user, "token.created").workspace(ws).target("token", id, Some(&name)).after(json!({ "scopes": scopes, "days": MAX_DAYS, "last4": tok.last4, "via": "love login" })).req(&headers)).await?;
+    tx.commit().await?;
+    Ok(Json(json!({ "token": tok.token, "workspaceId": ws })))
 }
 
 /// DELETE /me/tokens/{tid}: the person revokes one of their own.

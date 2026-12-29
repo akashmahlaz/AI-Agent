@@ -37,21 +37,20 @@ pub struct Provider {
     mark: &'static str,
     /// The variable a shell keeps its key in.
     pub shell: &'static str,
-    text: &'static str,
 }
 
 const fn keyed(id: &'static str, name: &'static str, base: &'static str, keys: &'static str, mark: &'static str, shell: &'static str) -> Provider {
-    Provider { id, name, how: How::Key, base, keys, mark, shell, text: "Their own models, with a key of yours." }
+    Provider { id, name, how: How::Key, base, keys, mark, shell }
 }
 
 pub static PROVIDERS: [Provider; 17] = [
-    Provider { how: How::Browser, text: "One account, and models from almost everyone.", ..keyed("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "https://openrouter.ai/keys", "sk-or-", "OPENROUTER_API_KEY") },
-    Provider { text: "The Claude models, with a key of your own.", ..keyed("anthropic", "Anthropic", "https://api.anthropic.com/v1", "https://platform.claude.com/settings/keys", "sk-ant-", "ANTHROPIC_API_KEY") },
-    Provider { text: "The GPT models, with a key of your own.", ..keyed("openai", "OpenAI", "https://api.openai.com/v1", "https://platform.openai.com/api-keys", "sk-", "OPENAI_API_KEY") },
-    Provider { text: "The Gemini models, with a key of your own.", ..keyed("google", "Google", "https://generativelanguage.googleapis.com/v1beta/openai", "https://aistudio.google.com/apikey", "AIza", "GEMINI_API_KEY") },
-    Provider { how: How::Local, text: "Models that run on this computer. No key, no internet.", ..keyed("ollama", "Ollama", "http://127.0.0.1:11434/v1", "https://ollama.com/download", "", "") },
-    Provider { how: How::Local, text: "Models that run on this computer. No key, no internet.", ..keyed("lmstudio", "LM Studio", "http://127.0.0.1:1234/v1", "https://lmstudio.ai", "", "") },
-    Provider { text: "The Grok models, with a key of your own.", ..keyed("xai", "xAI", "https://api.x.ai/v1", "https://console.x.ai", "xai-", "XAI_API_KEY") },
+    Provider { how: How::Browser, ..keyed("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "https://openrouter.ai/keys", "sk-or-", "OPENROUTER_API_KEY") },
+    Provider { ..keyed("anthropic", "Anthropic", "https://api.anthropic.com/v1", "https://platform.claude.com/settings/keys", "sk-ant-", "ANTHROPIC_API_KEY") },
+    Provider { ..keyed("openai", "OpenAI", "https://api.openai.com/v1", "https://platform.openai.com/api-keys", "sk-", "OPENAI_API_KEY") },
+    Provider { ..keyed("google", "Google", "https://generativelanguage.googleapis.com/v1beta/openai", "https://aistudio.google.com/apikey", "AIza", "GEMINI_API_KEY") },
+    Provider { how: How::Local, ..keyed("ollama", "Ollama", "http://127.0.0.1:11434/v1", "https://ollama.com/download", "", "") },
+    Provider { how: How::Local, ..keyed("lmstudio", "LM Studio", "http://127.0.0.1:1234/v1", "https://lmstudio.ai", "", "") },
+    Provider { ..keyed("xai", "xAI", "https://api.x.ai/v1", "https://console.x.ai", "xai-", "XAI_API_KEY") },
     keyed("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "https://platform.deepseek.com/api_keys", "", "DEEPSEEK_API_KEY"),
     keyed("mistral", "Mistral", "https://api.mistral.ai/v1", "https://console.mistral.ai/api-keys", "", "MISTRAL_API_KEY"),
     keyed("groq", "Groq", "https://api.groq.com/openai/v1", "https://console.groq.com/keys", "gsk_", "GROQ_API_KEY"),
@@ -61,7 +60,7 @@ pub static PROVIDERS: [Provider; 17] = [
     keyed("fireworks", "Fireworks", "https://api.fireworks.ai/inference/v1", "https://app.fireworks.ai", "fw_", "FIREWORKS_API_KEY"),
     keyed("together", "Together", "https://api.together.xyz/v1", "https://api.together.ai", "", "TOGETHER_API_KEY"),
     keyed("nebius", "Nebius", "https://api.studio.nebius.com/v1", "https://studio.nebius.com", "", "NEBIUS_API_KEY"),
-    Provider { how: How::Own, text: "A company gateway, or a server of yours.", ..keyed("own", "Your own address", "", "", "", "") },
+    Provider { how: How::Own, ..keyed("own", "Your own address", "", "", "", "") },
 ];
 
 pub fn get(id: &str) -> Option<&'static Provider> {
@@ -87,21 +86,12 @@ impl Provider {
         }
     }
 
-    /// What it offers, large and small.
-    pub fn big(&self) -> String {
-        if self.how == How::Own { "Your own *address.*".to_owned() } else { format!("*{}*", self.name) }
-    }
-
     pub fn text(&self) -> &'static str {
-        self.text
-    }
-
-    pub fn act(&self) -> &'static str {
         match self.how {
-            How::Key => "Paste a key",
-            How::Browser => "Sign in with your browser",
-            How::Local => "See what is here",
-            How::Own => "Tell me where it lives",
+            How::Browser => "sign in with your browser",
+            How::Key => "with your own key",
+            How::Local => "on this computer, no key",
+            How::Own => "a company gateway, or a server of yours",
         }
     }
 
@@ -156,32 +146,6 @@ pub fn pretty(id: &str) -> String {
 fn short(name: &str) -> String {
     let name = name.split_once(": ").map_or(name, |(_, n)| n);
     name.strip_prefix("Claude ").unwrap_or(name).trim().to_owned()
-}
-
-/// The name with its last word leaning.
-pub fn big(name: &str) -> String {
-    let name = name.replace('*', "");
-    match name.rsplit_once(' ') {
-        Some((a, b)) => format!("{a} *{b}*"),
-        None => format!("*{name}*"),
-    }
-}
-
-impl Model {
-    pub fn text(&self) -> String {
-        let from = get(self.provider).map_or("", |p| p.name);
-        let whole = |s: &str| format!("From {s}, with your own key.");
-        match self.provider {
-            "openrouter" => {
-                let maker = self.id.split('/').next().unwrap_or("");
-                let maker = get(maker.trim_start_matches('~')).map_or_else(|| pretty(maker), |p| p.name.to_owned());
-                format!("From {maker}, through OpenRouter.")
-            }
-            "ollama" | "lmstudio" => format!("On this computer, with {from}. Nothing leaves it."),
-            "own" => "From your own address.".to_owned(),
-            _ => whole(from),
-        }
-    }
 }
 
 /// Ids of things that don't write: pictures, speech, search and the like.
@@ -266,7 +230,7 @@ fn client() -> Client {
 
 async fn ask(req: reqwest::RequestBuilder) -> Result<Value, Fault> {
     // Addresses stay out of what is said: a key could stand in one.
-    let r = req.send().await.map_err(|e| Fault::Quiet(if e.is_timeout() { "It took too long to answer.".into() } else { "I can’t reach it right now.".into() }))?;
+    let r = req.send().await.map_err(|e| Fault::Quiet(if e.is_timeout() { "It took too long to answer.".into() } else { "I can't reach it right now.".into() }))?;
     let status = r.status();
     let body = r.text().await.unwrap_or_default();
     let v: Value = serde_json::from_str(&body).unwrap_or_default();
@@ -284,7 +248,7 @@ async fn ask(req: reqwest::RequestBuilder) -> Result<Value, Fault> {
 pub async fn attempt(p: &'static Provider, key: &str, base: &str, anthropic: bool) -> Result<Vec<Model>, Fault> {
     let http = client();
     if p.how == How::Local {
-        return here(p).await.ok_or_else(|| Fault::Quiet(format!("{} isn’t running.", p.name)));
+        return here(p).await.ok_or_else(|| Fault::Quiet(format!("{} isn't running.", p.name)));
     }
     let auth = |r: reqwest::RequestBuilder| if key.is_empty() { r } else { r.bearer_auth(key) };
     // OpenRouter's list is open to all, so the key is tried on its own.
@@ -337,7 +301,7 @@ pub async fn here(p: &'static Provider) -> Option<Vec<Model>> {
 
 /* ---------- a yes in the browser ---------- */
 
-/// OpenRouter's sign-in with PKCE: the browser brings a code, and only who
+/// A sign-in with PKCE, as OpenRouter and lovecode do it: the browser brings a code, and only who
 /// knows the verifier can change it for a key.
 /// https://openrouter.ai/docs/guides/overview/auth/oauth
 #[derive(Clone)]
@@ -346,7 +310,7 @@ pub struct Pass {
     state: String,
 }
 
-const DONE: &str = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>love</title><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at 30% 70%,#6b3a1e,transparent 45%),radial-gradient(circle at 70% 35%,#2b3a99,transparent 45%),#09090d;color:#f4f1ee;font:400 clamp(40px,8vw,84px)/1.05 Georgia,serif;text-align:center'><p>Thank you.<br><i>Go back to your terminal.</i>";
+const DONE: &str = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><meta name=color-scheme content='light dark'><title>love</title><body style='margin:0;min-height:100vh;display:grid;place-items:center;font:20px system-ui'><p>Done. You can go back to your terminal.";
 
 impl Pass {
     pub fn new() -> Self {
@@ -354,11 +318,19 @@ impl Pass {
         Pass { verifier: format!("{}{}", id(), id()), state: id() }
     }
 
-    fn challenge(&self) -> String {
+    pub fn state(&self) -> &str {
+        &self.state
+    }
+
+    pub fn verifier(&self) -> &str {
+        &self.verifier
+    }
+
+    pub fn challenge(&self) -> String {
         URL_SAFE_NO_PAD.encode(Sha256::digest(self.verifier.as_bytes()))
     }
 
-    /// The page to say yes on. Without a way back it shows a code to type.
+    /// OpenRouter's page to say yes on. Without a way back it shows a code to type.
     pub fn page(&self, port: Option<u16>) -> String {
         let mut u = url::Url::parse("https://openrouter.ai/auth").expect("a fixed address");
         let mut q = u.query_pairs_mut();
@@ -400,7 +372,7 @@ impl Pass {
         }
     }
 
-    /// Changes the code for a key.
+    /// Changes OpenRouter's code for a key.
     pub async fn key(&self, code: &str) -> Result<String, Fault> {
         let v = ask(client().post("https://openrouter.ai/api/v1/auth/keys").json(&json!({ "code": code.trim(), "code_verifier": self.verifier, "code_challenge_method": "S256" }))).await?;
         v["key"].as_str().map(str::to_owned).ok_or_else(|| Fault::Quiet("OpenRouter gave no key.".into()))

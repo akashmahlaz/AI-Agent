@@ -71,11 +71,50 @@ impl Snapshot {
         let mut s = Snapshot { root: root.to_path_buf(), store, base: String::new(), mine: BTreeMap::new() };
         output(s.git(&["init", "-q"]), None).await?;
         std::fs::create_dir_all(s.store.join("info"))?;
+        s.lean().await;
         // Bytes go in and come out as they are, whatever .gitattributes says.
         std::fs::write(s.store.join("info/attributes"), "* -text -eol -filter -ident -working-tree-encoding\n")?;
         std::fs::write(s.store.join("info/exclude"), "node_modules/\n.venv/\n__pycache__/\n.DS_Store\n")?;
         s.base = s.tree().await?;
         Ok(s)
+    }
+
+    /// In a repository, git already knows what most files hold: its index and
+    /// its objects are read, never written, so only files that changed since
+    /// are read again. Where git changes files on their way in (line ends,
+    /// filters), it doesn't know their bytes, and every file is read.
+    async fn lean(&self) {
+        let ask = |args: &[&str]| said(theirs(&self.root, args));
+        let lean = async {
+            let top = ask(&["rev-parse", "--show-toplevel"]).await?;
+            let turns = ask(&["ls-files", "--", ".gitattributes", ":(glob)**/.gitattributes"]).await?;
+            if Path::new(&top) != self.root || !turns.is_empty() || ask(&["rev-parse", "--show-object-format"]).await? != "sha1" {
+                bail!("not as they are");
+            }
+            for k in ["core.autocrlf", "core.eol", "core.attributesFile", "core.sparseCheckout", "core.splitIndex"] {
+                if ask(&["config", "--get", k]).await.is_ok_and(|v| !v.is_empty() && v != "false") {
+                    bail!("not as they are");
+                }
+            }
+            let place = |p: String| self.root.join(p);
+            if place(ask(&["rev-parse", "--git-path", "info/attributes"]).await?).exists() {
+                bail!("not as they are");
+            }
+            let index = place(ask(&["rev-parse", "--git-path", "index"]).await?);
+            let objects = place(ask(&["rev-parse", "--git-path", "objects"]).await?).canonicalize()?;
+            // Before the index: git tells a file changed in the same second
+            // by the index's own time.
+            let when = std::fs::metadata(&index)?.modified()?;
+            let own = self.store.join("index");
+            std::fs::create_dir_all(self.store.join("objects/info"))?;
+            std::fs::write(self.store.join("objects/info/alternates"), format!("{}\n", objects.display()))?;
+            std::fs::copy(&index, &own)?;
+            std::fs::OpenOptions::new().write(true).open(&own)?.set_modified(when)?;
+            anyhow::Ok(())
+        };
+        if lean.await.is_err() {
+            let _ = std::fs::remove_file(self.store.join("index"));
+        }
     }
 
     fn git(&self, args: &[&str]) -> Command {
