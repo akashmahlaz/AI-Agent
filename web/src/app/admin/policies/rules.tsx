@@ -56,7 +56,7 @@ export function ScopeNote({ pol, scope, solo }: { pol: Policy; scope: string; so
         to give each team its own rules.
       </div>
     )
-  if (scope === 'Workspace') return <div className="scopenote">Applies to all 48 members. Groups can narrow these rules, never widen them.</div>
+  if (scope === 'Workspace') return <div className="scopenote">Applies to everyone in the workspace. Groups can narrow these rules, never widen them.</div>
   const owned = RULES.filter((r) => own(pol, scope, r.id)).length
   return (
     <div className="scopenote">

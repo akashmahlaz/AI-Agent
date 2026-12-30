@@ -1,15 +1,14 @@
 # Lovecode web (TanStack Start, SPA mode)
 
 The browser app for Lovecode: sign in, chat with the coding agent (live
-streaming of text, reasoning and tool calls), and settings for model keys
-and GitHub. It replaces the Next.js app in the repo root.
+streaming of text, reasoning and tool calls), and settings for model keys and GitHub.
 
 - TanStack Start in SPA mode (`spa.enabled`): the build prerenders one shell
   (`dist/client/_shell.html`) and everything else runs in the browser.
 - TanStack Router (file routes in `src/routes`), Query v5 for server data,
   DB for the chat list (live queries, instant renames and deletes that roll
   back if the server says no), Form for every form.
-- shadcn/ui components (`src/components/ui`), same colour tokens as the old app.
+- shadcn/ui components (`src/components/ui`).
 
 ## Run
 
@@ -40,7 +39,7 @@ Rust server to `dist/client`: one binary serves the API and the app.
 - TanStack Redact replaces React DOM (vite.config.ts). Activity and
   fragment refs are turned off; portals are on for the Radix dialog and
   select on the providers page.
-- Settings > Providers is the old Next.js page ported as is (shadcn Card,
+- Settings > Providers uses the full set (shadcn Card,
   Dialog, Select, Badge, Alert, Sonner, Lobe Icons SVGs). It is the
   heaviest route, about 50 KB, and loads only when Settings opens.
 - Markdown is TanStack Markdown with TanStack Highlight, loaded in the

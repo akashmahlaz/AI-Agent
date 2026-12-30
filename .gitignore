@@ -1,72 +1,42 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-# dependencies
-/node_modules
-/.pnp
-.pnp.*
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/versions
-bun.lock
-
-# testing
-/coverage
-
-# next.js
-/.next/
-/out/
-
-# production
-/build
-
-# misc
-.DS_Store
-*.pem
-
-# debug
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
-
-# env files (can opt-in for committing if needed)
-.env*
-!lovecode/.env.example
-!web/.env.example
-
-# vercel
-.vercel
-
-# typescript
+# Built
+node_modules/
+/server/target/
+/cli/target/
+/Android/.gradle/
+/Android/build/
+/web/dist/
 *.tsbuildinfo
-next-env.d.ts
-pnpm-lock.yaml
-/lovecode/target/
-
-# Rust server build + sqlx + nested git
-server/.git/
-server/target/
-cli/target/
-server/.sqlx/
-server/**/*.log
-
-# Other workspaces
-brilion
-openclaw
-hermes-agent
-Docs 
-chat-sdk-docs 
-justbecuase
-vscode-copilot-chat
-
-# Deployment secrets (private - not for commit)
-DEPLOY.md
-
-# Files uploaded during local runs
-server/local_uploads/
 /perf-results.json
 
-# Private handover with all live secrets (never commit)
+# Settings with secrets
+.env*
+!.env.example
+*.pem
 handover.md
+DEPLOY.md
+
+# Made by a local run
+/server/.sqlx/
+/server/workspaces/
+/server/local_uploads/
+/server/uploads/
+*.log
+
+# Left over from the app before this one
+/.next/
+/next-env.d.ts
+/bun.lock
+/web/bun.lock
+
+# Editors and systems
+.DS_Store
+.vscode/
+.idea/
+.vercel
+.lovecode/
+.claude/settings.local.json
+
+# Notes of one's own
+/*-RESEARCH.md
+/PLANS-SIMULATION.md
+*.context

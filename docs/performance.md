@@ -20,25 +20,22 @@ worker threads, a mock model (`scripts/perf/mock-llm.mjs`) that streams a slow
 answer so a run stays open, and a server started on a fresh Postgres by
 `scripts/perf/serve.sh`. Memory is read from `/proc`, so it runs on Linux.
 
-## Budgets (measured 2026-12-26, 4-core Linux)
+## Budgets (measured 2026-12-30 by GitHub's own runner)
 
-| Budget | Measured | Limit |
-|---|---|---|
-| Main script | 230.3 KB (77.4 KB gzip) | 239 KB (80 KB gzip) |
-| Main CSS | 38.3 KB (9.1 KB gzip) | 40 KB (9.8 KB gzip) |
-| Largest chunk (code editor) | 326.6 KB (103 KB gzip) | 337 KB (107 KB gzip) |
-| All JS, gzip | 1.26 MB | 1.32 MB |
-| Server binary | 30.7 MB | 32.0 MB (raised Dec 26 when the governance, environments and account work were joined, measured together at 30.7 MB. The account work added 1.0 MB: the status checker and its incidents, the public forms with their limits and tickets, account export and closing with a way back, and the settings and palette endpoints. The environments work added 2.1 MB: environments in the runner with the setup proxy and relay, run checkpoints and recovery, automations and their webhook receivers, the integrations gate and signed outbound webhooks, repository access, the notice emails and web push with its own encryption, about 45 endpoints and no new dependencies. Before that, the governance work: enforced policies with approvals, company keys with failover across providers, hours metering with group budgets and invoices kept as records, compliance requests, legal holds and exports with a small ZIP writer, support tickets with inbound email, and the runner pools' register and heartbeat, about 70 endpoints, 2.2 MB. Earlier: the agents and admin work; the audit log reader and stream, API tokens, the email outbox with Resend and its templates, security settings with two-step sign-in and alerts, and single sign-on with DNS checks, about 60 endpoints, added 4.1 MB) |
-| Server idle memory | 12 MB | 19 MB |
-| Memory per open connection | 12 KB | 24 KB |
-| Memory per open SSE stream | 30–38 KB | 64 KB |
-| Memory per viewer of a workspace's live channel (2,000 viewers) | 17 KB; one event reached all 2,000 in 28 ms | 64 KB; ≤ 2 s |
-| `/healthz` | 50k req/s, p95 2.4 ms | ≥ 20k req/s, p95 ≤ 8 ms |
-| `/auth/me` | 19k req/s, p95 6.4 ms | ≥ 7k req/s, p95 ≤ 20 ms |
-| `/agent/conversations` | 12k req/s, p95 7.9 ms | ≥ 4.5k req/s, p95 ≤ 25 ms |
-| Memory after the whole load test | 142 MB | 191 MB |
-| `/` first load | 141 KB, LCP 1.0 s | 151 KB, LCP 2.0 s |
-| `/chat` first load | 207 KB, LCP 1.2 s | 220 KB, LCP 2.2 s |
+Each number and its limit is in [`budgets.json`](../budgets.json). Until
+December 30 they came from a faster machine of our own; the runner is about
+three times slower at requests per second, since the load generator shares its
+four cores, so the speed limits are now set from what it measures.
+
+What grew at the same time, and why:
+
+- Web build, 5.0 MB (4.4 MB): the platform console, checkout, legal pages,
+  projects and the host connections. Each loads with its own page.
+- `/chat` first load, 262 KB (207 KB): the design canvas's entry, projects,
+  shared threads and the connect-a-host steps in the composer.
+- Server binary, 36.4 MB (30.7 MB): PayPal, projects, publishing, hosts and
+  SAML.
+- Idle memory, 29 MB (12 MB), and 79 KB for an open stream (30 to 38 KB).
 
 Sizes use 1 KB = 1024 bytes. Speed limits are looser than sizes, because CI
 machines are noisy; sizes and memory are tight, because they don't vary.

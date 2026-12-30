@@ -1,43 +1,20 @@
-# Lovecodex [temprary name ]
+# lovecode server
 
-Rust backend for our software , name of software not choosen still. The Next.js app remains the frontend while backend responsibilities move here.
+The API, the agent and its tools, sandboxes, teams and billing. It also serves
+the built web app, so production is this one program and Postgres.
 
-## Stack
+- Axum and Tokio; SQLx with PostgreSQL
+- Argon2id for passwords, short-lived signed access tokens, AES-256-GCM for stored keys
+- Tracing for logs
 
-- Axum + Tokio for HTTP and async runtime
-- Tower HTTP for tracing and CORS middleware
-- SQLx + PostgreSQL for persistence and migrations
-- Argon2id PHC password hashes for credentials
-- HMAC-SHA256 signed access tokens in HTTP-only cookies
-- UUID v7 identifiers for sortable primary keys
-- Tracing + env filters for structured runtime diagnostics
-
-## Local Setup
-
-Start the local PostgreSQL database from the repository root:
-
-```powershell
-docker compose up -d postgres
+```sh
+createdb lovecode
+cp .env.example .env
+cargo run                                  # http://localhost:8080
+cargo run -- make-admin you@example.com    # the platform's first admin
 ```
 
-The development database URL is:
-
-```text
-postgres://postgres:lovecode_dev@localhost:5432/lovecode
-```
-
-For Windows Rust builds, install either Visual Studio Build Tools with the Visual C++ workload or a GNU toolchain that provides `gcc.exe` and `dlltool.exe`.
-
-Copy `.env.example` to `.env` and update secrets locally.
-
-```powershell
-cargo check
-cargo run
-```
-
-The API listens on `127.0.0.1:8080` by default. In development, if that port is already occupied, `cargo run` automatically tries nearby ports such as `8081` and logs the bound address. The Next.js `/api/coding/*` proxy tries `8080` then `8081` unless `LOVECODE_API_URL` is set.
-
-## Settings added in the Dec 2026 rebuild
+## Settings
 
 | Variable | Default | What it does |
 | --- | --- | --- |
