@@ -304,7 +304,8 @@ function tileHours(b: ApiBilling): TileHours {
     month: new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' }).format(first),
     end: `${short} ${b.daysInMonth}`,
     price: b.price,
-    spend: b.upcoming.total,
+    seatsMonth: b.seatsMonth,
+    spend: b.seatsMonth + b.upcoming.extra,
     due: dayLabel(b.upcoming.date, 'short'),
     through: Math.min(1, b.today / Math.max(1, b.daysInMonth)),
   }

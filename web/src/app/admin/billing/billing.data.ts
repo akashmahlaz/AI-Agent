@@ -14,6 +14,8 @@ export let TODAY = 25
 export let DAYS = 31
 /** The month's short and long names. */
 export let MON = ['Dec', 'December']
+/** The 1st of the next month, when invoices come: "Jan 1" or "January 1". */
+export const nextFirst = (month: 'short' | 'long' = 'short') => `${new Intl.DateTimeFormat('en-US', { month, timeZone: 'UTC' }).format(new Date(Date.parse(`${MON[1]} 15, 2026 UTC`) + 31 * 864e5))} 1`
 /** Swap the month's figures (the live workspace's, or the sample's again). */
 export function setMonth(m: { seats: number; pool: number; used: number; today: number; days: number; mon?: string[] }) {
   SEATS = m.seats

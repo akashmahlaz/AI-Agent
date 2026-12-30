@@ -7,7 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import { fmt, money, type GroupId } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
-import { DAYS, EXTRA, G2, GRANTED, MON, POOLH, PRICE, RULE, SEATS, TODAY, dayShort, sim, type BGroup, type Budget, type Budgets, type Rule } from './billing.data'
+import { DAYS, EXTRA, G2, GRANTED, MON, nextFirst, POOLH, PRICE, RULE, SEATS, TODAY, dayShort, sim, type BGroup, type Budget, type Budgets, type Rule } from './billing.data'
 import { BudgetDialog } from './budget-dialog'
 import { Skel, Svg, type Toast } from './bits'
 
@@ -47,6 +47,8 @@ export function Budgets({
   mode: 'filled' | 'loading' | 'empty'
   toast: Toast
 }) {
+  // A real workspace's seats are paid at PayPal; its invoices hold extra hours only.
+  const seatBill = live ? 0 : SEATS * PRICE
   // The run: kept in a ref and redrawn on demand, as the month plays per frame.
   const m = useRef({ day: TODAY, pace: 1, approved: {} as Partial<Record<GroupId, number>>, playing: false, lastHits: new Set<GroupId>(), B, capUsd })
   m.current.B = B
@@ -82,7 +84,7 @@ export function Budgets({
               </>
             ) : rule === 'pause' ? (
               <>
-                <b>{d}:</b> {g.n} reaches {fmt(r.b)} hours. New tasks pause until January 1, and {lead} gets an email saying why.
+                <b>{d}:</b> {g.n} reaches {fmt(r.b)} hours. New tasks pause until {nextFirst('long')}, and {lead} gets an email saying why.
               </>
             ) : (
               <>
@@ -106,21 +108,21 @@ export function Budgets({
                 </>
               ) : (
                 <>
-                  stays at <b>{money(SEATS * PRICE)}</b>, because the pool still has room
+                  stays at <b>{money(seatBill)}</b>, because the pool still has room
                 </>
               )}
               .
             </>
           ) : (
             <>
-              Every group stays under budget. The invoice stays at <b>{money(SEATS * PRICE)}</b>.
+              Every group stays under budget. The invoice stays at <b>{money(seatBill)}</b>.
             </>
           ),
         )
       }
       redraw()
     },
-    [flashLane, setStory],
+    [flashLane, setStory, seatBill],
   )
 
   // ---------- play ----------
@@ -184,7 +186,7 @@ export function Budgets({
   const empty = mode === 'empty'
   const used = S.total
   const left = POOLH - Math.min(used, POOLH)
-  const inv = SEATS * PRICE + S.extra * EXTRA
+  const inv = seatBill + S.extra * EXTRA
 
   const save = async (id: GroupId, b: Budget) => {
     if (live) {
@@ -286,7 +288,7 @@ export function Budgets({
               <Skel key={i} h={30} />
             ))}
           </div>
-        ) : empty ? (
+        ) : empty || !G2.length ? (
           <div className="newbox">
             <div className="ghost" aria-hidden>
               <i />
@@ -343,12 +345,12 @@ export function Budgets({
         <div>
           <small>Extra hours</small>
           <b className={cx(!empty && S.extra > 0 && 'up')}>{empty ? '0 h · $0' : `${fmt(Math.round(S.extra))} h · ${money(S.extra * EXTRA)}`}</b>
-          <span>{!empty && S.capped ? `Cap of ${money(capUsd)} reached. New tasks wait until Jan 1.` : !empty && S.extra > 0 ? '$0.25 an hour past the pool' : 'Billed only once the whole pool is used'}</span>
+          <span>{!empty && S.capped ? `Cap of ${money(capUsd)} reached. New tasks wait until ${nextFirst()}.` : !empty && S.extra > 0 ? '$0.25 an hour past the pool' : 'Billed only once the whole pool is used'}</span>
         </div>
         <div>
-          <small>Projected invoice, Jan 1</small>
+          <small>Projected invoice, {nextFirst()}</small>
           <b className={cx(!empty && S.extra > 0 && 'up')}>{empty ? '$40' : money(inv)}</b>
-          <span>{empty ? '1 seat, no extra hours' : `${SEATS} seats${S.extra > 0 ? ' + ' + money(S.extra * EXTRA) + ' in extra hours' : ', no extra hours'}`}</span>
+          <span>{empty ? '1 seat, no extra hours' : live ? (S.extra > 0 ? 'Extra hours. Seats are paid with the plan' : 'No extra hours') : `${SEATS} seats${S.extra > 0 ? ' + ' + money(S.extra * EXTRA) + ' in extra hours' : ', no extra hours'}`}</span>
         </div>
       </div>
       <div className="story in" key={story.n} aria-live="polite">

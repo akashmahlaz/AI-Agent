@@ -62,7 +62,7 @@ export function Usage({ B, mode }: { B: Budgets; mode: 'filled' | 'loading' | 'e
     <section className="card mt" aria-labelledby="bil-uT">
       <div className="uh">
         <h3 id="bil-uT">
-          Hours used in {MON[1]}<small>{fresh ? `${MON[1]} 2026` : `${fmt(USED)} hours so far · each bar is one day · ${MON[0]} ${TODAY + 1} to ${DAYS} at today’s pace`}</small>
+          Hours used in {MON[1]}<small>{fresh ? `${MON[1]} 2026` : `${fmt(USED)} hours so far · each bar is one day${TODAY < DAYS ? ` · ${MON[0]} ${TODAY + 1 < DAYS ? `${TODAY + 1} to ${DAYS}` : DAYS} at today’s pace` : ''}`}</small>
         </h3>
         {!fresh && (
           <>
@@ -125,7 +125,7 @@ export function Usage({ B, mode }: { B: Budgets; mode: 'filled' | 'loading' | 'e
             )}
           </div>
           <div className="cw">
-            <svg ref={svg} className="ucsvg" role="img" aria-label="Hours used per day in December, stacked" viewBox={`0 0 ${W} ${Ht}`} onPointerMove={loading ? undefined : move} onPointerLeave={leave}>
+            <svg ref={svg} className="ucsvg" role="img" aria-label={`Hours used per day in ${MON[1]}, stacked`} viewBox={`0 0 ${W} ${Ht}`} onPointerMove={loading ? undefined : move} onPointerLeave={leave}>
               {!loading && (
                 <>
                   {[0, 1, 2, 3, 4].map((k) => {
@@ -216,7 +216,7 @@ export function Usage({ B, mode }: { B: Budgets; mode: 'filled' | 'loading' | 'e
           <div className="pg-billing-layer">
             <div className={cx('tip on')} role="tooltip" style={{ left: Math.min(innerWidth - 232, Math.max(12, tip.x + 14)), top: Math.max(12, tip.top + 10) }}>
               <b>
-                December {tip.i + 1}
+                {MON[1]} {tip.i + 1}
                 {tip.i >= TODAY ? ' · projected' : ''}
               </b>
               <div className="k">

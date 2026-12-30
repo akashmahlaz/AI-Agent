@@ -30,6 +30,8 @@ export interface TileHours {
   end: string
   /** The seat price, this month's bill so far, its date ("Jan 1") and how far through the month we are (0–1). */
   price: number
+  /** What the seats cost a month; 0 when nothing is charged for them. */
+  seatsMonth: number
   spend: number
   due: string
   through: number
@@ -71,7 +73,7 @@ export function Tiles({ empty, sk, counts, seats, hours }: { empty: boolean; sk:
             <i key={'i' + i} className="inv" />
           ))}
         </div>
-        <span className={k()}>{n === 1 && !inv ? `Just you · ${money(price)} a month` : `+${inv} invited · ${money(n * price)} a month`}</span>
+        <span className={k()}>{hours ? (n === 1 && !inv ? 'Just you' : `+${inv} invited`) + (hours.seatsMonth ? ` · ${money(hours.seatsMonth)} a month` : '') : n === 1 && !inv ? `Just you · ${money(price)} a month` : `+${inv} invited · ${money(n * price)} a month`}</span>
       </Link>
       <Link className="tile" to={route('/admin/billing')}>
         <small>Workspace hours · {hours ? hours.month : sample ? 'December' : ''}</small>
@@ -113,7 +115,11 @@ export function Tiles({ empty, sk, counts, seats, hours }: { empty: boolean; sk:
         )}
         <span className={k()}>
           {hours
-            ? `${n} ${n === 1 ? 'seat' : 'seats'} at ${money(price)}${hours.extraHours > 0 ? ' plus extra hours' : ''} · invoice ${hours.due}`
+            ? hours.extraHours > 0
+              ? `${hours.seatsMonth ? 'Seats and' : 'Only'} extra hours · invoice ${hours.due}`
+              : hours.seatsMonth
+                ? 'Seats. No extra hours so far'
+                : 'Nothing is charged so far'
             : empty
               ? 'No budget set yet'
               : sample

@@ -64,9 +64,9 @@ export function AdminShell() {
     if (!loading && ws && !allowed) void navigate({ to: '/chat', replace: true })
   }, [loading, ws, allowed, navigate])
   // One person's own plan and invoices are in Settings; these pages count seats.
-  const own = ws?.kind === 'personal' && (tab.id === 'plan' || tab.id === 'billing')
+  const own = ws?.kind === 'personal' && ['org', 'plan', 'billing'].includes(tab.id)
   useEffect(() => {
-    if (own) void navigate({ to: '/settings', search: { section: tab.id === 'plan' ? 'usage' : 'billing' }, replace: true })
+    if (own) void navigate({ to: '/settings', search: { section: tab.id === 'plan' ? 'usage' : tab.id === 'billing' ? 'billing' : 'account' }, replace: true })
   }, [own, tab.id, navigate])
   // A new admin page opens at its top, as a new page does in the design.
   useEffect(() => scroller?.scrollTo({ top: 0, behavior: 'instant' }), [pathname, scroller])

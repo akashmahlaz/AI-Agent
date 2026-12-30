@@ -38,7 +38,7 @@ export function ExtraHours({ capUsd, fresh, onCap, onCapDone }: { capUsd: number
           Extra hours
         </h3>
         <p>When the whole workspace uses up its pool, work keeps going at $0.25 an hour, up to your monthly cap. Past the cap, new tasks wait until the 1st.</p>
-        <svg ref={svg} className="xcsvg" role="img" aria-label="Extra-hour spend by month: September $0, October $0, November $153, December $0 so far" viewBox={`0 0 ${W} ${HT}`}>
+        <svg ref={svg} className="xcsvg" role="img" aria-label="Extra-hour spend by month" viewBox={`0 0 ${W} ${HT}`}>
           <line x1="0" x2={W} y1={y0 + 0.5} y2={y0 + 0.5} stroke="var(--grid)" />
           <line x1="0" x2={W} y1={cy} y2={cy} stroke="var(--faint)" strokeDasharray="3 3" />
           <text x={W - 2} y={cy - 5} style={{ textAnchor: 'end' }}>

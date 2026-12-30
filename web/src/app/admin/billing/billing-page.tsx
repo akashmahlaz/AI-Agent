@@ -150,7 +150,7 @@ export function BillingPage() {
             {empty
               ? 'Team plan · 1 seat at $40 a month. Each seat brings 250 workspace hours to a shared pool, and each group gets a slice of it.'
               : live
-                ? `Team plan · ${live.b.seats} seat${live.b.seats === 1 ? '' : 's'} at $${live.b.price} a member each month · renews ${new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }).format(new Date(live.b.renews))}. Each seat brings 250 workspace hours to a shared pool, and each group gets a slice of it.`
+                ? `${live.b.seats} seat${live.b.seats === 1 ? '' : 's'}. Each brings 250 workspace hours a month to a shared pool, and each group gets a slice of it.`
                 : 'Team plan · 48 seats at $40 a member each month · renews January 1. Each seat brings 250 workspace hours to a shared pool, and each group gets a slice of it.'}
           </p>
         </div>
@@ -193,11 +193,11 @@ export function BillingPage() {
         </section>
       )}
 
-      <Tiles n={empty ? 1 : SEATS} used={empty ? 6 : USED} inv={empty ? 40 : live ? live.b.upcoming.total : 1920} invited={live ? Math.min(live.b.invited, 12) : 3} extra={live ? live.b.extra : 0} loading={loading} yearly={yearly} onYearly={() => (live ? document.getElementById('plan-pay')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) : setYOpen(true))} onMonthly={() => setYearly(false)} />
+      <Tiles n={empty ? 1 : SEATS} used={empty ? 6 : USED} inv={empty ? 40 : live ? live.b.upcoming.total : 1920} invited={live ? Math.min(live.b.invited, 12) : 3} extra={live ? live.b.extra : 0} loading={loading} yearly={yearly} onYearly={() => (live ? document.getElementById('plan-pay')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) : setYOpen(true))} onMonthly={() => setYearly(false)} live={live ? { date: new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }).format(new Date(live.b.upcoming.date)), month: new Date().toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' }), seatsMonth: live.b.seatsMonth, yearly: live.b.interval === 'year' } : undefined} />
 
-      <Budgets key={drawn} B={B} setB={setB} capUsd={capUsd} mode={mode} toast={toast} live={liveOps} />
+      <Budgets key={'budgets' + drawn} B={B} setB={setB} capUsd={capUsd} mode={mode} toast={toast} live={liveOps} />
 
-      <Usage key={drawn} B={B} mode={mode} />
+      <Usage key={'usage' + drawn} B={B} mode={mode} />
 
       <div className="cols2 mt">
         <ExtraHours

@@ -310,20 +310,25 @@ pub async fn summary(State(state): State<AppState>, headers: HeaderMap, Path(ws)
         })
         .collect::<AppResult<_>>()?;
     let renews = next_month(today);
+    let payment = super::checkout::status(&state, ws).await?;
+    // What the seats cost each month, when they are paid for at all.
+    let paying = matches!(payment["status"].as_str(), Some("active" | "suspended"));
+    let seats_month = if paying { payment["couponCents"].as_f64().or(payment["regularCents"].as_f64()).unwrap_or(0.0) / 100.0 / if payment["period"] == "yearly" { 12.0 } else { 1.0 } } else { 0.0 };
     Ok(Json(json!({
         "workspace": w.try_get::<String, _>("name")?,
         "plan": w.try_get::<String, _>("plan")?,
-        "interval": if yearly { "year" } else { "month" },
+        "interval": if yearly || payment["period"] == "yearly" { "year" } else { "month" },
         "price": price, "priceMonthly": SEAT_MONTHLY, "priceYearly": SEAT_YEARLY,
         "seats": seats, "invited": invited,
         "hoursPerSeat": HOURS_PER_SEAT, "pool": pool, "used": (used * 10.0).round() / 10.0, "pace": pace.round(),
         "today": today.day(), "daysInMonth": dim as u32, "renews": renews,
         "extraPerHour": EXTRA_PER_HOUR, "cap": cap, "poolAlerts": pool_alerts(&state.db, ws).await?, "extraHours": extra_h.round(), "extra": (extra_cost * 100.0).round() / 100.0,
-        "upcoming": { "date": renews, "period": month_start(today), "seats": seats, "seatTotal": seats * price, "extra": (extra_cost * 100.0).round() / 100.0, "total": seats as f64 * price as f64 + extra_cost },
+        "upcoming": { "date": renews, "period": month_start(today), "seats": seats, "extra": (extra_cost * 100.0).round() / 100.0, "total": (extra_cost * 100.0).round() / 100.0 },
+        "seatsMonth": (seats_month * 100.0).round() / 100.0,
         "budgets": budgets,
         "invoices": invoices,
         "extraHistory": history,
-        "payment": super::checkout::status(&state, ws).await?,
+        "payment": payment,
     })))
 }
 
@@ -659,17 +664,15 @@ pub async fn invoice(State(state): State<AppState>, headers: HeaderMap, Path((ws
 // Jobs: invoices when a month closes, and alerts
 // ---------------------------------------------------------------------------
 
-/// Builds last month's invoice for each team workspace that has none.
+/// Builds last month's invoice for each workspace that used extra hours and has none.
 pub async fn close_month(state: &AppState) -> AppResult<usize> {
     let today = Utc::now().date_naive();
     let period = month_start(month_start(today) - chrono::Duration::days(1));
     let rows = sqlx::query(
-        "select w.id, w.kind, w.billing_period, s.legal_name, s.tax_id, s.po_number, coalesce(s.cap_dollars, 500) as cap,
-                -- Seats paid at PayPal, or free with a coupon, aren't billed again here.
-                (w.plan_until is not null or w.plan in ('trial', 'free')
-                 or exists (select 1 from plan_subscriptions p where p.workspace_id = w.id and p.status <> 'pending' and coalesce(p.paid_until, p.updated_at) >= $1)) as paid
+        // Seats are paid at PayPal as they are bought, so only extra hours are billed here.
+        "select w.id, w.kind, s.legal_name, s.tax_id, s.po_number, coalesce(s.cap_dollars, 500) as cap
            from workspaces w left join billing_settings s on s.workspace_id = w.id
-          where (w.kind = 'team' or w.plan = 'pro') and w.created_at < $1::date + interval '1 month'
+          where w.plan in ('team', 'pro') and w.created_at < $1::date + interval '1 month'
             and not exists (select 1 from invoices i where i.workspace_id = w.id and i.period = $1)",
     )
     .bind(period)
@@ -692,17 +695,15 @@ pub async fn close_month(state: &AppState) -> AppResult<usize> {
         .bind(period)
         .fetch_one(&state.db)
         .await?;
-        let price = if r.try_get::<Option<String>, _>("billing_period")?.as_deref() == Some("yearly") { SEAT_YEARLY } else { SEAT_MONTHLY };
-        let (team, paid): (bool, bool) = (r.try_get::<String, _>("kind")? == "team", r.try_get("paid")?);
+        let team = r.try_get::<String, _>("kind")? == "team";
         let (xh, xc) = if team {
             extra(used.unwrap_or(0.0), seats * HOURS_PER_SEAT, r.try_get::<i32, _>("cap")? as i64)
         } else {
             let h = (used.unwrap_or(0.0) - super::plans::Plan::Pro.hours().map_or(0, |h| h.0) as f64).max(0.0);
             (h, (h * super::checkout::PRO_PER_HOUR).min(super::checkout::PRO_CAP as f64))
         };
-        let seat_cents = if team && !paid { (seats * price * 100) as i32 } else { 0 };
         let extra_cents = (xc * 100.0).round() as i32;
-        if seat_cents + extra_cents == 0 {
+        if extra_cents == 0 {
             continue;
         }
         let count: i64 = sqlx::query_scalar("select count(*) from invoices where workspace_id = $1").bind(ws).fetch_one(&state.db).await?;
@@ -719,10 +720,10 @@ pub async fn close_month(state: &AppState) -> AppResult<usize> {
         .bind(period)
         .bind(next_month(period))
         .bind(seats as i32)
-        .bind(seat_cents)
+        .bind(0)
         .bind((xh * 100.0).round() / 100.0)
         .bind(extra_cents)
-        .bind(seat_cents + extra_cents)
+        .bind(extra_cents)
         .bind(r.try_get::<Option<String>, _>("legal_name")?)
         .bind(r.try_get::<Option<String>, _>("tax_id")?)
         .bind(r.try_get::<Option<String>, _>("po_number")?)

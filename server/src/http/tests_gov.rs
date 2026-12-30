@@ -519,7 +519,9 @@ async fn hours_budgets_alerts_and_invoices() {
     // Last month's invoice, as data; building it twice makes one.
     sqlx::query("update workspaces set created_at = now() - interval '2 months' where id = $1").bind(c.ws).execute(&st.db).await.unwrap();
     sqlx::query("update workspace_members set joined_at = now() - interval '2 months' where workspace_id = $1").bind(c.ws).execute(&st.db).await.unwrap();
-    // A trial costs nothing; the Team plan does.
+    // Extra hours are billed, seats are not: those are paid as they are bought. A trial costs nothing.
+    sqlx::query("update runs set started_at = started_at - interval '1 month', completed_at = completed_at - interval '1 month' where workspace_id = $1").bind(c.ws).execute(&st.db).await.unwrap();
+    billing::set_cap(State(st.clone()), h(&c.owner.token), Path(c.ws), body(json!({ "dollars": 100 }))).await.unwrap();
     billing::close_month(&st).await.unwrap();
     let none: i64 = sqlx::query_scalar("select count(*) from invoices where workspace_id = $1").bind(c.ws).fetch_one(&st.db).await.unwrap();
     assert_eq!(none, 0);
@@ -529,7 +531,7 @@ async fn hours_budgets_alerts_and_invoices() {
     let inv = sqlx::query("select id, seats, total_cents, tax_id from invoices where workspace_id = $1").bind(c.ws).fetch_all(&st.db).await.unwrap();
     assert_eq!(inv.len(), 1);
     assert_eq!(inv[0].get::<i32, _>("seats"), 3);
-    assert_eq!(inv[0].get::<i32, _>("total_cents"), 3 * 40 * 100);
+    assert_eq!(inv[0].get::<i32, _>("total_cents"), 250, "760 hours, 750 of them included");
     let iid: Uuid = inv[0].get("id");
     let Json(one) = billing::invoice(State(st.clone()), h(&c.owner.token), Path((c.ws, iid))).await.unwrap();
     assert_eq!(one["lines"][0]["qty"], 3);

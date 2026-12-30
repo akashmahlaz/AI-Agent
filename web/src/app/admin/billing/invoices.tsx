@@ -57,7 +57,7 @@ export function Invoices({ mode, failed, toast, live, onPay }: { onPay?: (id: st
               Draft
             </td>
             <td className="hide-s" style={{ color: 'var(--soft)' }}>
-              {live ? live.seats : 48} seats · extra hours if any
+              {live ? 'Extra hours' : '48 seats · extra hours if any'}
             </td>
             <td className="num">{live ? money(live.total) : '$1,920'}</td>
             <td>
@@ -75,8 +75,8 @@ export function Invoices({ mode, failed, toast, live, onPay }: { onPay?: (id: st
                 {i.id}
               </td>
               <td className="hide-s" style={{ color: 'var(--soft)' }}>
-                {i.seats} seat{i.seats > 1 ? 's' : ''}
-                {i.extra ? ' · ' + fmt(i.extra) + ' extra hours' : ''}
+                {live && !i.seatTotal ? '' : `${i.seats} seat${i.seats > 1 ? 's' : ''}`}
+                {i.extra ? (live && !i.seatTotal ? '' : ' · ') + fmt(i.extra) + ' extra hours' : ''}
               </td>
               <td className="num">{money(invTotal(i))}</td>
               <td>
@@ -164,12 +164,12 @@ export function Invoices({ mode, failed, toast, live, onPay }: { onPay?: (id: st
             </div>
             <table>
               <tbody>
-                <tr>
+                {(!live || seatAmt > 0) && <tr>
                   <td>
                     Team plan · {open.seats} seat{open.seats > 1 ? 's' : ''} × $40{open.pro ? ' · from ' + open.date.replace(', 2026', '') + ', prorated' : ''}
                   </td>
                   <td>{money(seatAmt)}</td>
-                </tr>
+                </tr>}
                 {open.extra > 0 && (
                   <tr>
                     <td>Extra hours · {fmt(open.extra)} × $0.25</td>

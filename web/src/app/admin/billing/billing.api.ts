@@ -1,7 +1,6 @@
 // The live workspace's billing from the server: seats, pooled hours, group
-// budgets, hours by day, extra hours by month, invoices kept as records and
-// the billing details. Nothing is charged: payments aren't connected, so
-// invoices are records and the card stays a placeholder. While the live
+// budgets, hours by day, extra hours by month, invoices and the billing
+// details. While the live
 // state shows, the page's module-level sample lists hold the workspace's
 // own figures; the sample comes back for the other preview states.
 import { useQuery } from '@tanstack/react-query'
@@ -54,7 +53,10 @@ export interface ApiBilling {
   cap: number
   extraHours: number
   extra: number
-  upcoming: { date: string; seats: number; seatTotal: number; extra: number; total: number }
+  /** What the next invoice holds: extra hours. Seats are paid at PayPal. */
+  upcoming: { date: string; seats: number; extra: number; total: number }
+  /** What the seats cost a month; 0 when nothing is charged for them. */
+  seatsMonth: number
   budgets: ApiBudget[]
   invoices: ApiInvoice[]
   extraHistory: { month: string; hours: number; extraHours: number; extra: number }[]
