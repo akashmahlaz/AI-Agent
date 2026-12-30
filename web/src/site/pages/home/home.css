@@ -134,7 +134,7 @@
 .site .pg-home .screen{height:100%;border-radius:36px;background:#fff;overflow:hidden;padding:46px 16px 16px;position:relative}
 .site .pg-home .screen .note{position:absolute;top:10px;left:10px;right:10px;background:#0b0b10ee;color:#fff;border-radius:16px;padding:10px 12px;font-size:12.5px;display:flex;gap:10px;align-items:center;animation:home-drop 4s ease-in-out infinite}
 @keyframes home-drop{0%,10%{transform:translateY(-120%);opacity:0}20%,80%{transform:none;opacity:1}90%,100%{transform:translateY(-120%);opacity:0}}
-.site .pg-home .screen .note i{width:26px;height:26px;border-radius:8px;background:url(/brand/lovecode-icon-s.svg) center/100% 100% no-repeat;flex:none}
+.site .pg-home .screen .note i{width:26px;height:26px;border-radius:8px;background:url(/brand/lovecode-icon.svg) center/100% 100% no-repeat;flex:none}
 .site .pg-home .screen h4{margin:24px 0 10px;font-size:20px;font-weight:500;letter-spacing:-.02em}
 .site .pg-home .mt{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);font-size:13.5px}
 .site .pg-home .mt small{margin-left:auto;color:var(--faint);font:11.5px var(--mono)}

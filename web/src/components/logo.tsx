@@ -1,15 +1,13 @@
-/** The product mark: the code heart, rows of code that make a heart. Small sizes use the simpler drawing. */
+/** The product mark: the code heart, five rounded lines of code that make a heart. The dark line follows the text colour. */
 export function Logo({ size = 22, className = '' }: { size?: number; className?: string }) {
   return (
-    <img
-      src={size <= 28 ? '/brand/lovecode-icon-s.svg' : '/brand/lovecode-icon-m.svg'}
-      width={size}
-      height={size}
-      alt=""
-      aria-hidden="true"
-      className={className}
-      style={{ display: 'inline-block', flex: 'none' }}
-    />
+    <svg width={size} height={size} viewBox="16.9 13.75 66.2 66.2" aria-hidden="true" className={className} style={{ flex: 'none' }}>
+      <rect x="21.2" y="23.1" width="23.5" height="8.5" rx="4.25" fill="#ff5c8a" />
+      <rect x="55.3" y="23.1" width="23.5" height="8.5" rx="4.25" fill="#ff5c8a" />
+      <rect x="16.9" y="36.1" width="66.2" height="8.5" rx="4.25" fill="#ff8a5c" />
+      <rect x="23.4" y="49.1" width="53.2" height="8.5" rx="4.25" fill="currentColor" />
+      <rect x="37.5" y="62.1" width="25" height="8.5" rx="4.25" fill="#ff5c8a" />
+    </svg>
   )
 }
 

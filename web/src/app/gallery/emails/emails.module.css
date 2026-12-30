@@ -27,7 +27,7 @@
 :where(.root) kbd { font-family: var(--mono); }
 :where(.root) :is(p, h1, h2, h3, li) { text-wrap: wrap; }
 .hidden { display: none !important; }
-.mark { width: 20px; height: 20px; border-radius: 6px; background:url(/brand/lovecode-icon-s.svg) center/100% 100% no-repeat; flex: none; }
+.mark { width: 20px; height: 20px; border-radius: 6px; background:url(/brand/lovecode-icon.svg) center/100% 100% no-repeat; flex: none; }
 .iconbtn { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--soft); flex: none; }
 .iconbtn:hover { background: var(--hover); color: var(--ink); }
 /* The app's own menu button, for phones (the sidebar is a drawer there). */

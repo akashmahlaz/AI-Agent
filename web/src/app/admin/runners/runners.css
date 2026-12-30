@@ -187,5 +187,5 @@ html.dark .pg-runners .inside .lab{color:#6ee0a0}
 @keyframes run-trvb{0%{top:calc(100% - 10px);opacity:1}100%{top:0;opacity:1}}
 
 /* pieces the design takes from its sidebar or writes inline */
-.pg-runners .mark{width:20px;height:20px;border-radius:6px;background:url(/brand/lovecode-icon-s.svg) center/100% 100% no-repeat;flex:none}
+.pg-runners .mark{width:20px;height:20px;border-radius:6px;background:url(/brand/lovecode-icon.svg) center/100% 100% no-repeat;flex:none}
 .pg-runners .rg-list{margin:0;padding-left:18px;color:var(--soft);font-size:13.5px;display:grid;gap:6px;list-style:disc}

@@ -32,7 +32,7 @@
 .hidden{display:none!important}
 
 /* shared bits of the main window */
-.mark{width:20px;height:20px;border-radius:6px;background:url(/brand/lovecode-icon-s.svg) center/100% 100% no-repeat}
+.mark{width:20px;height:20px;border-radius:6px;background:url(/brand/lovecode-icon.svg) center/100% 100% no-repeat}
 .spin{display:inline-block;width:13px;height:13px;border-radius:50%;border:1.6px solid var(--line2);border-top-color:#ff7a59;border-right-color:#7a8cff;animation:st-sp 1s linear infinite;flex:none}
 @keyframes st-sp{to{transform:rotate(1turn)}}
 .dotg{width:8px;height:8px;border-radius:50%;background:var(--add);margin:0 auto}

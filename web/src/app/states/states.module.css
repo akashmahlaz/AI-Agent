@@ -35,7 +35,7 @@
 :where(.root) input::placeholder, :where(.root) textarea::placeholder { color:darkgray; opacity:1; }
 .hidden { display:none !important; }
 
-.mark{width:20px;height:20px;border-radius:6px;background:url(/brand/lovecode-icon-s.svg) center/100% 100% no-repeat;flex:none}
+.mark{width:20px;height:20px;border-radius:6px;background:url(/brand/lovecode-icon.svg) center/100% 100% no-repeat;flex:none}
 .spin{display:inline-block;width:13px;height:13px;border-radius:50%;border:1.6px solid var(--line2);border-top-color:#ff7a59;border-right-color:#7a8cff;animation:states-sp 1s linear infinite;flex:none}
 .spin.still{animation-play-state:paused;opacity:.55}
 @keyframes states-sp{to{transform:rotate(1turn)}}

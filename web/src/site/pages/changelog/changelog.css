@@ -59,7 +59,7 @@
 .site .pg-log .phone .clock{text-align:center;font-size:40px;font-weight:500;letter-spacing:-.04em;color:#0b0b10b0}
 .site .pg-log .notif{margin-top:16px;background:#ffffffd9;backdrop-filter:blur(10px);border-radius:16px;padding:10px 12px;font-size:12.5px}
 .site .pg-log .notif .h{display:flex;gap:8px;align-items:center;color:var(--soft);font-size:11.5px}
-.site .pg-log .notif .h i{width:16px;height:16px;border-radius:5px;background:url(/brand/lovecode-icon-s.svg) center/100% 100% no-repeat}
+.site .pg-log .notif .h i{width:16px;height:16px;border-radius:5px;background:url(/brand/lovecode-icon.svg) center/100% 100% no-repeat}
 .site .pg-log .notif b{display:block;font-weight:500;margin-top:4px;color:var(--ink)}
 .site .pg-log .notif .rep{margin-top:8px;display:flex;gap:6px;align-items:center;background:#0b0b100a;border-radius:10px;padding:6px 8px;color:var(--ink)}
 .site .pg-log .notif .rep span:last-child{margin-left:auto;width:20px;height:20px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:11px}

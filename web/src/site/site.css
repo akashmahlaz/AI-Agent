@@ -71,7 +71,7 @@
 .site .site-header.solid{position:sticky;top:0;background:#ffffffcc;backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
 .site .site-nav{display:flex;align-items:center;gap:32px;height:68px}
 .site .logo{display:flex;align-items:center;gap:9px;font:600 18px var(--sans);letter-spacing:-.02em}
-.site .logo i{width:22px;height:22px;border-radius:7px;background:url(/brand/lovecode-icon-s.svg) center/100% 100% no-repeat;display:inline-block}
+.site .logo i{width:22px;height:22px;border-radius:7px;background:url(/brand/lovecode-mark.svg) center/100% 100% no-repeat;display:inline-block}
 .site .site-nav .menu{display:flex;gap:26px;font-size:15px;color:#2a2a33}
 .site .site-nav .menu a:hover,.site .site-nav .menu a[aria-current]{color:var(--ink)}
 .site .site-nav .menu a[aria-current]{font-weight:500}

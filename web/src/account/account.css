@@ -55,7 +55,7 @@
 .site main.au-split .submit[disabled]{opacity:.7;cursor:progress}
 .site main.au-split .au-art{margin:12px;border-radius:26px;position:relative;isolation:isolate;overflow:hidden;display:grid;place-items:center;padding:96px 48px 48px}
 .site main.au-split .au-art::after{content:"";position:absolute;z-index:-1;inset:0;background-image:radial-gradient(#0b0b10 .6px,transparent .7px);background-size:5px 5px;opacity:.05}
-.site main.au-split .mark{width:20px;height:20px;border-radius:6px;background:url(/brand/lovecode-icon-s.svg) center/100% 100% no-repeat;flex:none}
+.site main.au-split .mark{width:20px;height:20px;border-radius:6px;background:url(/brand/lovecode-mark.svg) center/100% 100% no-repeat;flex:none}
 @media(max-width:980px){
   .site main.au-split{grid-template-columns:1fr}
   .site main.au-split .au-form{padding:100px 24px 40px}
