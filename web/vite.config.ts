@@ -13,6 +13,9 @@ import { redact } from '@tanstack/redact/vite'
 // Portals, Activity and fragment refs are unused here, so they are turned off.
 export default defineConfig({
   server: { port: 3000 },
+  // The build prerenders through this. Spelled out, since inside a container
+  // `localhost` can be one address to listen on and another to call.
+  preview: { host: '127.0.0.1' },
   ssr: { noExternal: true },
   resolve: { tsconfigPaths: true },
   plugins: [
