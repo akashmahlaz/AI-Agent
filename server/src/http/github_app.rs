@@ -559,8 +559,13 @@ pub async fn finish(State(state): State<AppState>, headers: HeaderMap, Json(b): 
         return Err(AppError::BadRequest("GitHub wasn't connected. Start it once more.".into()));
     }
     let got = exchange(cfg, &b.code).await?;
-    if got.access_token.is_none() {
+    let Some(user_token) = &got.access_token else {
         return Err(AppError::BadRequest("GitHub didn't accept this. Start it once more.".into()));
+    };
+    // The app may not be allowed to read addresses; then nothing changes.
+    if let Ok(v) = github_get(user_token, "/user/emails").await {
+        let verified: Vec<String> = v.as_array().into_iter().flatten().filter(|e| e["verified"].as_bool() == Some(true)).filter_map(|e| e["email"].as_str().map(str::to_owned)).collect();
+        super::auth::confirm_by_github(&state.db, user_id, &verified).await?;
     }
     let back = began.back.unwrap_or_else(|| "/chat".into());
     match link(&state, &headers, user_id, &got, b.installation.parse().ok()).await? {

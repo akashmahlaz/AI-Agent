@@ -583,6 +583,14 @@ fn web_callback(state: &AppState, auth: &AuthResponse) -> String {
     format!("{}/auth/callback?{}", state.config.web_origin.trim_end_matches('/'), query)
 }
 
+/// Someone signed in to an account and to a GitHub account that has verified
+/// the same address: it is theirs, so no code has to be sent.
+pub(crate) async fn confirm_by_github(db: &sqlx::PgPool, user_id: Uuid, verified: &[String]) -> AppResult<()> {
+    let all: Vec<String> = verified.iter().map(|e| e.trim().to_lowercase()).collect();
+    sqlx::query("update users set email_verified_at = now() where id = $1 and email_verified_at is null and lower(email) = any($2)").bind(user_id).bind(&all).execute(db).await?;
+    Ok(())
+}
+
 /// Signs in, or creates, the account tied to one GitHub user. It never
 /// joins an existing account by email, because sign-up here doesn't check
 /// emails and someone else could have registered the address first. Gives
@@ -594,6 +602,7 @@ pub(crate) async fn github_sign_in(
     login: &str,
     name: Option<&str>,
     avatar: Option<&str>,
+    // One GitHub has verified, or none.
     email: Option<&str>,
 ) -> AppResult<Option<(Uuid, String)>> {
     let account = github_id.to_string();
@@ -609,13 +618,13 @@ pub(crate) async fn github_sign_in(
     let user = match linked {
         Some(row) => user_from_row(row)?,
         None => {
-            let email = email
-                .filter(|e| validate_email(e).is_ok())
+            let known = email.filter(|e| validate_email(e).is_ok());
+            let email = known
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("{github_id}+{login}@users.noreply.github.com"));
             let mut tx = state.db.begin().await?;
             let row = sqlx::query(
-                "insert into users (id, email, display_name, avatar_url, terms_version, terms_accepted_at) values ($1, lower($2), $3, $4, $5, now())
+                "insert into users (id, email, display_name, avatar_url, terms_version, terms_accepted_at, email_verified_at) values ($1, lower($2), $3, $4, $5, now(), case when $6 then now() end)
                      on conflict (email) do nothing
                      returning id, email, display_name, avatar_url, password_hash",
             )
@@ -624,6 +633,7 @@ pub(crate) async fn github_sign_in(
             .bind(name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(login))
             .bind(avatar)
             .bind(super::account::TERMS_VERSION)
+            .bind(known.is_some())
             .fetch_optional(&mut *tx)
             .await?;
             let Some(row) = row else { return Ok(None) };
@@ -643,6 +653,9 @@ pub(crate) async fn github_sign_in(
         }
     };
     let id = user.id;
+    if let Some(e) = email {
+        confirm_by_github(&state.db, id, &[e.to_owned()]).await?;
+    }
     let auth = issue_bearer_token(state, user, Some(headers), "github").await?;
     audit::write(&state.db, Audit::person(id, "auth.signed_in").after(serde_json::json!({ "method": "github" })).req(headers)).await?;
     Ok(Some((id, web_callback(state, &auth))))

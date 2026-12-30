@@ -414,3 +414,25 @@ async fn love_uses_lovecode_models_with_its_token() {
     assert_eq!(cost, Some(3_000_000));
     ask(&st, &boss.token, "DELETE", &format!("/platform/providers/{pid}"), Value::Null).await;
 }
+
+#[tokio::test]
+async fn an_address_github_verified_needs_no_code() {
+    let st = st!();
+    let id = i64::from(Uuid::new_v4().as_fields().0);
+    let mail = format!("Gh{id}@example.com");
+    let headers = axum::http::HeaderMap::new();
+    let enter = |id: i64, mail: Option<String>| { let (st, headers) = (st.clone(), headers.clone()); async move { super::auth::github_sign_in(&st, &headers, id, "gh", None, None, mail.as_deref()).await.unwrap() } };
+    let confirmed = |u: Uuid| { let db = st.db.clone(); async move { sqlx::query_scalar::<_, bool>("select email_verified_at is not null from users where id = $1").bind(u).fetch_one(&db).await.unwrap() } };
+    let (one, _) = enter(id, Some(mail.clone())).await.unwrap();
+    assert!(confirmed(one).await);
+    // One from before is put right the next time, by its own address only.
+    sqlx::query("update users set email_verified_at = null where id = $1").bind(one).execute(&st.db).await.unwrap();
+    enter(id, Some("else@example.com".into())).await.unwrap();
+    assert!(!confirmed(one).await);
+    enter(id, Some(mail.clone())).await.unwrap();
+    assert!(confirmed(one).await);
+    // GitHub's no-reply address proves nothing, and another account's address is never taken.
+    let (hidden, _) = enter(id + 1, None).await.unwrap();
+    assert!(!confirmed(hidden).await);
+    assert!(enter(id + 2, Some(mail)).await.is_none());
+}
