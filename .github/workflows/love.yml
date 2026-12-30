@@ -26,9 +26,10 @@ jobs:
     strategy:
       matrix:
         include:
-          # Both Macs on one machine: GitHub is often short of them, and a
-          # release waits for all four.
-          - { target: aarch64-apple-darwin x86_64-apple-darwin, on: macos-15 }
+          # Each Mac on its own kind: GitHub is often short of the arm64 ones,
+          # and a release waits for all four.
+          - { target: aarch64-apple-darwin, on: macos-15 }
+          - { target: x86_64-apple-darwin, on: macos-15-intel }
           - { target: x86_64-unknown-linux-musl, on: ubuntu-24.04 }
           - { target: aarch64-unknown-linux-musl, on: ubuntu-24.04-arm }
     env:
@@ -45,7 +46,7 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             cli/target/
-          key: love-${{ matrix.on }}-${{ hashFiles('cli/Cargo.lock') }}
+          key: love-${{ matrix.target }}-${{ hashFiles('cli/Cargo.lock') }}
       - name: Rust
         run: rustup update stable --no-self-update && rustup default stable && rustup target add ${{ matrix.target }}
       - name: What Linux needs
@@ -53,17 +54,14 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -qy musl-tools
       - run: cargo test --locked
       - name: Build
-        run: for t in ${{ matrix.target }}; do cargo build --release --locked --target "$t"; done
+        run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Does it start
         run: |
-          mkdir out
-          for t in ${{ matrix.target }}; do
-            [ "$("target/$t/release/love" --version)" = "love $(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" ]
-            cp "target/$t/release/love" "out/love-$t"
-          done
+          [ "$(target/${{ matrix.target }}/release/love --version)" = "love $(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" ]
+          mkdir out && cp target/${{ matrix.target }}/release/love out/love-${{ matrix.target }}
       - uses: actions/upload-artifact@v7
         with:
-          name: love-${{ matrix.on }}
+          name: love-${{ matrix.target }}
           path: cli/out/
           retention-days: 5
 
