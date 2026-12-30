@@ -280,7 +280,8 @@ pub async fn attempt(p: &'static Provider, key: &str, base: &str, anthropic: boo
         ask(auth(http.get(url))).await?
     };
     let all = listed(p.id, &v);
-    if all.is_empty() { Err(Fault::Quiet("It has no models to offer.".into())) } else { Ok(all) }
+    let none = if p.id == CLOUD { "Your lovecode plan has no models yet." } else { "It has no models to offer." };
+    if all.is_empty() { Err(Fault::Quiet(none.into())) } else { Ok(all) }
 }
 
 /// The models of a server on this computer. None: it isn't running.

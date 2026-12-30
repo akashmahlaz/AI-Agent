@@ -136,13 +136,18 @@ pub fn var(k: &str) -> Option<String> {
 impl Config {
     pub fn load() -> Self {
         let mut c: Config = std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        c.shell();
+        c
+    }
+
+    /// What the shell says goes before what is saved, and is never saved.
+    fn shell(&mut self) {
         if let Some(k) = var("LOVECODE_TOKEN") {
-            c.cloud_key = k;
+            self.cloud_key = k;
         }
         if let Some(u) = var("LOVECODE_URL") {
-            c.cloud_url = u;
+            self.cloud_url = u;
         }
-        c
     }
 
     /// Changes what is saved, starting from what is there now: more than one
@@ -154,6 +159,7 @@ impl Config {
         };
         f(&mut c);
         c.save()?;
+        c.shell();
         Ok(c)
     }
 

@@ -9,23 +9,11 @@ import { api } from '@/lib/api'
 import { diffLines, splitDiff, type DiffLine } from '@/lib/diff'
 import type { Message } from '@/lib/queries'
 import { ReviewLink } from './review-link'
+import { changesQuery, type Changes } from './changes'
 import { lastSummary, lastTest } from './reply'
 import { threadCommentsQuery } from './delta/api'
 import { LineThread } from './delta/comments'
 import { focusNow } from './delta/use-thread'
-
-export interface Changes {
-  repo: boolean
-  diff: string
-  truncated?: boolean
-  untracked: string[]
-}
-
-export const changesQuery = (id: string, enabled = true) => ({
-  queryKey: ['changes', id] as const,
-  queryFn: () => api<Changes>(`/agent/conversations/${id}/changes`),
-  enabled,
-})
 
 interface FileEntry {
   path: string
