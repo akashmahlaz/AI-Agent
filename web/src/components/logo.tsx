@@ -1,14 +1,14 @@
-/** The product mark: a rounded square in the sunrise colours. */
+/** The product mark: the code heart, rows of code that make a heart. Small sizes use the simpler drawing. */
 export function Logo({ size = 22, className = '' }: { size?: number; className?: string }) {
   return (
-    <span
-      className={className}
+    <img
+      src={size <= 28 ? '/brand/lovecode-icon-s.svg' : '/brand/lovecode-icon-m.svg'}
+      width={size}
+      height={size}
+      alt=""
       aria-hidden="true"
-      style={{
-        display: 'inline-block', width: size, height: size, borderRadius: size * 0.3, flex: 'none',
-        background: 'conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c)',
-        boxShadow: `inset 0 0 0 ${size * 0.22}px #fff6`,
-      }}
+      className={className}
+      style={{ display: 'inline-block', flex: 'none' }}
     />
   )
 }

@@ -89,15 +89,15 @@ export function Body({ t, children }: { t: Theme; children: ReactNode }) {
   )
 }
 
-/** The product's mark: a small rounded square of the sunrise colours. */
-export function Mark({ size = 20, radius = 6, ring = 4.5 }: { size?: number; radius?: number; ring?: number }) {
+/** The product's mark: the code heart, as a PNG because mail apps don't show SVG. */
+export function Mark({ size = 20 }: { size?: number }) {
   return (
-    <span
-      style={{
-        display: 'inline-block', width: size, height: size, borderRadius: radius, verticalAlign: 'middle',
-        backgroundColor: '#ff8a5c', backgroundImage: 'conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c)',
-        boxShadow: `inset 0 0 0 ${ring}px #fff6`,
-      }}
+    <img
+      src="https://lovecode.in/brand/lovecode-icon-64.png"
+      width={size}
+      height={size}
+      alt="lovecode"
+      style={{ display: 'inline-block', width: size, height: size, border: 0, verticalAlign: 'middle' }}
     />
   )
 }

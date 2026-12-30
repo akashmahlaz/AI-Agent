@@ -68,9 +68,9 @@ pub(super) fn page(subject: &str, preview: &str, inner: &str) -> String {
     )
 }
 
-/// The product's mark, a small rounded square of the sunrise colours.
+/// The product's mark, the code heart, as a PNG because mail apps don't show SVG.
 fn mark() -> String {
-    "<span style=\"display:inline-block;width:20px;height:20px;border-radius:6px;vertical-align:middle;background-color:#ff8a5c;background-image:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c);box-shadow:inset 0 0 0 4.5px #fff6\"></span>".into()
+    "<img src=\"https://lovecode.in/brand/lovecode-icon-64.png\" width=\"20\" height=\"20\" alt=\"lovecode\" style=\"display:inline-block;width:20px;height:20px;border:0;vertical-align:middle\">".into()
 }
 
 /// The logo line above the card, with the workspace on the right.

@@ -59,7 +59,7 @@
 .lcw .brand:not(:where(.kit *)) { display: flex; align-items: center; gap: 9px; padding: 6px 8px 12px; font: 600 16px var(--sans); letter-spacing: -.02em; }
 
 .lcw .brand a:not(:where(.kit *)) { display: contents; color: inherit; }
-.lcw .mark:not(:where(.kit *)) { width: 20px; height: 20px; border-radius: 6px; background: conic-gradient(from 200deg, #ff8a5c, #ff5c8a, #7a8cff, #ffb35c, #ff8a5c); box-shadow: inset 0 0 0 4.5px #fff6; flex: none; }
+.lcw .mark:not(:where(.kit *)) { width: 20px; height: 20px; border-radius: 6px; background:url(/brand/lovecode-icon-s.svg) center/100% 100% no-repeat; flex: none; }
 .lcw .brand .x:not(:where(.kit *)) { margin-left: auto; color: var(--faint); display: grid; }
 .lcw .brand .x:hover:not(:where(.kit *)) { color: var(--ink); }
 .lcw .newtask:not(:where(.kit *)) { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--line2); box-shadow: 0 1px 2px #0000000a; font-weight: 500; }
