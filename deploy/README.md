@@ -1,7 +1,7 @@
 # Running lovecode
 
-Every push to `main` is checked, built into one image, started once in CI, and
-then put on the server by `.github/workflows/web.yml`. If the new image doesn't
+Every push to `main` is checked, built into one image and started once in CI by
+`.github/workflows/web.yml`. With `DEPLOY_HOST` set it is then put on your server. If the new image doesn't
 answer within three minutes, the server goes back to the one before.
 
 ## The server, once
@@ -34,6 +34,18 @@ Under Settings > Secrets and variables > Actions:
 | Secret | `DEPLOY_KNOWN_HOSTS` | What `ssh-keyscan your-server` prints; check it is your server's |
 
 Actions must be on: Settings > Actions > General.
+
+## The first admin
+
+Who runs the platform is a role in the database: `users.role = 'admin'`. Sign up,
+confirm your email, then on the server:
+
+```sh
+docker compose exec app server make-admin you@your-domain
+```
+
+Admins get the Console: people, plans, coupons, model providers and lovecode's
+own models. They can make other people admins there.
 
 ## PayPal, once
 

@@ -42,6 +42,11 @@ fn main() -> Result<()> {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         return rt.block_on(http::dev_account::cli());
     }
+    // The first admin of a new installation (http/make_admin.rs).
+    if args.get(1).map(String::as_str) == Some("make-admin") {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        return rt.block_on(http::make_admin::cli(&args[2..]));
+    }
     serve()
 }
 

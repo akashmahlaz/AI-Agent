@@ -3,8 +3,8 @@
 //!
 //! Only an account whose `users.role` is `admin` gets in, signed in with a
 //! session (an API token never does), and every change is in the audit log.
-//! `LOVECODE_ADMIN_EMAILS` (comma-separated) names accounts that are always
-//! admins, once their email address is confirmed.
+//! Admins make other admins on the People page; the first one is made with
+//! `server make-admin <email>` (make_admin.rs).
 
 use axum::{
     Json, Router,
@@ -35,32 +35,6 @@ async fn admin(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
     let ok: bool = sqlx::query_scalar("select role = 'admin' and email_verified_at is not null and suspended_at is null from users where id = $1").bind(auth.user_id).fetch_one(&state.db).await?;
     // The same answer as for a page that isn't there.
     if ok { Ok(auth.user_id) } else { Err(AppError::NotFound("no such page".into())) }
-}
-
-/// Makes the accounts in `LOVECODE_ADMIN_EMAILS` admins.
-pub async fn seed(db: &sqlx::PgPool, emails: &str) -> AppResult<u64> {
-    let list: Vec<String> = emails.split(',').map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()).collect();
-    if list.is_empty() {
-        return Ok(0);
-    }
-    Ok(sqlx::query("update users set role = 'admin' where lower(email) = any($1) and email_verified_at is not null and role <> 'admin'").bind(&list).execute(db).await?.rows_affected())
-}
-
-pub fn spawn_jobs(state: AppState) {
-    let emails = std::env::var("LOVECODE_ADMIN_EMAILS").unwrap_or_default();
-    if emails.trim().is_empty() {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            match seed(&state.db, &emails).await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!(n, "accounts made platform admins"),
-                Err(e) => tracing::warn!("platform admins couldn't be set: {e}"),
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-        }
-    });
 }
 
 // ---------------------------------------------------------------------------

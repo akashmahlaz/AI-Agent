@@ -1,5 +1,6 @@
 //! Single sign-on (sso.html → /admin/sso): email domains verified by a DNS
-//! TXT record, and each workspace's own OpenID Connect sign-in.
+//! TXT record, and each workspace's own OpenID Connect or SAML sign-in (the
+//! latter's own steps are in sso_saml.rs).
 //!
 //! A domain is verified when its `_lovecode-challenge` TXT record holds the
 //! workspace's value. We ask eight public resolvers directly over DNS
@@ -37,6 +38,7 @@ use uuid::Uuid;
 use super::{
     audit::{self, Audit},
     perm::{self, Perm},
+    sso_saml,
 };
 use crate::{
     http::error::{AppError, AppResult},
@@ -56,9 +58,12 @@ pub fn routes() -> Router<AppState> {
         .route("/workspaces/{id}/domains/{did}/check", post(check_domain))
         .route("/sso/{slug}/oidc/start", get(start))
         .route("/sso/{slug}/oidc/callback", get(callback))
+        .route("/sso/{slug}/saml/start", get(start))
+        .route("/sso/{slug}/saml/metadata", get(sso_saml::metadata))
+        .route("/sso/{slug}/saml/acs", post(sso_saml::acs))
 }
 
-fn said(status: StatusCode, code: &'static str, message: impl Into<String>) -> AppError {
+pub(super) fn said(status: StatusCode, code: &'static str, message: impl Into<String>) -> AppError {
     AppError::Detail(status, code, message.into(), json!({}))
 }
 
@@ -354,7 +359,7 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap, Path(ws
     .bind(ws)
     .fetch_all(&state.db)
     .await?;
-    let conn = sqlx::query("select provider, protocol, issuer, client_id, secret_sealed is not null as secret_set, mapping, enabled, tested_at, test_claims, test_error, updated_at from sso_connections where workspace_id = $1")
+    let conn = sqlx::query("select provider, protocol, issuer, client_id, secret_sealed is not null as secret_set, mapping, enabled, tested_at, test_claims, test_error, updated_at, metadata, metadata_url, metadata_read_at from sso_connections where workspace_id = $1")
         .bind(ws)
         .fetch_optional(&state.db)
         .await?;
@@ -370,8 +375,14 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap, Path(ws
         .bind(ws)
         .fetch_one(&state.db)
         .await?;
+    let certificate_until = match &conn {
+        Some(c) => c.try_get::<Option<String>, _>("metadata")?.and_then(|m| sso_saml::read(&state, &slug, &m).ok()).and_then(|r| r.until),
+        None => None,
+    };
     Ok(Json(json!({
         "slug": slug,
+        "samlEntityId": sso_saml::entity_id(&state, &slug),
+        "samlAcs": sso_saml::acs_url(&state, &slug),
         "redirectUri": callback_url(&state, &slug),
         "signOutUri": format!("{}/login", state.config.web_origin.trim_end_matches('/')),
         "challenge": CHALLENGE,
@@ -389,6 +400,8 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap, Path(ws
                 "enabled": c.try_get::<bool, _>("enabled")?, "testedAt": c.try_get::<Option<DateTime<Utc>>, _>("tested_at")?,
                 "testClaims": c.try_get::<Option<Value>, _>("test_claims")?, "testError": c.try_get::<Option<String>, _>("test_error")?,
                 "updatedAt": c.try_get::<DateTime<Utc>, _>("updated_at")?,
+                "metadataUrl": c.try_get::<Option<String>, _>("metadata_url")?, "metadataReadAt": c.try_get::<Option<DateTime<Utc>>, _>("metadata_read_at")?,
+                "certificateUntil": certificate_until,
             }),
         },
         "signIns": {
@@ -396,7 +409,6 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap, Path(ws
             "people": signins.try_get::<i64, _>("people")?, "last": signins.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("last")?,
             "why": signins.try_get::<Option<String>, _>("why")?, "maxHours": signins.try_get::<Option<i32>, _>("max_hours")?,
         },
-        "left": { "saml": "not built: no maintained Rust SAML crate without native XML-signing libraries", "scim": "not built yet" },
     })))
 }
 
@@ -407,16 +419,23 @@ pub struct SaveConnection {
     provider: Option<String>,
     #[serde(default)]
     protocol: Option<String>,
+    #[serde(default)]
     issuer: String,
+    #[serde(default)]
     client_id: String,
     /// Left out: keep the saved one.
     client_secret: Option<String>,
     #[serde(default)]
     mapping: Option<Value>,
+    /// SAML: where the provider's metadata is, or the document itself.
+    #[serde(default)]
+    metadata_url: Option<String>,
+    #[serde(default)]
+    metadata: Option<String>,
 }
 
 /// Only https endpoints (tests also use a local provider).
-fn secure(u: &str) -> bool {
+pub(super) fn secure(u: &str) -> bool {
     u.starts_with("https://") || (cfg!(test) && u.starts_with("http://127.0.0.1:"))
 }
 
@@ -439,11 +458,52 @@ pub async fn discover(issuer: &str) -> AppResult<(String, String, String)> {
     }
 }
 
-/// PUT /workspaces/{id}/sso: saves the OpenID Connect setup after reading the issuer's discovery document.
+/// Saves a SAML setup after reading the provider's metadata.
+async fn save_saml(state: &AppState, headers: &HeaderMap, m: &perm::Member, ws: Uuid, b: SaveConnection) -> AppResult<Json<Value>> {
+    let url = b.metadata_url.as_deref().map(str::trim).filter(|u| !u.is_empty()).map(str::to_owned);
+    let slug: String = sqlx::query_scalar("select coalesce(slug, id::text) from workspaces where id = $1").bind(ws).fetch_one(&state.db).await?;
+    let xml = match (b.metadata.filter(|x| !x.trim().is_empty()), &url) {
+        (Some(x), _) => x,
+        (None, Some(u)) => sso_saml::fetch(u).await?,
+        // Nothing new: what was read before stays.
+        (None, None) => sqlx::query_scalar::<_, String>("select metadata from sso_connections where workspace_id = $1 and protocol = 'saml'")
+            .bind(ws)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| said(StatusCode::BAD_REQUEST, "incomplete", "Give the metadata URL, or upload the metadata file."))?,
+    };
+    let read = sso_saml::read(state, &slug, &xml)?;
+    let mapping = b.mapping.filter(Value::is_object).unwrap_or_else(|| json!({}));
+    let provider = b.provider.unwrap_or_else(|| "other".into());
+    sqlx::query(
+        "insert into sso_connections (workspace_id, provider, protocol, issuer, client_id, auth_url, token_url, userinfo_url, mapping, metadata, metadata_url, metadata_read_at)
+         values ($1, $2, 'saml', $3, '', $4, '', '', $5, $6, $7, now())
+         on conflict (workspace_id) do update set provider = excluded.provider, protocol = 'saml', issuer = excluded.issuer, client_id = '', secret_sealed = null,
+              auth_url = excluded.auth_url, token_url = '', userinfo_url = '', mapping = excluded.mapping, metadata = excluded.metadata, metadata_url = excluded.metadata_url,
+              metadata_read_at = now(), tested_at = null,
+              enabled = sso_connections.enabled and sso_connections.protocol = 'saml' and sso_connections.issuer = excluded.issuer, test_claims = null, test_error = null, updated_at = now()",
+    )
+    .bind(ws)
+    .bind(&provider)
+    .bind(&read.issuer)
+    .bind(&read.sign_in)
+    .bind(&mapping)
+    .bind(&xml)
+    .bind(&url)
+    .execute(&state.db)
+    .await?;
+    audit::write(&state.db, Audit::person(m.user_id, "sso.connection_saved").workspace(ws).after(json!({ "provider": provider, "protocol": "saml", "issuer": read.issuer })).req(headers)).await?;
+    Ok(Json(json!({ "ok": true, "issuer": read.issuer, "certificateUntil": read.until })))
+}
+
+/// PUT /workspaces/{id}/sso: saves the setup, after reading the issuer's
+/// discovery document or the SAML provider's metadata.
 pub async fn save_connection(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>, Json(b): Json<SaveConnection>) -> AppResult<Json<Value>> {
     let m = admin(&state, &headers, ws, true).await?;
-    if b.protocol.as_deref().is_some_and(|p| p != "oidc") {
-        return Err(said(StatusCode::BAD_REQUEST, "saml", "SAML isn't available yet. Use OpenID Connect."));
+    match b.protocol.as_deref() {
+        Some("saml") => return save_saml(&state, &headers, &m, ws, b).await,
+        None | Some("oidc") => {}
+        Some(_) => return Err(said(StatusCode::BAD_REQUEST, "protocol", "The protocol is saml or oidc.")),
     }
     let issuer = b.issuer.trim().trim_end_matches('/').to_owned();
     if !secure(&issuer) || b.client_id.trim().is_empty() {
@@ -460,7 +520,8 @@ pub async fn save_connection(State(state): State<AppState>, headers: HeaderMap, 
     sqlx::query(
         "insert into sso_connections (workspace_id, provider, issuer, client_id, secret_sealed, auth_url, token_url, userinfo_url, mapping)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         on conflict (workspace_id) do update set provider = excluded.provider, issuer = excluded.issuer, client_id = excluded.client_id,
+         on conflict (workspace_id) do update set provider = excluded.provider, protocol = 'oidc', issuer = excluded.issuer, client_id = excluded.client_id,
+              metadata = null, metadata_url = null, metadata_read_at = null, enabled = sso_connections.enabled and sso_connections.protocol = 'oidc',
               secret_sealed = coalesce(excluded.secret_sealed, sso_connections.secret_sealed), auth_url = excluded.auth_url, token_url = excluded.token_url,
               userinfo_url = excluded.userinfo_url, mapping = excluded.mapping, tested_at = null, test_claims = null, test_error = null, updated_at = now()",
     )
@@ -479,21 +540,23 @@ pub async fn save_connection(State(state): State<AppState>, headers: HeaderMap, 
     Ok(Json(json!({ "ok": true, "authorizationEndpoint": auth_url })))
 }
 
-struct Conn {
-    ws: Uuid,
-    slug: String,
+pub(super) struct Conn {
+    pub ws: Uuid,
+    pub slug: String,
+    pub saml: bool,
     client_id: String,
     secret: Option<String>,
     auth_url: String,
     token_url: String,
     userinfo_url: String,
-    mapping: Value,
+    pub mapping: Value,
     enabled: bool,
+    pub metadata: Option<String>,
 }
 
 async fn conn_by(state: &AppState, ws: Option<Uuid>, slug: Option<&str>) -> AppResult<Conn> {
     let r = sqlx::query(
-        "select w.id, coalesce(w.slug, w.id::text) as slug, c.client_id, c.secret_sealed, c.auth_url, c.token_url, c.userinfo_url, c.mapping, c.enabled
+        "select w.id, coalesce(w.slug, w.id::text) as slug, c.client_id, c.secret_sealed, c.auth_url, c.token_url, c.userinfo_url, c.mapping, c.enabled, c.protocol, c.metadata
            from sso_connections c join workspaces w on w.id = c.workspace_id where ($1::uuid is not null and w.id = $1) or ($2::text is not null and w.slug = $2)",
     )
     .bind(ws)
@@ -515,6 +578,8 @@ async fn conn_by(state: &AppState, ws: Option<Uuid>, slug: Option<&str>) -> AppR
         userinfo_url: r.try_get("userinfo_url")?,
         mapping: r.try_get("mapping")?,
         enabled: r.try_get("enabled")?,
+        saml: r.try_get::<String, _>("protocol")? == "saml",
+        metadata: r.try_get("metadata")?,
     })
 }
 
@@ -525,16 +590,22 @@ async fn authorize_url(state: &AppState, c: &Conn, test_by: Option<Uuid>) -> App
 
 /// [`authorize_url`], remembering the invite link it started from.
 async fn authorize_url_for(state: &AppState, c: &Conn, test_by: Option<Uuid>, invite: Option<&str>) -> AppResult<String> {
-    let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
     let state_value = super::workspaces::random_token()?;
+    let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
+    // SAML keeps its request's id where OpenID Connect keeps the verifier:
+    // the answer has to name it.
+    let saml = if c.saml { Some(sso_saml::request(state, c, &state_value)?) } else { None };
     sqlx::query("insert into sso_states (state_hash, workspace_id, verifier, test_by, expires_at, invite) values ($1, $2, $3, $4, now() + interval '10 minutes', $5)")
         .bind(super::workspaces::hash_token(&state_value))
         .bind(c.ws)
-        .bind(verifier.secret())
+        .bind(saml.as_ref().map_or(verifier.secret().as_str(), |s| s.1.as_str()))
         .bind(test_by)
         .bind(invite)
         .execute(&state.db)
         .await?;
+    if let Some((url, _)) = saml {
+        return Ok(url);
+    }
     let bad = |_| AppError::Internal("the saved endpoints aren't valid URLs".into());
     let mut client = BasicClient::new(ClientId::new(c.client_id.clone()))
         .set_auth_uri(AuthUrl::new(c.auth_url.clone()).map_err(bad)?)
@@ -598,7 +669,7 @@ async fn failed_invite(state: &AppState, ws: Uuid, token: &str, why: String) -> 
     let at = chrono::Utc::now();
     audit::write_logged(&state.db, Audit::system("sso.sign_in_failed").workspace(ws).failed().after(json!({ "why": why, "reference": reference, "from": "invite" }))).await;
     let q = url::form_urlencoded::Serializer::new(String::new()).append_pair("sso", "failed").append_pair("why", &why).append_pair("ref", &reference).append_pair("at", &at.to_rfc3339()).finish();
-    Redirect::temporary(&format!("{web}/invite/{token}?{q}"))
+    Redirect::to(&format!("{web}/invite/{token}?{q}"))
 }
 
 #[derive(Deserialize)]
@@ -619,46 +690,67 @@ async fn failed(state: &AppState, ws: Uuid, test: bool, why: String) -> Redirect
     let web = state.config.web_origin.trim_end_matches('/').to_owned();
     if test {
         let _ = sqlx::query("update sso_connections set test_error = $2, test_claims = null where workspace_id = $1").bind(ws).bind(&why).execute(&state.db).await;
-        return Redirect::temporary(&format!("{web}/admin/sso?test=failed#connect"));
+        return Redirect::to(&format!("{web}/admin/sso?test=failed#connect"));
     }
     audit::write_logged(&state.db, Audit::system("sso.sign_in_failed").workspace(ws).failed().after(json!({ "why": why }))).await;
-    Redirect::temporary(&format!("{web}/login?sso=error"))
+    Redirect::to(&format!("{web}/login?sso=error"))
 }
 
 /// How a round trip with the provider ended.
-enum Done {
+pub(super) enum Done {
     /// An admin's test: the claims are saved for the page.
     Tested,
     /// Someone signed in: the web app's landing link.
     Session(String),
 }
 
-/// GET /sso/{slug}/oidc/callback
-pub async fn callback(State(state): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, Query(q): Query<CallbackQuery>) -> AppResult<Redirect> {
-    let web = state.config.web_origin.trim_end_matches('/').to_owned();
-    let to_login = |why: &str| Redirect::temporary(&format!("{web}/login?sso={why}"));
-    let Some(sv) = q.state.as_deref() else { return Ok(to_login("error")) };
-    // The state is single use: taking it out is the check.
+/// A sign-in on its way back.
+pub(super) struct Trip {
+    pub conn: Conn,
+    pub verifier: String,
+    pub test_by: Option<Uuid>,
+    invite: Option<String>,
+}
+
+/// The trip a state value stands for. It is single use: taking it out is the
+/// check. None: it is unknown, over, or another connection's.
+pub(super) async fn take_state(state: &AppState, value: Option<&str>, slug: &str, protocol: &str) -> AppResult<Option<Trip>> {
+    let Some(value) = value else { return Ok(None) };
     let st = sqlx::query("delete from sso_states where state_hash = $1 and expires_at > now() returning workspace_id, verifier, test_by, invite")
-        .bind(super::workspaces::hash_token(sv))
+        .bind(super::workspaces::hash_token(value))
         .fetch_optional(&state.db)
         .await?;
-    let Some(st) = st else { return Ok(to_login("expired")) };
-    let c = conn_by(&state, Some(st.try_get("workspace_id")?), None).await?;
-    if c.slug != slug {
-        return Ok(to_login("error"));
-    }
+    let Some(st) = st else { return Ok(None) };
+    let conn = conn_by(state, Some(st.try_get("workspace_id")?), None).await?;
     let test_by: Option<Uuid> = st.try_get("test_by")?;
-    let invite: Option<String> = st.try_get("invite")?;
-    let verifier: String = st.try_get("verifier")?;
-    Ok(match (finish(&state, &headers, &c, verifier, q, test_by).await?, invite) {
-        (Ok(Done::Tested), _) => Redirect::temporary(&format!("{web}/admin/sso?test=ok#connect")),
+    // Turned off, or set up anew, while someone was away.
+    if conn.slug != slug || conn.saml != (protocol == "saml") || (test_by.is_none() && !conn.enabled) {
+        return Ok(None);
+    }
+    Ok(Some(Trip { conn, verifier: st.try_get("verifier")?, test_by, invite: st.try_get("invite")? }))
+}
+
+/// Where a finished trip goes.
+pub(super) async fn land(state: &AppState, trip: Trip, ended: Result<Done, String>) -> AppResult<Redirect> {
+    let web = state.config.web_origin.trim_end_matches('/').to_owned();
+    let ws = trip.conn.ws;
+    Ok(match (ended, trip.invite) {
+        (Ok(Done::Tested), _) => Redirect::to(&format!("{web}/admin/sso?test=ok#connect")),
         // Back to the invite, signed in, where joining finishes.
-        (Ok(Done::Session(url)), Some(token)) => Redirect::temporary(&format!("{url}&next={}", urlencoding::encode(&format!("/invite/{token}?sso=ok")))),
-        (Ok(Done::Session(url)), None) => Redirect::temporary(&url),
-        (Err(why), Some(token)) if test_by.is_none() => failed_invite(&state, c.ws, &token, why).await,
-        (Err(why), _) => failed(&state, c.ws, test_by.is_some(), why).await,
+        (Ok(Done::Session(url)), Some(token)) => Redirect::to(&format!("{url}&next={}", urlencoding::encode(&format!("/invite/{token}?sso=ok")))),
+        (Ok(Done::Session(url)), None) => Redirect::to(&url),
+        (Err(why), Some(token)) if trip.test_by.is_none() => failed_invite(state, ws, &token, why).await,
+        (Err(why), _) => failed(state, ws, trip.test_by.is_some(), why).await,
     })
+}
+
+/// GET /sso/{slug}/oidc/callback
+pub async fn callback(State(state): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, Query(q): Query<CallbackQuery>) -> AppResult<Redirect> {
+    let Some(trip) = take_state(&state, q.state.as_deref(), &slug, "oidc").await? else {
+        return Ok(Redirect::to(&format!("{}/login?sso=expired", state.config.web_origin.trim_end_matches('/'))));
+    };
+    let ended = finish(&state, &headers, &trip.conn, trip.verifier.clone(), q, trip.test_by).await?;
+    land(&state, trip, ended).await
 }
 
 /// The code exchange, the claims and the checks on them. Err: why the
@@ -689,20 +781,27 @@ async fn finish(state: &AppState, headers: &HeaderMap, c: &Conn, verifier: Strin
     };
     let field = |k: &str| c.mapping[k].as_str().unwrap_or(k).to_owned();
     let email = claim(&claims, &field("email")).and_then(Value::as_str).map(|s| s.trim().to_lowercase());
+    if test_by.is_none() && claims.get("email_verified").and_then(Value::as_bool) == Some(false) {
+        return Ok(Err(format!("{} isn't verified at the provider.", email.unwrap_or_default())));
+    }
+    let name = claim(&claims, &field("name")).and_then(Value::as_str).map(str::to_owned);
+    admit(state, headers, c, claims, email, name, test_by).await
+}
+
+/// What the provider vouched for, against what this workspace knows: a test
+/// saves the claims, a member gets a session. Err: why not.
+pub(super) async fn admit(state: &AppState, headers: &HeaderMap, c: &Conn, claims: Value, email: Option<String>, name: Option<String>, test_by: Option<Uuid>) -> AppResult<Result<Done, String>> {
     if let Some(admin_id) = test_by {
         sqlx::query("update sso_connections set tested_at = now(), test_claims = $2, test_error = $3 where workspace_id = $1")
             .bind(c.ws)
             .bind(&claims)
-            .bind(email.is_none().then(|| format!("No {} claim came back; check the attribute map.", field("email"))))
+            .bind(email.is_none().then(|| "No email address came back; check what the provider sends.".to_owned()))
             .execute(&state.db)
             .await?;
         audit::write(&state.db, Audit::person(admin_id, "sso.tested").workspace(c.ws).after(json!({ "email": email })).req(headers)).await?;
         return Ok(Ok(Done::Tested));
     }
     let Some(email) = email else { return Ok(Err("No email claim came back.".into())) };
-    if claims.get("email_verified").and_then(Value::as_bool) == Some(false) {
-        return Ok(Err(format!("{email} isn't verified at the provider.")));
-    }
     let domain = email.rsplit('@').next().unwrap_or_default().to_owned();
     let row = sqlx::query(
         "select exists (select 1 from workspace_domains where workspace_id = $1 and domain = $2 and verified_at is not null) as domain_ok,
@@ -720,7 +819,6 @@ async fn finish(state: &AppState, headers: &HeaderMap, c: &Conn, verifier: Strin
     if !row.try_get::<bool, _>("known")? {
         return Ok(Err(format!("{email} isn't a member of this workspace yet.")));
     }
-    let name = claim(&claims, &field("name")).and_then(Value::as_str).map(str::to_owned);
     Ok(Ok(Done::Session(super::auth::sso_session(state, headers, &email, name.as_deref(), c.ws).await?)))
 }
 
@@ -768,6 +866,9 @@ pub fn spawn_jobs(state: AppState) {
                 if let Err(err) = run_check(&state, id).await {
                     tracing::debug!("domain re-check: {err}");
                 }
+            }
+            if let Err(err) = sso_saml::refresh(&state).await {
+                tracing::warn!("SAML metadata: {err}");
             }
             let _ = sqlx::query("delete from sso_states where expires_at < now()").execute(&state.db).await;
         }

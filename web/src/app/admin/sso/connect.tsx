@@ -11,7 +11,7 @@ import { cx } from '@/app/ui-kit/cx'
 import { CLIENT_ID, PROV, PROV_IDS, spValues, type ProvId, type Proto } from './sso.data'
 import { CopyField, useTimers } from './parts'
 import { errText } from '@/app/org/api'
-import { ssoApi, useLiveSso } from './sso.api'
+import { connMeta, ssoApi, useLiveSso } from './sso.api'
 import { Arrow, Ok, Person, ProvLogo, Rich, Tick, Warn } from './icons'
 
 /** The provider in use, once connected. */
@@ -58,8 +58,11 @@ export function Connect({
   const [prov, setProv] = useState<ProvId>(() => (lc && PROV_IDS.includes(lc.provider as ProvId) ? (lc.provider as ProvId) : 'okta'))
   const [configured, setConfigured] = useState(!!conn)
   // Live: the saved setup (the secret is never sent back; empty keeps it).
-  const [fields, setFields] = useState<Fields>(() => (live ? { meta: '', cid: lc?.clientId ?? '', sec: '', iss: lc?.issuer ?? '' } : fieldsFor('okta', !!conn)))
+  const [fields, setFields] = useState<Fields>(() => (live ? { meta: lc?.metadataUrl ?? '', cid: lc?.clientId ?? '', sec: '', iss: lc?.protocol === 'oidc' ? lc.issuer : '' } : fieldsFor('okta', !!conn)))
   const [metaRead, setMetaRead] = useState(false)
+  /** A metadata file someone picked, in place of an address. */
+  const [file, setFile] = useState<{ name: string; text: string } | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
   const [bad, setBad] = useState<keyof Fields | null>(null)
   const [wizard, setWizard] = useState(wizard0)
   /** Bumped whenever the setup redraws, which resets the round trip. */
@@ -73,7 +76,8 @@ export function Connect({
   const p = PROV[prov]
   const pn = prov === 'other' ? 'your provider' : p.n
   const hopName = prov === 'other' ? 'Your provider' : p.n.replace('Microsoft ', '')
-  const filled = isFilled(proto, fields) || (!!lc?.secretSet && proto === 'oidc' && !!fields.cid.trim() && /^https:\/\/\S+/.test(fields.iss))
+  const savedSaml = proto === 'saml' && lc?.protocol === 'saml' && fields.meta === (lc.metadataUrl ?? '')
+  const filled = isFilled(proto, fields) || (proto === 'saml' && !!file) || savedSaml || (!!lc?.secretSet && proto === 'oidc' && !!fields.cid.trim() && /^https:\/\/\S+/.test(fields.iss))
   const user = getUser()
 
   /** The design's drawWizard after a provider or protocol change: start the setup over. */
@@ -81,6 +85,7 @@ export function Connect({
     setConfigured(false)
     setFields(fieldsFor(nextProv, false))
     setMetaRead(false)
+    setFile(null)
     setBad(null)
     setTripKey((k) => k + 1)
   }
@@ -103,7 +108,7 @@ export function Connect({
         () => {
           live.refresh()
           setConfigured(true)
-          setConn({ prov, meta: 'OpenID Connect · ' + fields.iss })
+          setConn({ prov, meta: lc ? connMeta(lc) : '' })
           setWizard(false)
           toast(p.n + ' sign-in is on. Password and GitHub still work until you enforce it.')
         },
@@ -238,7 +243,12 @@ export function Connect({
               ))}
             </ol>
             <div className="kv">
-              {(live && proto === 'oidc' ? ([['Sign-in redirect URI', live.data.redirectUri], ['Sign-out redirect URI', live.data.signOutUri]] as [string, string][]) : spValues(proto)).map(([k, v]) => (
+              {(live
+                ? ((proto === 'oidc'
+                    ? [['Sign-in redirect URI', live.data.redirectUri], ['Sign-out redirect URI', live.data.signOutUri]]
+                    : [['Single sign-on URL', live.data.samlAcs], ['Audience (Entity ID)', live.data.samlEntityId], ['Our metadata', live.data.samlEntityId + '/saml/metadata']]) as [string, string][])
+                : spValues(proto)
+              ).map(([k, v]) => (
                 <Kv key={k} k={k} v={v} />
               ))}
             </div>
@@ -257,9 +267,34 @@ export function Connect({
               {proto === 'saml' ? (
                 <div className="fld" style={{ gridColumn: '1/-1' }}>
                   <label htmlFor="fMeta">Metadata URL</label>
-                  <input ref={refs.meta} className={inp('meta')} id="fMeta" placeholder={'https://\u2026/metadata'} autoComplete="off" value={fields.meta} onChange={(e) => edit('meta', e.target.value)} />
+                  <input ref={refs.meta} className={inp('meta')} id="fMeta" placeholder={'https://\u2026/metadata'} autoComplete="off" value={fields.meta} onChange={(e) => { setFile(null); edit('meta', e.target.value) }} />
+                  {live && (
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      hidden
+                      accept=".xml,application/xml,text/xml"
+                      aria-label="Metadata file"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0]
+                        e.target.value = ''
+                        if (!f) return
+                        if (f.size > 1024 * 1024) return toast('That file is too large to be one provider’s metadata.')
+                        f.text().then((text) => {
+                          setConfigured(false)
+                          setBad(null)
+                          setFields((x) => ({ ...x, meta: '' }))
+                          setFile({ name: f.name, text })
+                        })
+                      }}
+                    />
+                  )}
                   <span className="hint">
-                    {metaRead ? (
+                    {file ? (
+                      file.name + ' is ready. Run the test to use it.'
+                    ) : savedSaml && lc?.certificateUntil ? (
+                      'Saved. The signing certificate is valid until ' + new Date(lc.certificateUntil).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                    ) : metaRead ? (
                       'Read kirana-idp-metadata.xml · certificate valid until Aug 14, 2027'
                     ) : (
                       <>
@@ -268,6 +303,7 @@ export function Connect({
                           type="button"
                           style={{ textDecoration: 'underline', textUnderlineOffset: 3, color: 'var(--soft)' }}
                           onClick={() => {
+                            if (live) return fileRef.current?.click()
                             setFields((f) => ({ ...f, meta: p.meta || 'https://idp.kirana.example/metadata.xml' }))
                             setMetaRead(true)
                           }}
@@ -343,8 +379,8 @@ export function Connect({
               live={
                 live
                   ? async () => {
-                      if (proto !== 'oidc') throw new Error('SAML isn’t available yet. Use OpenID Connect.')
-                      await ssoApi.save(live.ws, { provider: prov, issuer: fields.iss.trim(), clientId: fields.cid.trim(), clientSecret: fields.sec.trim() || undefined })
+                      if (proto === 'saml') await ssoApi.save(live.ws, { protocol: 'saml', provider: prov, metadataUrl: fields.meta.trim() || undefined, metadata: file?.text })
+                      else await ssoApi.save(live.ws, { protocol: 'oidc', provider: prov, issuer: fields.iss.trim(), clientId: fields.cid.trim(), clientSecret: fields.sec.trim() || undefined })
                       return (await ssoApi.test(live.ws)).url
                     }
                   : undefined

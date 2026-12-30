@@ -167,6 +167,9 @@ pub fn scope_for(method: &Method, path: &str) -> Option<&'static str> {
         "/agent/conversations/{id}/messages" if post => "comment",
         "/admin/usage" if get => "usage",
         // The public API. Pull requests stay a person's step.
+        // lovecode's own models, for love in the terminal.
+        "/v1/models" if get => "start",
+        "/v1/chat/completions" if post => "start",
         "/v1/tasks" if post => "start",
         "/v1/tasks/{id}" | "/v1/tasks/{id}/events" if get => "read",
         "/v1/tasks/{id}" if method == Method::DELETE => "start",

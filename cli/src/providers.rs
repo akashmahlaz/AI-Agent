@@ -24,6 +24,8 @@ pub enum How {
     Local,
     /// An address of the person's own.
     Own,
+    /// lovecode's own models, with the person's sign-in there.
+    Cloud,
 }
 
 pub struct Provider {
@@ -43,7 +45,11 @@ const fn keyed(id: &'static str, name: &'static str, base: &'static str, keys: &
     Provider { id, name, how: How::Key, base, keys, mark, shell }
 }
 
-pub static PROVIDERS: [Provider; 17] = [
+/// lovecode itself, as a provider.
+pub const CLOUD: &str = "lovecode";
+
+pub static PROVIDERS: [Provider; 18] = [
+    Provider { how: How::Cloud, ..keyed(CLOUD, "lovecode", "", "", "", "") },
     Provider { how: How::Browser, ..keyed("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "https://openrouter.ai/keys", "sk-or-", "OPENROUTER_API_KEY") },
     Provider { ..keyed("anthropic", "Anthropic", "https://api.anthropic.com/v1", "https://platform.claude.com/settings/keys", "sk-ant-", "ANTHROPIC_API_KEY") },
     Provider { ..keyed("openai", "OpenAI", "https://api.openai.com/v1", "https://platform.openai.com/api-keys", "sk-", "OPENAI_API_KEY") },
@@ -91,6 +97,7 @@ impl Provider {
             How::Browser => "with a key, or in your browser",
             How::Key => "with your own key",
             How::Local => "on this computer, no key",
+            How::Cloud => "with your lovecode account, no key",
             How::Own => "a company gateway, or a server of yours",
         }
     }
@@ -117,6 +124,8 @@ pub struct Model {
     pub tools: bool,
     /// Its size on the disk, for one that runs here.
     pub size: Option<u64>,
+    /// How many tokens it takes at once, where its provider says.
+    pub context: Option<usize>,
 }
 
 /// A model's id as a name: `gpt-6.2-sol` is GPT-6.2 Sol.
@@ -177,9 +186,12 @@ fn listed(provider: &'static str, v: &Value) -> Vec<Model> {
             }
             // OpenRouter says which of them can call tools.
             let tools = m["supported_parameters"].as_array().is_none_or(|p| p.iter().any(|p| p == "tools"));
+            // Only lovecode's own say it in a way to rely on; for the others the
+            // engine has numbers of its own.
+            let context = m["context_length"].as_u64().filter(|c| provider == CLOUD && *c >= 4_096).map(|c| c as usize);
             let named = [text(m, "display_name"), if provider == "openrouter" { text(m, "name") } else { String::new() }].into_iter().find(|n| !n.is_empty());
             let name = named.map_or_else(|| pretty(&id), |n| short(&n));
-            Some((m["created"].as_i64().unwrap_or(0), Model { provider, id, name, tools, size: None }))
+            Some((m["created"].as_i64().unwrap_or(0), Model { provider, id, name, tools, size: None, context }))
         })
         .collect();
     if provider == "openai" {
@@ -202,6 +214,8 @@ pub fn best(all: &[Model]) -> Option<&Model> {
         "deepseek" => &["deepseek-chat"],
         "mistral" => &["devstral", "mistral-large", "codestral"],
         "groq" => &["openai/gpt-oss-120b", "moonshotai", "llama"],
+        // They come with the usual one first.
+        CLOUD => &[],
         "ollama" | "lmstudio" => &["qwen3-coder", "gpt-oss", "devstral", "qwen"],
         _ => &["coder", "qwen3", "kimi", "deepseek"],
     };
@@ -277,7 +291,7 @@ pub async fn here(p: &'static Provider) -> Option<Vec<Model>> {
     let soon = Duration::from_secs(2);
     if p.id == "lmstudio" {
         let v: Value = http.get(format!("{root}/api/v0/models")).timeout(soon).send().await.ok()?.json().await.ok()?;
-        return Some(v["data"].as_array()?.iter().filter(|m| m["type"] != "embeddings").filter_map(|m| m["id"].as_str()).map(|id| Model { provider: p.id, id: id.to_owned(), name: pretty(id), tools: true, size: None }).collect());
+        return Some(v["data"].as_array()?.iter().filter(|m| m["type"] != "embeddings").filter_map(|m| m["id"].as_str()).map(|id| Model { provider: p.id, id: id.to_owned(), name: pretty(id), tools: true, size: None, context: None }).collect());
     }
     let v: Value = http.get(format!("{root}/api/tags")).timeout(soon).send().await.ok()?.json().await.ok()?;
     let found: Vec<(String, u64)> = v["models"].as_array()?.iter().filter_map(|m| Some((m["name"].as_str()?.to_owned(), m["size"].as_u64().unwrap_or(0)))).filter(|m| writes(&m.0)).collect();
@@ -290,7 +304,7 @@ pub async fn here(p: &'static Provider) -> Option<Vec<Model>> {
                 Err(_) => Value::Null,
             };
             let tools = v["capabilities"].as_array().is_none_or(|c| c.iter().any(|c| c == "tools"));
-            Model { provider: p.id, name: pretty(&id), id, tools, size: Some(size).filter(|s| *s > 0) }
+            Model { provider: p.id, name: pretty(&id), id, tools, size: Some(size).filter(|s| *s > 0), context: None }
         }
     }))
     .buffered(8)

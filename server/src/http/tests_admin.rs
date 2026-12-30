@@ -912,3 +912,138 @@ async fn oidc_test_sign_in_shows_claims_then_members_sign_in() {
     let did: Uuid = d["id"].as_str().unwrap().parse().unwrap();
     assert!(sso::remove_domain(State(st.clone()), h(&owner.token), Path((ws, did))).await.is_err());
 }
+
+// ---------------------------------------------------------------------------
+// SAML
+// ---------------------------------------------------------------------------
+
+/// A made-up identity provider: its keys, and its metadata.
+struct SamlIdp {
+    idp: samael::idp::IdentityProvider,
+    issuer: String,
+}
+
+impl SamlIdp {
+    fn new(issuer: &str) -> Self {
+        use samael::crypto::{CertificateParams, KeySpec, PrivateKey};
+        let key = PrivateKey::generate(KeySpec::EcP256).unwrap();
+        SamlIdp { idp: samael::idp::IdentityProvider::with_self_signed(key, &CertificateParams::new("idp", 30)).unwrap(), issuer: issuer.into() }
+    }
+    fn metadata(&self) -> String {
+        format!(
+            r#"<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="{}"><md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><md:KeyDescriptor use="signing"><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:X509Data><ds:X509Certificate>{}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor><md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://idp.example/sso"/></md:IDPSSODescriptor></md:EntityDescriptor>"#,
+            self.issuer,
+            self.idp.certificate().to_base64()
+        )
+    }
+    /// The signed answer to a request, as XML.
+    fn answer(&self, o: &serde_json::Value, request: &str, who: &str) -> String {
+        let mut p = samael::idp::AuthnResponseParams::new(&self.issuer, o["samlEntityId"].as_str().unwrap(), o["samlAcs"].as_str().unwrap(), who);
+        p.in_response_to = Some(request);
+        p.signing = samael::idp::ResponseSigning::Assertion;
+        self.idp.sign_authn_response(&p).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn saml_signs_members_in_and_takes_no_other_answer() {
+    use base64ct::{Base64, Encoding};
+    let st = st!();
+    let (ws, _group, _owner, admin, member) = crew(&st).await;
+    let domain = format!("saml-{}.example", Uuid::now_v7().simple());
+    let who = format!("meera@{domain}");
+    sqlx::query("update users set email = $2 where id = $1").bind(member.id).bind(&who).execute(&st.db).await.unwrap();
+    sqlx::query("insert into workspace_domains (id, workspace_id, domain, token, verified_at, created_by) values ($1, $2, $3, 't', now(), $4)").bind(Uuid::now_v7()).bind(ws).bind(&domain).bind(admin.id).execute(&st.db).await.unwrap();
+    let idp = SamlIdp::new("https://idp.example/meta");
+
+    // What isn't metadata is refused, and so is a member who isn't an admin.
+    let save = |token: String, v: serde_json::Value| sso::save_connection(State(st.clone()), h(&token), Path(ws), body(v));
+    assert!(save(admin.token.clone(), json!({ "protocol": "saml", "metadata": "<html/>" })).await.is_err());
+    assert!(save(admin.token.clone(), json!({ "protocol": "saml" })).await.is_err());
+    assert!(save(member.token.clone(), json!({ "protocol": "saml", "metadata": idp.metadata() })).await.is_err());
+    let Json(v) = save(admin.token.clone(), json!({ "protocol": "saml", "provider": "okta", "metadata": idp.metadata() })).await.unwrap();
+    assert_eq!(v["issuer"], "https://idp.example/meta");
+    let Json(o) = sso::overview(State(st.clone()), h(&admin.token), Path(ws)).await.unwrap();
+    assert_eq!(o["connection"]["protocol"], "saml");
+    assert!(o["connection"]["certificateUntil"].is_string());
+    let slug = o["slug"].as_str().unwrap().to_owned();
+
+    // Sends the answer back as the browser would; gives where it leads.
+    let back = |xml: String, relay: String| {
+        let (st, slug) = (st.clone(), slug.clone());
+        async move {
+            let form = serde_json::from_value(json!({ "SAMLResponse": Base64::encode_string(xml.as_bytes()), "RelayState": relay })).unwrap();
+            let r = super::sso_saml::acs(State(st), h("x"), Path(slug), axum::Form(form)).await.unwrap().into_response();
+            assert_eq!(r.status(), StatusCode::SEE_OTHER);
+            r.headers().get("location").unwrap().to_str().unwrap().to_owned()
+        }
+    };
+    // The one request on its way: its id, from the state it is kept with.
+    let sent = |url: String| {
+        let db = st.db.clone();
+        async move {
+            assert!(url.starts_with("https://idp.example/sso?") && url.contains("SAMLRequest="), "{url}");
+            let relay = url::Url::parse(&url).unwrap().query_pairs().find(|(k, _)| k == "RelayState").unwrap().1.into_owned();
+            let id: String = sqlx::query_scalar("select verifier from sso_states where state_hash = $1").bind(super::workspaces::hash_token(&relay)).fetch_one(&db).await.unwrap();
+            (relay, id)
+        }
+    };
+    let start = || async {
+        let r = sso::start(State(st.clone()), Path(slug.clone()), Query(serde_json::from_value(json!({})).unwrap())).await.unwrap().into_response();
+        sent(r.headers().get("location").unwrap().to_str().unwrap().to_owned()).await
+    };
+
+    // The admin's test, and then it can be turned on.
+    let Json(t) = sso::start_test(State(st.clone()), h(&admin.token), Path(ws)).await.unwrap();
+    let (relay, id) = sent(t["url"].as_str().unwrap().to_owned()).await;
+    let to = back(idp.answer(&o, &id, &who), relay).await;
+    assert!(to.contains("test=ok"), "{to}");
+    let Json(o2) = sso::overview(State(st.clone()), h(&admin.token), Path(ws)).await.unwrap();
+    assert_eq!(o2["connection"]["testClaims"]["NameID"], who.as_str());
+    sso::enable(State(st.clone()), h(&admin.token), Path(ws), Json(json!({ "enabled": true }))).await.unwrap();
+
+    // A member signs in, once.
+    let (relay, id) = start().await;
+    let xml = idp.answer(&o, &id, &who);
+    let to = back(xml.clone(), relay.clone()).await;
+    assert!(to.contains("/auth/callback?token="), "{to}");
+    assert!(back(xml.clone(), relay).await.contains("sso=expired"), "a used request opens nothing");
+    // The same answer doesn't fit another request.
+    let (relay, _) = start().await;
+    assert!(back(xml.clone(), relay).await.contains("sso=error"));
+
+    // Another key, the right name.
+    let (relay, id) = start().await;
+    assert!(back(SamlIdp::new("https://idp.example/meta").answer(&o, &id, &who), relay).await.contains("sso=error"));
+    // Someone else's address written over the signed one.
+    let (relay, id) = start().await;
+    let other = idp.answer(&o, &id, &format!("guest@{domain}"));
+    assert!(back(other.replace("guest@", "meera@"), relay).await.contains("sso=error"));
+    // A forged assertion in front of the signed one, which is still whole.
+    let (relay, id) = start().await;
+    let signed = idp.answer(&o, &id, &format!("guest@{domain}"));
+    let (from, till) = (signed.find("<saml2:Assertion").or_else(|| signed.find("<saml:Assertion")).unwrap(), signed.rfind("Assertion>").unwrap() + "Assertion>".len());
+    let mut forged = signed[from..till].replace("guest@", "meera@");
+    let (a, b) = (forged.find("<ds:Signature").unwrap(), forged.find("</ds:Signature>").unwrap() + "</ds:Signature>".len());
+    forged.replace_range(a..b, "");
+    let forged = forged.replacen("ID=\"", "ID=\"x", 1);
+    assert!(back(format!("{}{forged}{}", &signed[..from], &signed[from..]), relay).await.contains("sso=error"));
+    // Not signed at all.
+    let (relay, id) = start().await;
+    let mut bare = idp.answer(&o, &id, &who);
+    let (a, b) = (bare.find("<ds:Signature").unwrap(), bare.find("</ds:Signature>").unwrap() + "</ds:Signature>".len());
+    bare.replace_range(a..b, "");
+    assert!(back(bare, relay).await.contains("sso=error"));
+    // Vouched for, but not a member here.
+    let (relay, id) = start().await;
+    assert!(back(idp.answer(&o, &id, &format!("stranger@{domain}")), relay).await.contains("sso=error"));
+
+    // Turned off while someone was away: the way back is closed.
+    let (relay, id) = start().await;
+    sso::enable(State(st.clone()), h(&admin.token), Path(ws), Json(json!({ "enabled": false }))).await.unwrap();
+    assert!(back(idp.answer(&o, &id, &who), relay).await.contains("sso=expired"));
+    // What we hand the provider names the same places.
+    let r = super::sso_saml::metadata(State(st.clone()), Path(slug.clone())).await.unwrap();
+    let xml = String::from_utf8(axum::body::to_bytes(r.into_body(), 100_000).await.unwrap().to_vec()).unwrap();
+    assert!(xml.contains(o["samlAcs"].as_str().unwrap()) && xml.contains(o["samlEntityId"].as_str().unwrap()));
+}

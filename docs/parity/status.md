@@ -34,7 +34,7 @@ The public health page. The special moment is the heartbeat: a glass card says "
 | status-028 | Incidents | Updates timeline | Resolved / Monitoring / Identified / Investigating / Completed / Started with times and text | real | nothing (status_incident_updates) |
 | status-029 | Incidents | Link to changelog #v2-2 | Inside an update | real | nothing (link works; content sample) |
 | status-030 | Incidents | Quiet month | "No incidents from 26 to 30 September." | real | nothing (computed for months in the window with none) |
-| status-031 | Incidents | Admin side | Not shown on the page, but implied | real | An admin screen isn't designed; the API is POST /admin/status/incidents and /admin/status/incidents/{id}/updates, for the people in LOVECODE_STATUS_ADMINS |
+| status-031 | Incidents | Admin side | Not shown on the page, but implied | real | An admin screen isn't designed; the API is POST /admin/status/incidents and /admin/status/incidents/{id}/updates, for platform admins (`users.role`) |
 | status-032 | Subscribe | Copy | "Hear about incidents first" | real | nothing |
 | status-033 | Subscribe | Email + validation | "Please enter a valid email address." and focus | real (client only) | nothing |
 | status-034 | Subscribe | Components to follow | Agents and workspaces (on), GitHub App (on), API only (off) | real (client only) | nothing (sent with the form once status-035 exists) |

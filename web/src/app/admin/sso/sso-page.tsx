@@ -1,14 +1,13 @@
 // /admin/sso: who can get into the workspace, and how. Four steps on one
 // page: verify the domain, connect the identity provider, let it provision
 // people with SCIM, then enforce it. "Set up" shows the live workspace's
-// domains and OpenID Connect setup from the server (SAML, SCIM and
-// enforcement aren't built and keep the design's sample); the other
-// states keep the sample.
+// domains, SAML or OpenID Connect setup, provisioning and enforcement from
+// the server; the other states keep the design's sample.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useWorkspaceId, useWorkspaces } from '@/app/org/workspace'
-import { LiveSso, ssoQuery, toDomain, type Live, scimQuery } from './sso.api'
+import { LiveSso, connMeta, ssoQuery, toDomain, type Live, scimQuery } from './sso.api'
 import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
 import { cx } from '@/app/ui-kit/cx'
@@ -75,8 +74,8 @@ export function SsoPage() {
     // After the state effect below has drawn Filled.
     setTimeout(() => {
       setDoms(live.data.domains.map(toDomain))
-      setConn(c && c.enabled ? { prov, meta: 'OpenID Connect · ' + c.issuer } : null)
-      setProto('oidc')
+      setConn(c && c.enabled ? { prov, meta: connMeta(c) } : null)
+      setProto(c?.protocol === 'oidc' ? 'oidc' : 'saml')
       setFailNext(false)
       setScim(false)
       setGrace(0)
@@ -84,7 +83,7 @@ export function SsoPage() {
       // Back from a test sign-in at the provider.
       const t = new URLSearchParams(location.search).get('test')
       if (t) {
-        const email = c?.testClaims?.[c.mapping?.email ?? 'email']
+        const email = c?.testClaims?.[c.mapping?.email ?? 'email'] ?? c?.testClaims?.NameID
         toast(t === 'ok' && !c?.testError ? `Test sign-in worked: ${String(email ?? 'the claims')} came back.` : `Test sign-in failed: ${c?.testError ?? 'the provider refused it'}`)
         history.replaceState(null, '', location.pathname + location.hash)
       }

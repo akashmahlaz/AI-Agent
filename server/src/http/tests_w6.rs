@@ -163,7 +163,7 @@ async fn incidents_need_a_status_admin_and_reach_subscribers() {
     let base = serve(&st).await;
     let (admin, admin_email, _) = signup(&base, "ops").await;
     let (someone, _, _) = signup(&base, "someone").await;
-    unsafe { std::env::set_var("LOVECODE_STATUS_ADMINS", format!("nobody@x.example, {admin_email}")) };
+    sqlx::query("update users set role = 'admin', email_verified_at = now() where email = $1").bind(&admin_email).execute(&st.db).await.unwrap();
 
     // A subscriber who follows the GitHub App, confirmed.
     let sub = format!("sub.{}@reader.example", Uuid::now_v7().simple());

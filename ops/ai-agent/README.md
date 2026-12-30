@@ -9,10 +9,16 @@ app) and runs it on the same VM as the Linux engine, without touching the engine
 - served on `https://ai-agent.<your zone>` through the existing AgenticOS
   Cloudflare Tunnel; the engine's own hostname is left as it is
 
-Run it from **Actions → Deploy lovecode → Run workflow**. The first deploy after
+Every push to `main` that passes its checks is deployed. To deploy another
+branch or an earlier commit: **Actions → Deploy lovecode → Run workflow**. The first deploy after
 the rename stops `operon.service`, moves its files and database to `lovecode`,
 and rewrites `OPERON_*` names to `LOVECODE_*`. Shell tools in the app stay off
 (`LOVECODE_HOST_EXEC` unset), so the agent can't run commands on this VM.
+
+The first admin: sign up and confirm the email, set the repository secret
+`LOVECODE_ADMIN_EMAILS` to that address, and run **Actions → Make an admin**. It
+sets `users.role` to `admin` in the database, once; nothing reads the secret
+afterwards. Admins make further admins in the Console.
 
 Remove it: `sudo systemctl disable --now lovecode && sudo rm -rf /opt/lovecode /etc/lovecode /var/lib/lovecode`
 and delete the `ai-agent` DNS record and tunnel hostname in Cloudflare.

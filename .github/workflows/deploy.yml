@@ -1,11 +1,20 @@
 # Deploys lovecode to the preview VM next to AgenticOS: its own service on
 # 127.0.0.1:8090 with its own Postgres database, served on
 # https://ai-agent.<zone> through the existing AgenticOS Cloudflare Tunnel.
-# Run it from the Actions tab (Run workflow); it deploys main by default.
+# Every push to main that passes the checks in web.yml is deployed; it can
+# also be run from the Actions tab, for another branch or an earlier commit.
 # This repository owns its deployment and its secrets.
 name: Deploy lovecode
 
 on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: main
+      host:
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       ref:
@@ -89,8 +98,6 @@ jobs:
       PAYPAL_CLIENT_SECRET: ${{ secrets.PAYPAL_CLIENT_SECRET }}
       PAYPAL_ENV: ${{ secrets.PAYPAL_ENV }}
       PAYPAL_WEBHOOK_ID: ${{ secrets.PAYPAL_WEBHOOK_ID }}
-      # Comma-separated accounts that always get the console.
-      LOVECODE_ADMIN_EMAILS: ${{ secrets.LOVECODE_ADMIN_EMAILS }}
     steps:
       - name: Check out this repository
         run: |
@@ -143,9 +150,9 @@ jobs:
       - name: Pass the integration settings to the VM
         if: env.VERCEL_CLIENT_ID != '' || env.NETLIFY_CLIENT_ID != '' || env.PAYPAL_CLIENT_ID != ''
         run: |
-          printf 'VERCEL_INTEGRATION_SLUG=%s\nVERCEL_CLIENT_ID=%s\nVERCEL_CLIENT_SECRET=%s\nNETLIFY_CLIENT_ID=%s\nNETLIFY_CLIENT_SECRET=%s\nPAYPAL_CLIENT_ID=%s\nPAYPAL_CLIENT_SECRET=%s\nPAYPAL_ENV=%s\nPAYPAL_WEBHOOK_ID=%s\nLOVECODE_ADMIN_EMAILS=%s\n' \
+          printf 'VERCEL_INTEGRATION_SLUG=%s\nVERCEL_CLIENT_ID=%s\nVERCEL_CLIENT_SECRET=%s\nNETLIFY_CLIENT_ID=%s\nNETLIFY_CLIENT_SECRET=%s\nPAYPAL_CLIENT_ID=%s\nPAYPAL_CLIENT_SECRET=%s\nPAYPAL_ENV=%s\nPAYPAL_WEBHOOK_ID=%s\n' \
             "$VERCEL_INTEGRATION_SLUG" "$VERCEL_CLIENT_ID" "$VERCEL_CLIENT_SECRET" "$NETLIFY_CLIENT_ID" "$NETLIFY_CLIENT_SECRET" \
-            "$PAYPAL_CLIENT_ID" "$PAYPAL_CLIENT_SECRET" "$PAYPAL_ENV" "$PAYPAL_WEBHOOK_ID" "$LOVECODE_ADMIN_EMAILS" \
+            "$PAYPAL_CLIENT_ID" "$PAYPAL_CLIENT_SECRET" "$PAYPAL_ENV" "$PAYPAL_WEBHOOK_ID" \
             | ssh vm "$SUDO install -d -m 0755 /etc/lovecode && $SUDO tee /etc/lovecode/integrations.env >/dev/null && $SUDO chmod 0640 /etc/lovecode/integrations.env && ($SUDO chgrp lovecode /etc/lovecode/integrations.env 2>/dev/null || true)"
       - name: Install or update on the VM
         run: |

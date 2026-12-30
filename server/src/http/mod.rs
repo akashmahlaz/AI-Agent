@@ -16,6 +16,8 @@ mod console;
 mod conversations;
 mod designs;
 pub mod dev_account;
+pub mod make_admin;
+mod models;
 mod enterprise;
 pub(crate) mod maintenance;
 mod v1;
@@ -61,6 +63,7 @@ mod session;
 mod spa;
 mod scim;
 mod sso;
+mod sso_saml;
 pub(crate) mod support;
 mod tokens;
 pub(crate) mod settings;
@@ -122,7 +125,6 @@ pub fn spawn_jobs(state: &AppState) {
     org_providers::spawn_jobs(state.clone());
     billing::spawn_jobs(state.clone());
     checkout::spawn_jobs(state.clone());
-    console::spawn_jobs(state.clone());
     crate::agent::ours::spawn_jobs(state.db.clone());
     compliance::spawn_jobs(state.clone());
     runners::spawn_jobs(state.clone());
@@ -377,6 +379,7 @@ pub fn router(state: AppState) -> Router {
         .merge(plans::routes())
         .merge(checkout::routes())
         .merge(console::routes())
+        .merge(models::routes())
         .merge(compliance::routes())
         .merge(support::routes())
         .merge(runners::routes())

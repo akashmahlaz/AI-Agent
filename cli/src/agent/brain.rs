@@ -558,7 +558,7 @@ impl Brain {
         self.change_mind().await?;
         self.warm = Some(Instant::now());
         loop {
-            let limit = self.limit.unwrap_or_else(|| context::model_context_limit(&self.mind.choice.provider, &self.mind.choice.model));
+            let limit = self.limit.or(self.mind.choice.context).unwrap_or_else(|| context::model_context_limit(&self.mind.choice.provider, &self.mind.choice.model));
             let cut = context::trim(&mut self.messages, &self.tools, limit, self.scale);
             if cut != Cut::No {
                 self.brought.clear();

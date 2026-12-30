@@ -1,7 +1,8 @@
-# lovecode on the web: the site and its server. Every change is checked; what
-# is on main becomes one image (Dockerfile.app), is started once here to see
-# that it answers, and then goes to the server. deploy/README.md says what to
-# set up. Without DEPLOY_HOST the image is only built and kept.
+# lovecode on the web: the site and its server. Every change is checked, and
+# what is on main goes live (deploy.yml). It also becomes one image
+# (Dockerfile.app) for people who run lovecode themselves: it is started once
+# here to see that it answers, and kept; with DEPLOY_HOST set it goes to that
+# server too. deploy/README.md says how.
 name: Web
 
 on:
@@ -81,7 +82,8 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -qy bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build
-        run: cargo test --bins --locked --no-run
+        # The program itself too: a test starts it as the preview's relay.
+        run: cargo build --bins --locked && cargo test --bins --locked --no-run
       - name: Test
         run: |
           psql "$AT/one" -c 'create database two'
@@ -89,6 +91,15 @@ jobs:
           TEST_DATABASE_URL="$AT/two" cargo test --bins --locked -- --skip http:: & b=$!
           wait $a; x=$?; wait $b && exit $x
         shell: bash --noprofile --norc {0}
+
+  live:
+    name: Go live
+    needs: [site, server]
+    if: github.repository == 'akashmahlaz/LoveCode' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      ref: ${{ github.sha }}
+    secrets: inherit
 
   image:
     name: Image

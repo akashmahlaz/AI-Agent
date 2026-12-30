@@ -25,11 +25,13 @@ export interface ApiSso {
   slug: string
   redirectUri: string
   signOutUri: string
+  samlEntityId: string
+  samlAcs: string
   challenge: string
   domains: ApiDomain[]
   connection: null | {
     provider: string
-    protocol: 'oidc'
+    protocol: 'saml' | 'oidc'
     issuer: string
     clientId: string
     secretSet: boolean
@@ -39,6 +41,9 @@ export interface ApiSso {
     testClaims: Record<string, unknown> | null
     testError: string | null
     updatedAt: string
+    /** SAML: where the metadata came from (null: a file), and when its certificate ends. */
+    metadataUrl: string | null
+    certificateUntil: string | null
   }
   signIns: { ok: number; failed: number; people?: number; last?: string | null; why?: string | null; maxHours?: number | null }
 }
@@ -54,7 +59,7 @@ export const ssoApi = {
   addDomain: (ws: string, domain: string) => post<{ id: string; domain: string; token: string }>(`/workspaces/${ws}/domains`, { domain }),
   removeDomain: (ws: string, id: string) => send('DELETE', `/workspaces/${ws}/domains/${id}`),
   check: (ws: string, id: string) => post<{ verified: boolean; seen: number; of: number; resolvers: ApiResolver[] }>(`/workspaces/${ws}/domains/${id}/check`, {}),
-  save: (ws: string, body: { provider: string; issuer: string; clientId: string; clientSecret?: string }) => send('PUT', `/workspaces/${ws}/sso`, { ...body, protocol: 'oidc' }),
+  save: (ws: string, body: { protocol: 'oidc'; provider: string; issuer: string; clientId: string; clientSecret?: string } | { protocol: 'saml'; provider: string; metadataUrl?: string; metadata?: string }) => send('PUT', `/workspaces/${ws}/sso`, body),
   test: (ws: string) => post<{ url: string }>(`/workspaces/${ws}/sso/test`, {}),
   enable: (ws: string, enabled: boolean) => post<{ enabled: boolean }>(`/workspaces/${ws}/sso/enable`, { enabled }),
 }
@@ -87,6 +92,9 @@ export interface Live {
   data: ApiSso
   refresh: () => void
 }
+
+/** "SAML 2.0 · https://…", under the connected provider's name. */
+export const connMeta = (c: NonNullable<ApiSso['connection']>) => (c.protocol === 'saml' ? 'SAML 2.0' : 'OpenID Connect') + ' · ' + c.issuer
 
 /** The connected provider's name ("Okta"), or "your identity provider". */
 export const providerName = (c: ApiSso['connection']) => {

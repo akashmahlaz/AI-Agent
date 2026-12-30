@@ -1222,6 +1222,8 @@ impl App {
                 let said = match crate::config::signed(None) {
                     Ok(c) => {
                         self.config = c;
+                        self.models.retain(|m| m.provider != crate::providers::CLOUD);
+                        self.think();
                         "Signed out of lovecode on this computer."
                     }
                     Err(_) => "I couldn't change love's settings file.",

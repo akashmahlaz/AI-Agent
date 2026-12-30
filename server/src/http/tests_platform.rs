@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-use super::{checkout, console, paypal, plans::{self, Plan}, test_state};
+use super::{checkout, console, make_admin::{self, Done}, paypal, plans::{self, Plan}, test_state};
 use crate::{agent::ours, state::AppState};
 
 /// PayPal as these tests need it: what it was asked, and how the last
@@ -117,7 +117,7 @@ macro_rules! st {
 
 async fn boss(st: &AppState) -> Person {
     let p = person(st, "boss").await;
-    assert_eq!(console::seed(&st.db, &format!(" other@x.example, {}", p.email.to_uppercase())).await.unwrap(), 1);
+    assert_eq!(make_admin::make(&st.db, &p.email.to_uppercase()).await.unwrap(), Done::Made);
     p
 }
 
@@ -132,7 +132,7 @@ async fn only_admins_open_the_console() {
     assert_eq!(ask(&st, &someone.token, "PUT", &mine, json!({ "role": "admin" })).await.0, StatusCode::NOT_FOUND);
     // An address nobody confirmed is not made an admin.
     sqlx::query("update users set email_verified_at = null where id = $1").bind(someone.id).execute(&st.db).await.unwrap();
-    assert_eq!(console::seed(&st.db, &someone.email).await.unwrap(), 0);
+    assert_eq!(make_admin::make(&st.db, &someone.email).await.unwrap(), Done::Unconfirmed);
     let boss = boss(&st).await;
     assert_eq!(ask(&st, &boss.token, "PUT", &mine, json!({ "role": "admin" })).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(ask(&st, &boss.token, "POST", &format!("/platform/users/{}/verify", someone.id), Value::Null).await.0, StatusCode::OK);
@@ -346,4 +346,71 @@ async fn a_lovecode_model_hides_its_key_and_counts_its_cost() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(ask(&st, &boss.token, "DELETE", &format!("/platform/providers/{pid}"), Value::Null).await.0, StatusCode::OK);
     assert!(ours::get(&slug).is_none());
+}
+
+/// `love` in the terminal thinks with lovecode's models, on the person's plan.
+#[tokio::test]
+async fn love_uses_lovecode_models_with_its_token() {
+    let st = st!();
+    let (seen, url) = provider().await;
+    let (boss, p) = (boss(&st).await, person(&st, "terminal").await);
+    let pid = Uuid::now_v7();
+    sqlx::query("insert into platform_providers (id, name, base_url, api_key_ciphertext) values ($1, 'Upstream', $2, $3)").bind(pid).bind(&url).bind(super::settings::seal_key("sk-secret-upstream").unwrap()).execute(&st.db).await.unwrap();
+    let name = format!("Quick {}", Uuid::now_v7().simple());
+    let (s, m) = ask(&st, &boss.token, "POST", "/platform/models", json!({ "providerId": pid, "model": "vendor/quick", "name": name, "minPlan": "pro", "priceIn": 2.0, "priceOut": 10.0, "context": 64000 })).await;
+    assert_eq!(s, StatusCode::OK, "{m}");
+    let id = format!("lovecode/{}", m["slug"].as_str().unwrap());
+
+    let app = Router::new().merge(super::tokens::routes()).merge(super::models::routes()).layer(axum::middleware::from_fn_with_state(st.clone(), super::tokens::guard)).with_state(st.clone());
+    let call = |token: String, method: &'static str, path: &'static str, b: Value| {
+        let app = app.clone();
+        async move {
+            let req = Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}")).header("content-type", "application/json");
+            let r = app.oneshot(req.body(Body::from(if b.is_null() { String::new() } else { b.to_string() })).unwrap()).await.unwrap();
+            let s = r.status();
+            (s, String::from_utf8(axum::body::to_bytes(r.into_body(), 1_000_000).await.unwrap().to_vec()).unwrap())
+        }
+    };
+    let token = |scopes: Value| {
+        let call = &call;
+        let (t, ws) = (p.token.clone(), p.ws);
+        async move {
+            let (s, b) = call(t, "POST", "/me/tokens", json!({ "workspaceId": ws, "name": format!("t-{}", Uuid::now_v7().simple()), "scopes": scopes, "expiresInDays": 7 })).await;
+            assert_eq!(s, StatusCode::OK, "{b}");
+            serde_json::from_str::<Value>(&b).unwrap()["token"].as_str().unwrap().to_owned()
+        }
+    };
+    let (start, only_read) = (token(json!(["start"])).await, token(json!(["read"])).await);
+    let say = json!({ "model": id, "stream": true, "messages": [{ "role": "user", "content": "hi" }, { "role": "assistant", "content": "yes", "reasoning_content": "hm" }, { "role": "user", "content": "go" }] });
+
+    // A session isn't a token, a token needs the right, and a plan the model.
+    assert_eq!(call(p.token.clone(), "GET", "/v1/models", Value::Null).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(only_read, "POST", "/v1/chat/completions", say.clone()).await.0, StatusCode::FORBIDDEN);
+    assert!(!call(start.clone(), "GET", "/v1/models", Value::Null).await.1.contains(&id));
+    let (s, b) = call(start.clone(), "POST", "/v1/chat/completions", say.clone()).await;
+    assert!(s == StatusCode::PAYMENT_REQUIRED && b.contains("Pro plan"), "{b}");
+    assert!(seen.lock().unwrap().is_empty());
+
+    sqlx::query("update workspaces set plan = 'pro' where id = $1").bind(p.ws).execute(&st.db).await.unwrap();
+    let (_, b) = call(start.clone(), "GET", "/v1/models", Value::Null).await;
+    assert!(b.contains(&id) && !b.contains("vendor/quick") && !b.contains(&url), "{b}");
+    let (s, b) = call(start.clone(), "POST", "/v1/chat/completions", say.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(seen.lock().unwrap()[0], ("vendor/quick".into(), "Bearer sk-secret-upstream".into()));
+    assert!(!b.contains("vendor/quick") && b.trim_end().ends_with("data: [DONE]"), "{b}");
+    // Put together again, the call is whole, once.
+    let parts: Vec<Value> = b.lines().filter_map(|l| l.strip_prefix("data: ")).filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let args: String = parts.iter().filter_map(|c| c.pointer("/choices/0/delta/tool_calls/0/function/arguments")?.as_str()).collect();
+    assert_eq!(args, "{\"word\":\"ok\"}");
+    // It is on the bill, under the name the person sees.
+    let mut cost = None;
+    for _ in 0..50 {
+        cost = sqlx::query_scalar::<_, i64>("select cost_micros from provider_requests where workspace_id = $1 and status = 200").bind(p.ws).fetch_optional(&st.db).await.unwrap();
+        if cost.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(cost, Some(3_000_000));
+    ask(&st, &boss.token, "DELETE", &format!("/platform/providers/{pid}"), Value::Null).await;
 }

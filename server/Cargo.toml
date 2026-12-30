@@ -39,6 +39,8 @@ shell-words = "1.1.0"
 similar = "2.6.0"
 aes-gcm = "0.11.1"
 oauth2 = { version = "5.0.0", default-features = false }
+# SAML sign-in, in Rust all the way: no xmlsec or OpenSSL.
+samael = { version = "0.1.0", default-features = false, features = ["sp"] }
 url = "2.5.4"
 urlencoding = "2.1"
 regex = "1"
@@ -56,4 +58,5 @@ codegen-units = 1
 strip = "symbols"
 
 [dev-dependencies]
+samael = { version = "0.1.0", default-features = false, features = ["sp", "idp"] }
 tower = { version = "0.5.3", features = ["util"] }

@@ -776,13 +776,11 @@ pub async fn heartbeat(State(state): State<AppState>) -> AppResult<Response> {
 // Admin: incidents and maintenance
 // ---------------------------------------------------------------------------
 
-/// People who run the status page: LOVECODE_STATUS_ADMINS, a comma-separated
-/// list of email addresses.
+/// People who run the status page: the platform's admins (`users.role`).
 pub(crate) async fn require_admin(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
     let auth = super::perm::authed(state, headers).await?;
-    let (email, admin): (String, bool) = sqlx::query_as("select email, role = 'admin' from users where id = $1").bind(auth.user_id).fetch_one(&state.db).await?;
-    let admins = std::env::var("LOVECODE_STATUS_ADMINS").unwrap_or_default();
-    if admin || admins.split(',').any(|a| a.trim().eq_ignore_ascii_case(&email)) {
+    let admin: bool = sqlx::query_scalar("select role = 'admin' and email_verified_at is not null and suspended_at is null from users where id = $1").bind(auth.user_id).fetch_one(&state.db).await?;
+    if admin {
         Ok(auth.user_id)
     } else {
         Err(AppError::Forbidden("only the people who run the status page can do this".into()))

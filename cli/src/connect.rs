@@ -134,13 +134,14 @@ impl App {
             How::Key | How::Browser => all.push(("key", if have { "Paste another API key" } else { "Paste an API key" }.into(), format!("made at {}", p.site()))),
             How::Local if have => all.push(("local", "Look for it again".into(), String::new())),
             How::Own if have => all.push(("address", "Another address".into(), String::new())),
-            How::Local | How::Own => {}
+            How::Cloud if have => all.push(("cloud", "Look for new models".into(), String::new())),
+            How::Local | How::Own | How::Cloud => {}
         }
         if p.how == How::Browser {
             all.push(("browser", "Sign in with your browser".into(), "makes a key for this computer".into()));
         }
         if have {
-            all.push(("out", "Disconnect".into(), "takes its key away from this computer".into()));
+            all.push(("out", "Disconnect".into(), if p.how == How::Cloud { "you stay signed in" } else { "takes its key away from this computer" }.into()));
         }
         all.into_iter().map(|(id, name, note)| Item { id: format!("{}\n{id}", p.id), name, note, asks: false, at: None, group: "" }).collect()
     }
@@ -153,6 +154,8 @@ impl App {
         match p.how {
             How::Local => self.attempt(p, String::new(), String::new(), false, None, Place::Providers),
             How::Own => self.open(Place::Address),
+            How::Cloud if self.config.signed_in() => self.attempt(p, String::new(), String::new(), false, None, Place::Providers),
+            How::Cloud => self.login(),
             How::Key | How::Browser => self.open(Place::Key(p)),
         }
     }
@@ -166,7 +169,7 @@ impl App {
                     self.attempt(p, key, String::new(), false, Some(var), Place::Ways(p));
                 }
             }
-            "local" => self.attempt(p, String::new(), String::new(), false, None, Place::Ways(p)),
+            "local" | "cloud" => self.attempt(p, String::new(), String::new(), false, None, Place::Ways(p)),
             "address" => self.open(Place::Address),
             "browser" => self.browser(p),
             "out" => {
@@ -322,13 +325,19 @@ impl App {
     pub fn attempt(&mut self, p: &'static Provider, key: String, base: String, anthropic: bool, shell: Option<&'static str>, from: Place) {
         self.stop_waiting();
         (self.pick, self.prompt, self.fault) = (None, None, None);
-        let base = if base.is_empty() { p.base() } else { base };
+        let base = if base.is_empty() { self.config.base(p) } else { base };
         self.trying = Trying { provider: Some(p), key: key.clone(), base: base.clone(), anthropic, shell, title: format!("Connect › {}", p.name), what: format!("Trying {}…", if p.how == How::Own { base.as_str() } else { p.name }), from, ..Trying::default() };
         let (n, tell) = (self.n, self.wire.tell.clone());
         let own = p.how == How::Own;
+        let signed = (p.how == How::Cloud).then(|| self.config.clone());
         self.waits = Some(
             self.runtime
                 .spawn(async move {
+                    // The Keychain is asked through a program, which takes a moment.
+                    let key = match signed {
+                        Some(c) => tokio::task::spawn_blocking(move || c.cloud_token()).await.ok().flatten().unwrap_or_default(),
+                        None => key,
+                    };
                     let mut r = providers::attempt(p, &key, &base, anthropic || p.id == "anthropic").await;
                     // A gateway may speak like Anthropic instead.
                     if own && r.is_err() && let Ok(all) = providers::attempt(p, &key, &base, true).await {
@@ -356,6 +365,7 @@ impl App {
         };
         let all = match r {
             Ok(all) => all,
+            Err(Fault::Wrong) if p.how == How::Cloud => return again(self, "Your sign-in to lovecode has ended. /login brings it back.".into()),
             Err(Fault::Wrong) => return again(self, format!("{} didn't take that key.", p.name)),
             Err(Fault::Empty) => return again(self, format!("The key works, but there is no credit left at {}.", p.name)),
             Err(Fault::Quiet(why)) => return again(self, why),
@@ -364,8 +374,8 @@ impl App {
             let why = if p.how == How::Local { format!("{} has no model that can use tools. Try: ollama pull qwen3-coder", p.name) } else { "None of its models can use tools, which work on code needs.".into() };
             return again(self, why);
         };
-        let choice = Choice { provider: p.id.into(), model: best.id.clone(), name: best.name.clone() };
-        let base = if t.base == p.base() { "" } else { &t.base };
+        let choice = Choice { provider: p.id.into(), model: best.id.clone(), name: best.name.clone(), context: best.context };
+        let base = if t.base == p.base() || p.how == How::Cloud { "" } else { &t.base };
         match config::connected(p, &t.key, t.shell, base, t.anthropic, all.len(), &choice) {
             Ok(c) => self.config = c,
             Err(e) => return again(self, format!("I couldn't save it: {e:#}")),
@@ -415,7 +425,7 @@ impl App {
             let (config, tell) = (self.config.clone(), self.wire.tell.clone());
             self.runtime.spawn(async move {
                 let have = config.have[p.id].clone();
-                let base = if have.base.is_empty() { p.base() } else { have.base };
+                let base = config.base(p);
                 let key = tokio::task::spawn_blocking(move || config.key(p.id)).await.ok().flatten();
                 let all = match key {
                     Some(key) => providers::attempt(p, &key, &base, have.anthropic || p.id == "anthropic").await.unwrap_or_default(),
@@ -450,8 +460,8 @@ impl App {
     pub fn pick_model(&mut self, id: &str) {
         self.pick = None;
         let Some((provider, model)) = id.split_once('\n') else { return };
-        let name = self.models.iter().find(|m| m.provider == provider && m.id == model).map_or_else(|| providers::pretty(model), |m| m.name.clone());
-        let choice = Choice { provider: provider.into(), model: model.into(), name };
+        let known = self.models.iter().find(|m| m.provider == provider && m.id == model);
+        let choice = Choice { provider: provider.into(), model: model.into(), name: known.map_or_else(|| providers::pretty(model), |m| m.name.clone()), context: known.and_then(|m| m.context) };
         let effort = self.effort;
         match Config::change(|c| {
             if let Some(h) = c.have.get_mut(provider) {
@@ -508,6 +518,16 @@ impl App {
             Ok(c) => {
                 self.space_say(&format!("Signed in to lovecode as {}. Your cloud tasks are in /sessions.", c.cloud_user));
                 self.config = c;
+                // Nobody thinks yet: lovecode's own models may, with no key to bring.
+                if !self.only_login {
+                    if self.config.first().is_none() {
+                        if let Some(p) = providers::get(providers::CLOUD) {
+                            self.pick_provider(p.id);
+                        }
+                    } else if !self.config.have.contains_key(providers::CLOUD) {
+                        self.say("Your plan's lovecode models are in /connect.");
+                    }
+                }
             }
             Err(e) => self.wrong(&e),
         }

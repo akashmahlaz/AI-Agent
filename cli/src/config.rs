@@ -79,6 +79,9 @@ pub struct Choice {
     pub provider: String,
     pub model: String,
     pub name: String,
+    /// How many tokens it takes at once, where its provider says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<usize>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -170,6 +173,10 @@ impl Config {
 
     /// The key of a connected provider, wherever it rests.
     pub fn key(&self, provider: &str) -> Option<String> {
+        // The sign-in is the key; it isn't kept twice.
+        if provider == providers::CLOUD {
+            return self.cloud_token();
+        }
         match &self.have.get(provider)?.key {
             Rest::Keychain => keys::get(provider),
             Rest::File(k) => Some(k.clone()),
@@ -178,11 +185,20 @@ impl Config {
         }
     }
 
+    /// Where a provider is asked.
+    pub fn base(&self, p: &Provider) -> String {
+        match self.have.get(p.id).map(|h| h.base.as_str()) {
+            _ if p.id == providers::CLOUD => format!("{}/v1", self.cloud()),
+            Some(b) if !b.is_empty() => b.to_owned(),
+            _ => p.base(),
+        }
+    }
+
     /// All it takes to think with a model. None: its key is gone.
     pub fn mind(&self, choice: &Choice, effort: Effort) -> Option<Mind> {
         let have = self.have.get(&choice.provider)?;
         let p = providers::get(&choice.provider)?;
-        let base = if have.base.is_empty() { p.base() } else { have.base.clone() };
+        let base = self.base(p);
         Some(Mind { choice: choice.clone(), key: self.key(&choice.provider)?, base, anthropic: have.anthropic || p.id == "anthropic", effort })
     }
 
@@ -190,11 +206,12 @@ impl Config {
     /// another model of the same provider for one run.
     pub fn first(&self) -> Option<Choice> {
         let usual = Some(self.usual.clone()).filter(|u| self.have.contains_key(&u.provider));
-        let any = || self.have.iter().find(|(_, h)| !h.model.is_empty()).map(|(p, h)| Choice { provider: p.clone(), model: h.model.clone(), name: h.name.clone() });
+        let any = || self.have.iter().find(|(_, h)| !h.model.is_empty()).map(|(p, h)| Choice { provider: p.clone(), model: h.model.clone(), name: h.name.clone(), context: None });
         let mut c = usual.or_else(any)?;
         if let Some(m) = var("LOVE_MODEL") {
             c.name = providers::pretty(&m);
             c.model = m;
+            c.context = None;
         }
         Some(c)
     }
@@ -244,6 +261,9 @@ pub fn signed(key: Option<(&str, &str)>) -> Result<Config> {
     }
     Config::change(|c| {
         (c.cloud_key, c.cloud_user) = key.map(|(k, who)| (if safe { String::new() } else { k.to_owned() }, who.to_owned())).unwrap_or_default();
+        if key.is_none() {
+            c.have.remove(providers::CLOUD);
+        }
     })
 }
 

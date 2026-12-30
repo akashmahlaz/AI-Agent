@@ -45,6 +45,10 @@ pub struct ChatMessage {
 /// takes none (or wants it sealed, as Claude, GPT and Gemini do).
 pub fn reasoning_field(base_url: &str, model: &str) -> Option<&'static str> {
     let m = model.to_ascii_lowercase();
+    // lovecode's own models: the server hands it on where it is taken.
+    if m.starts_with("lovecode/") {
+        return Some("reasoning_content");
+    }
     if base_url.contains("openrouter.ai") {
         let sealed = ["anthropic/", "openai/", "google/", "x-ai/"].iter().any(|p| m.starts_with(p));
         return (!sealed).then_some("reasoning");
@@ -336,12 +340,16 @@ fn next_lower_max_tokens(current: u64) -> Option<u64> {
 }
 
 /// Returns true if the provider is known to support `stream_options: { include_usage: true }`.
-fn supports_stream_options(base_url: &str) -> bool {
-    base_url.contains("api.openai.com")
-        || base_url.contains("api.groq.com")
-        || base_url.contains("api.deepseek.com")
-        || base_url.contains(".openai.azure.com/openai/v1")
-        || base_url.contains("llm.chutes.ai")
+/// Addresses that refused `stream_options`.
+static NO_STREAM_OPTIONS: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
+
+fn refused_stream_options(base_url: &str) -> bool {
+    NO_STREAM_OPTIONS.lock().is_ok_and(|no| no.contains(base_url))
+}
+
+fn refuses_stream_options(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    (e.contains("error 400") || e.contains("error 422")) && (e.contains("stream_options") || e.contains("include_usage"))
 }
 
 /// Map UI-level reasoning hint ("none"|"auto"|"low"|"medium"|"high") to
@@ -381,7 +389,8 @@ pub async fn stream_chat_with(
         "stream": true,
         "messages": messages_for(messages, reasoning_field(base_url, model)),
     });
-    if supports_stream_options(base_url) {
+    // Without it many never say what a reply took. OpenRouter always does.
+    if !openrouter(base_url) && !refused_stream_options(base_url) {
         body["stream_options"] = serde_json::json!({ "include_usage": true });
     }
     // Claude's cache has to be asked for; the others keep theirs by themselves.
@@ -416,6 +425,11 @@ pub async fn stream_chat_with(
     let (response, retries) = loop {
         match send_openai_stream_request(client, api_key, auth_header, &url, &body, "openai").await {
             Ok(ok) => break ok,
+            Err(e) if refuses_stream_options(&format!("{e:#}")) && body.as_object_mut().is_some_and(|b| b.remove("stream_options").is_some()) => {
+                if let Ok(mut no) = NO_STREAM_OPTIONS.lock() {
+                    no.insert(base_url.to_owned());
+                }
+            }
             // A model that takes no such setting still answers without it.
             Err(e) if refuses_reasoning(&format!("{e:#}")) && drop_reasoning(&mut body) => {
                 tracing::warn!(model = %model, "provider refused the reasoning setting; sending the request without it");
