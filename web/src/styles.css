@@ -164,28 +164,21 @@
 .tok-attributeName { color: var(--th-attr); }
 
 /* Loading: light bars in the shape of what is coming (components/boot.tsx). */
-.bone { display: block; height: 10px; border-radius: 6px; background: color-mix(in srgb, var(--foreground) 8%, transparent); animation: bone 1.1s ease-in-out infinite alternate; }
-@keyframes bone { to { opacity: .45; } }
+.bone { display: block; height: 10px; border-radius: 8px; background: var(--border); animation: bone 1.1s infinite alternate; }
+@keyframes bone { to { opacity: .5; } }
 .bones { display: grid; gap: 14px; padding: 10px; width: 100%; }
-.boot { display: none; min-height: 100dvh; }
-[data-at="app"] .boot, [data-at="page"] .boot, [data-at="site"] .boot { display: grid; }
-[data-at="app"] .boot { grid-template-columns: var(--w-tasks, 264px) 1fr; }
-.boot-side { display: none; padding: 16px 12px; background: var(--sidebar); border-right: 1px solid var(--border); align-content: start; gap: 14px; }
-[data-at="app"] .boot-side { display: grid; }
-.boot-side > .bone { width: 60%; height: 14px; margin: 4px 10px; }
-.boot-side > .bone.box { width: 100%; height: 36px; margin: 0; border-radius: 10px; }
-.boot-top { display: flex; justify-content: space-between; align-items: center; height: 56px; padding: 0 20px; border-bottom: 1px solid var(--border); }
-.boot-top .bone { width: 150px; }
-.boot-top .bone + .bone { width: 84px; height: 30px; border-radius: 10px; }
-.boot-body { width: min(720px, 100%); margin: 0 auto; padding: 9vh 24px; display: grid; gap: 24px; }
-.boot-body .big { width: 56%; height: 26px; border-radius: 9px; }
-.boot-body .box { height: 108px; border-radius: 16px; }
-[data-at="site"] .boot-top { border: 0; height: 68px; width: min(1240px, 100%); margin: 0 auto; }
-[data-at="site"] .boot-body { justify-items: center; padding-top: 14vh; }
-[data-at="site"] .boot-body .big { width: 80%; height: 54px; border-radius: 16px; }
-[data-at="site"] .boot-body .bones { justify-items: center; width: 60%; }
+.boot, .boot-side { display: none; }
+[data-at] .boot { display: grid; min-height: 100dvh; }
+[data-at=""] .boot { visibility: hidden; }
+[data-at=app] .boot { grid-template-columns: var(--w-tasks, 264px) 1fr; }
+[data-at=app] .boot-side { display: block; padding: 16px 12px; background: var(--sidebar); }
+.boot-top { display: flex; justify-content: space-between; padding: 17px 24px; }
+[data-at=app] .boot-top svg { visibility: hidden; }
+.boot-top .bone { width: 90px; height: 30px; }
+.boot-body { width: min(720px, 100%); margin: 0 auto; padding: 12vh 24px; }
+.boot-body > .bone { height: 44px; margin-bottom: 24px; }
 /* Inside the app or the site, its own sidebar and header stand already. */
-.main .boot { grid-template-columns: 1fr !important; min-height: 100%; }
+.main .boot { grid-template-columns: 1fr !important; min-height: 0; }
 .main .boot-side, .site .boot-top { display: none !important; }
-@media (max-width: 820px) { [data-at="app"] .boot { grid-template-columns: 1fr; } [data-at="app"] .boot-side { display: none; } }
+@media (max-width: 820px) { [data-at=app] .boot { grid-template-columns: 1fr; } [data-at] .boot-side { display: none; } }
 @media (prefers-reduced-motion: reduce) { .bone { animation: none; } }

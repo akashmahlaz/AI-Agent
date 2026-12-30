@@ -1,4 +1,5 @@
 import { useLayoutEffect } from 'react'
+import { Logo } from './logo'
 
 // What stands on the page until it is ready: its rough shape, in light bars.
 // The very first HTML is the same file for every address, so a line of script
@@ -39,19 +40,17 @@ export function Boot() {
   return (
     <div className="boot" role="status" aria-label="Loading">
       <div className="boot-side">
-        <i className="bone" />
-        <i className="bone box" />
-        <Bones rows={7} />
+        <Logo size={24} />
+        <Bones rows={8} />
       </div>
-      <div className="boot-page">
+      <div>
         <div className="boot-top">
-          <i className="bone" />
+          <Logo size={24} />
           <i className="bone" />
         </div>
         <div className="boot-body">
-          <i className="bone big" />
-          <Bones rows={4} />
-          <i className="bone box" />
+          <i className="bone" />
+          <Bones rows={5} />
         </div>
       </div>
     </div>
