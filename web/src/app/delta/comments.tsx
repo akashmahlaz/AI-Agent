@@ -3,6 +3,7 @@
 // replies. Each reaches the agent at the end of its current step. A file
 // comment follows its line as the code moves; when the code is gone it
 // shows as outdated, with the code it was about.
+import { Bones } from '@/components/boot'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
@@ -133,7 +134,7 @@ export function CommentsPanel({ id, onOpen }: { id: string; onOpen?: (path: stri
   const [showDone, setShowDone] = useState(false)
   const all = useMemo(() => threads(data ?? []), [data])
   const list = all.filter((t) => showDone || t.root.state === 'open')
-  if (isLoading) return <p className="dl-fine">Loading…</p>
+  if (isLoading) return <Bones rows={5} />
   return (
     <div className="dl-tab">
       {all.length === 0 ? (

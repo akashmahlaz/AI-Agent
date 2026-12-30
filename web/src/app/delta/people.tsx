@@ -1,5 +1,6 @@
 // The shared thread's People and Log tabs: add someone, set who steers, change
 // roles, follow someone, review; and what everyone did, in order.
+import { Bones } from '@/components/boot'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
@@ -224,7 +225,7 @@ export function LogTab({ id }: { id: string }) {
   // Steps load with the log, so undo history reads in one place.
   useQuery(threadStepsQuery(id))
   const list = useMemo(() => [...(data?.events ?? [])].reverse(), [data])
-  if (isLoading) return <p className="dl-fine">Loading…</p>
+  if (isLoading) return <Bones rows={6} />
   if (!list.length) return <p className="dl-fine">Nothing yet. What people do in this thread shows here, in order.</p>
   return (
     <ul className="dl-log">

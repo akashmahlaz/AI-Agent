@@ -1,6 +1,7 @@
 // The review side panel: the task's changed files, the selected file's diff
 // with line numbers and the reviewer's note, the last test run and the way
 // on to the pull request.
+import { Bones } from '@/components/boot'
 import { Grip } from '@/components/grip'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -93,7 +94,7 @@ export function ReviewPanel(props: {
       <div className="pbody">
         {open &&
           (isLoading ? (
-            <p className="pnote">Loading changes…</p>
+            <Bones rows={9} label="Loading changes" />
           ) : error ? (
             <p className="pnote">{error.message}</p>
           ) : !data?.repo ? (
@@ -211,7 +212,7 @@ function FileDiff({ conversationId, file, note, lineNotes = [] }: { conversation
         {file.path}
         {file.created && ' · new file'}
       </div>
-      {file.created && isLoading && <div className="fn">Loading…</div>}
+      {file.created && isLoading && <Bones rows={6} />}
       {file.created && error && <div className="fn">{error.message}</div>}
       {lines.slice(0, MAX_LINES).map((l, i) => (
         <Fragment key={i}>

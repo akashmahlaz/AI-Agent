@@ -9,7 +9,7 @@
 .pg-policies dialog .df{flex-wrap:wrap}
 .pg-policies dialog .df .btn{flex:none}
 .pg-policies dialog .df .lft{flex:1 1 180px}
-.pg-policies .skel{display:block;background:var(--chip);border-radius:6px;position:relative;overflow:hidden}
+.pg-policies .skel{display:block;background:color-mix(in srgb,var(--ink) 8%,transparent);border-radius:6px;position:relative;overflow:hidden}
 .pg-policies .skel::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,#ffffff80,transparent);animation:policies-skm 1.2s infinite}
 .dark .pg-policies .skel::after{background:linear-gradient(90deg,transparent,#ffffff10,transparent)}
 .pg-policies .empty b{display:block;color:var(--ink);font-weight:500;margin-bottom:2px}

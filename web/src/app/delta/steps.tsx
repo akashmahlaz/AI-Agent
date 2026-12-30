@@ -2,6 +2,7 @@
 // of the task's files and keeps everything done after it; it can be brought
 // back. When a later change touched the same lines nothing is undone and the
 // page says which files.
+import { Bones } from '@/components/boot'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { queryClient } from '@/lib/query'
@@ -20,7 +21,7 @@ export function StepsList({ id, canUndo, running, show }: { id: string; canUndo:
   useEffect(() => {
     if (show && ready) list.current?.querySelector(`[data-step="${show}"]`)?.scrollIntoView({ block: 'center' })
   }, [show, ready])
-  if (isLoading) return <p className="dl-fine">Loading…</p>
+  if (isLoading) return <Bones rows={5} />
   if (!data?.length) return <p className="dl-fine">No agent step has changed files yet. Each one that does shows here and can be undone on its own.</p>
   const chron = [...data].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
   const toggle = (s: ThreadStep, k: number) => {

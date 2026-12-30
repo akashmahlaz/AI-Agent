@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react'
 import { createRootRouteWithContext, HeadContent, lazyRouteComponent, Outlet, Scripts } from '@tanstack/react-router'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
+import { AT } from '@/components/boot'
 import appCss from '../styles.css?url'
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
@@ -41,6 +42,7 @@ function RootDocument({ children }: { children: ReactNode }) {
       <head>
         {/* Dark mode is a choice kept in localStorage; set it before paint. */}
         <script dangerouslySetInnerHTML={{ __html: "try{var t=localStorage.getItem('lc-theme');if(t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark')}catch(e){}" }} />
+        <script dangerouslySetInnerHTML={{ __html: AT }} />
         <HeadContent />
       </head>
       <body>

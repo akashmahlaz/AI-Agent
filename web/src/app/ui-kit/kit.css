@@ -150,7 +150,7 @@
 .kit .sealed { font: 12.5px var(--mono); color: var(--faint); letter-spacing: .04em; }
 
 /* skeleton: add .sk to any element while its data loads */
-.kit .sk { position: relative; overflow: hidden; background: var(--chip); border-radius: 8px; color: transparent !important; }
+.kit .sk { position: relative; overflow: hidden; background: color-mix(in srgb, var(--ink) 8%, transparent); border-radius: 8px; color: transparent !important; }
 .kit .sk::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, #ffffff80, transparent); animation: kit-skm 1.2s infinite; }
 .dark .kit .sk::after { background: linear-gradient(90deg, transparent, #ffffff10, transparent); }
 @keyframes kit-skm { from { transform: translateX(-100%); } to { transform: translateX(100%); } }

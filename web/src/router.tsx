@@ -1,6 +1,7 @@
 import { createRouter } from '@tanstack/react-router'
 import { routeTree } from './routeTree.gen'
 import { queryClient } from './lib/query'
+import { Boot } from './components/boot'
 
 export function getRouter() {
   return createRouter({
@@ -10,12 +11,12 @@ export function getRouter() {
     defaultPreload: 'intent',
     // Let TanStack Query own caching; the router just triggers loads.
     defaultPreloadStaleTime: 0,
-    // The router would keep "Loading…" up for half a second once shown, even
+    // The router would keep the skeleton up for half a second once shown, even
     // when the page is ready sooner.
     defaultPendingMinMs: 0,
-    defaultPendingComponent: () => (
-      <div className="flex h-dvh items-center justify-center text-sm text-muted-foreground">Loading…</div>
-    ),
+    // A click that takes longer than this shows the next page's shape.
+    defaultPendingMs: 200,
+    defaultPendingComponent: Boot,
   })
 }
 

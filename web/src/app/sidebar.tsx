@@ -1,3 +1,4 @@
+import { Bones } from '@/components/boot'
 import '@/components/chat.css'
 // The sidebar: the workspace switcher, New task, search, the team nav
 // (Inbox, Board, Automations, Analytics), the tasks grouped as Running,
@@ -128,6 +129,8 @@ export function Sidebar({ onClose, onCollapse }: { onClose: () => void; onCollap
   const planLine = ws ? `${ws.plan ? ws.plan[0]!.toUpperCase() + ws.plan.slice(1) : 'Free'} plan` : ''
 
   const { groups, isLoading } = useTaskGroups()
+  const { data: me } = useQuery(meQuery)
+  const admin = me?.role === 'admin'
 
   // Delete shows at once and rolls back if the server refuses.
   const remove = useMutation({
@@ -166,8 +169,17 @@ export function Sidebar({ onClose, onCollapse }: { onClose: () => void; onCollap
       </button>
       <ProjectsNav />
       {team && <TeamNav />}
+      {admin && (
+        <nav className="nav" aria-label="Platform">
+          <Link className="nv" to="/console" activeProps={{ className: 'on', 'aria-current': 'page' }}>
+            <Ic.Grid />
+            <span>Console</span>
+            <span />
+          </Link>
+        </nav>
+      )}
       <nav className="tasks" aria-label="Tasks">
-        {isLoading && <p className="tnote">Loading tasks…</p>}
+        {isLoading && <Bones rows={6} label="Loading tasks" />}
         {!isLoading && groups.length === 0 && <p className="tnote">No tasks yet. Start as many as you like: they run side by side, in any project.</p>}
         {groups.map((g) => (
           <div key={g.kind}>
@@ -206,6 +218,11 @@ export function Sidebar({ onClose, onCollapse }: { onClose: () => void; onCollap
           </div>
         ))}
       </nav>
+      {me?.email_verified === false && (
+        <Link to="/verify" className="tmore">
+          Confirm your email address
+        </Link>
+      )}
       <Me line={team ? teamLine : planLine} />
     </>
   )

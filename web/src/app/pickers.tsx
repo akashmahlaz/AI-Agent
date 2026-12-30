@@ -1,5 +1,6 @@
 // The composer's chips: repository, branch (pick one or create a new one
 // from the base), and the model with its effort.
+import { Bones } from '@/components/boot'
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -105,7 +106,7 @@ function RepoList({ value, manageUrl, onPick }: { value: string; manageUrl?: str
       />
       <div className="lab">Your repositories</div>
       <div className="list">
-        {isLoading && <div className="lab">Loading your repositories…</div>}
+        {isLoading && <Bones rows={5} label="Loading your repositories" />}
         {error && <div className="lab">Couldn't load your repositories. Type owner/name and press Enter.</div>}
         {repos.map((r) => (
           <button key={r.full_name} type="button" className="opt" role="option" aria-selected={r.full_name === value} onClick={() => onPick(r.full_name)}>
@@ -179,7 +180,7 @@ function BranchList({ repo, from, work, onPick }: { repo: string; from: string; 
       />
       <div className="lab">Branches in {repo.split('/')[1]}</div>
       <div className="list">
-        {isLoading && <div className="lab">Loading branches…</div>}
+        {isLoading && <Bones rows={4} label="Loading branches" />}
         {error && <div className="lab">Couldn't load branches. Type a name to create one.</div>}
         {work && (
           <button type="button" className="opt mono" role="option" aria-selected onClick={() => onPick(work, true)}>
