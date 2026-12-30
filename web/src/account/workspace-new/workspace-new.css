@@ -14,7 +14,7 @@
 @keyframes wn-spin{to{transform:rotate(1turn)}}
 .site main.pg-new .input[aria-invalid=true]{border-color:#e0484855;box-shadow:0 0 0 4px #e048481a}
 .site main.pg-new .field .lb{font:500 14px var(--sans)}
-.site main.pg-new .mark{width:20px;height:20px;border-radius:6px;background:url(/brand/lovecode-mark.svg) center/100% 100% no-repeat;flex:none;display:inline-block}
+.site main.pg-new .mark{width:20px;height:20px;border-radius:6px;background:var(--lc-mark) center/100% 100% no-repeat;flex:none;display:inline-block}
 .site main.pg-new .warnline{font-size:13px;color:var(--warn);display:flex;gap:8px;align-items:flex-start}
 
 /* the top bar's right side: who is signed in */

@@ -2,7 +2,7 @@
 .kit.dzv { position: relative; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--side); }
 .dzv > header { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 20px; flex: none; background: var(--bg); border-bottom: 1px solid var(--line); }
 .dzv > header a { display: flex; align-items: center; gap: 9px; font: 600 15px var(--sans); letter-spacing: -.02em; color: var(--ink); text-decoration: none; }
-.dzv > header .mark { width: 20px; height: 20px; border-radius: 6px; background:url(/brand/lovecode-icon.svg) center/100% 100% no-repeat; flex: none; }
+.dzv > header .mark { width: 20px; height: 20px; border-radius: 6px; background:#fff var(--lc-mark) center/74% no-repeat; flex: none; }
 .dzv > header b { padding-left: 14px; border-left: 1px solid var(--line2); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dzv > header small { color: var(--faint); font-size: 13px; white-space: nowrap; }
 .dzv-rows { flex: 1; min-height: 0; overflow: auto; padding: 36px clamp(16px, 4vw, 56px) 72px; display: flex; flex-direction: column; gap: 48px; }

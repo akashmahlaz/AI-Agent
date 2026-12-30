@@ -7,7 +7,7 @@
 
 .kit.pg-share { background: var(--bg); }
 /* the brand mark and workspace mark, as the design's common CSS draws them */
-.pg-share .mark { width: 20px; height: 20px; border-radius: 6px; background:url(/brand/lovecode-icon.svg) center/100% 100% no-repeat; flex: none; display: inline-block; }
+.pg-share .mark { width: 20px; height: 20px; border-radius: 6px; background:#fff var(--lc-mark) center/74% no-repeat; flex: none; display: inline-block; }
 .pg-share .wsm { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font: 600 12px var(--sans); color: #fff; flex: none; }
 .pg-share .wsm.k { background: conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c); }
 /* the design's checkbox keeps the browser's margin, plus the menu's 4px below */

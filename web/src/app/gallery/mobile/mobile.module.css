@@ -44,7 +44,7 @@
 .brandrow { display: flex; align-items: center; gap: 4px; margin-bottom: 16px; }
 .brandrow .brand { margin-bottom: 0; }
 
-.mark{width:20px;height:20px;border-radius:6px;background:url(/brand/lovecode-icon.svg) center/100% 100% no-repeat;flex:none;display:inline-block}
+.mark{width:20px;height:20px;border-radius:6px;background:#fff var(--lc-mark) center/74% no-repeat;flex:none;display:inline-block}
 .iconbtn{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--soft)}
 .iconbtn:hover{background:var(--hover);color:var(--ink)}
 .spin{width:14px;height:14px;border-radius:50%;border:1.7px solid var(--line2);border-top-color:#ff7a59;border-right-color:#7a8cff;animation:mobile-sp 1s linear infinite;flex:none}

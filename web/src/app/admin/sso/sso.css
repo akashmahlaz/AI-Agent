@@ -3,7 +3,7 @@
    from ui-kit/kit.css. Renamed from the design to keep Tailwind's utilities
    off them: .fixed → .fixd, .grow → .lgrow. */
 @keyframes sso-pop{from{opacity:0;transform:translateY(-4px)}}
-.pg-sso .mark{width:20px;height:20px;border-radius:6px;background:url(/brand/lovecode-icon.svg) center/100% 100% no-repeat;flex:none}
+.pg-sso .mark{width:20px;height:20px;border-radius:6px;background:#fff var(--lc-mark) center/74% no-repeat;flex:none}
 /* the path: four steps, one line */
 .pg-sso .path{display:grid;grid-template-columns:repeat(4,1fr);gap:0;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:30px}
 .pg-sso .pstep{display:flex;gap:12px;align-items:center;padding:14px 16px;text-align:left;position:relative;transition:background .2s}

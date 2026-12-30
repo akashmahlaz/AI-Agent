@@ -82,7 +82,7 @@
 .site main.pg-about .note .to{font:500 13px var(--mono);color:var(--faint);margin-bottom:20px}
 .site main.pg-about .note p+p{margin-top:16px}
 .site main.pg-about .note .sign{margin-top:30px;display:flex;align-items:center;gap:12px;font-weight:500;color:var(--ink)}
-.site main.pg-about .note .sign i{width:28px;height:28px;border-radius:9px;background:url(/brand/lovecode-mark.svg) center/100% 100% no-repeat}
+.site main.pg-about .note .sign i{width:28px;height:28px;border-radius:9px;background:var(--lc-mark) center/100% 100% no-repeat}
 .site main.pg-about .close{text-align:center;margin-top:96px}
 .site main.pg-about .close .btns{display:flex;justify-content:center;gap:12px;margin-top:28px;flex-wrap:wrap}
 @media(max-width:900px){
