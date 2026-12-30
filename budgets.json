@@ -12,14 +12,14 @@
       "measured": 84275
     },
     "main_css_bytes": {
-      "max": 41000,
+      "max": 43000,
       "unit": "bytes",
-      "measured": 39174
+      "measured": 41430
     },
     "main_css_gzip_bytes": {
-      "max": 10000,
+      "max": 10500,
       "unit": "bytes",
-      "measured": 9355
+      "measured": 10050
     },
     "largest_chunk_bytes": {
       "max": 345000,

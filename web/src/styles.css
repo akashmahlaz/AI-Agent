@@ -48,8 +48,7 @@
    ink, the sunrise palette (peach, rose, periwinkle) used only as light.
    Dark mode is the .dark class on <html>, set from localStorage "lc-theme". */
 :root {
-    /* The lovecode mark (the code heart), inline so pages fetch nothing for it. */
-    --lc-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='16.9 13.75 66.2 66.2'%3E%3Crect x='21.2' y='23.1' width='23.5' height='8.5' rx='4.25' fill='%23ff5c8a'/%3E%3Crect x='55.3' y='23.1' width='23.5' height='8.5' rx='4.25' fill='%23ff5c8a'/%3E%3Crect x='16.9' y='36.1' width='66.2' height='8.5' rx='4.25' fill='%23ff8a5c'/%3E%3Crect x='23.4' y='49.1' width='53.2' height='8.5' rx='4.25' fill='%230b0b10'/%3E%3Crect x='37.5' y='62.1' width='25' height='8.5' rx='4.25' fill='%23ff5c8a'/%3E%3C/svg%3E");
+    --lc-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='16.9 13.75 66.2 66.2' fill='none' stroke-width='8.5' stroke-linecap='round'%3E%3Cpath stroke='%23ff5c8a' d='M25.45 27.35h15m19.1 0h15M41.75 66.35h16.5'/%3E%3Cpath stroke='%23ff8a5c' d='M21.15 40.35h57.7'/%3E%3Cpath stroke='%230b0b10' d='M27.65 53.35h44.7'/%3E%3C/svg%3E");
     --background: #fcfbfa;
     --foreground: #0b0b10;
     --card: #ffffff;
