@@ -9,8 +9,10 @@ mod audit_dest;
 pub(crate) mod audit_read;
 mod auth;
 pub(crate) mod billing;
+pub(crate) mod checkout;
 pub(crate) mod compliance;
 mod codex;
+mod console;
 mod conversations;
 mod designs;
 pub mod dev_account;
@@ -45,6 +47,7 @@ mod logs;
 mod meta;
 pub(crate) mod pull_request;
 mod repo_profile;
+pub(crate) mod paypal;
 pub(crate) mod perm;
 pub(crate) mod plans;
 pub(crate) mod org_providers;
@@ -85,6 +88,8 @@ mod tests_w5;
 pub(crate) use tests_w5::state as test_state;
 #[cfg(test)]
 mod tests_w6;
+#[cfg(test)]
+mod tests_platform;
 
 use axum::{
     Router,
@@ -116,6 +121,9 @@ pub fn spawn_jobs(state: &AppState) {
     policy::spawn_jobs(state.clone());
     org_providers::spawn_jobs(state.clone());
     billing::spawn_jobs(state.clone());
+    checkout::spawn_jobs(state.clone());
+    console::spawn_jobs(state.clone());
+    crate::agent::ours::spawn_jobs(state.db.clone());
     compliance::spawn_jobs(state.clone());
     runners::spawn_jobs(state.clone());
     run_gate::spawn_jobs(state.clone());
@@ -367,6 +375,8 @@ pub fn router(state: AppState) -> Router {
         .merge(org_providers::routes())
         .merge(billing::routes())
         .merge(plans::routes())
+        .merge(checkout::routes())
+        .merge(console::routes())
         .merge(compliance::routes())
         .merge(support::routes())
         .merge(runners::routes())

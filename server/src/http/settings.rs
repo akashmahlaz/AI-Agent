@@ -132,9 +132,14 @@ pub async fn providers(
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
 
-    let default_model = profiles
+    let ours = ours_json(&state, &headers).await?;
+    // The person's own pick, then what lovecode offers, then their first model.
+    let chosen: Option<String> = sqlx::query_scalar("select default_model from users where id = $1").bind(user_id).fetch_one(&state.db).await?;
+    let chosen = chosen.filter(|m| m.strip_prefix("lovecode/").is_some_and(|s| crate::agent::ours::get(s).is_some()));
+    let default_model = chosen.or_else(|| profiles
         .iter()
-        .find_map(|profile| profile.get("defaultModel").and_then(|v| v.as_str()).map(str::to_owned))
+        .find_map(|profile| profile.get("defaultModel").and_then(|v| v.as_str()).map(str::to_owned)))
+        .or_else(|| ours["defaultModel"].as_str().map(str::to_owned))
         .or_else(|| {
             profiles.first().and_then(|profile| {
                 let provider = profile.get("provider")?.as_str()?;
@@ -153,9 +158,33 @@ pub async fn providers(
     Ok(Json(json!({
         "providers": [],
         "profiles": profiles,
+        "lovecode": ours,
         "defaultModel": default_model,
         "recentProviderId": recent_provider_id
     })))
+}
+
+/// lovecode's own models for the person's current workspace: which their plan
+/// has, and how much of the month's use is left.
+async fn ours_json(state: &AppState, headers: &HeaderMap) -> AppResult<serde_json::Value> {
+    use crate::agent::ours;
+    let all = ours::all();
+    if all.is_empty() {
+        return Ok(json!({ "models": [], "defaultModel": null }));
+    }
+    let auth = super::perm::authed(state, headers).await?;
+    let ws = super::perm::current(state, &auth).await?.workspace_id;
+    let plan = super::plans::of(&state.db, ws).await?;
+    let bad = |e: anyhow::Error| AppError::Internal(format!("{e:#}"));
+    let (limit, used) = (ours::limit(&state.db, ws, plan).await.map_err(bad)?, ours::spent(&state.db, ws).await.map_err(bad)?);
+    Ok(json!({
+        "models": all.iter().map(|m| json!({
+            "id": format!("{}/{}", ours::NAME, m.slug), "name": m.name, "description": m.description,
+            "minPlan": m.min_plan, "locked": !m.allows(plan),
+        })).collect::<Vec<_>>(),
+        "defaultModel": ours::default_for(plan),
+        "usedPercent": if limit > 0 { (used as f64 / limit as f64 * 100.0).min(100.0).round() } else { 100.0 },
+    }))
 }
 
 pub async fn update_provider(
@@ -170,6 +199,11 @@ pub async fn update_provider(
     if action == "set-default" {
         let model = payload.model.ok_or_else(|| AppError::BadRequest("model is required".into()))?;
         let provider_for_model = model.split('/').next().unwrap_or(&provider).to_owned();
+        let ours = provider_for_model == crate::agent::ours::NAME;
+        if ours && model.split_once('/').is_none_or(|(_, s)| crate::agent::ours::get(s).is_none()) {
+            return Err(AppError::BadRequest("that lovecode model isn't offered any more".into()));
+        }
+        sqlx::query("update users set default_model = $2 where id = $1").bind(user_id).bind(ours.then_some(&model)).execute(&state.db).await?;
         sqlx::query("update provider_profiles set default_model = null where user_id = $1")
             .bind(user_id)
             .execute(&state.db)
@@ -357,7 +391,7 @@ pub async fn update_provider(
 }
 
 /// Encrypts a provider key for `provider_profiles.api_key_ciphertext`.
-fn seal_key(plain: &str) -> AppResult<String> {
+pub(crate) fn seal_key(plain: &str) -> AppResult<String> {
     crate::tools::encrypt_token(plain).map_err(|_| AppError::Internal("could not encrypt the key".into()))
 }
 

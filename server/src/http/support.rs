@@ -544,9 +544,9 @@ pub async fn reopen(State(state): State<AppState>, headers: HeaderMap, Path((ws,
 
 async fn staff(state: &AppState, headers: &HeaderMap) -> AppResult<(perm::Authed, String, String)> {
     let auth = perm::authed(state, headers).await?;
-    let r = sqlx::query("select email, coalesce(nullif(display_name, ''), email) as name from users where id = $1").bind(auth.user_id).fetch_one(&state.db).await?;
+    let r = sqlx::query("select email, coalesce(nullif(display_name, ''), email) as name, role = 'admin' as admin from users where id = $1").bind(auth.user_id).fetch_one(&state.db).await?;
     let email: String = r.try_get("email")?;
-    if !staff_emails().contains(&email.to_ascii_lowercase()) {
+    if !r.try_get::<bool, _>("admin")? && !staff_emails().contains(&email.to_ascii_lowercase()) {
         return Err(AppError::NotFound("no such page".into()));
     }
     Ok((auth, email, r.try_get("name")?))

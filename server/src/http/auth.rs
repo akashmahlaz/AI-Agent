@@ -111,6 +111,9 @@ pub struct UserResponse {
     avatar_color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", rename = "hasPassword")]
     has_password: Option<bool>,
+    /// "admin" for the people who run lovecode (GET /auth/me).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -773,7 +776,7 @@ pub async fn me(
 
     let row = sqlx::query(
         "select id, email, display_name, avatar_url, password_hash, email_verified_at is not null as verified,
-                onboarded_at is not null as onboarded, created_at, username, avatar_color
+                onboarded_at is not null as onboarded, created_at, username, avatar_color, role
            from users where id = $1",
     )
     .bind(auth.user_id)
@@ -785,9 +788,11 @@ pub async fn me(
     let joined: chrono::DateTime<Utc> = row.try_get("created_at")?;
     let username: Option<String> = row.try_get("username")?;
     let avatar_color: Option<String> = row.try_get("avatar_color")?;
+    let role: String = row.try_get("role")?;
     let user = user_from_row(row)?;
     let has_password = user.password_hash.is_some();
     let mut out = user_response(user);
+    out.role = Some(role);
     out.email_verified = Some(verified);
     out.onboarded = Some(onboarded);
     out.joined_at = Some(joined);
@@ -926,6 +931,7 @@ fn user_response(user: UserRecord) -> UserResponse {
         username: None,
         avatar_color: None,
         has_password: None,
+        role: None,
     }
 }
 

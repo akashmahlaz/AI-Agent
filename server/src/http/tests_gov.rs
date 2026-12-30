@@ -519,6 +519,11 @@ async fn hours_budgets_alerts_and_invoices() {
     // Last month's invoice, as data; building it twice makes one.
     sqlx::query("update workspaces set created_at = now() - interval '2 months' where id = $1").bind(c.ws).execute(&st.db).await.unwrap();
     sqlx::query("update workspace_members set joined_at = now() - interval '2 months' where workspace_id = $1").bind(c.ws).execute(&st.db).await.unwrap();
+    // A trial costs nothing; the Team plan does.
+    billing::close_month(&st).await.unwrap();
+    let none: i64 = sqlx::query_scalar("select count(*) from invoices where workspace_id = $1").bind(c.ws).fetch_one(&st.db).await.unwrap();
+    assert_eq!(none, 0);
+    sqlx::query("update workspaces set plan = 'team', trial_ends_at = null where id = $1").bind(c.ws).execute(&st.db).await.unwrap();
     billing::close_month(&st).await.unwrap();
     billing::close_month(&st).await.unwrap();
     let inv = sqlx::query("select id, seats, total_cents, tax_id from invoices where workspace_id = $1").bind(c.ws).fetch_all(&st.db).await.unwrap();

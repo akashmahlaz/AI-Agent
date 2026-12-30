@@ -1,0 +1,349 @@
+//! The console, coupons, PayPal and lovecode's own models, against the test
+//! database, a stand-in for PayPal and a stand-in for a model provider.
+
+use std::sync::{Arc, Mutex};
+
+use axum::{Json, Router, body::Body, extract::{Path, State}, http::{Request, StatusCode}, routing::{get, post}};
+use serde_json::{Value, json};
+use tower::ServiceExt as _;
+use uuid::Uuid;
+
+use super::{checkout, console, paypal, plans::{self, Plan}, test_state};
+use crate::{agent::ours, state::AppState};
+
+/// PayPal as these tests need it: what it was asked, and how the last
+/// subscription stands.
+#[derive(Default)]
+struct Pal {
+    plans: Vec<Value>,
+    sub: Value,
+    order: Value,
+    paid: Vec<Value>,
+}
+type Shared = Arc<Mutex<Pal>>;
+
+async fn pal() -> (Shared, String) {
+    let p: Shared = Arc::default();
+    let app = Router::new()
+        .route("/v1/oauth2/token", post(|| async { Json(json!({ "access_token": "t", "expires_in": 3600 })) }))
+        .route("/v1/catalogs/products", post(|| async { Json(json!({ "id": "PROD-1" })) }))
+        .route("/v1/billing/plans", post(|State(p): State<Shared>, Json(b): Json<Value>| async move {
+            p.lock().unwrap().plans.push(b);
+            Json(json!({ "id": format!("P-{}", Uuid::new_v4().simple()) }))
+        }))
+        .route("/v1/billing/subscriptions", post(|State(p): State<Shared>, Json(b): Json<Value>| async move {
+            let id = format!("I-{}", Uuid::new_v4().simple());
+            let v = json!({ "id": id, "status": "APPROVAL_PENDING", "custom_id": b["custom_id"], "quantity": b["quantity"], "links": [{ "rel": "approve", "href": "https://paypal.test/yes" }] });
+            p.lock().unwrap().sub = v.clone();
+            Json(v)
+        }))
+        .route("/v1/billing/subscriptions/{id}", get(|State(p): State<Shared>| async move { Json(p.lock().unwrap().sub.clone()) }))
+        .route("/v1/billing/subscriptions/{id}/cancel", post(|State(p): State<Shared>| async move {
+            let mut p = p.lock().unwrap();
+            p.sub["status"] = json!("CANCELLED");
+            p.sub["billing_info"] = json!({});
+            StatusCode::NO_CONTENT
+        }))
+        .route("/v1/billing/subscriptions/{id}/transactions", get(|State(p): State<Shared>| async move { Json(json!({ "transactions": p.lock().unwrap().paid.clone() })) }))
+        .route("/v2/checkout/orders", post(|State(p): State<Shared>, Json(b): Json<Value>| async move {
+            let v = json!({ "id": format!("O{}", Uuid::new_v4().simple()), "status": "CREATED", "purchase_units": b["purchase_units"], "links": [{ "rel": "approve", "href": "https://paypal.test/pay" }] });
+            p.lock().unwrap().order = v.clone();
+            Json(v)
+        }))
+        .route("/v2/checkout/orders/{id}", get(|State(p): State<Shared>| async move { Json(p.lock().unwrap().order.clone()) }))
+        .route("/v2/checkout/orders/{id}/capture", post(|State(p): State<Shared>, Path(id): Path<String>| async move {
+            let mut p = p.lock().unwrap();
+            let unit = p.order["purchase_units"][0].clone();
+            p.order["status"] = json!("COMPLETED");
+            p.order["purchase_units"][0]["payments"] = json!({ "captures": [{ "id": format!("C{id}"), "status": "COMPLETED", "amount": unit["amount"], "custom_id": unit["custom_id"] }] });
+            Json(p.order.clone())
+        }))
+        .route("/v1/notifications/verify-webhook-signature", post(|b: String| async move {
+            // The event has to come back exactly as it was sent.
+            Json(json!({ "verification_status": if b.contains("\"webhook_event\":{ \"event_type\"") && b.contains("\"transmission_sig\":\"good\"") { "SUCCESS" } else { "FAILURE" } }))
+        }))
+        .with_state(p.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (p, url)
+}
+
+struct Person {
+    id: Uuid,
+    ws: Uuid,
+    email: String,
+    token: String,
+}
+
+async fn ask(st: &AppState, token: &str, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+    let app: Router = Router::new()
+        .merge(checkout::routes())
+        .merge(console::routes())
+        .merge(super::billing::routes())
+        .route("/providers", get(super::settings::providers).post(super::settings::update_provider))
+        .route("/agent/runs", post(super::agent::create_run))
+        .with_state(st.clone());
+    let req = Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}")).header("content-type", "application/json");
+    let r = app.oneshot(req.body(if body.is_null() { Body::empty() } else { Body::from(body.to_string()) }).unwrap()).await.unwrap();
+    let s = r.status();
+    let b = axum::body::to_bytes(r.into_body(), 10_000_000).await.unwrap();
+    (s, serde_json::from_slice(&b).unwrap_or(Value::Null))
+}
+
+async fn person(st: &AppState, name: &str) -> Person {
+    let email = format!("{name}.{}@kirana.example", Uuid::now_v7().simple());
+    let mut h = axum::http::HeaderMap::new();
+    let ip = format!("198.51.100.{}", Uuid::new_v4().as_bytes()[0]);
+    h.insert("x-forwarded-for", ip.parse().unwrap());
+    super::limit::clear(&format!("signup:ip:{ip}"));
+    let b = serde_json::from_value(json!({ "email": email, "password": "a long enough password", "display_name": name })).unwrap();
+    let (_, Json(res)) = super::auth::signup(State(st.clone()), h, Json(b)).await.unwrap();
+    let v = serde_json::to_value(&res).unwrap();
+    let (id, token): (Uuid, String) = (v["user"]["id"].as_str().unwrap().parse().unwrap(), v["access_token"].as_str().unwrap().into());
+    sqlx::query("update users set email_verified_at = now() where id = $1").bind(id).execute(&st.db).await.unwrap();
+    let ws = super::perm::current(st, &super::perm::Authed { user_id: id, session_id: None }).await.unwrap().workspace_id;
+    Person { id, ws, email, token }
+}
+
+macro_rules! st {
+    () => {
+        match test_state().await {
+            Some(s) => s,
+            None => return,
+        }
+    };
+}
+
+async fn boss(st: &AppState) -> Person {
+    let p = person(st, "boss").await;
+    assert_eq!(console::seed(&st.db, &format!(" other@x.example, {}", p.email.to_uppercase())).await.unwrap(), 1);
+    p
+}
+
+#[tokio::test]
+async fn only_admins_open_the_console() {
+    let st = st!();
+    let someone = person(&st, "someone").await;
+    for (m, p) in [("GET", "/platform/overview"), ("GET", "/platform/users"), ("GET", "/platform/models"), ("GET", "/platform/payments")] {
+        assert_eq!(ask(&st, &someone.token, m, p, Value::Null).await.0, StatusCode::NOT_FOUND, "{p}");
+    }
+    let mine = format!("/platform/users/{}/role", someone.id);
+    assert_eq!(ask(&st, &someone.token, "PUT", &mine, json!({ "role": "admin" })).await.0, StatusCode::NOT_FOUND);
+    // An address nobody confirmed is not made an admin.
+    sqlx::query("update users set email_verified_at = null where id = $1").bind(someone.id).execute(&st.db).await.unwrap();
+    assert_eq!(console::seed(&st.db, &someone.email).await.unwrap(), 0);
+    let boss = boss(&st).await;
+    assert_eq!(ask(&st, &boss.token, "PUT", &mine, json!({ "role": "admin" })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(ask(&st, &boss.token, "POST", &format!("/platform/users/{}/verify", someone.id), Value::Null).await.0, StatusCode::OK);
+    assert_eq!(ask(&st, &boss.token, "PUT", &mine, json!({ "role": "admin" })).await.0, StatusCode::OK);
+    assert_eq!(ask(&st, &someone.token, "GET", "/platform/activity", Value::Null).await.0, StatusCode::OK);
+    let own = format!("/platform/users/{}/role", boss.id);
+    assert_eq!(ask(&st, &boss.token, "PUT", &own, json!({ "role": "user" })).await.0, StatusCode::BAD_REQUEST, "not your own");
+    let (s, v) = ask(&st, &boss.token, "GET", "/platform/overview", Value::Null).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["days"].as_array().unwrap().len(), 30);
+    let (_, v) = ask(&st, &boss.token, "GET", &format!("/platform/users?q={}", someone.email), Value::Null).await;
+    assert_eq!((v["total"].as_i64(), v["users"][0]["plan"].as_str()), (Some(1), Some("free")), "{v}");
+    // A plan by hand, for a time.
+    let path = format!("/platform/workspaces/{}/plan", someone.ws);
+    assert_eq!(ask(&st, &boss.token, "PUT", &path, json!({ "plan": "team" })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(ask(&st, &boss.token, "PUT", &path, json!({ "plan": "pro", "months": 2 })).await.0, StatusCode::OK);
+    assert_eq!(plans::of(&st.db, someone.ws).await.unwrap(), Plan::Pro);
+    sqlx::query("update workspaces set plan_until = now() - interval '1 minute' where id = $1").bind(someone.ws).execute(&st.db).await.unwrap();
+    assert_eq!(plans::of(&st.db, someone.ws).await.unwrap(), Plan::Free, "over on time, job or no job");
+    checkout::tidy(&st).await.unwrap();
+    let plan: String = sqlx::query_scalar("select plan from workspaces where id = $1").bind(someone.ws).fetch_one(&st.db).await.unwrap();
+    assert_eq!(plan, "free");
+}
+
+#[tokio::test]
+async fn a_free_coupon_starts_the_plan_without_paypal() {
+    let st = st!();
+    let boss = boss(&st).await;
+    let (friend, other) = (person(&st, "friend").await, person(&st, "other").await);
+    let (s, v) = ask(&st, &boss.token, "POST", "/platform/coupons", json!({ "kind": "free", "months": 3, "plan": "pro", "maxUses": 1, "note": "friends" })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let code = v["code"].as_str().unwrap().to_owned();
+    assert_eq!(code.len(), "LOVE-ABCDE-FGHJK".len());
+    let at = |p: &Person, what: &str| format!("/workspaces/{}/billing/{what}", p.ws);
+    let buy = json!({ "plan": "pro", "coupon": code.to_lowercase() });
+    let (_, q) = ask(&st, &friend.token, "POST", &at(&friend, "quote"), buy.clone()).await;
+    assert_eq!((q["nowCents"].as_i64(), q["ready"].as_bool()), (Some(0), Some(true)), "{q}");
+    // Somebody else's workspace is not theirs to change.
+    assert!(!ask(&st, &other.token, "POST", &at(&friend, "checkout"), buy.clone()).await.0.is_success());
+    let (s, v) = ask(&st, &friend.token, "POST", &at(&friend, "checkout"), buy.clone()).await;
+    assert_eq!((s, v["started"].as_bool()), (StatusCode::OK, Some(true)), "{v}");
+    assert_eq!(plans::of(&st.db, friend.ws).await.unwrap(), Plan::Pro);
+    let (s, v) = ask(&st, &friend.token, "POST", &at(&friend, "checkout"), buy.clone()).await;
+    assert_eq!((s, v["message"].as_str()), (StatusCode::BAD_REQUEST, Some("You've already used that coupon.")));
+    let (_, v) = ask(&st, &other.token, "POST", &at(&other, "checkout"), buy.clone()).await;
+    assert_eq!(v["message"], "That coupon has been used up.");
+    let (_, v) = ask(&st, &other.token, "POST", &at(&other, "quote"), json!({ "plan": "pro", "coupon": "NOPE-1" })).await;
+    assert_eq!(v["message"], "That coupon code isn't valid.");
+    let (_, v) = ask(&st, &friend.token, "GET", &at(&friend, "plan"), Value::Null).await;
+    assert_eq!(v["gift"].as_str(), Some(code.as_str()), "{v}");
+    // Without PayPal, a plan that costs money can't start.
+    assert_eq!(ask(&st, &other.token, "POST", &at(&other, "checkout"), json!({ "plan": "pro" })).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    let (_, v) = ask(&st, &boss.token, "GET", "/platform/coupons", Value::Null).await;
+    let c = v["coupons"].as_array().unwrap().iter().find(|c| c["code"] == code.as_str()).unwrap().clone();
+    assert_eq!((c["used"].as_i64(), c["people"][0]["email"].as_str()), (Some(1), Some(friend.email.as_str())));
+}
+
+#[tokio::test]
+async fn a_plan_is_bought_renewed_and_cancelled_at_paypal() {
+    let st = st!();
+    let (pal, url) = pal().await;
+    paypal::set_for_test(Some(&url));
+    let (boss, p) = (boss(&st).await, person(&st, "buyer").await);
+    let at = |what: &str| format!("/workspaces/{}/billing/{what}", p.ws);
+    let (_, c) = ask(&st, &boss.token, "POST", "/platform/coupons", json!({ "kind": "percent", "percent": 50, "months": 3 })).await;
+    let (_, q) = ask(&st, &p.token, "POST", &at("quote"), json!({ "plan": "pro", "coupon": c["code"] })).await;
+    assert_eq!((q["regularCents"].as_i64(), q["nowCents"].as_i64(), q["payments"].as_i64()), (Some(2400), Some(1200), Some(3)), "{q}");
+    let (s, v) = ask(&st, &p.token, "POST", &at("checkout"), json!({ "plan": "pro", "coupon": c["code"] })).await;
+    assert_eq!((s, v["approveUrl"].as_str()), (StatusCode::OK, Some("https://paypal.test/yes")), "{v}");
+    if let Some(plan) = pal.lock().unwrap().plans.last() {
+        assert_eq!(plan["billing_cycles"][0]["pricing_scheme"]["fixed_price"]["value"], "12.00");
+    }
+    // Coming back without having paid gives nothing.
+    ask(&st, &p.token, "POST", &at("refresh"), Value::Null).await;
+    assert_eq!(plans::of(&st.db, p.ws).await.unwrap(), Plan::Free);
+    let next = chrono::Utc::now() + chrono::Duration::days(30);
+    {
+        let mut x = pal.lock().unwrap();
+        x.sub["status"] = json!("ACTIVE");
+        x.sub["billing_info"] = json!({ "next_billing_time": next.to_rfc3339() });
+        x.paid = vec![json!({ "id": format!("T{}", Uuid::new_v4().simple()), "status": "COMPLETED", "time": chrono::Utc::now().to_rfc3339(), "amount_with_breakdown": { "gross_amount": { "value": "12.00", "currency_code": "USD" } } })];
+    }
+    // PayPal's message starts it; one that isn't signed doesn't.
+    let theirs = pal.lock().unwrap().sub["id"].as_str().unwrap().to_owned();
+    let event = format!("{{ \"event_type\": \"BILLING.SUBSCRIPTION.ACTIVATED\", \"resource\": {{ \"id\": \"{theirs}\" }} }}");
+    let mut h = axum::http::HeaderMap::new();
+    assert!(checkout::webhook(State(st.clone()), h.clone(), event.clone()).await.is_err());
+    assert_eq!(plans::of(&st.db, p.ws).await.unwrap(), Plan::Free);
+    h.insert("paypal-transmission-sig", "good".parse().unwrap());
+    let _ = checkout::webhook(State(st.clone()), h.clone(), event.clone()).await.unwrap();
+    let _ = checkout::webhook(State(st.clone()), h, event).await.unwrap();
+    assert_eq!(plans::of(&st.db, p.ws).await.unwrap(), Plan::Pro);
+    let (_, v) = ask(&st, &p.token, "GET", &at("plan"), Value::Null).await;
+    assert_eq!((v["status"].as_str(), v["couponCents"].as_i64(), v["payments"].as_array().unwrap().len()), (Some("active"), Some(1200), 1), "{v}");
+    assert_eq!(ask(&st, &p.token, "POST", &at("checkout"), json!({ "plan": "pro" })).await.0, StatusCode::CONFLICT);
+    // Cancelled: it stays until the end of what was paid.
+    let (s, v) = ask(&st, &p.token, "POST", &at("cancel"), Value::Null).await;
+    assert_eq!((s, v["status"].as_str()), (StatusCode::OK, Some("cancelled")), "{v}");
+    assert_eq!(plans::of(&st.db, p.ws).await.unwrap(), Plan::Pro);
+    let until: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("select plan_until from workspaces where id = $1").bind(p.ws).fetch_one(&st.db).await.unwrap();
+    assert!((until - next).num_seconds().abs() < 2);
+    // Someone else's payment can't be claimed.
+    let sid: Uuid = sqlx::query_scalar("select id from plan_subscriptions where workspace_id = $1").bind(p.ws).fetch_one(&st.db).await.unwrap();
+    pal.lock().unwrap().sub["custom_id"] = json!(Uuid::new_v4().to_string());
+    assert!(checkout::sync(&st, sid).await.is_err());
+    paypal::set_for_test(None);
+}
+
+#[tokio::test]
+async fn an_unpaid_invoice_stops_extra_hours_until_it_is_paid() {
+    let st = st!();
+    let (pal, url) = pal().await;
+    paypal::set_for_test(Some(&url));
+    let p = person(&st, "late").await;
+    let iid = Uuid::now_v7();
+    sqlx::query("update workspaces set plan = 'pro' where id = $1").bind(p.ws).execute(&st.db).await.unwrap();
+    sqlx::query("insert into invoices (id, workspace_id, number, period, issued_on, seats, seat_cents, extra_hours, extra_cents, total_cents) values ($1, $2, $3, '2026-01-01', '2026-02-01', 1, 0, 10, 300, 300)")
+        .bind(iid)
+        .bind(p.ws)
+        .bind(format!("INV-{}", iid.simple()))
+        .execute(&st.db)
+        .await
+        .unwrap();
+    assert!(checkout::overdue(&st.db, p.ws).await.unwrap());
+    let at = |what: &str| format!("/workspaces/{}/billing/invoices/{iid}/{what}", p.ws);
+    let (s, v) = ask(&st, &p.token, "POST", &at("pay"), Value::Null).await;
+    assert_eq!((s, v["approveUrl"].as_str()), (StatusCode::OK, Some("https://paypal.test/pay")), "{v}");
+    assert_eq!(ask(&st, &p.token, "POST", &at("paid"), Value::Null).await.1["paid"], false, "not agreed to yet");
+    pal.lock().unwrap().order["status"] = json!("APPROVED");
+    assert_eq!(ask(&st, &p.token, "POST", &at("paid"), Value::Null).await.1["paid"], true);
+    assert!(!checkout::overdue(&st.db, p.ws).await.unwrap());
+    let n: i64 = sqlx::query_scalar("select amount_cents from payments where invoice_id = $1").bind(iid).fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 300);
+    paypal::set_for_test(None);
+}
+
+/// A provider that answers with a tool call and says what it was sent.
+async fn provider() -> (Arc<Mutex<Vec<(String, String)>>>, String) {
+    let seen: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let s = seen.clone();
+    let app = Router::new().route(
+        "/chat/completions",
+        post(move |h: axum::http::HeaderMap, Json(b): Json<Value>| {
+            let s = s.clone();
+            async move {
+                s.lock().unwrap().push((b["model"].as_str().unwrap_or_default().to_owned(), h["authorization"].to_str().unwrap().to_owned()));
+                let first = json!({ "choices": [{ "index": 0, "delta": { "tool_calls": [{ "index": 0, "id": "c1", "type": "function", "function": { "name": "say", "arguments": "{\"word\":\"ok\"}" } }] } }] });
+                let last = json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": "tool_calls" }], "usage": { "prompt_tokens": 1_000_000, "completion_tokens": 100_000, "total_tokens": 1_100_000 } });
+                ([("content-type", "text/event-stream")], format!("data: {first}\n\ndata: {last}\n\ndata: [DONE]\n\n"))
+            }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (seen, url)
+}
+
+#[tokio::test]
+async fn a_lovecode_model_hides_its_key_and_counts_its_cost() {
+    use crate::agent::gateway;
+    use futures::StreamExt as _;
+    let st = st!();
+    let (seen, url) = provider().await;
+    let (boss, p) = (boss(&st).await, person(&st, "coder").await);
+    // An address inside our own network is refused.
+    let (s, _) = ask(&st, &boss.token, "POST", "/platform/providers", json!({ "name": "In", "baseUrl": "https://169.254.169.254/v1", "apiKey": "sk-inside" })).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let pid = Uuid::now_v7();
+    sqlx::query("insert into platform_providers (id, name, base_url, api_key_ciphertext) values ($1, 'Upstream', $2, $3)").bind(pid).bind(&url).bind(super::settings::seal_key("sk-secret-upstream").unwrap()).execute(&st.db).await.unwrap();
+    let name = format!("Swift {}", Uuid::now_v7().simple());
+    // For Pro: other tests, whose people are on Free, never start on it by themselves.
+    let (s, m) = ask(&st, &boss.token, "POST", "/platform/models", json!({ "providerId": pid, "model": "vendor/real-model", "name": name, "minPlan": "pro", "priceIn": 2.0, "priceOut": 10.0 })).await;
+    assert_eq!(s, StatusCode::OK, "{m}");
+    let slug = m["slug"].as_str().unwrap().to_owned();
+    let (_, v) = ask(&st, &p.token, "GET", "/providers", Value::Null).await;
+    let mine = v["lovecode"]["models"].as_array().unwrap().iter().find(|x| x["id"] == format!("lovecode/{slug}")).unwrap().clone();
+    assert_eq!(mine["locked"], true);
+    let whole = v.to_string();
+    assert!(!whole.contains("sk-secret") && !whole.contains("vendor/real-model") && !whole.contains(&url), "{whole}");
+    let (_, v) = ask(&st, &boss.token, "GET", "/platform/models", Value::Null).await;
+    assert!(!v.to_string().contains("sk-secret"));
+    let run = json!({ "prompt": "hello there", "model": format!("lovecode/{slug}") });
+    let (s, v) = ask(&st, &p.token, "POST", "/agent/runs", run.clone()).await;
+    assert_eq!((s, v["error"].as_str()), (StatusCode::PAYMENT_REQUIRED, Some("model_limit")), "{v}");
+    let tasks: i64 = sqlx::query_scalar("select count(*) from conversations where user_id = $1").bind(p.id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(tasks, 0, "a refused start leaves no empty task");
+    // With Pro, the request goes out with the real name and key.
+    sqlx::query("update workspaces set plan = 'pro' where id = $1").bind(p.ws).execute(&st.db).await.unwrap();
+    let client = reqwest::Client::new();
+    let caller = gateway::Caller { db: &st.db, gov: None, workspace: Some(p.ws), user: p.id, run: None };
+    let target = gateway::Target { provider: "lovecode", model: &slug, key: "", base_url: "", client: &client, anthropic_style: false, auth_header: None };
+    let mut s = gateway::open(&caller, &target, &[], &[], None).await.unwrap();
+    while s.next().await.is_some() {}
+    assert_eq!(seen.lock().unwrap()[0], ("vendor/real-model".into(), "Bearer sk-secret-upstream".into()));
+    gateway::record(&caller, &target, 200, std::time::Duration::ZERO, Some((1_000_000, 100_000)), None).await;
+    let r: (String, i64) = sqlx::query_as("select model, cost_micros from provider_requests where workspace_id = $1").bind(p.ws).fetch_one(&st.db).await.unwrap();
+    assert_eq!(r, (slug.clone(), 3_000_000), "$2 in and $1 out");
+    // Past the month's $15, a new task is refused and a running one has room.
+    for _ in 0..4 {
+        gateway::record(&caller, &target, 200, std::time::Duration::ZERO, Some((1_000_000, 100_000)), None).await;
+    }
+    assert!(ours::refuses(&st.db, Some(p.ws), &slug, false).await.unwrap().unwrap().contains("1st"));
+    assert!(ours::refuses(&st.db, Some(p.ws), &slug, true).await.unwrap().is_none());
+    // The console tries it for real.
+    let id = m["id"].as_str().unwrap();
+    let (_, v) = ask(&st, &boss.token, "POST", &format!("/platform/models/{id}/try"), Value::Null).await;
+    assert!(v["say"].as_str().is_some(), "{v}");
+    // The key can't be sent to a new address by changing only the address.
+    let (s, _) = ask(&st, &boss.token, "PUT", &format!("/platform/providers/{pid}"), json!({ "name": "Upstream", "baseUrl": "https://example.com/v1" })).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(ask(&st, &boss.token, "DELETE", &format!("/platform/providers/{pid}"), Value::Null).await.0, StatusCode::OK);
+    assert!(ours::get(&slug).is_none());
+}

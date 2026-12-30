@@ -112,7 +112,7 @@ pub fn effective(plan: &str, enterprise: bool, trial_ends_at: Option<DateTime<Ut
 }
 
 pub async fn of(db: &sqlx::PgPool, ws: Uuid) -> AppResult<Plan> {
-    let r = sqlx::query("select plan, enterprise_id is not null as ent, trial_ends_at from workspaces where id = $1").bind(ws).fetch_optional(db).await?;
+    let r = sqlx::query("select case when plan_until < now() then 'free' else plan end as plan, enterprise_id is not null as ent, trial_ends_at from workspaces where id = $1").bind(ws).fetch_optional(db).await?;
     Ok(match r {
         Some(r) => effective(&r.try_get::<String, _>("plan")?, r.try_get("ent")?, r.try_get("trial_ends_at")?, Utc::now()),
         None => Plan::Free,
@@ -147,8 +147,20 @@ pub async fn gate(state: &AppState, ws: Uuid, queued_since: DateTime<Utc>) -> Ap
 /// Set when the plan has no hours left this month and gives no extra ones.
 pub async fn hours_used(db: &sqlx::PgPool, ws: Uuid) -> AppResult<Option<String>> {
     let plan = of(db, ws).await?;
-    if let (Some((hours, _)), false) = (plan.hours(), plan.extra_hours()) {
+    let late = plan.extra_hours() && super::checkout::overdue(db, ws).await?;
+    if let (Some((hours, _)), Plan::Pro) = (plan.hours(), plan) {
+        // One person's extra hours stop at a fixed amount.
+        let extra = super::billing::workspace_hours(db, ws).await? - hours as f64;
+        if extra * super::checkout::PRO_PER_HOUR >= super::checkout::PRO_CAP as f64 {
+            return Ok(Some(format!("Extra hours reached ${} this month. New tasks wait until the 1st.", super::checkout::PRO_CAP)));
+        }
+    }
+    if let (Some((hours, per_member)), true) = (plan.hours(), !plan.extra_hours() || late) {
         let used = super::billing::workspace_hours(db, ws).await?;
+        let hours = if per_member { hours * super::billing::seats(db, ws).await?.max(1) } else { hours };
+        if late && used >= hours as f64 {
+            return Ok(Some("The included hours are used and an invoice is unpaid. Pay it in Billing and tasks start again.".into()));
+        }
         if used >= hours as f64 {
             return Ok(Some(format!("The {} plan's {hours} workspace hours are used this month. New tasks wait until the 1st.", plan.name())));
         }
@@ -159,7 +171,16 @@ pub async fn hours_used(db: &sqlx::PgPool, ws: Uuid) -> AppResult<Option<String>
 /// A new member would go past the plan's limit: the words to say why.
 pub async fn member_room(db: &sqlx::PgPool, ws: Uuid, adding: i64) -> AppResult<Option<String>> {
     let plan = of(db, ws).await?;
-    let Some(max) = plan.max_members() else { return Ok(None) };
+    // A paid team has the seats it pays for.
+    let paid = if plan == Plan::Team {
+        match super::checkout::paid_seats(db, ws).await? {
+            Some(n) => Some(n),
+            None => super::checkout::gift_seats(db, ws).await?,
+        }
+    } else {
+        None
+    };
+    let Some(max) = paid.or(plan.max_members()) else { return Ok(None) };
     let now: i64 = sqlx::query_scalar(
         "select (select count(*) from workspace_members m join users u on u.id = m.user_id where m.workspace_id = $1 and m.status = 'active' and not u.is_service)
               + (select count(*) from workspace_invites where workspace_id = $1 and status = 'pending' and expires_at > now())",
@@ -169,6 +190,7 @@ pub async fn member_room(db: &sqlx::PgPool, ws: Uuid, adding: i64) -> AppResult<
     .await?;
     if now + adding > max {
         return Ok(Some(match plan {
+            Plan::Team => format!("Your plan has {max} {}, invites included. Add seats in Billing first.", if max == 1 { "seat" } else { "seats" }),
             Plan::Trial => format!("The Team trial is for up to {max} members, invites included. Choose the Team plan to add more."),
             _ => format!("The {} plan is for one person. Create a team workspace to invite people.", plan.name()),
         }));

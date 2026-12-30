@@ -464,10 +464,11 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(p): 
     .bind(&slug)
     .bind(p.enterprise_id)
     .bind(domain.as_deref())
-    .bind(if trial { "trial" } else { "team" })
+    // With payments on, a team starts on the trial until its owner pays.
+    .bind(if trial || super::paypal::on() { "trial" } else { "team" })
     .bind(period)
     .bind(billing_email.as_deref())
-    .bind(trial)
+    .bind(trial || super::paypal::on())
     .bind(p.rules.clone().unwrap_or_else(|| json!({})))
     .bind(auth.user_id)
     .execute(&mut *tx)

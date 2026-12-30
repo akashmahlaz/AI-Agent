@@ -349,6 +349,12 @@ pub async fn record_with(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uu
         }
     }
     let (p, c) = usage.unwrap_or((0, 0));
+    if provider == super::ours::NAME {
+        cost = super::ours::get(model).map(|m| m.cost(p, c, timing.cached_tokens));
+        if let (Some(ws), Some(cost)) = (ws, cost) {
+            super::ours::add_spent(ws, cost);
+        }
+    }
     let r = sqlx::query(
         "insert into provider_requests (id, workspace_id, key_id, run_id, provider, status, latency_ms, prompt_tokens, completion_tokens, cost_micros, model, user_id, error, cached_tokens, ttft_ms)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",

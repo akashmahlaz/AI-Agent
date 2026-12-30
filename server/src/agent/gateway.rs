@@ -28,7 +28,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::openai::{self, ChatMessage, OpenAiEvent};
-use super::{anthropic, cloud, relay::RunGov};
+use super::{anthropic, cloud, ours, relay::RunGov};
 
 pub type ModelStream = Pin<Box<dyn Stream<Item = Result<OpenAiEvent>> + Send>>;
 
@@ -98,6 +98,32 @@ pub async fn open(c: &Caller<'_>, t: &Target<'_>, messages: &[ChatMessage], tool
             return Err(anyhow!("{} error 423 Locked: {why}", t.provider));
         }
     }
+    // One of lovecode's own models: the real one goes in here, and nowhere else.
+    let ours = if t.provider == ours::NAME {
+        let why = match ours::refuses(c.db, c.workspace, t.model, c.run.is_some()).await {
+            Ok(None) => None,
+            Ok(Some(why)) => Some((402, why)),
+            Err(e) => Some((503, format!("the plan couldn't be checked: {e:#}"))),
+        };
+        if let Some((status, why)) = why {
+            record(c, t, status, Duration::ZERO, None, Some(&why)).await;
+            return Err(anyhow!("{} error {status}: {why}", t.provider));
+        }
+        Some(ours::get(t.model).ok_or_else(|| anyhow!("lovecode error 404: this model isn't offered any more"))?)
+    } else {
+        None
+    };
+    let ours_key = ours.as_ref().map(ours::Ours::key).transpose()?;
+    let real = match (&ours, &ours_key) {
+        (Some(o), Some(k)) => Target { provider: t.provider, model: &o.model, key: k, base_url: &o.base_url, client: t.client, anthropic_style: o.api_style == "anthropic", auth_header: o.auth_header.as_deref() },
+        _ => Target { ..*t },
+    };
+    let responses = match &ours {
+        Some(o) => o.api_style == "responses",
+        None => t.provider == "openai" && openai::requires_responses_api(t.model),
+    };
+    // What is recorded keeps the name the person picked.
+    let (asked, t) = (t, &real);
     // A company key's assumed role carries the workspace as its external
     // id; a person's own key, the person.
     let who = match c.gov.and_then(|g| g.current_key().map(|_| g.workspace_id)) {
@@ -125,7 +151,7 @@ pub async fn open(c: &Caller<'_>, t: &Target<'_>, messages: &[ChatMessage], tool
         Ok(if t.provider == "anthropic" || t.anthropic_style {
             let base = t.anthropic_style.then_some(t.base_url);
             Box::pin(anthropic::stream_chat_at(t.client, base, header, &access.key, t.model, messages, tools, reasoning).await?) as ModelStream
-        } else if t.provider == "openai" && openai::requires_responses_api(t.model) {
+        } else if responses {
             Box::pin(openai::stream_responses(t.client, &access.key, t.base_url, t.model, messages, tools, reasoning).await?) as ModelStream
         } else {
             Box::pin(openai::stream_chat_with(t.client, &access.key, header, t.base_url, t.model, messages, tools, reasoning).await?) as ModelStream
@@ -136,7 +162,7 @@ pub async fn open(c: &Caller<'_>, t: &Target<'_>, messages: &[ChatMessage], tool
         Ok(s) => Ok(s),
         Err(e) => {
             let msg = redact(c.run, &format!("{e:#}"));
-            record(c, t, super::relay::status_of(&msg), started.elapsed(), None, Some(&msg)).await;
+            record(c, asked, super::relay::status_of(&msg), started.elapsed(), None, Some(&msg)).await;
             Err(anyhow!("{msg}"))
         }
     }

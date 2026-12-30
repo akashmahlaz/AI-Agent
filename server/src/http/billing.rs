@@ -323,7 +323,7 @@ pub async fn summary(State(state): State<AppState>, headers: HeaderMap, Path(ws)
         "budgets": budgets,
         "invoices": invoices,
         "extraHistory": history,
-        "payment": { "status": "not_set_up", "note": "Payments aren't connected yet. Nothing is charged." },
+        "payment": super::checkout::status(&state, ws).await?,
     })))
 }
 
@@ -664,9 +664,12 @@ pub async fn close_month(state: &AppState) -> AppResult<usize> {
     let today = Utc::now().date_naive();
     let period = month_start(month_start(today) - chrono::Duration::days(1));
     let rows = sqlx::query(
-        "select w.id, w.billing_period, s.legal_name, s.tax_id, s.po_number, coalesce(s.cap_dollars, 500) as cap
+        "select w.id, w.kind, w.billing_period, s.legal_name, s.tax_id, s.po_number, coalesce(s.cap_dollars, 500) as cap,
+                -- Seats paid at PayPal, or free with a coupon, aren't billed again here.
+                (w.plan_until is not null or w.plan in ('trial', 'free')
+                 or exists (select 1 from plan_subscriptions p where p.workspace_id = w.id and p.status <> 'pending' and coalesce(p.paid_until, p.updated_at) >= $1)) as paid
            from workspaces w left join billing_settings s on s.workspace_id = w.id
-          where w.kind = 'team' and w.created_at < $1::date + interval '1 month'
+          where (w.kind = 'team' or w.plan = 'pro') and w.created_at < $1::date + interval '1 month'
             and not exists (select 1 from invoices i where i.workspace_id = w.id and i.period = $1)",
     )
     .bind(period)
@@ -690,9 +693,18 @@ pub async fn close_month(state: &AppState) -> AppResult<usize> {
         .fetch_one(&state.db)
         .await?;
         let price = if r.try_get::<Option<String>, _>("billing_period")?.as_deref() == Some("yearly") { SEAT_YEARLY } else { SEAT_MONTHLY };
-        let (xh, xc) = extra(used.unwrap_or(0.0), seats * HOURS_PER_SEAT, r.try_get::<i32, _>("cap")? as i64);
-        let seat_cents = (seats * price * 100) as i32;
+        let (team, paid): (bool, bool) = (r.try_get::<String, _>("kind")? == "team", r.try_get("paid")?);
+        let (xh, xc) = if team {
+            extra(used.unwrap_or(0.0), seats * HOURS_PER_SEAT, r.try_get::<i32, _>("cap")? as i64)
+        } else {
+            let h = (used.unwrap_or(0.0) - super::plans::Plan::Pro.hours().map_or(0, |h| h.0) as f64).max(0.0);
+            (h, (h * super::checkout::PRO_PER_HOUR).min(super::checkout::PRO_CAP as f64))
+        };
+        let seat_cents = if team && !paid { (seats * price * 100) as i32 } else { 0 };
         let extra_cents = (xc * 100.0).round() as i32;
+        if seat_cents + extra_cents == 0 {
+            continue;
+        }
         let count: i64 = sqlx::query_scalar("select count(*) from invoices where workspace_id = $1").bind(ws).fetch_one(&state.db).await?;
         // The id's tail: a v7 id starts with the time, so workspaces made the same day share their head.
         let id = ws.simple().to_string();

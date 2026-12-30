@@ -780,9 +780,9 @@ pub async fn heartbeat(State(state): State<AppState>) -> AppResult<Response> {
 /// list of email addresses.
 pub(crate) async fn require_admin(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
     let auth = super::perm::authed(state, headers).await?;
-    let email: String = sqlx::query_scalar("select email from users where id = $1").bind(auth.user_id).fetch_one(&state.db).await?;
+    let (email, admin): (String, bool) = sqlx::query_as("select email, role = 'admin' from users where id = $1").bind(auth.user_id).fetch_one(&state.db).await?;
     let admins = std::env::var("OPERON_STATUS_ADMINS").unwrap_or_default();
-    if admins.split(',').any(|a| a.trim().eq_ignore_ascii_case(&email)) {
+    if admin || admins.split(',').any(|a| a.trim().eq_ignore_ascii_case(&email)) {
         Ok(auth.user_id)
     } else {
         Err(AppError::Forbidden("only the people who run the status page can do this".into()))

@@ -1153,7 +1153,11 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         }
 
         // A long task is cut to fit the model; the person still sees it all.
-        let limit = context_limit.unwrap_or_else(|| context::model_context_limit(&spec.provider, &spec.model));
+        let limit = context_limit.unwrap_or_else(|| match super::ours::get(&spec.model).filter(|_| spec.provider == super::ours::NAME) {
+            // The admin's number, or what the real model is known to take.
+            Some(m) => m.context.unwrap_or_else(|| context::model_context_limit(if m.base_url.contains("openrouter.ai") { "openrouter" } else { "custom" }, &m.model)),
+            None => context::model_context_limit(&spec.provider, &spec.model),
+        });
         if context::trim(&mut messages, &tool_definitions, limit, token_scale) == context::Cut::NeedsMore {
             // Whole messages go: the agent first writes down what it needs
             // from them, as it would for a colleague taking over.

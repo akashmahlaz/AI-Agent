@@ -27,6 +27,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::audit::{self, Audit};
+use crate::agent::ours;
 use crate::{
     agent::{
         runner::{self, RunnerSpec},
@@ -71,6 +72,7 @@ pub(crate) async fn start_run(
     let model_full = payload
         .model
         .clone()
+        .or_else(|| ours::default_for(super::plans::Plan::Free))
         .unwrap_or_else(|| state.config.default_agent_model.clone());
 
     // Split "provider/model-id" → (provider, model_id_only).
@@ -181,6 +183,9 @@ pub(crate) async fn start_run(
                 super::perm::repo_allowed(&state, &member, r).await?;
             }
             let ws_id = member.workspace_id;
+            if provider == ours::NAME {
+                ours_open(&state, ws_id, &model_id).await?;
+            }
             run_member = Some(member);
             let id = Uuid::now_v7();
             let work_branch = match (&new_repo, work_branch) {
@@ -254,6 +259,10 @@ pub(crate) async fn start_run(
         }
         _ => model_id,
     };
+
+    if provider == ours::NAME {
+        ours_open(&state, member.workspace_id, &model_id).await?;
+    }
 
     // Policies, the company relay and the group's budget: which key it
     // thinks with, and whether it starts now or waits in line.
@@ -425,10 +434,23 @@ pub(crate) async fn start_run(
     })
 }
 
+/// Refuses a lovecode model the plan doesn't have, or has used up.
+async fn ours_open(state: &AppState, ws: Uuid, slug: &str) -> AppResult<()> {
+    match ours::refuses(&state.db, Some(ws), slug, false).await {
+        Ok(None) => Ok(()),
+        Ok(Some(why)) => Err(AppError::Detail(axum::http::StatusCode::PAYMENT_REQUIRED, "model_limit", why, json!({}))),
+        Err(e) => Err(AppError::Internal(format!("{e:#}"))),
+    }
+}
+
 /// The key, base URL and whether it is the person's own endpoint, for one
 /// provider: their saved key, or the server's own OpenAI key for OpenAI.
 pub(crate) async fn provider_access(state: &AppState, user_id: Uuid, provider: &str) -> AppResult<Option<(String, String, bool)>> {
     use sqlx::Row;
+    // lovecode's own models: the gateway puts the key in as a request leaves.
+    if provider == crate::agent::ours::NAME {
+        return Ok(Some((String::new(), String::new(), false)));
+    }
     let row = sqlx::query("select api_key_ciphertext, base_url from provider_profiles where user_id = $1 and provider = $2")
         .bind(user_id)
         .bind(provider)
