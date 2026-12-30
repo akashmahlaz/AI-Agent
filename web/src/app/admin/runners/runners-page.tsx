@@ -207,14 +207,26 @@ export function RunnersPage() {
           </p>
         </div>
         <div className="acts">
-          <button type="button" className="btn pri" onClick={() => setConn((c) => ({ n: c.n + 1 }))}>
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
-              <path d="M8 3v10M3 8h10" />
-            </svg>
-            Connect a runner pool
-          </button>
+          {isLive ? (
+            <a className="btn pri" href="/contact">
+              Ask for early access
+            </a>
+          ) : (
+            <button type="button" className="btn pri" onClick={() => setConn((c) => ({ n: c.n + 1 }))}>
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+              Connect a runner pool
+            </button>
+          )}
         </div>
       </div>
+      {isLive && (
+        // The runner program isn't out, so nobody is led through an install that can't end well.
+        <div className="card" style={{ marginBottom: 18, padding: '14px 18px' }}>
+          <b style={{ fontWeight: 500 }}>Company runners aren’t available yet.</b> Every task runs on lovecode’s cloud today, each in a sandbox of its own. Tell us what you need and we’ll write to you when they are.
+        </div>
+      )}
       {mode === 'error' && live && offline && (
         <div className="errbox" style={{ marginBottom: 18, alignItems: 'flex-start' }}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" style={{ marginTop: 2 }} aria-hidden>
@@ -286,8 +298,9 @@ export function RunnersPage() {
             return n
           })
         }
-        onConnect={() => setConn((c) => ({ n: c.n + 1 }))}
-        onInstall={(pool) => setConn((c) => ({ n: c.n + 1, pool }))}
+        soon={isLive}
+        onConnect={() => (isLive ? location.assign('/contact') : setConn((c) => ({ n: c.n + 1 })))}
+        onInstall={(pool) => (isLive ? toast('Company runners aren’t available yet.') : setConn((c) => ({ n: c.n + 1, pool })))}
         onDrain={drain}
         onRemove={(pool) => setAsk({ p: pool, a: 'rm' })}
         onPing={ping}

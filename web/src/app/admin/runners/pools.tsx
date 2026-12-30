@@ -29,6 +29,7 @@ export function Pools({
   regionLabel,
   open,
   onToggle,
+  soon,
   onConnect,
   onInstall,
   onDrain,
@@ -40,6 +41,8 @@ export function Pools({
   regionLabel: string
   open: Set<string>
   onToggle: (id: string) => void
+  /** Runners aren't out yet for real workspaces. */
+  soon?: boolean
   onConnect: () => void
   onInstall: (p: Pool) => void
   onDrain: (p: Pool) => void
@@ -81,10 +84,10 @@ export function Pools({
             <div className="empty" style={{ padding: '40px 18px' }}>
               <b style={{ fontWeight: 500, color: 'var(--ink)', display: 'block', fontSize: 15 }}>No company runners yet</b>
               <span style={{ display: 'block', margin: '6px auto 16px', maxWidth: '56ch' }}>
-                Every task runs on {NAME}'s cloud in {regionLabel}, each in its own sandbox. Connect a pool to run them in your own account instead.
+                Every task runs on {NAME}'s cloud in {regionLabel}, each in its own sandbox.{soon ? '' : ' Connect a pool to run them in your own account instead.'}
               </span>
               <button type="button" className="btn pri" onClick={onConnect}>
-                Connect a runner pool
+                {soon ? 'Ask for early access' : 'Connect a runner pool'}
               </button>
             </div>
           </div>
