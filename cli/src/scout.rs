@@ -58,9 +58,18 @@ fn words(text: &str) -> Vec<String> {
 }
 
 /// Files whose words are not for a model unless it is asked to look.
-fn private(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    name.starts_with(".env") || [".pem", ".key", ".p12", ".lock", ".svg", ".min.js", ".map"].iter().any(|e| name.ends_with(e)) || name == "package-lock.json"
+pub fn private(path: &str) -> bool {
+    const ENDS: [&str; 14] = [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".tfstate", ".tfvars", ".lock", ".svg", ".min.js", ".map", ".log"];
+    const HOLD: [&str; 5] = ["secret", "credential", "password", "id_rsa", "id_ed25519"];
+    const CODE: [&str; 14] = [".rs", ".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".java", ".rb", ".php", ".swift", ".kt", ".css", ".md"];
+    let low = path.to_lowercase();
+    let name = low.rsplit('/').next().unwrap_or(&low);
+    name.starts_with(".env")
+        || matches!(name, "package-lock.json" | ".npmrc" | ".netrc" | ".pypirc" | ".htpasswd" | ".pgpass" | ".git-credentials" | "service-account.json")
+        || low.split('/').any(|p| matches!(p, ".ssh" | ".aws" | ".gnupg"))
+        || ENDS.iter().any(|e| name.ends_with(e))
+        // Code about secrets is code; anything else by that name may hold one.
+        || (HOLD.iter().any(|h| name.contains(h)) && !CODE.iter().any(|c| name.ends_with(c)))
 }
 
 fn look(root: &Path, files: &[String], words: &[String]) -> HashMap<String, Option<Vec<Hit>>> {

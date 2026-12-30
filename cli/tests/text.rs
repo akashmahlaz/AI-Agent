@@ -62,3 +62,18 @@ fn a_diff_shows_its_changed_lines_with_their_numbers() {
 fn output_loses_its_colours_and_what_was_written_over() {
     assert_eq!(printed("\x1b[1;32mok\x1b[0m\r\n10%\r50%\r100%\n\x1b]8;;http://x\x07link\x1b]8;;\x07"), "ok\n100%\nlink");
 }
+
+#[test]
+fn the_pulse_is_flat_in_silence_and_highest_at_its_busiest() {
+    assert_eq!(text::pulse(&[0, 0, 3, 20, 500, 0]), "▁▁▂▄▇▁");
+    assert_eq!(text::pulse_of(&[0, 0, 5, 5, 100, 100], 3), "▁▂▇");
+    assert_eq!(text::pulse_of(&[], 12), "▁");
+    assert_eq!(text::pulse_of(&[0; 40], 12), "▁".repeat(12));
+}
+
+#[test]
+fn the_glow_changes_no_letter() {
+    for at in 0..40 {
+        assert_eq!(printed(&text::glow("Writing cart.py ♥", at)), "Writing cart.py ♥");
+    }
+}

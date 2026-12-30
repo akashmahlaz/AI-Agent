@@ -4,6 +4,7 @@
 //! and how to fit a long task in are the server's (keep_going.rs,
 //! context.rs).
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -25,7 +26,7 @@ use super::openai::{self, ChatMessage, OpenAiEvent, ToolCall};
 use super::{anthropic, counts, model_facts, redact, relay, render, snapshot, voice};
 use crate::config::{Config, Effort, Mind};
 use crate::session::Session;
-use crate::told::{ASKS, Job, Shown, Told, Wire};
+use crate::told::{ASKS, Job, Look, Shown, Told, Wire};
 
 /// Times in a row a reply may come back empty or cut off.
 const MOST_EMPTY: u8 = 5;
@@ -61,7 +62,14 @@ pub struct Brain {
     limit: Option<usize>,
     scale: f64,
     think_less: bool,
+    /// The files that went along with a message, as they were.
+    brought: HashMap<String, String>,
 }
+
+/// So many bytes of files go along with a message at the most.
+const BROUGHT: u64 = 24_000;
+/// In a project with more files than this, none is looked up by its name.
+const MOST_LISTED: usize = 20_000;
 
 fn message(role: &str, text: String) -> ChatMessage {
     ChatMessage { role: role.to_owned(), content: Some(Value::String(text)), name: None, tool_call_id: None, tool_calls: None, reasoning: None }
@@ -163,6 +171,13 @@ fn about(tool: &str, args: &str) -> Option<(&'static str, String, usize)> {
     })
 }
 
+/// The command an edit asks to be checked with.
+fn check_of(call: &ToolCall) -> Option<String> {
+    matches!(call.function.name.as_str(), "edit_file" | "write_file" | "apply_patch").then_some(())?;
+    let c = arguments(call)?["check"].as_str()?.trim().to_owned();
+    (!c.is_empty()).then_some(c)
+}
+
 /// Whether a file is only read by people.
 fn prose(path: &str) -> bool {
     [".md", ".txt", ".rst", ".adoc"].iter().any(|e| path.to_ascii_lowercase().ends_with(e))
@@ -181,7 +196,7 @@ impl Brain {
             .tcp_nodelay(true)
             .pool_idle_timeout(OPEN)
             .build()?;
-        Ok(Brain { mind: Mind::default(), root, http, hands, wire, session, messages: vec![], tools: voice::tools(), asked: vec![], aside: vec![], warm: None, limit: None, scale: 1.0, think_less: false })
+        Ok(Brain { mind: Mind::default(), root, http, hands, wire, session, messages: vec![], tools: voice::tools(), asked: vec![], aside: vec![], warm: None, limit: None, scale: 1.0, think_less: false, brought: HashMap::new() })
     }
 
     /// Every message goes into the chat's file as it comes.
@@ -203,6 +218,7 @@ impl Brain {
         self.asked = messages.iter().filter_map(crate::session::asked).map(str::to_owned).collect();
         self.messages = messages;
         (self.limit, self.scale, self.think_less) = (None, 1.0, false);
+        self.brought.clear();
         self.hands.fresh();
         self.wire.heard();
     }
@@ -268,10 +284,65 @@ impl Brain {
         });
     }
 
+    /// What will surely be read goes along with the message: a small project
+    /// whole, and in any other the files the message names. A round trip less.
+    fn bring(&mut self, text: &str) {
+        // A greeting needs no files.
+        if text.split_whitespace().nth(2).is_none() {
+            return;
+        }
+        let small = !self.messages.iter().any(|m| m.role == "user");
+        let (mut paths, mut size) = (Vec::new(), 0);
+        let until = Instant::now() + Duration::from_millis(150);
+        let w = files::walk(&self.root);
+        for e in w.build().flatten().filter(|e| e.file_type().is_some_and(|t| t.is_file())) {
+            let path = e.path().strip_prefix(&self.root).unwrap_or(e.path()).to_string_lossy().into_owned();
+            if crate::scout::private(&path) {
+                continue;
+            }
+            size += e.metadata().map_or(BROUGHT, |m| m.len());
+            paths.push(path);
+            // A folder this big is searched instead.
+            if paths.len() > MOST_LISTED || Instant::now() > until {
+                size = u64::MAX;
+                break;
+            }
+        }
+        if !(small && size <= BROUGHT && paths.len() <= 30) {
+            let named: HashSet<&str> = text.split(|c: char| c.is_whitespace() || "`'\"(),;:?!<>".contains(c)).map(|w| w.trim_start_matches(['@', '.', '/']).trim_end_matches('.')).filter(|w| w.contains('.') && w.len() > 3).collect();
+            let mut found: Vec<String> = Vec::new();
+            for n in named {
+                // A name that many files have says nothing.
+                let mut fits = paths.iter().filter(|p| p.as_str() == n || p.ends_with(&format!("/{n}")));
+                if let (Some(p), None) = (fits.next(), fits.next()) {
+                    found.push(p.clone());
+                }
+            }
+            paths = found;
+        }
+        paths.sort();
+        let (mut whole, mut shown) = (String::new(), Vec::new());
+        for p in paths {
+            let said = self.hands.file(&p);
+            if said.trim().is_empty() || said.contains('\0') || whole.len() + said.len() > BROUGHT as usize || self.brought.get(&p) == Some(&said) {
+                continue;
+            }
+            whole.push_str(&format!("\n\n{p}, lines 1 to {n} of {n}\n{said}", n = said.lines().count()));
+            shown.push(Look::Read(visible(&p)));
+            self.brought.insert(p, said);
+        }
+        if !shown.is_empty() {
+            self.wire.tell(Told::Looking(shown));
+            self.wire.tell(Told::Looked);
+            self.aside.push(format!("These files are whole and as they are now; don't read them again:{}", redact::text(Some(self.hands.run), &whole)));
+        }
+    }
+
     fn hear(&mut self, text: String, shown: &[Shown]) {
         if let Some(first) = crate::session::asked(&message("user", text.clone())) {
             self.asked.push(first.to_owned());
         }
+        self.bring(&text);
         let aside: String = self.aside.drain(..).map(|a| format!("\n\n{}{a}</note>", context::NOTE)).collect();
         self.push(spoken(text + &aside, shown));
     }
@@ -421,8 +492,41 @@ impl Brain {
                     results.push(done.unwrap_or_else(|e| failed(&e)));
                 }
             }
-            for (call, result) in calls.iter().zip(results) {
-                self.push(ChatMessage { role: "tool".into(), content: Some(Value::String(written(&call.function.name, &result))), name: None, tool_call_id: Some(call.id.clone()), tool_calls: None, reasoning: None });
+            // The check that came with an edit: a round trip less.
+            let mut checked = None;
+            if !*stop.borrow()
+                && !calls.iter().any(|c| c.function.name == "exec")
+                && let Some((at, command)) = calls.iter().enumerate().rev().find_map(|(i, c)| Some((i, check_of(c)?)))
+            {
+                checked = Some((at, if broken {
+                    "The check wasn't run: an edit failed.".to_owned()
+                } else {
+                    let args = json!({ "command": command });
+                    let r = tokio::select! {
+                        biased;
+                        () = stopped(&mut stop) => Err(anyhow::anyhow!("The person stopped you before this ended.")),
+                        r = self.hands.call("exec", &args) => r,
+                    };
+                    let key = {
+                        use std::hash::{DefaultHasher, Hash, Hasher};
+                        let mut h = DefaultHasher::new();
+                        ("check", &command, r.as_ref().map(Value::to_string).unwrap_or_default()).hash(&mut h);
+                        h.finish()
+                    };
+                    watch.tool(key, Did::Worked, r.is_ok());
+                    if let Ok(v) = &r {
+                        watch.ran(&command, counts::failed(v));
+                    }
+                    format!("The check `{command}`:\n{}", written("exec", &r.unwrap_or_else(|e| failed(&e))))
+                }));
+            }
+            for (i, (call, result)) in calls.iter().zip(results).enumerate() {
+                let mut said = written(&call.function.name, &result);
+                if let Some((_, c)) = checked.as_ref().filter(|c| c.0 == i) {
+                    said.push_str("\n\n");
+                    said.push_str(c);
+                }
+                self.push(ChatMessage { role: "tool".into(), content: Some(Value::String(said)), name: None, tool_call_id: Some(call.id.clone()), tool_calls: None, reasoning: None });
             }
             match watch.step() {
                 Stale::No => {}
@@ -457,6 +561,7 @@ impl Brain {
             let limit = self.limit.unwrap_or_else(|| context::model_context_limit(&self.mind.choice.provider, &self.mind.choice.model));
             let cut = context::trim(&mut self.messages, &self.tools, limit, self.scale);
             if cut != Cut::No {
+                self.brought.clear();
                 self.hands.forget();
                 self.wire.tell(Told::Say("The chat got long, so older output was taken out of the model's sight.".into()));
             }

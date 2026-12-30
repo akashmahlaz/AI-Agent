@@ -29,12 +29,14 @@ const SHOWN: usize = 24;
 /// Rows of a change that stand in the chat; /diff shows the rest.
 const CHANGED: usize = 14;
 /// Rows of a thought, and of a command's output, while they come.
-const THOUGHT: usize = 2;
+const THOUGHT: usize = 4;
 const OUTPUT: usize = 4;
+/// Bars of the pulse while it works, and of a whole turn.
+const BARS: usize = 12;
 /// Of what comes live, this much is kept.
 const KEPT: usize = 4_000;
 /// The sign that something moves, and how fast it does.
-const SPIN: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+const SPIN: [&str; 8] = ["♥", "♥", "♡", "♥", "♥", "♡", "♡", "♡"];
 const TURN: u128 = 120;
 
 /// What happens right now.
@@ -87,6 +89,10 @@ pub struct App {
     output: String,
     /// How much of the model's room the chat takes, in percent.
     context: usize,
+    /// How many letters came in each moment of this turn.
+    came: Vec<u32>,
+    /// Nothing was sent yet.
+    fresh: bool,
     pub working: Option<Instant>,
     ask: Option<Ask>,
     pub pick: Option<Pick>,
@@ -139,6 +145,8 @@ impl App {
             thoughts: String::new(),
             output: String::new(),
             context: 0,
+            came: Vec::new(),
+            fresh: true,
             working: None,
             ask: None,
             pick: None,
@@ -274,7 +282,11 @@ impl App {
             self.looked();
             self.said();
             self.space();
-            self.row(format!("  {DIM}Thought for {} (ctrl+o to show){END}", text::took(took)));
+            let from = format!("Thought for {}", clock(took));
+            // Its first words say what it was about.
+            let about = self.thoughts.split(['.', '\n', ':']).map(str::trim).find(|s| !s.is_empty()).unwrap_or("");
+            let about = text::cut(about, self.room().saturating_sub(from.len() + 12));
+            self.row(format!("  {DIM}{from} · {about} · ctrl+o{END}"));
         }
     }
 
@@ -342,70 +354,65 @@ impl App {
             flow.push(quiet(looks_of(&self.looks, true, room)));
         }
         // The line needs air above it, also when the chat fills the window.
-        let (mut passing, mut low) = (Vec::new(), vec![String::new()]);
+        let mut passing = Vec::new();
         if let Some(since) = self.working.filter(|_| self.ask.is_none()) {
-            passing = self.live(room);
-            if !passing.is_empty() && (!flow.is_empty() || !self.gap) {
-                passing.insert(0, String::new());
+            if !flow.is_empty() || !self.gap {
+                passing.push(String::new());
             }
-            low = self.moving(since, room);
-            low.insert(0, String::new());
-            low.push(String::new());
+            passing.extend(self.moving(since, room));
         }
         let (bottom, at) = self.bottom(room);
-        self.term.paint(&mut self.done, &flow, &passing, &low, bottom, at)?;
+        self.term.paint(&mut self.done, &flow, &passing, &[String::new()], bottom, at)?;
         Ok(())
     }
 
-    /// What is done right now, as it will stand in the chat, with the last
-    /// of what comes of it.
-    fn live(&self, room: usize) -> Vec<String> {
-        // A window that is small has no room for it.
-        if self.term.rows < 16 {
-            return vec![];
-        }
-        match &self.now {
-            Some((Now::Thinking, _)) => {
-                let said = text::wrap(&self.thought.split_whitespace().collect::<Vec<_>>().join(" "), room.saturating_sub(2), DIM);
-                said[said.len().saturating_sub(THOUGHT)..].iter().map(|r| format!("  {r}")).collect()
+    /// So many letters came just now.
+    fn beat(&mut self, letters: usize) {
+        if let Some(since) = self.working {
+            // An hour of moments is enough.
+            let now = ((since.elapsed().as_millis() / TURN) as usize).min(30_000);
+            if self.came.len() <= now {
+                self.came.resize(now + 1, 0);
             }
-            Some((Now::Doing(verb, what), _)) => {
-                let name = match verb.as_str() {
-                    "Running" | "Preparing" => "Bash",
-                    "Writing" => "Write",
-                    "Editing" => "Update",
-                    _ => return vec![],
-                };
-                if what.is_empty() {
-                    return vec![];
-                }
-                let mut rows = vec![did(None, name, what)];
-                let said = text::printed(&self.output);
-                let said: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
-                for (i, l) in said[said.len().saturating_sub(OUTPUT)..].iter().enumerate() {
-                    rows.push(format!("  {}  {DIM}{}{END}", if i == 0 { format!("{DIM}⎿{END}") } else { " ".into() }, text::cut(l, room.saturating_sub(5))));
-                }
-                rows
-            }
-            _ => vec![],
+            self.came[now] = self.came[now].saturating_add(letters as u32);
         }
     }
 
-    /// The row that tells what happens, and for how long.
+    /// The last moments. It ends now, so silence shows at once.
+    fn pulse(&self, since: Instant) -> String {
+        let now = (since.elapsed().as_millis() / TURN) as usize;
+        let last: Vec<u32> = (0..BARS).map(|i| (now + i + 1).checked_sub(BARS).and_then(|at| self.came.get(at)).copied().unwrap_or(0)).collect();
+        text::pulse(&last)
+    }
+
+    /// What happens right now, and right under it the last of what comes of
+    /// it: a thought, a command and its words.
     fn moving(&self, since: Instant, room: usize) -> Vec<String> {
         let from = self.now.as_ref().map_or(since, |n| n.1);
+        let small = self.term.rows < 16;
+        let quiet = |s: &str| format!("  {DIM}│ {s}{END}");
+        let mut under: Vec<String> = Vec::new();
         let verb: String = match &self.now {
-            Some((Now::Asked, _)) => format!("Waiting for {}", text::cut(&self.thinker(), room.saturating_sub(30))),
-            Some((Now::Thinking, _)) => "Thinking".into(),
-            Some((Now::Doing(verb, what), _)) => {
-                let what = what.split("  ").next().unwrap_or("");
-                // A command stands above already.
-                if matches!(verb.as_str(), "Running" | "Preparing") || what.is_empty() { verb.clone() } else { format!("{verb} {}", text::cut(what, room.saturating_sub(34))) }
+            Some((Now::Asked, _)) => format!("Waiting for {}", text::cut(&self.thinker(), room.saturating_sub(34))),
+            Some((Now::Thinking, _)) => {
+                let said = text::wrap(&self.thought.split_whitespace().collect::<Vec<_>>().join(" "), room.saturating_sub(4), "");
+                under = said[said.len().saturating_sub(THOUGHT)..].iter().map(|r| quiet(&text::printed(r))).collect();
+                "Thinking".into()
             }
+            Some((Now::Doing(verb, what), _)) if matches!(verb.as_str(), "Running" | "Preparing") => {
+                if !what.is_empty() {
+                    under.push(format!("  {DIM}│{END} $ {}", text::cut(what, room.saturating_sub(6))));
+                }
+                let said = text::printed(&self.output);
+                let said: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
+                under.extend(said[said.len().saturating_sub(OUTPUT)..].iter().map(|l| quiet(&text::cut(l, room.saturating_sub(4)))));
+                verb.clone()
+            }
+            Some((Now::Doing(verb, what), _)) => if what.is_empty() { verb.clone() } else { format!("{verb} {}", text::printed(what)) },
             Some((Now::Held(why, said, until), _)) => {
                 let left = until.saturating_duration_since(Instant::now()).as_secs() + 1;
-                let mut rows = vec![format!("{} {WARM}{}{END} {DIM}(going on in {left}s){END}", spin(since), text::cut(why, room.saturating_sub(24)))];
-                rows.extend(text::wrap(said, room, DIM).into_iter().take(3).map(|r| format!("  {r}")));
+                let mut rows = vec![format!("{} {WARM}{}{END}  {DIM}going on in {left}s{END}", spin(since), text::cut(why, room.saturating_sub(24)))];
+                rows.extend(text::wrap(said, room.saturating_sub(4), "").into_iter().take(3).map(|r| quiet(&text::printed(&r))));
                 return rows;
             }
             None if !self.looks.is_empty() && !self.seen => {
@@ -415,7 +422,13 @@ impl App {
             None if self.begun || !self.line.trim().is_empty() => "Answering".into(),
             None => "Working".into(),
         };
-        vec![format!("{} {HEART}{verb}…{END} {DIM}({}){END}", spin(since), clock(from.elapsed()))]
+        let step = (since.elapsed().as_millis() / TURN) as usize;
+        let beat = if room > 50 { format!("  {HEART}{}{END}", self.pulse(since)) } else { String::new() };
+        let mut rows = vec![format!("{} {BOLD}{}{beat}  {DIM}{}{END}", spin(since), text::glow(&verb, step), clock(from.elapsed()))];
+        if !small {
+            rows.extend(under);
+        }
+        rows
     }
 
     /// The name of who thinks.
@@ -493,7 +506,7 @@ impl App {
         let from = (at.0 + 1).saturating_sub(most);
         let cursor = (rows.len() + at.0 - from, at.1 + 2);
         for (i, r) in lines.iter().enumerate().skip(from).take(most) {
-            rows.push(if i == 0 { format!("❯ {r}") } else { format!("  {r}") });
+            rows.push(if i == 0 && self.hinting() { format!("{HEART}❯{END} {DIM}What shall we build?{END}") } else if i == 0 { format!("{HEART}❯{END} {r}") } else { format!("  {r}") });
         }
         rows.push(rule);
         rows.push(String::new());
@@ -502,6 +515,11 @@ impl App {
             _ => self.status(),
         });
         (rows, cursor)
+    }
+
+    /// A chat that hasn't begun, and a line with nothing in it.
+    fn hinting(&self) -> bool {
+        self.fresh && self.input.text.is_empty() && self.working.is_none() && self.pick.is_none() && self.prompt.is_none() && self.trying.what.is_empty()
     }
 
     /// How freely it works on the left; who thinks on the right.
@@ -577,7 +595,10 @@ impl App {
     pub fn told(&mut self, t: Told) {
         match t {
             Told::Term(e) => self.event(e),
-            Told::Text(d) => self.write(&d),
+            Told::Text(d) => {
+                self.beat(d.chars().count());
+                self.write(&d);
+            }
             Told::Asked => {
                 self.thought_out();
                 self.said();
@@ -589,9 +610,11 @@ impl App {
                     self.thought.clear();
                     self.now = Some((Now::Thinking, Instant::now()));
                 }
+                self.beat(d.chars().count());
                 self.thought.push_str(&text::plain(&d));
             }
             Told::Calling { verb, what, lines } => {
+                self.beat(24);
                 self.thought_out();
                 self.said();
                 if verb == "Writing" || verb == "Editing" {
@@ -627,9 +650,10 @@ impl App {
                 self.flush();
                 self.working.get_or_insert_with(Instant::now);
                 self.output.clear();
-                self.now = Some((Now::Doing("Running".into(), text::cut(&command, self.room().saturating_sub(34))), Instant::now()));
+                self.now = Some((Now::Doing("Running".into(), text::cut(&command, self.room().saturating_sub(6))), Instant::now()));
             }
             Told::Output(d) => {
+                self.beat(d.len());
                 self.output.push_str(&d);
                 if self.output.len() > 2 * KEPT {
                     let from = crate::agent::files::floor_char_boundary(&self.output, self.output.len() - KEPT);
@@ -676,6 +700,10 @@ impl App {
                 self.flush();
                 if let Some(since) = self.working {
                     let mut said = format!("Worked for {}", clock(since.elapsed()));
+                    if self.room() > 60 && self.came.len() > BARS {
+                        said.push_str(&format!("  {END}{HEART}{}{END}{DIM} ", text::pulse_of(&self.came, BARS)));
+                    }
+                    self.came.clear();
                     if !files.is_empty() {
                         let (added, gone) = files.iter().fold((0, 0), |(a, g), c| (a + c.added, g + c.gone));
                         said.push_str(&format!(" · {} file{} {}{DIM}", files.len(), if files.len() == 1 { "" } else { "s" }, counts(added, gone)));
@@ -685,7 +713,7 @@ impl App {
                         said.push_str(" · /diff /undo /commit");
                     }
                     self.space();
-                    self.row(format!("{DIM}✻ {said}{END}"));
+                    self.row(format!("{HEART}♥{END} {DIM}{said}{END}"));
                 }
                 self.rest_now();
             }
@@ -1057,10 +1085,14 @@ impl App {
     }
 
     fn echo(&mut self, text: &str) {
+        self.fresh = false;
+        if self.working.is_none() {
+            self.came.clear();
+        }
         self.flush();
         self.space();
         for (i, r) in text::wrap(&text::plain(text), self.room(), "").into_iter().enumerate() {
-            self.row(format!("{}{} {r}", crate::term::BAR, if i == 0 { "❯" } else { " " }));
+            self.row(format!("{}{} {r}", crate::term::BAR, if i == 0 { "\x1b[38;5;211m❯\x1b[38;5;255m" } else { " " }));
         }
         for s in std::mem::take(&mut self.shown) {
             self.row(format!("  {DIM}{}{END}", s.name));
@@ -1269,12 +1301,17 @@ impl App {
         let place = text::cut(&text::plain(&place), self.room().saturating_sub(10));
         let who = self.config.first().map_or_else(|| "no model yet".to_owned(), |c| text::plain(&format!("{} · {}", c.name, self.effort.name())));
         self.space();
-        for (heart, said) in [
-            ("▄██▄██▄", format!("{BOLD}love{END} {DIM}v{}{END}", env!("CARGO_PKG_VERSION"))),
-            ("▀█████▀", format!("{DIM}{}{END}", text::cut(&who, self.room().saturating_sub(10)))),
-            ("  ▀█▀  ", format!("{DIM}{place}{END}")),
-        ] {
-            self.row(format!(" {HEART}{heart}{END}   {said}"));
+        // The heart is the o.
+        const MARK: [&str; 3] = ["█   ▄██▄██▄ █   █ █▀▀▀", "█   ▀█████▀ ▀▄ ▄▀ █▀▀ ", "▀▀▀   ▀█▀     ▀   ▀▀▀▀"];
+        let beside = [format!("{BOLD}v{}{END}", env!("CARGO_PKG_VERSION")), format!("{DIM}{}{END}", text::cut(&who, self.room().saturating_sub(28))), format!("{DIM}{}{END}", text::cut(&place, self.room().saturating_sub(28)))];
+        let wide = self.room() > 56;
+        for (mark, said) in MARK.iter().zip(&beside) {
+            self.row(format!(" {}{}", text::glow(mark, 0), if wide { format!("    {said}") } else { String::new() }));
+        }
+        if !wide {
+            for said in &beside[1..] {
+                self.row(format!(" {said}"));
+            }
         }
         self.space();
         if self.room() > 60 {

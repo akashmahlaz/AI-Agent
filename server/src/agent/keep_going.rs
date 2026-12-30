@@ -35,6 +35,9 @@ const PATIENCE: Duration = Duration::from_secs(2 * 3600);
 /// broken. A refused key, an empty balance or a bad request stays as it is.
 pub fn passing(error: &str) -> bool {
     let e = error.to_ascii_lowercase();
+    if budget_in_use(&e) {
+        return true;
+    }
     if ["insufficient_quota", "insufficient balance", "insufficient credits", "credit balance", "billing"].iter().any(|k| e.contains(k)) {
         return false;
     }
@@ -45,6 +48,12 @@ pub fn passing(error: &str) -> bool {
         408 | 409 | 423 | 425 | 429 => true,
         s => s >= 500 && s != 501 && s != 505,
     }
+}
+
+/// OpenRouter's 402 for credit that other running requests hold: it comes free
+/// when they end, so it is a limit to wait for and not an empty account.
+pub fn budget_in_use(error: &str) -> bool {
+    error.contains("in_flight_budget_exhausted")
 }
 
 /// The wait the provider asked for, as the clients write it into the error.
@@ -341,6 +350,7 @@ mod tests {
             "openai error 429 Too Many Requests: slow down",
             "anthropic error 529 : overloaded",
             "openai error 423 Locked: paused",
+            "openai error 402 Payment Required (retry after 120s): {\"metadata\":{\"reason\":\"in_flight_budget_exhausted\"}}",
             "the reply broke off before it was finished",
         ] {
             assert!(passing(e), "{e}");

@@ -22,6 +22,37 @@ const LINE: &str = "\x1b[4m";
 const WORD: &str = "\x1b[35m";
 pub const END: &str = "\x1b[0m";
 
+/// The colours of love, from warm to cool and back. All terminals know them.
+const GLOW: [u8; 14] = [209, 210, 211, 205, 206, 207, 177, 141, 177, 207, 206, 205, 211, 210];
+
+/// Letters with the colours running over them; `at` moves them on.
+pub fn glow(s: &str, at: usize) -> String {
+    let (mut out, mut last) = (String::new(), 0);
+    for (i, c) in s.chars().enumerate() {
+        let colour = GLOW[(i / 2 + GLOW.len() - at % GLOW.len()) % GLOW.len()];
+        if colour != last && c != ' ' {
+            out.push_str(&format!("\x1b[38;5;{colour}m"));
+            last = colour;
+        }
+        out.push(c);
+    }
+    out + END
+}
+
+/// The pulse: how much came in each moment, as bars of one row. Silence is a
+/// flat line.
+pub fn pulse(came: &[u32]) -> String {
+    came.iter().map(|n| match n { 0 => '▁', 1..=5 => '▂', 6..=14 => '▃', 15..=29 => '▄', 30..=59 => '▅', 60..=119 => '▆', _ => '▇' }).collect()
+}
+
+/// A whole turn in so many bars, the busiest moment the highest.
+pub fn pulse_of(came: &[u32], bars: usize) -> String {
+    let n = came.len().min(bars).max(1);
+    let sums: Vec<u64> = (0..n).map(|i| came[i * came.len() / n..(i + 1) * came.len() / n].iter().map(|c| u64::from(*c)).sum()).collect();
+    let most = sums.iter().max().copied().unwrap_or(0).max(1);
+    sums.iter().map(|s| ['▁', '▂', '▃', '▄', '▅', '▆', '▇'][(s * 6).div_ceil(most) as usize]).collect()
+}
+
 /// Text with nothing in it that a terminal, or an eye, reads as something
 /// else. Tabs become spaces; new lines stay.
 pub fn plain(s: &str) -> String {

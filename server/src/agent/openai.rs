@@ -566,7 +566,7 @@ async fn send_openai_stream_request(
 
         let retry_after = retry_after_delay(&response);
         let text = response.text().await.unwrap_or_default();
-        if status.as_u16() == 429 && attempt < MAX_ATTEMPTS {
+        if (status.as_u16() == 429 || crate::agent::keep_going::budget_in_use(&text)) && attempt < MAX_ATTEMPTS {
             let delay = retry_after
                 .or_else(|| retry_delay_from_body(&text))
                 .unwrap_or_else(|| Duration::from_millis(750 * attempt as u64));

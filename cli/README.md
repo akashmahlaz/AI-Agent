@@ -47,12 +47,18 @@ by itself, so start it with `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`.
 
 ## What you see while it works
 
-- The chat begins at the top, and your line stays at the bottom. Right above it
-  stands what happens now, and for how long. "Waiting for" a model means it was
-  asked and is silent. When its provider allows no more for now, love says so
-  in the provider's words and counts down.
-- The model's thought, the file it writes and what a command prints show in the
-  chat as they come.
+- The chat begins at the top, and your line stays at the bottom. At the chat's
+  end, one block says what happens now and for how long, and right under it runs
+  what comes of it: the thought, or what a command prints.
+- The bars beside it are the pulse: each is a moment, and its height is how much
+  came in. A flat line means the model is silent. When the work is done, its
+  whole pulse stays in the last row.
+- "Waiting for" a model means it was asked and hasn't answered. When its
+  provider allows no more for now, love says so in the provider's words and
+  counts down.
+- To save round trips, a small project (up to 24 KB) goes to the model whole with
+  your first message, and in a bigger one the files you name do. Files that may
+  hold secrets, such as `.env` or keys, never go along by themselves.
 - What was done stays: `Update(file)` with the changed lines, and
   `Bash(command)` with how it ended. A green dot went well, a red one didn't.
   `/diff` shows every change whole.
