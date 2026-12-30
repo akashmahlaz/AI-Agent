@@ -105,4 +105,4 @@ jobs:
         run: |
           gh release create "love-v${{ steps.v.outputs.version }}" out/* --target "$GITHUB_SHA" --latest \
             --title "love ${{ steps.v.outputs.version }}" \
-            --notes 'Install: `curl -fsSL https://ai-agent.fireclaw.in/install.sh | sh`'
+            --notes 'Install: `curl -fsSL https://lovecode.in/install.sh | sh`'

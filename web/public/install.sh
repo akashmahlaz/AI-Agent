@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs love, lovecode's coding agent for the terminal:
-#   curl -fsSL https://ai-agent.fireclaw.in/install.sh | sh
+#   curl -fsSL https://lovecode.in/install.sh | sh
 # It goes in ~/.local/bin (or LOVE_DIR) and needs no sudo. After that it keeps
 # itself new; LOVE_NO_UPDATE=1 turns that off.
 set -eu

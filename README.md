@@ -6,7 +6,7 @@
 
 A coding agent for your browser and your terminal. Rust all the way through the server and the CLI, a tiny web app on top, and nothing hidden: you see every thought, every file and every command as it happens.
 
-[Open the app](https://ai-agent.fireclaw.in) · [Get it for your terminal](#in-your-terminal) · [Run it yourself](#run-it-yourself) · [Contribute](CONTRIBUTING.md)
+[Open the app](https://lovecode.in) · [Get it for your terminal](#in-your-terminal) · [Run it yourself](#run-it-yourself) · [Contribute](CONTRIBUTING.md)
 
 [![Web](https://github.com/akashmahlaz/LoveCode/actions/workflows/web.yml/badge.svg)](https://github.com/akashmahlaz/LoveCode/actions/workflows/web.yml)
 [![love](https://github.com/akashmahlaz/LoveCode/actions/workflows/love.yml/badge.svg)](https://github.com/akashmahlaz/LoveCode/actions/workflows/love.yml)
@@ -68,7 +68,7 @@ How: one Rust server that also serves the site, so there is no Node in productio
 macOS, Linux, and Windows inside WSL:
 
 ```sh
-curl -fsSL https://ai-agent.fireclaw.in/install.sh | sh
+curl -fsSL https://lovecode.in/install.sh | sh
 cd your/project
 love
 ```

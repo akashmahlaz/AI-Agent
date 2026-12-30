@@ -4,7 +4,7 @@ A coding agent in your terminal: one line to write in, and every step of the
 work above it as it happens.
 
 ```sh
-curl -fsSL https://ai-agent.fireclaw.in/install.sh | sh
+curl -fsSL https://lovecode.in/install.sh | sh
 cd your/project
 love
 ```

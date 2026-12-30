@@ -6,7 +6,7 @@ app) and runs it on the same VM as the Linux engine, without touching the engine
 - service `lovecode` on `127.0.0.1:8090`, user `lovecode`, data in `/var/lib/lovecode`
 - its own Postgres database `lovecode` (password and JWT secret are generated on
   the VM once, in `/etc/lovecode/lovecode.env`, mode 0640)
-- served on `https://ai-agent.<your zone>` through the existing AgenticOS
+- served on `https://lovecode.in` through the existing AgenticOS
   Cloudflare Tunnel; the engine's own hostname is left as it is
 
 Every push to `main` that passes its checks is deployed. To deploy another
@@ -21,7 +21,7 @@ sets `users.role` to `admin` in the database, once; nothing reads the secret
 afterwards. Admins make further admins in the Console.
 
 Remove it: `sudo systemctl disable --now lovecode && sudo rm -rf /opt/lovecode /etc/lovecode /var/lib/lovecode`
-and delete the `ai-agent` DNS record and tunnel hostname in Cloudflare.
+and delete the `lovecode.in` and `www.lovecode.in` DNS records and tunnel hostname in Cloudflare.
 
 ## Connect GitHub button (GitHub App)
 

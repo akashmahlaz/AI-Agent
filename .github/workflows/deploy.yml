@@ -1,6 +1,6 @@
 # Deploys lovecode to the preview VM next to AgenticOS: its own service on
 # 127.0.0.1:8090 with its own Postgres database, served on
-# https://ai-agent.<zone> through the existing AgenticOS Cloudflare Tunnel.
+# https://lovecode.in (the zone name) through the existing AgenticOS Cloudflare Tunnel.
 # Every push to main that passes the checks in web.yml is deployed; it can
 # also be run from the Actions tab, for another branch or an earlier commit.
 # This repository owns its deployment and its secrets.
@@ -21,7 +21,7 @@ on:
         description: Branch, tag or commit to deploy
         default: main
       host:
-        description: Hostname to serve on (empty means ai-agent.<zone>)
+        description: Hostname to serve on (empty means the zone name)
         default: ""
 
 concurrency:

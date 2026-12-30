@@ -3,7 +3,7 @@
 # keeping every other hostname it already serves, and point DNS at the tunnel.
 # Prints the hostname on stdout.
 # Needs: curl, jq, CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_ZONE_ID.
-# Optional: ROUTE_HOST (default "ai-agent.<zone name>"), ROUTE_PORT (default 8090),
+# Optional: ROUTE_HOST (default the zone's own name, e.g. lovecode.in), ROUTE_PORT (default 8090),
 # TUNNEL_NAME (default "agenticos").
 # API calls follow developers.cloudflare.com: tunnel configurations GET/PUT, DNS records.
 set -euo pipefail
@@ -27,7 +27,7 @@ cf() { # method path [json]
 }
 
 ZONE_NAME=$(cf GET "/zones/$CLOUDFLARE_ZONE_ID" | jq -r '.result.name')
-HOST=${ROUTE_HOST:-ai-agent.$ZONE_NAME}
+HOST=${ROUTE_HOST:-$ZONE_NAME}
 SERVICE="http://localhost:$PORT"
 
 TUNNEL_ID=$(cf GET "/accounts/$CLOUDFLARE_ACCOUNT_ID/cfd_tunnel?name=$NAME&is_deleted=false" | jq -r '.result[0].id // empty')

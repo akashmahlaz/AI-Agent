@@ -14,7 +14,7 @@ use crate::providers::{self, Provider};
 
 /// The name lovecode's own key has in the Keychain.
 const CLOUD_KEY: &str = "lovecode-cloud";
-pub const CLOUD: &str = "https://ai-agent.fireclaw.in";
+pub const CLOUD: &str = "https://lovecode.in";
 
 /// How long a model thinks before it answers.
 #[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]

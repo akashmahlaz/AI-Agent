@@ -2,7 +2,7 @@
 # Run on the VM as root: install or update the lovecode preview from a release
 # tarball next to Postgres, as its own systemd service on 127.0.0.1.
 # It lives beside agenticd and does not touch it.
-# Usage: bash vm-install.sh /tmp/lovecode.tgz https://ai-agent.example.com
+# Usage: bash vm-install.sh /tmp/lovecode.tgz https://lovecode.in
 set -euo pipefail
 TARBALL=${1:?tarball path}
 PUBLIC_URL=${2:?public https URL}

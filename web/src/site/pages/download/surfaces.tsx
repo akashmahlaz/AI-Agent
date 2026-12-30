@@ -16,7 +16,7 @@ function Points({ items }: { items: readonly React.ReactNode[] }) {
   )
 }
 
-const INSTALL = 'curl -fsSL https://ai-agent.fireclaw.in/install.sh | sh'
+const INSTALL = 'curl -fsSL https://lovecode.in/install.sh | sh'
 
 /** love, the terminal agent: out today, installed with one line. */
 export function TerminalSection() {

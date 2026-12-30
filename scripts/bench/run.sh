@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the coding agent's benchmark on the server and prints the score.
 #
-#   LOVECODE_URL=https://ai-agent.fireclaw.in LOVECODE_TOKEN=<API token from Settings>
+#   LOVECODE_URL=https://lovecode.in LOVECODE_TOKEN=<API token from Settings>
 #   sh scripts/bench/run.sh MODEL [SUITE] [REPEATS] [LABEL]   start a run and follow it
 #   sh scripts/bench/run.sh --show ID                          one run, task by task
 #   sh scripts/bench/run.sh --list                             every run, newest first
