@@ -51,7 +51,7 @@ pub struct RunRequest {
     #[serde(default)]
     pub branch: Option<String>,
     /// New branch for the agent's work, created from `branch` when it
-    /// publishes. Empty: the agent picks `operon/<chat id>`.
+    /// publishes. Empty: the agent picks `lovecode/<chat id>`.
     #[serde(default)]
     pub work_branch: Option<String>,
     /// One of the workspace's own agents, @mentioned in the composer (key,

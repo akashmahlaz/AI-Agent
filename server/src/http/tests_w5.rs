@@ -31,7 +31,7 @@ pub(crate) async fn state() -> Option<AppState> {
         default_agent_model: "m".into(),
         workspace_root: std::env::temp_dir().join("w5-tests"),
         internal_secret: None,
-        jwt_audience: "operon".into(),
+        jwt_audience: "lovecode".into(),
         google_client_id: None,
         google_client_secret: None,
         oauth_redirect_base: "http://api.test".into(),
@@ -219,7 +219,7 @@ async fn setup_runs_in_the_sandbox_and_is_stored() {
         return;
     }
     // SAFETY: the same value in every test that sets it.
-    unsafe { std::env::set_var("OPERON_RELAY_BIN", &relay) };
+    unsafe { std::env::set_var("LOVECODE_RELAY_BIN", &relay) };
     let owner = person(&st, "Rohan").await;
     let ws = team(&st, &owner, &[]).await;
     let repo = "kirana-labs/dukaan-web";
@@ -304,7 +304,7 @@ async fn task_with_checkout(st: &AppState, p: &Person) -> (Uuid, std::path::Path
         .unwrap();
     let root = super::agent::workspace_path_for(st, &p.id, &id, None).unwrap();
     std::fs::create_dir_all(&root).unwrap();
-    let init = "git init -q && echo one > a.txt && git add -A && git -c user.name=t -c user.email=t@t commit -qm init && git config operon.base master";
+    let init = "git init -q && echo one > a.txt && git add -A && git -c user.name=t -c user.email=t@t commit -qm init && git config lovecode.base master";
     crate::agent::sandbox::shell(init, &root, &root).status().await.unwrap();
     (id, root)
 }
@@ -911,7 +911,7 @@ async fn a_task_without_a_repository_can_undo_a_step() {
         eprintln!("sandbox not available; skipping");
         return;
     }
-    let root = std::env::temp_dir().join(format!("operon-own-history-{}", Uuid::now_v7().simple()));
+    let root = std::env::temp_dir().join(format!("lovecode-own-history-{}", Uuid::now_v7().simple()));
     std::fs::create_dir_all(root.join("node_modules")).unwrap();
     std::fs::write(root.join("a.txt"), "one\n").unwrap();
     std::fs::write(root.join("node_modules/x.js"), "x\n").unwrap();

@@ -24,7 +24,7 @@ pub fn init(workspace_root: PathBuf) {
 }
 
 fn data_root() -> PathBuf {
-    DATA_ROOT.get().cloned().unwrap_or_else(|| std::env::temp_dir().join("operon-workspaces"))
+    DATA_ROOT.get().cloned().unwrap_or_else(|| std::env::temp_dir().join("lovecode-workspaces"))
 }
 
 /// A repository's dependency cache directory on the host.
@@ -34,7 +34,7 @@ pub fn cache_dir(workspace_id: Uuid, repo: &str) -> PathBuf {
 
 /// Short paths for proxy sockets (sun_path is 108 bytes).
 pub fn socket_dir() -> PathBuf {
-    let d = std::env::temp_dir().join("operon-px");
+    let d = std::env::temp_dir().join("lovecode-px");
     let _ = std::fs::create_dir_all(&d);
     d
 }

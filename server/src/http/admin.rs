@@ -91,9 +91,9 @@ pub async fn agents(State(state): State<AppState>, headers: HeaderMap) -> AppRes
     super::perm::authed(&state, &headers).await?;
     Ok(Json(json!({
         "agents": [{
-            "id": "operon-rust-agent",
-            "name": "Operon Rust Agent",
-            "description": "Long-running coding agent served by operonx",
+            "id": "lovecode-rust-agent",
+            "name": "Lovecode Rust Agent",
+            "description": "Long-running coding agent served by lovecode",
             "tools": ["shell", "files", "web"],
             "enabled": true
         }]

@@ -279,7 +279,7 @@ pub async fn request(State(state): State<AppState>, headers: HeaderMap, Json(b):
         .bind(what.chars().take(2000).collect::<String>())
         .execute(&state.db)
         .await?;
-    if let Some(to) = std::env::var("OPERON_INTEGRATIONS_EMAIL").ok().filter(|e| e.contains('@')) {
+    if let Some(to) = std::env::var("LOVECODE_INTEGRATIONS_EMAIL").ok().filter(|e| e.contains('@')) {
         let mail = crate::email::templates::simple("integration_request", &to, format!("Integration request: {tool}"), &[format!("A workspace asked for {tool}."), what.to_owned()], ("Open integrations", &format!("{}/integrations", state.config.web_origin)), Some(m.workspace_id));
         let _ = state.mailer.send(&state.db, mail).await;
     }

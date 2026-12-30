@@ -32,7 +32,7 @@ async fn state() -> Option<AppState> {
         default_agent_model: "m".into(),
         workspace_root: std::env::temp_dir().join("w3-tests"),
         internal_secret: None,
-        jwt_audience: "operon".into(),
+        jwt_audience: "lovecode".into(),
         google_client_id: None,
         google_client_secret: None,
         oauth_redirect_base: "http://api.test".into(),

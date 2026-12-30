@@ -36,7 +36,7 @@ One form with three paths (Sales, Support, Press) that routes a message to the r
 | contact-030 | Form | Secret guard | Text containing sk-, ghp_, github_pat_ or -----BEGIN is refused: "This looks like it contains a key or token…" | real (client only) | Same check on the server in contact-033 (client checks can be skipped) |
 | contact-031 | Form | Focus first error | First invalid field focused; aria-invalid/aria-describedby set; errors clear while typing | real (client only) | nothing |
 | contact-032 | Form | Send button label | "Send to sales" / "Send to support" / "Send to press" | real (client only) | nothing |
-| contact-033 | Form | Send | Sends the message to the chosen team | real | nothing (POST /contact/messages into contact_messages; security topic goes to the security inbox; per-address and per-email limits, form ticket and hidden field; the key check runs on the server too). Inboxes come from OPERON_INBOX_<TEAM> or OPERON_INBOX |
+| contact-033 | Form | Send | Sends the message to the chosen team | real | nothing (POST /contact/messages into contact_messages; security topic goes to the security inbox; per-address and per-email limits, form ticket and hidden field; the key check runs on the server too). Inboxes come from LOVECODE_INBOX_<TEAM> or LOVECODE_INBOX |
 | contact-034 | Receipt | Reference number | "S-48213"-style: prefix per path + random 5 digits | real | nothing (issued and stored by the server) |
 | contact-035 | Receipt | Title | "Thanks, <first name>. It's with the sales team." | real (client only) | nothing |
 | contact-036 | Receipt | Timeline step 1 | "Received" with the time it was sent | real | nothing (the server's created_at) |

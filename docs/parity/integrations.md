@@ -83,7 +83,7 @@ The directory of tools the team works in (GitHub, GitLab, Slack, Microsoft Teams
 | integrations-077 | Webhook delivery | Events delivered and retried | Signed task events; retried for 24 hours | real | nothing (webhook_deliveries, retried with growing gaps for 24 hours) |
 | integrations-078 | Request dialog | Fields | Tool (placeholder "For example, Bitbucket or Asana"), What should the agents do there? | real (client only) | nothing |
 | integrations-079 | Request dialog | Validation | "Which tool should we connect?" / "A sentence helps us build the right permissions." | real (client only) | nothing |
-| integrations-080 | Request dialog | Send request | "Thanks, we have it · We'll email you when <tool> is ready, and ask you to try it first." Cancel becomes Done | real | nothing (integration_requests; mailed to OPERON_INTEGRATIONS_EMAIL when set) |
+| integrations-080 | Request dialog | Send request | "Thanks, we have it · We'll email you when <tool> is ready, and ask you to try it first." Cancel becomes Done | real | nothing (integration_requests; mailed to LOVECODE_INTEGRATIONS_EMAIL when set) |
 | integrations-081 | Request dialog | Cancel / close | Resets the Done label to Cancel on close | real (client only) | nothing |
 | integrations-082 | Page | Toasts, dark mode, reduced motion, phone layout | 2.6s toast; dark variants; gate starts paused; stacked grid | real (client only) | nothing |
 

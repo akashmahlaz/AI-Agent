@@ -26,7 +26,7 @@ use tokio::time::timeout;
 use super::sandbox;
 
 const GIT: &str = "/usr/bin/git";
-const BUNDLE: &str = ".git/operon.bundle";
+const BUNDLE: &str = ".git/lovecode.bundle";
 const MAX_BUNDLE_BYTES: u64 = 200 * 1024 * 1024;
 
 /// `git` on the host with no user or system config, no prompts, and the
@@ -63,7 +63,7 @@ async fn run(mut cmd: Command, what: &str, secs: u64) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Where repos are cloned from and pushed to. `OPERON_GIT_REMOTE_BASE`
+/// Where repos are cloned from and pushed to. `LOVECODE_GIT_REMOTE_BASE`
 /// overrides it, for a local remote in tests.
 fn remote_url(repo: &str) -> String {
     #[cfg(test)]
@@ -71,7 +71,7 @@ fn remote_url(repo: &str) -> String {
         return format!("{base}/{repo}.git");
     }
     static BASE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        std::env::var("OPERON_GIT_REMOTE_BASE")
+        std::env::var("LOVECODE_GIT_REMOTE_BASE")
             .ok()
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "https://github.com".into())
@@ -103,9 +103,9 @@ pub async fn ensure_checkout(root: &Path, repo: &str, branch: Option<&str>, toke
     head.current_dir(root).args(["rev-parse", "--abbrev-ref", "HEAD"]);
     let base = run(head, "git rev-parse", 30).await?.trim().to_owned();
     for (key, value) in [
-        ("operon.base", base.as_str()),
-        ("user.name", "Operon Agent"),
-        ("user.email", "operon-agent@users.noreply.github.com"),
+        ("lovecode.base", base.as_str()),
+        ("user.name", "Lovecode Agent"),
+        ("user.email", "lovecode-agent@users.noreply.github.com"),
     ] {
         let mut set = host_git(root, None);
         set.current_dir(root).args(["config", key, value]);
@@ -130,7 +130,7 @@ pub async fn commit_local(root: &Path, branch: &str, message: &str) -> Result<u6
     let q = |s: &str| shell_words::quote(s).into_owned();
     let script = format!(
         "set -e\n\
-         base=$(git config operon.base)\n\
+         base=$(git config lovecode.base)\n\
          git checkout -q -B {br}\n\
          git add -A\n\
          git -c core.hooksPath=/dev/null commit -q -m {msg} >/dev/null || true\n\
@@ -180,7 +180,7 @@ async fn commit_and_push(root: &Path, repo: &str, token: &str, branch: &str, to_
     let q = |s: &str| shell_words::quote(s).into_owned();
     let script = format!(
         "set -e\n\
-         base=$(git config operon.base)\n\
+         base=$(git config lovecode.base)\n\
          git checkout -q -B {br}\n\
          git add -A\n\
          git -c core.hooksPath=/dev/null commit -q -m {msg} >/dev/null || true\n\
@@ -247,8 +247,8 @@ pub async fn publish_new(root: &Path, repo: &str, token: &str) -> Result<String>
          while IFS= read -r g; do n=$((n+1)); mv \"$g\" \".git/inner/$n-$$\"; done < .git/inner/list\n\
          [ -f .gitignore ] || printf 'node_modules/\\n.env\\n.env.*\\n!.env.example\\n' > .gitignore\n\
          printf 'node_modules/\\n.env\\n.env.*\\n!.env.example\\n.lovecode/designs/*/versions/\\n' >> .git/info/exclude\n\
-         git config user.name 'Operon Agent'\n\
-         git config user.email 'operon-agent@users.noreply.github.com'\n\
+         git config user.name 'Lovecode Agent'\n\
+         git config user.email 'lovecode-agent@users.noreply.github.com'\n\
          git checkout -q -B {b}\n\
          git add -A\n\
          git -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m 'First version' >/dev/null || true\n\
@@ -278,7 +278,7 @@ pub async fn publish_new(root: &Path, repo: &str, token: &str) -> Result<String>
     let sha = pushed?;
     // Only now is it a checkout of that repository.
     let link = format!(
-        "set -e; git config operon.base {b}; git update-ref refs/remotes/origin/{b} refs/heads/{b}; \
+        "set -e; git config lovecode.base {b}; git update-ref refs/remotes/origin/{b} refs/heads/{b}; \
          git remote get-url origin >/dev/null 2>&1 && git remote set-url origin {u} || git remote add origin {u}",
         b = FIRST_BRANCH,
         u = shell_words::quote(&remote_url(repo)),
@@ -332,7 +332,7 @@ async fn push_bundle(work: &Path, bundle_src: &Path, repo: &str, token: &str, br
 }
 
 /// The base branch as it is on GitHub now, as a bundle of the commits since
-/// `old`, placed at `.git/operon-base.bundle` in the task's checkout for the
+/// `old`, placed at `.git/lovecode-base.bundle` in the task's checkout for the
 /// sandbox to fetch from (the rebase before a pull request). Git runs only
 /// in a scratch directory here, never in the agent's checkout.
 pub async fn fetch_base_bundle(root: &Path, repo: &str, token: &str, base: &str, old: &str) -> Result<()> {
@@ -355,7 +355,7 @@ pub async fn fetch_base_bundle(root: &Path, repo: &str, token: &str, base: &str,
         let mut b = host_git(&work, None);
         b.arg("-C").arg(&bare).args(["bundle", "create", "--quiet"]).arg(&bundle).arg(format!("{old}..refs/heads/{base}"));
         run(b, "git bundle", 120).await?;
-        let dest = root.join(".git").join("operon-base.bundle");
+        let dest = root.join(".git").join("lovecode-base.bundle");
         let _ = std::fs::remove_file(&dest);
         std::fs::copy(&bundle, &dest).context("placing the bundle")?;
         Ok(())
@@ -386,7 +386,7 @@ fn bundle_prerequisites(bundle: &Path) -> Result<Vec<String>> {
 }
 
 fn scratch_dir(kind: &str) -> Result<PathBuf> {
-    let dir = std::env::temp_dir().join(format!("operon-{kind}-{}", uuid::Uuid::now_v7()));
+    let dir = std::env::temp_dir().join(format!("lovecode-{kind}-{}", uuid::Uuid::now_v7()));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -445,19 +445,19 @@ mod tests {
         git(&ws, &["branch", "evil"]);
         std::fs::write(ws.join("b.txt"), "new\n").unwrap();
 
-        let started = publish(&ws, "o/r", "token", "operon/abc12345", "Add b").await.unwrap();
+        let started = publish(&ws, "o/r", "token", "lovecode/abc12345", "Add b").await.unwrap();
         assert_eq!(started.0, "main");
         let heads = git(&bare, &["for-each-ref", "--format=%(refname)", "refs/heads"]);
-        assert_eq!(heads.lines().collect::<Vec<_>>(), vec!["refs/heads/main", "refs/heads/operon/abc12345"]);
+        assert_eq!(heads.lines().collect::<Vec<_>>(), vec!["refs/heads/main", "refs/heads/lovecode/abc12345"]);
         assert_eq!(git(&bare, &["rev-parse", "refs/heads/main"]), main_before);
-        let files = git(&bare, &["ls-tree", "--name-only", "refs/heads/operon/abc12345"]);
+        let files = git(&bare, &["ls-tree", "--name-only", "refs/heads/lovecode/abc12345"]);
         assert!(files.contains("b.txt"), "{files}");
 
         // Nothing new: the push is refused before it reaches the remote.
         std::fs::remove_dir_all(&ws).ok();
         std::fs::create_dir_all(&ws).unwrap();
         ensure_checkout(&ws, "o/r", None, "token").await.unwrap();
-        assert!(publish(&ws, "o/r", "token", "operon/other", "Nothing").await.is_err());
+        assert!(publish(&ws, "o/r", "token", "lovecode/other", "Nothing").await.is_err());
         REMOTE.with(|r| *r.borrow_mut() = None);
         std::fs::remove_dir_all(dir).ok();
     }
@@ -494,17 +494,17 @@ mod tests {
         assert!(ws.join("app/.env").exists(), "the workspace keeps its own secrets");
 
         std::fs::write(ws.join("app/index.html"), "hello\n").unwrap();
-        assert_eq!(publish(&ws, "o/r", "token", "operon/next1234", "Say hello").await.unwrap().0, "main");
-        assert_eq!(git(&bare, &["show", "operon/next1234:app/index.html"]), "hello");
+        assert_eq!(publish(&ws, "o/r", "token", "lovecode/next1234", "Say hello").await.unwrap().0, "main");
+        assert_eq!(git(&bare, &["show", "lovecode/next1234:app/index.html"]), "hello");
         assert_eq!(git(&bare, &["show", "main:app/index.html"]), "hi");
 
         // Straight to main, then once more: only the new change is counted.
-        let sha = publish_to_base(&ws, "o/r", "token", "operon/next1234", "main", "Say hello").await.unwrap();
+        let sha = publish_to_base(&ws, "o/r", "token", "lovecode/next1234", "main", "Say hello").await.unwrap();
         assert_eq!(git(&bare, &["rev-parse", "refs/heads/main"]), sha);
         assert_eq!(git(&ws, &["diff", "--name-only", "main"]), "");
-        assert!(publish_to_base(&ws, "o/r", "token", "operon/next1234", "main", "Again").await.unwrap_err().to_string().contains("nothing to publish"));
+        assert!(publish_to_base(&ws, "o/r", "token", "lovecode/next1234", "main", "Again").await.unwrap_err().to_string().contains("nothing to publish"));
         std::fs::write(ws.join("app/index.html"), "bye\n").unwrap();
-        assert!(publish_to_base(&ws, "o/r", "token", "operon/next1234", "other", "Bye").await.is_err(), "only the branch it started from");
+        assert!(publish_to_base(&ws, "o/r", "token", "lovecode/next1234", "other", "Bye").await.is_err(), "only the branch it started from");
         // Someone else pushed in between: nothing is overwritten.
         let seed = dir.join("seed");
         git(&dir, &["clone", "-q", bare.to_str().unwrap(), "seed"]);
@@ -512,12 +512,12 @@ mod tests {
         git(&seed, &["add", "-A"]);
         git(&seed, &["commit", "-q", "-m", "theirs"]);
         git(&seed, &["push", "-q", "origin", "HEAD:main"]);
-        assert!(publish_to_base(&ws, "o/r", "token", "operon/next1234", "main", "Bye").await.is_err());
+        assert!(publish_to_base(&ws, "o/r", "token", "lovecode/next1234", "main", "Bye").await.is_err());
         // With the new main put under the work, both are there.
         fetch_base_bundle(&ws, "o/r", "token", "main", &sha).await.unwrap();
         let out = sandbox::shell(crate::agent::states::REBASE_SCRIPT, &ws, &ws).output().await.unwrap();
         assert!(String::from_utf8_lossy(&out.stdout).starts_with("clean"));
-        publish_to_base(&ws, "o/r", "token", "operon/next1234", "main", "Bye").await.unwrap();
+        publish_to_base(&ws, "o/r", "token", "lovecode/next1234", "main", "Bye").await.unwrap();
         assert_eq!(git(&bare, &["show", "main:app/index.html"]), "bye");
         assert_eq!(git(&bare, &["show", "main:other.txt"]), "theirs");
         REMOTE.with(|r| *r.borrow_mut() = None);

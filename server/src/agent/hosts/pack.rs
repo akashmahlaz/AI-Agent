@@ -197,7 +197,7 @@ pub async fn site(root: &Path, app: &App, live: &[(String, String)], hosts: &[St
     if !pkg["scripts"]["build"].is_string() {
         return Err(SERVER.into());
     }
-    let scratch = Scratch(std::env::temp_dir().join(format!("operon-build-{seal}")));
+    let scratch = Scratch(std::env::temp_dir().join(format!("lovecode-build-{seal}")));
     std::fs::create_dir_all(&scratch.0).map_err(Fail::from)?;
     let at = scratch.0.canonicalize().map_err(Fail::from)?;
     {

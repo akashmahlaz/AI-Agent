@@ -35,7 +35,7 @@ import { cancelRun, createRun } from '@/lib/stream'
 import { boardApi } from '@/app/board/live'
 
 const PLACEHOLDER = 'Search tasks, repositories, people and settings, or describe a task'
-const DRAFT_KEY = 'operon:draft'
+const DRAFT_KEY = 'lovecode:draft'
 
 type Props = {
   open: boolean

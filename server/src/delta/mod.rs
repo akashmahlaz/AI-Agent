@@ -499,7 +499,7 @@ async fn snapshot(root: &Path, run: Uuid) -> Option<String> {
     if !root.join(".git").exists() || !sandbox::available() {
         return None;
     }
-    let idx = format!(".git/operon-delta-{}", run.simple());
+    let idx = format!(".git/lovecode-delta-{}", run.simple());
     let script = format!(
         "idx={idx}; cp -f .git/index \"$idx\" 2>/dev/null || rm -f \"$idx\"; \
          GIT_INDEX_FILE=\"$idx\" git -c core.hooksPath=/dev/null -c core.fsmonitor=false add -A -- . >/dev/null 2>&1 \
@@ -522,7 +522,7 @@ async fn ensure_history(root: &Path) {
     }
     let script = "git init -q && mkdir -p .git/info \
         && printf 'node_modules/\\n.lovecode/designs/*/versions/\\n' >> .git/info/exclude \
-        && git config gc.auto 0 && git config user.name 'Operon Agent' && git config user.email 'operon-agent@users.noreply.github.com' \
+        && git config gc.auto 0 && git config user.name 'Lovecode Agent' && git config user.email 'lovecode-agent@users.noreply.github.com' \
         && git -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q --allow-empty -m 'Start'";
     let mut cmd = sandbox::shell(script, root, root);
     cmd.kill_on_drop(true);
@@ -609,7 +609,7 @@ pub async fn undo(root: &Path, prev: &str, tree: &str) -> Result<Vec<String>, St
         return Err("undo needs the sandbox".into());
     }
     let script = format!(
-        "p=.git/operon-undo-{prev}.patch; \
+        "p=.git/lovecode-undo-{prev}.patch; \
          git -c core.fsmonitor=false diff --binary --no-color --no-ext-diff --no-textconv {prev} {tree} > \"$p\" \
          && git apply -R --check \"$p\" 2>&1 >/dev/null && git apply -R \"$p\" && git diff-tree -r --name-only --no-commit-id {prev} {tree}; \
          s=$?; rm -f \"$p\"; exit $s"
@@ -648,7 +648,7 @@ pub async fn redo(root: &Path, prev: &str, tree: &str) -> Result<Vec<String>, St
         return Err("this needs the sandbox".into());
     }
     let script = format!(
-        "p=.git/operon-redo-{prev}.patch; \
+        "p=.git/lovecode-redo-{prev}.patch; \
          git -c core.fsmonitor=false diff --binary --no-color --no-ext-diff --no-textconv {prev} {tree} > \"$p\" \
          && git apply --check \"$p\" 2>&1 >/dev/null && git apply \"$p\" && git diff-tree -r --name-only --no-commit-id {prev} {tree}; \
          s=$?; rm -f \"$p\"; exit $s"
@@ -685,7 +685,7 @@ pub async fn versions(root: &Path, path: &str, base_first: bool, trees: &[(Strin
     let q = shell_words::quote(path).into_owned();
     let mut script = String::from("set +e; ");
     if base_first {
-        script.push_str(&format!("printf '\\001'; b=$(git config operon.base || echo HEAD); git -c core.fsmonitor=false show \"$b\":{q} 2>/dev/null; "));
+        script.push_str(&format!("printf '\\001'; b=$(git config lovecode.base || echo HEAD); git -c core.fsmonitor=false show \"$b\":{q} 2>/dev/null; "));
     }
     for (t, _) in trees {
         script.push_str(&format!("printf '\\001'; git -c core.fsmonitor=false show {t}:{q} 2>/dev/null; "));

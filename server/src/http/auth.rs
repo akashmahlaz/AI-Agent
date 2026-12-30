@@ -38,7 +38,7 @@ use crate::{
     state::AppState,
 };
 
-const ACCESS_COOKIE: &str = "operon_access_token";
+const ACCESS_COOKIE: &str = "lovecode_access_token";
 const TOKEN_VERSION: &str = "v1";
 
 type HmacSha256 = Hmac<Sha256>;
@@ -139,7 +139,7 @@ struct GoogleUserInfo {
 }
 
 /// Cookie that ties a Google sign-in to the browser that started it.
-const GOOGLE_COOKIE: &str = "operon_google_state";
+const GOOGLE_COOKIE: &str = "lovecode_google_state";
 /// How long a started Google sign-in may take.
 const GOOGLE_STATE_SECS: i64 = 10 * 60;
 
@@ -655,8 +655,8 @@ pub(crate) async fn github_sign_in(
 
 #[derive(Deserialize)]
 pub struct GithubOAuthStartQuery {
-    /// Operon JWT — required because the user must already be signed in to
-    /// link a GitHub account to their Operon profile.
+    /// Lovecode JWT — required because the user must already be signed in to
+    /// link a GitHub account to their Lovecode profile.
     #[serde(default)]
     pub token: Option<String>,
 }
@@ -686,8 +686,8 @@ pub struct InternalExchangeRequest {
 }
 
 /// Trusted server-to-server endpoint: the Next.js app exchanges an
-/// authenticated NextAuth session for an operonx JWT. Auto-provisions a
-/// password-less user row on first call. Gated by `OPERON_INTERNAL_SECRET`.
+/// authenticated NextAuth session for an lovecode JWT. Auto-provisions a
+/// password-less user row on first call. Gated by `LOVECODE_INTERNAL_SECRET`.
 pub async fn internal_exchange(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -699,7 +699,7 @@ pub async fn internal_exchange(
         .as_deref()
         .ok_or(AppError::Unauthorized)?;
     let provided = headers
-        .get("x-operon-internal-secret")
+        .get("x-lovecode-internal-secret")
         .and_then(|v| v.to_str().ok())
         .ok_or(AppError::Unauthorized)?;
     if !constant_time_eq(provided.as_bytes(), configured.as_bytes()) {
@@ -883,7 +883,7 @@ async fn issue_bearer_token(state: &AppState, user: UserRecord, headers: Option<
     let claims = Claims {
         sub: user.id,
         email: user.email.clone(),
-        iss: "operon".to_owned(),
+        iss: "lovecode".to_owned(),
         aud: state.config.jwt_audience.clone(),
         iat: now.timestamp() as usize,
         exp: expires_at.timestamp() as usize,
@@ -954,7 +954,7 @@ pub(crate) fn decode_claims(state: &AppState, token: &str) -> AppResult<Claims> 
     if claims.exp < Utc::now().timestamp() as usize {
         return Err(AppError::Unauthorized);
     }
-    if claims.iss != "operon" {
+    if claims.iss != "lovecode" {
         return Err(AppError::Unauthorized);
     }
     if claims.aud != state.config.jwt_audience {
@@ -1068,7 +1068,7 @@ mod tests {
     #[test]
     fn reads_the_state_cookie() {
         let mut h = HeaderMap::new();
-        h.insert(header::COOKIE, "a=1; operon_google_state=abc.def; b=2".parse().unwrap());
+        h.insert(header::COOKIE, "a=1; lovecode_google_state=abc.def; b=2".parse().unwrap());
         assert_eq!(cookie_named(&h, GOOGLE_COOKIE), Some("abc.def"));
         assert_eq!(cookie_named(&h, "missing"), None);
     }

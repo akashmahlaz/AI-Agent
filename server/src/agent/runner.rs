@@ -2,7 +2,7 @@
 //! every message, and broadcasts SSE frames to subscribed clients.
 //!
 //! Long-session friendly:
-//!   * MAX_STEPS configurable via `OPERON_AGENT_MAX_STEPS` (no limit by default).
+//!   * MAX_STEPS configurable via `LOVECODE_AGENT_MAX_STEPS` (no limit by default).
 //!   * Conversation history is reloaded from Postgres at the start of each
 //!     run so multi-turn sessions keep full context.
 //!   * The runner survives client disconnects — its work is independent of
@@ -2717,7 +2717,7 @@ async fn governed_step(spec: &mut RunnerSpec, handle: &RunHandle, gov: &Arc<supe
 pub static DRAINING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn default_max_steps() -> usize {
-    std::env::var("OPERON_AGENT_MAX_STEPS")
+    std::env::var("LOVECODE_AGENT_MAX_STEPS")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(DEFAULT_MAX_STEPS)
@@ -2986,10 +2986,10 @@ async fn execute_subagent(
 }
 
 /// Tighter step budget for subagent runs (runs created with a `parent_run_id`).
-/// Override via `OPERON_SUBAGENT_MAX_STEPS`; defaults to 40 so a single child
+/// Override via `LOVECODE_SUBAGENT_MAX_STEPS`; defaults to 40 so a single child
 /// can't burn through the parent's quota or loop indefinitely.
 pub fn default_subagent_max_steps() -> usize {
-    std::env::var("OPERON_SUBAGENT_MAX_STEPS")
+    std::env::var("LOVECODE_SUBAGENT_MAX_STEPS")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(DEFAULT_SUBAGENT_MAX_STEPS)

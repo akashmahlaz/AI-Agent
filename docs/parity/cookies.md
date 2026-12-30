@@ -27,14 +27,14 @@ Which cookies and browser storage the site and app use, and the visitor's choice
 | cookies-021 | Body | Section 05 Your choices | Choices panel, browser controls, Global Privacy Control | real | nothing (text); its promises are the lines below |
 | cookies-022 | Body | Section 06 Changes to this policy | Update page and ask again where needed | real | nothing (text); its promises are the lines below |
 | cookies-023 | Body | Section 07 Contact | Contact page or privacy policy | real | nothing (text); its promises are the lines below |
-| cookies-024 | Cookie table | Row "session" | Essential, keeps you signed in, until sign-out or 30 days | real | nothing (the row names the real cookie, operon_access_token, and says a copy is kept in local storage) |
+| cookies-024 | Cookie table | Row "session" | Essential, keeps you signed in, until sign-out or 30 days | real | nothing (the row names the real cookie, lovecode_access_token, and says a copy is kept in local storage) |
 | cookies-025 | Cookie table | Row "csrf_token" | Essential, protects forms from cross-site request forgery | real | nothing (no CSRF cookie exists: requests are signed in with a bearer header and the cookie is SameSite=Lax, so the row is gone) |
 | cookies-026 | Cookie table | Row "cookie_consent" | Essential, remembers your choices, 6 months | real | nothing (described as local storage, kept until changed) |
 | cookies-027 | Cookie table | Row "prefs" | Preferences: theme, layout, last-used repository, 1 year | real | nothing (the row lists what the app keeps: theme, effort choice and agent routes, in local storage) |
 | cookies-028 | Cookie table | Row "analytics_id" | Analytics: random first-party ID, 13 months | real | nothing (no analytics exists, so the row is gone) |
-| cookies-029 | Cookie table | Unlisted cookie | (not in the design) | real | nothing (operon_gh_link and operon_google_state are listed as essential) |
+| cookies-029 | Cookie table | Unlisted cookie | (not in the design) | real | nothing (lovecode_gh_link and lovecode_google_state are listed as essential) |
 | cookies-030 | Promise | "We set all of these cookies ourselves. No advertising or social cookies." | First-party only | real | nothing |
-| cookies-031 | Promise | Signing out clears local storage (04) | Sign-out wipes drafts, panel sizes, seen tasks | real | nothing (sign-out removes every operon* and lc-* key from local and session storage, except the theme and the cookie choices) |
+| cookies-031 | Promise | Signing out clears local storage (04) | Sign-out wipes drafts, panel sizes, seen tasks | real | nothing (sign-out removes every lovecode* and lc-* key from local and session storage, except the theme and the cookie choices) |
 | cookies-032 | Choices | Essential switch | Shown on, disabled, "Always on" | real (client only) | nothing |
 | cookies-033 | Choices | Preferences switch | role=switch, on by default, toggles aria-checked | real (client only) | nothing |
 | cookies-034 | Choices | Analytics switch | role=switch, off by default | real (client only) | nothing |
@@ -53,7 +53,7 @@ Which cookies and browser storage the site and app use, and the visitor's choice
 | cookies-047 | Meta | Title | "Cookie Policy · lovecode" | real | nothing |
 
 ## Server work this page needs
-- Make the cookie table match reality (operon_access_token, GitHub link cookie) or change the cookies to match the table
+- Make the cookie table match reality (lovecode_access_token, GitHub link cookie) or change the cookies to match the table
 - CSRF protection if cookie sessions are used for writes
 - Sign-out clears all app storage
 - Consent read before preference storage and any analytics; GPC; consent versioning

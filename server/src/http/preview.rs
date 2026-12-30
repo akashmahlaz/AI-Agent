@@ -7,7 +7,7 @@
 //! start, and is what lets someone in (like a private link), since the app's
 //! own cookies and requests can't carry this site's sign-in.
 //!
-//! The domain is OPERON_PREVIEW_DOMAIN, with a wildcard DNS record and
+//! The domain is LOVECODE_PREVIEW_DOMAIN, with a wildcard DNS record and
 //! certificate, best a different one from the site's. On a developer's
 //! machine it is `localhost`, whose subdomains browsers send here already.
 
@@ -59,7 +59,7 @@ pub struct Site {
 
 impl Site {
     pub fn new(config: &Config) -> Site {
-        Site::of(std::env::var("OPERON_PREVIEW_DOMAIN").ok(), &config.web_origin)
+        Site::of(std::env::var("LOVECODE_PREVIEW_DOMAIN").ok(), &config.web_origin)
     }
 
     fn of(domain: Option<String>, web_origin: &str) -> Site {
@@ -270,7 +270,7 @@ pub async fn start(State(state): State<AppState>, headers: HeaderMap, Path(id): 
         return answer(&state, &headers, id, true).await;
     }
     if Site::new(&state.config).domain.is_none() {
-        return Err(AppError::BadRequest("Previews need a web address of their own on this server (OPERON_PREVIEW_DOMAIN).".into()));
+        return Err(AppError::BadRequest("Previews need a web address of their own on this server (LOVECODE_PREVIEW_DOMAIN).".into()));
     }
     let root = super::agent::workspace_path_for(&state, &task.owner_id, &id, None)?;
     crate::agent::task_files::ensure(&state.db, id, &root).await.map_err(internal)?;

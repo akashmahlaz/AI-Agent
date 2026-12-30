@@ -276,7 +276,7 @@ function DeployList({ p, data, failed }: { p: Project; data?: { deploys: Deploy[
   const fix = (d: Deploy) => {
     const text = d.id ? fixPrompt(d.host, true) : `The ${d.host} deploy of commit ${d.sha!.slice(0, 7)} ("${d.title}") failed${d.log ? `, log: ${d.log}` : ''}. Run the same build here, find the cause and fix it.`
     try {
-      sessionStorage.setItem('operon:draft', text)
+      sessionStorage.setItem('lovecode:draft', text)
     } catch {
       // The new task opens without the text.
     }
@@ -336,7 +336,7 @@ function Checks({ p }: { p: Project }) {
   const a = q.data
   const ask = (text: string) => {
     try {
-      sessionStorage.setItem('operon:draft', text)
+      sessionStorage.setItem('lovecode:draft', text)
     } catch {
       // The new task opens without the text.
     }

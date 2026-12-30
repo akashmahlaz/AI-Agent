@@ -46,7 +46,7 @@ export function clearAppStorage() {
   for (const store of [localStorage, sessionStorage]) {
     try {
       for (const k of Object.keys(store)) {
-        if ((k.startsWith('operon') || k.startsWith('lc-')) && k !== 'lc-theme' && k !== CONSENT_KEY) store.removeItem(k)
+        if ((k.startsWith('lovecode') || k.startsWith('lc-')) && k !== 'lc-theme' && k !== CONSENT_KEY) store.removeItem(k)
       }
     } catch {
       // Storage blocked.

@@ -4,12 +4,12 @@ import { clearAppStorage } from './prefs'
 // Next.js frontend, so a signed-in user stays signed in after the switch.
 
 // Empty string means same origin: the Rust server can serve this SPA itself
-// (OPERON_WEB_DIR), which also removes CORS preflights from every call.
+// (LOVECODE_WEB_DIR), which also removes CORS preflights from every call.
 export const API_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
 
-const TOKEN_KEY = 'operon_access_token'
-const EXPIRES_KEY = 'operon_access_token_expires_at'
-const USER_KEY = 'operon_user'
+const TOKEN_KEY = 'lovecode_access_token'
+const EXPIRES_KEY = 'lovecode_access_token_expires_at'
+const USER_KEY = 'lovecode_user'
 
 export interface User {
   id?: string

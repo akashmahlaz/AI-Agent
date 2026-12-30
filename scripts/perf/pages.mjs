@@ -44,9 +44,9 @@ async function measure(path, { signedIn = false } = {}) {
   await page.emulateNetworkConditions(PredefinedNetworkConditions['Fast 4G'])
   if (signedIn) {
     await page.evaluateOnNewDocument((a) => {
-      localStorage.setItem('operon_access_token', a.access_token)
-      localStorage.setItem('operon_access_token_expires_at', String(a.expires_at))
-      localStorage.setItem('operon_user', JSON.stringify(a.user))
+      localStorage.setItem('lovecode_access_token', a.access_token)
+      localStorage.setItem('lovecode_access_token_expires_at', String(a.expires_at))
+      localStorage.setItem('lovecode_user', JSON.stringify(a.user))
     }, auth)
   }
   // Largest contentful paint is only reported to an observer.

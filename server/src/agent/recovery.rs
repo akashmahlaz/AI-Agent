@@ -28,9 +28,9 @@ pub struct Interrupted {
 }
 
 /// Whether runs cut off by a restart continue by themselves (the default;
-/// `OPERON_RESUME_AFTER_RESTART=0` turns it off).
+/// `LOVECODE_RESUME_AFTER_RESTART=0` turns it off).
 pub fn resume_enabled() -> bool {
-    !matches!(std::env::var("OPERON_RESUME_AFTER_RESTART").as_deref(), Ok("0" | "false" | "off"))
+    !matches!(std::env::var("LOVECODE_RESUME_AFTER_RESTART").as_deref(), Ok("0" | "false" | "off"))
 }
 
 /// Event types worth keeping in the saved message; the rest (usage,

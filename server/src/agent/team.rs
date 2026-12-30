@@ -537,7 +537,7 @@ pub async fn finish(db: &PgPool, conversation: Uuid, root: &Path, has_repo: bool
 
 // ── The change ─────────────────────────────────────────────────────────
 
-const DIFF_SCRIPT: &str = "base=$(git config operon.base || echo HEAD); \
+const DIFF_SCRIPT: &str = "base=$(git config lovecode.base || echo HEAD); \
     git -c core.hooksPath=/dev/null -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv \"$base\" -- ; \
     printf '\\0'; \
     git -c core.hooksPath=/dev/null -c core.fsmonitor=false diff --numstat --no-ext-diff --no-textconv \"$base\" -- ; \

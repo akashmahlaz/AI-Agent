@@ -2,7 +2,7 @@
 
 Create an account with GitHub, Google or email and password. The special moment is the team arriving as you type the password: every 3 characters brings one more agent (Planner, Coder, Tester, Reviewer) into a preview of your workspace, which is named from your email, until the whole team is in at 12 characters.
 
-What the server's auth does today: POST /auth/signup takes email, password (12+ characters, email must contain @) and display_name, stores an argon2 hash and returns a 30-day signed token (also set as the operon_access_token cookie). It sends no email and never sets users.email_verified_at. GitHub sign-up is real (GitHub App OAuth, verified primary email or a no-reply address, never merges into an existing email). Google sign-up is real but its state is not checked and it merges into any account with the same email. GET /auth/methods says which buttons can show.
+What the server's auth does today: POST /auth/signup takes email, password (12+ characters, email must contain @) and display_name, stores an argon2 hash and returns a 30-day signed token (also set as the lovecode_access_token cookie). It sends no email and never sets users.email_verified_at. GitHub sign-up is real (GitHub App OAuth, verified primary email or a no-reply address, never merges into an existing email). Google sign-up is real but its state is not checked and it merges into any account with the same email. GET /auth/methods says which buttons can show.
 
 | ID | Area | Item | What the design does | Today | Needs |
 |---|---|---|---|---|---|

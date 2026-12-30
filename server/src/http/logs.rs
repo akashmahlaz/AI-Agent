@@ -55,7 +55,7 @@ fn is_internal_request(state: &AppState, headers: &HeaderMap) -> bool {
         return false;
     };
     headers
-        .get("x-operon-internal-secret")
+        .get("x-lovecode-internal-secret")
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| value == secret)
 }

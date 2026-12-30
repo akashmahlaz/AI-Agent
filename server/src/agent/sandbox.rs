@@ -9,12 +9,12 @@
 //! token never enters it.
 //!
 //! bubblewrap needs no daemon and adds almost nothing per command, which is
-//! why it was chosen over a container runtime. `OPERON_SANDBOX=off` turns it
+//! why it was chosen over a container runtime. `LOVECODE_SANDBOX=off` turns it
 //! off; without a working sandbox the agent gets no shell at all.
 //!
 //! On macOS, where there is no bubblewrap, the system's own sandbox does the
 //! job (`seatbelt` below), so the agent can run checks on a developer's Mac.
-//! There, `OPERON_SANDBOX_NET=on` also lets commands reach the internet and
+//! There, `LOVECODE_SANDBOX_NET=on` also lets commands reach the internet and
 //! open ports of their own, so they can install packages and try a server;
 //! this server's port and its database stay closed to them.
 
@@ -31,8 +31,8 @@ const BWRAP: &str = "/usr/bin/bwrap";
 /// Checked once: the answer can't change while the server runs.
 pub fn available() -> bool {
     static AVAILABLE: LazyLock<bool> = LazyLock::new(|| {
-        if matches!(std::env::var("OPERON_SANDBOX").as_deref(), Ok("off" | "0" | "false")) {
-            tracing::info!("sandbox turned off by OPERON_SANDBOX");
+        if matches!(std::env::var("LOVECODE_SANDBOX").as_deref(), Ok("off" | "0" | "false")) {
+            tracing::info!("sandbox turned off by LOVECODE_SANDBOX");
             return false;
         }
         #[cfg(target_os = "macos")]
@@ -62,7 +62,7 @@ pub fn available() -> bool {
 
 /// Whether agents' commands can reach the internet (a developer's Mac only).
 pub fn network() -> bool {
-    static NET: LazyLock<bool> = LazyLock::new(|| cfg!(target_os = "macos") && matches!(std::env::var("OPERON_SANDBOX_NET").as_deref(), Ok("on" | "1" | "true")));
+    static NET: LazyLock<bool> = LazyLock::new(|| cfg!(target_os = "macos") && matches!(std::env::var("LOVECODE_SANDBOX_NET").as_deref(), Ok("on" | "1" | "true")));
     *NET
 }
 
@@ -128,9 +128,9 @@ pub struct Serve {
 /// Where the relay listens inside the sandbox, for HTTPS_PROXY.
 pub const RELAY_ADDR: &str = "127.0.0.1:3128";
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-const RELAY_BIN: &str = "/run/operon-relay";
+const RELAY_BIN: &str = "/run/lovecode-relay";
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-const RELAY_SOCK: &str = "/run/operon-proxy.sock";
+const RELAY_SOCK: &str = "/run/lovecode-proxy.sock";
 
 /// A shell command (`sh -c`, so pipes and `&&` work) run in the sandbox,
 /// with `root` writable and `cwd` (inside `root`) as the working folder.
@@ -243,9 +243,9 @@ pub(crate) fn hand_over(cmd: &mut Command, listener: std::sync::Arc<std::os::uni
     }
 }
 
-/// The binary that serves as the relay: this one (OPERON_RELAY_BIN in tests).
+/// The binary that serves as the relay: this one (LOVECODE_RELAY_BIN in tests).
 fn relay_exe() -> std::io::Result<std::path::PathBuf> {
-    match std::env::var_os("OPERON_RELAY_BIN") {
+    match std::env::var_os("LOVECODE_RELAY_BIN") {
         Some(p) => Ok(p.into()),
         None => std::env::current_exe(),
     }
@@ -304,7 +304,7 @@ mod seatbelt {
 (allow file-read* file-write* file-ioctl (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$"))
 "#;
 
-    /// Internet and local ports, for `OPERON_SANDBOX_NET=on`.
+    /// Internet and local ports, for `LOVECODE_SANDBOX_NET=on`.
     const NET: &str = r#"(allow network-outbound network-inbound network-bind)
 (allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))
 (allow system-socket)
@@ -326,7 +326,7 @@ mod seatbelt {
 
     /// The rules that open the network, but for this server's own ports.
     fn net_rules() -> String {
-        let (db, bind) = (std::env::var("DATABASE_URL").ok(), std::env::var("OPERON_API_BIND").ok());
+        let (db, bind) = (std::env::var("DATABASE_URL").ok(), std::env::var("LOVECODE_API_BIND").ok());
         let ports = own_ports(db.as_deref(), bind.as_deref());
         let mut rules = NET.to_owned();
         for port in &ports {
@@ -506,18 +506,18 @@ mod seatbelt {
     mod tests {
         use super::super::*;
 
-        /// Run with OPERON_SANDBOX_NET=on: packages install, and this
+        /// Run with LOVECODE_SANDBOX_NET=on: packages install, and this
         /// server's port and database can't be reached.
         #[tokio::test]
         async fn with_the_internet_on_the_database_stays_closed() {
             if !available() || !network() {
-                eprintln!("OPERON_SANDBOX_NET is not on; skipping");
+                eprintln!("LOVECODE_SANDBOX_NET is not on; skipping");
                 return;
             }
             let base = std::env::temp_dir().join(format!("sbx-{}", uuid::Uuid::now_v7()));
             let ws = base.join("ws");
             std::fs::create_dir_all(&ws).unwrap();
-            let ports = super::own_ports(std::env::var("DATABASE_URL").ok().as_deref(), std::env::var("OPERON_API_BIND").ok().as_deref());
+            let ports = super::own_ports(std::env::var("DATABASE_URL").ok().as_deref(), std::env::var("LOVECODE_API_BIND").ok().as_deref());
             let open = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
             let script = format!(
                 "/usr/bin/curl -sS -m 15 -o /dev/null https://example.com && echo net; python -c 'print(1)'; \
@@ -587,7 +587,7 @@ mod tests {
             return;
         }
         // SAFETY: tests in this module don't read it concurrently.
-        unsafe { std::env::set_var("OPERON_RELAY_BIN", &relay) };
+        unsafe { std::env::set_var("LOVECODE_RELAY_BIN", &relay) };
         let dir = std::env::temp_dir().join(format!("sbx-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

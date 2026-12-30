@@ -61,7 +61,7 @@ const TRIGS: [&str; 8] = ["label", "comment", "ci", "slack", "linear", "jira", "
 const WORK: [&str; 2] = ["work", "plan"];
 /// The handle a pull request comment mentions.
 fn mention() -> String {
-    std::env::var("OPERON_MENTION").ok().filter(|m| !m.is_empty()).unwrap_or_else(|| "@lovecode".into()).to_ascii_lowercase()
+    std::env::var("LOVECODE_MENTION").ok().filter(|m| !m.is_empty()).unwrap_or_else(|| "@lovecode".into()).to_ascii_lowercase()
 }
 
 async fn me(state: &AppState, headers: &HeaderMap) -> AppResult<(perm::Authed, Member)> {

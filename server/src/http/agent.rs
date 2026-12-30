@@ -481,11 +481,11 @@ pub(crate) async fn provider_access(state: &AppState, user_id: Uuid, provider: &
     }))
 }
 
-/// Base URL for a provider. `OPERON_<PROVIDER>_BASE_URL` (for example
-/// `OPERON_DEEPSEEK_BASE_URL`) overrides the default, which is useful for a
+/// Base URL for a provider. `LOVECODE_<PROVIDER>_BASE_URL` (for example
+/// `LOVECODE_DEEPSEEK_BASE_URL`) overrides the default, which is useful for a
 /// self-hosted gateway or a local mock when benchmarking.
 pub(crate) fn provider_base_url(provider: &str) -> String {
-    let key = format!("OPERON_{}_BASE_URL", provider.to_ascii_uppercase());
+    let key = format!("LOVECODE_{}_BASE_URL", provider.to_ascii_uppercase());
     if let Ok(url) = std::env::var(&key) {
         if !url.is_empty() {
             return url;

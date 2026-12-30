@@ -34,9 +34,9 @@ const LINE_MAX: usize = 1000;
 /// Running at once for one person; the one unused longest makes room.
 const PER_PERSON: usize = 3;
 
-/// All previews on this server at once (OPERON_PREVIEW_MAX).
+/// All previews on this server at once (LOVECODE_PREVIEW_MAX).
 fn most() -> usize {
-    static MAX: LazyLock<usize> = LazyLock::new(|| std::env::var("OPERON_PREVIEW_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(20));
+    static MAX: LazyLock<usize> = LazyLock::new(|| std::env::var("LOVECODE_PREVIEW_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(20));
     *MAX
 }
 

@@ -44,12 +44,12 @@ pub async fn rate_resumed(waited: Duration) {
 
 /// Snapshots the files into a tree object with its own index, so the
 /// agent's index and branch are untouched. Prints the tree id.
-const SNAPSHOT: &str = "export GIT_INDEX_FILE=.git/operon-checkpoint-index; \
+const SNAPSHOT: &str = "export GIT_INDEX_FILE=.git/lovecode-checkpoint-index; \
     git -c core.hooksPath=/dev/null add -A >/dev/null 2>&1 && git write-tree";
 
 fn restore_script(tree: &str) -> String {
     format!(
-        "set -e; export GIT_INDEX_FILE=.git/operon-checkpoint-index; \
+        "set -e; export GIT_INDEX_FILE=.git/lovecode-checkpoint-index; \
          git read-tree {tree}; git checkout-index -a -f; git clean -fdq"
     )
 }
@@ -284,7 +284,7 @@ pub async fn retry_plan(db: &PgPool, conversation: Uuid, with_fix: bool) -> Resu
 /// The task's base branch and the commit the work started from (read in
 /// the sandbox: the checkout is the agent's).
 pub async fn base_of(root: &Path) -> Result<(String, String)> {
-    let script = "b=$(git config operon.base) && echo \"$b\" && git rev-parse \"origin/$b\"";
+    let script = "b=$(git config lovecode.base) && echo \"$b\" && git rev-parse \"origin/$b\"";
     let out = tokio::time::timeout(Duration::from_secs(30), sandbox::shell(script, root, root).output()).await??;
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let mut lines = text.lines();
@@ -332,17 +332,17 @@ pub async fn conflict_check(client: &reqwest::Client, token: &str, repo: &str, r
 }
 
 /// Puts the new base under the work (the bundle the server fetched is at
-/// `.git/operon-base.bundle`): the agents' changes are reapplied on top,
+/// `.git/lovecode-base.bundle`): the agents' changes are reapplied on top,
 /// and any conflicts are left marked for them to resolve.
 pub const REBASE_SCRIPT: &str = "set -e\n\
-    b=$(git config operon.base)\n\
+    b=$(git config lovecode.base)\n\
     old=$(git rev-parse \"origin/$b\")\n\
-    git fetch -q .git/operon-base.bundle \"+refs/heads/$b:refs/remotes/origin/$b\"\n\
+    git fetch -q .git/lovecode-base.bundle \"+refs/heads/$b:refs/remotes/origin/$b\"\n\
     git -c core.hooksPath=/dev/null reset -q --soft \"$old\"\n\
     git -c core.hooksPath=/dev/null stash push -q -u -m lovecode-rebase || true\n\
     git -c core.hooksPath=/dev/null reset -q --hard \"origin/$b\"\n\
     if git -c core.hooksPath=/dev/null stash pop -q; then echo clean; else echo conflicts; git diff --name-only --diff-filter=U; fi\n\
-    rm -f .git/operon-base.bundle";
+    rm -f .git/lovecode-base.bundle";
 
 #[cfg(test)]
 mod tests {

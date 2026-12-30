@@ -416,7 +416,7 @@ pub fn router(state: AppState) -> Router {
     // Unknown GET paths fall back to the SPA shell so client-side routes
     // like /chat/<id> load on refresh. Where a page and an API route share
     // an address, a browser opening the page gets the page (spa.rs).
-    let router = match std::env::var("OPERON_WEB_DIR").ok().filter(|v| !v.is_empty()) {
+    let router = match std::env::var("LOVECODE_WEB_DIR").ok().filter(|v| !v.is_empty()) {
         Some(dir) => {
             let dir = std::path::PathBuf::from(dir);
             // Hashed build files never change, so browsers keep them for a
@@ -467,7 +467,7 @@ fn cors(state: AppState) -> CorsLayer {
         .config
         .web_origin
         .parse()
-        .expect("OPERON_WEB_ORIGIN must be a valid header value");
+        .expect("LOVECODE_WEB_ORIGIN must be a valid header value");
 
     CorsLayer::new()
         .allow_origin(origin)

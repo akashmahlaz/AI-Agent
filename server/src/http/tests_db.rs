@@ -32,7 +32,7 @@ async fn state() -> Option<AppState> {
         default_agent_model: "m".into(),
         workspace_root: std::env::temp_dir().join("w1-tests"),
         internal_secret: None,
-        jwt_audience: "operon".into(),
+        jwt_audience: "lovecode".into(),
         google_client_id: None,
         google_client_secret: None,
         oauth_redirect_base: "http://api.test".into(),
@@ -191,7 +191,7 @@ async fn old_tokens_work_until_sign_out_everywhere() {
     let st = st!();
     let p = person(&st, "Chen").await;
     // A token made before sessions: same format, no session id.
-    let claims = json!({ "sub": p.id, "email": p.email, "iss": "operon", "aud": "operon", "exp": chrono::Utc::now().timestamp() + 600, "iat": chrono::Utc::now().timestamp() - 10 });
+    let claims = json!({ "sub": p.id, "email": p.email, "iss": "lovecode", "aud": "lovecode", "exp": chrono::Utc::now().timestamp() + 600, "iat": chrono::Utc::now().timestamp() - 10 });
     let part = base64ct::Base64UrlUnpadded::encode_string(&serde_json::to_vec(&claims).unwrap());
     use base64ct::Encoding;
     use hmac::{KeyInit, Mac};

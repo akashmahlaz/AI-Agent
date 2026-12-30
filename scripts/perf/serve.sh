@@ -29,13 +29,13 @@ case "${1:-start}" in
     mkdir -p "$PERF_TMP/workspaces"
     # Uploads fall back to ./local-uploads, so run from the temp folder.
     (cd "$PERF_TMP" && exec env \
-      OPERON_API_BIND=127.0.0.1:$PERF_PORT \
-      OPERON_JWT_SECRET=perf-check-secret-not-for-production-0123456789 \
-      OPERON_MIGRATE=1 \
-      OPERON_WEB_DIR="$WEB_DIR" \
-      OPERON_WEB_ORIGIN=http://127.0.0.1:$PERF_PORT \
-      OPERON_WORKSPACE_ROOT="$PERF_TMP/workspaces" \
-      OPERON_DEEPSEEK_BASE_URL=http://127.0.0.1:$MOCK_PORT \
+      LOVECODE_API_BIND=127.0.0.1:$PERF_PORT \
+      LOVECODE_JWT_SECRET=perf-check-secret-not-for-production-0123456789 \
+      LOVECODE_MIGRATE=1 \
+      LOVECODE_WEB_DIR="$WEB_DIR" \
+      LOVECODE_WEB_ORIGIN=http://127.0.0.1:$PERF_PORT \
+      LOVECODE_WORKSPACE_ROOT="$PERF_TMP/workspaces" \
+      LOVECODE_DEEPSEEK_BASE_URL=http://127.0.0.1:$MOCK_PORT \
       RUST_LOG=${RUST_LOG:-warn} \
       "$SERVER_BIN" >"$PERF_TMP/server.log" 2>&1) &
     echo $! >"$PERF_TMP/server.pid"

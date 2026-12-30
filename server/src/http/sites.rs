@@ -1,5 +1,5 @@
 //! Published sites on lovecode's own hosting (agent/hosts/ours.rs puts them
-//! there): `<address>.<OPERON_SITES_DOMAIN>` and people's own domains.
+//! there): `<address>.<LOVECODE_SITES_DOMAIN>` and people's own domains.
 //!
 //!   GET /sites/tls?domain=    200 when a certificate should be made for it:
 //!                             what a proxy asks first (Caddy's on-demand TLS)

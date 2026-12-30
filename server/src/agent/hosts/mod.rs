@@ -124,7 +124,7 @@ fn base(host: &str) -> String {
         return format!("{at}/{host}");
     }
     #[cfg(debug_assertions)]
-    if let Ok(at) = std::env::var("OPERON_HOSTS_API") {
+    if let Ok(at) = std::env::var("LOVECODE_HOSTS_API") {
         return format!("{at}/{host}");
     }
     match host {

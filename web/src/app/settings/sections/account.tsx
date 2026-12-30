@@ -111,7 +111,7 @@ export function Account() {
       setForm(s2)
       const tok = getToken()
       const user = getUser()
-      if (tok && user) saveSession({ access_token: tok, expires_at: Number(localStorage.getItem('operon_access_token_expires_at') ?? 0), user: { ...user, name: n, display_name: n } })
+      if (tok && user) saveSession({ access_token: tok, expires_at: Number(localStorage.getItem('lovecode_access_token_expires_at') ?? 0), user: { ...user, name: n, display_name: n } })
       void qc.invalidateQueries({ queryKey: ['me'] })
       store.toast('Profile saved')
     } catch (err) {

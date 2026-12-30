@@ -1,7 +1,7 @@
 //! The one way a task's work reaches GitHub.
 //!
 //! A task works on its own branch: the one the person named when they
-//! started it, or `operon/<last part of the task id>`. `push` sends that
+//! started it, or `lovecode/<last part of the task id>`. `push` sends that
 //! branch and nothing else, for the pull request the person opens. The one
 //! other way is `push_direct`: straight to the branch the task started from,
 //! only when the person pressed that button or asked for it in their own
@@ -31,7 +31,7 @@ pub struct TaskBranch {
 /// The branch a task works on when the person didn't name one.
 pub fn default_work_branch(conversation_id: &Uuid) -> String {
     let id = conversation_id.to_string();
-    format!("operon/{}", &id[id.len() - 8..])
+    format!("lovecode/{}", &id[id.len() - 8..])
 }
 
 /// A new task's branch with the workspace's prefix (`lc/` unless changed).
@@ -337,7 +337,7 @@ mod tests {
     #[test]
     fn default_branch_uses_the_end_of_the_task_id() {
         let id = Uuid::parse_str("0194f3a2-1b2c-7d3e-8f40-a1b2c3d4e5f6").unwrap();
-        assert_eq!(default_work_branch(&id), "operon/c3d4e5f6");
+        assert_eq!(default_work_branch(&id), "lovecode/c3d4e5f6");
         assert!(valid_branch(&default_work_branch(&id)));
     }
 
@@ -362,7 +362,7 @@ mod tests {
     #[test]
     fn allows_the_tasks_own_branch() {
         // New on GitHub.
-        assert!(refuse_push(&task("operon/c3d4e5f6", Some("dev"), false), "main", false).is_none());
+        assert!(refuse_push(&task("lovecode/c3d4e5f6", Some("dev"), false), "main", false).is_none());
         // Pushed by this task before: the next push updates it.
         assert!(refuse_push(&task("lc/upi-checkout", None, true), "main", true).is_none());
     }

@@ -260,8 +260,8 @@ async fn reach(url: &str) -> (bool, u128) {
     (ok, t.elapsed().as_millis())
 }
 
-/// Hosts the checker reaches. OPERON_STATUS_GITHUB and
-/// OPERON_STATUS_PROVIDERS (comma-separated) replace them; "off" skips.
+/// Hosts the checker reaches. LOVECODE_STATUS_GITHUB and
+/// LOVECODE_STATUS_PROVIDERS (comma-separated) replace them; "off" skips.
 fn probe_urls(var: &str, default: &[&str]) -> Option<Vec<String>> {
     match std::env::var(var) {
         Ok(v) if v.trim() == "off" => None,
@@ -287,7 +287,7 @@ pub async fn check_all(state: &AppState) -> Vec<Check> {
         }
     };
     let github = async {
-        match probe_urls("OPERON_STATUS_GITHUB", &["https://github.com/"]) {
+        match probe_urls("LOVECODE_STATUS_GITHUB", &["https://github.com/"]) {
             None => Check { component: "github", level: "ok", ms: None, detail: Some("not checked".into()) },
             Some(urls) => {
                 let (ok, ms) = reach(urls.first().map(String::as_str).unwrap_or("https://github.com/")).await;
@@ -297,7 +297,7 @@ pub async fn check_all(state: &AppState) -> Vec<Check> {
         }
     };
     let models = async {
-        match probe_urls("OPERON_STATUS_PROVIDERS", &PROVIDERS) {
+        match probe_urls("LOVECODE_STATUS_PROVIDERS", &PROVIDERS) {
             None => Check { component: "models", level: "ok", ms: None, detail: Some("not checked".into()) },
             Some(urls) if urls.is_empty() => Check { component: "models", level: "ok", ms: None, detail: None },
             Some(urls) => {
@@ -776,12 +776,12 @@ pub async fn heartbeat(State(state): State<AppState>) -> AppResult<Response> {
 // Admin: incidents and maintenance
 // ---------------------------------------------------------------------------
 
-/// People who run the status page: OPERON_STATUS_ADMINS, a comma-separated
+/// People who run the status page: LOVECODE_STATUS_ADMINS, a comma-separated
 /// list of email addresses.
 pub(crate) async fn require_admin(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
     let auth = super::perm::authed(state, headers).await?;
     let (email, admin): (String, bool) = sqlx::query_as("select email, role = 'admin' from users where id = $1").bind(auth.user_id).fetch_one(&state.db).await?;
-    let admins = std::env::var("OPERON_STATUS_ADMINS").unwrap_or_default();
+    let admins = std::env::var("LOVECODE_STATUS_ADMINS").unwrap_or_default();
     if admin || admins.split(',').any(|a| a.trim().eq_ignore_ascii_case(&email)) {
         Ok(auth.user_id)
     } else {

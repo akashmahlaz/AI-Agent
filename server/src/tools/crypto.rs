@@ -3,11 +3,11 @@
 //! Matches the legacy Next.js encryption format from `lib/services/auth-profiles.ts`:
 //! `v1:iv_base64url:tag_base64url:ciphertext_base64url` (AES-256-GCM).
 //!
-//! The key is derived with SHA-256 from `OPERON_SECRETS_KEY`, which is for
+//! The key is derived with SHA-256 from `LOVECODE_SECRETS_KEY`, which is for
 //! stored secrets only, so what signs people in can't open them. Without it
-//! the sign-in secret (`OPERON_JWT_SECRET`, or `AUTH_SECRET`) is used, as the
+//! the sign-in secret (`LOVECODE_JWT_SECRET`, or `AUTH_SECRET`) is used, as the
 //! old Node.js service did. Values sealed before the key was set, or with the
-//! one before it (`OPERON_SECRETS_KEY_OLD`), still open, and are sealed again
+//! one before it (`LOVECODE_SECRETS_KEY_OLD`), still open, and are sealed again
 //! with the new one when the server starts ([`reseal`]).
 //! Every value is encrypted with its own random 96-bit nonce.
 
@@ -212,7 +212,7 @@ fn open_any(keys: &[String], stored: &str) -> Result<String> {
 /// The keys values may be sealed with, the one for new values first.
 fn keys() -> Vec<String> {
     let own = |name| std::env::var(name).ok().map(|k| k.trim().to_owned()).filter(|k| !k.is_empty());
-    let mut keys: Vec<String> = [own("OPERON_SECRETS_KEY"), own("OPERON_SECRETS_KEY_OLD")].into_iter().flatten().collect();
+    let mut keys: Vec<String> = [own("LOVECODE_SECRETS_KEY"), own("LOVECODE_SECRETS_KEY_OLD")].into_iter().flatten().collect();
     keys.push(jwt_secret());
     keys
 }
@@ -220,12 +220,12 @@ fn keys() -> Vec<String> {
 /// At start: refuses a weak key, and seals everything stored with an older
 /// key again with the new one. Returns how many values.
 pub async fn reseal(db: &sqlx::PgPool) -> Result<u64> {
-    let Some(key) = std::env::var("OPERON_SECRETS_KEY").ok().filter(|k| !k.trim().is_empty()) else {
-        tracing::warn!("OPERON_SECRETS_KEY is not set: stored secrets are sealed with the sign-in secret");
+    let Some(key) = std::env::var("LOVECODE_SECRETS_KEY").ok().filter(|k| !k.trim().is_empty()) else {
+        tracing::warn!("LOVECODE_SECRETS_KEY is not set: stored secrets are sealed with the sign-in secret");
         return Ok(0);
     };
     if key.trim().len() < 32 {
-        anyhow::bail!("OPERON_SECRETS_KEY is too short: use at least 32 characters, such as from `openssl rand -base64 48`");
+        anyhow::bail!("LOVECODE_SECRETS_KEY is too short: use at least 32 characters, such as from `openssl rand -base64 48`");
     }
     let keys = keys();
     let mut n = 0;
@@ -267,9 +267,9 @@ async fn reseal_column(db: &sqlx::PgPool, table: &str, column: &str, keys: &[Str
 }
 
 fn jwt_secret() -> String {
-    std::env::var("OPERON_JWT_SECRET")
+    std::env::var("LOVECODE_JWT_SECRET")
         .or_else(|_| std::env::var("AUTH_SECRET"))
-        .unwrap_or_else(|_| "operon-development-secret".to_owned())
+        .unwrap_or_else(|_| "lovecode-development-secret".to_owned())
 }
 
 #[cfg(test)]

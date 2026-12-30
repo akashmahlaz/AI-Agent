@@ -1,5 +1,5 @@
 # One image for the whole app: the Rust API also serves the TanStack Start
-# SPA (OPERON_WEB_DIR), so there is no Node server in production.
+# SPA (LOVECODE_WEB_DIR), so there is no Node server in production.
 # Build from the repo root:  docker build -f Dockerfile.app .
 
 FROM node:22-bookworm-slim AS web
@@ -28,18 +28,18 @@ RUN apt-get update \
         ca-certificates curl git bubblewrap openssl openssh-client \
         python3 python3-venv python3-pip build-essential ripgrep chromium \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd -m -u 10001 operon \
+    && useradd -m -u 10001 lovecode \
     && mkdir -p /data/workspaces /app/local_uploads \
-    && chown -R operon /data /app
+    && chown -R lovecode /data /app
 WORKDIR /app
 COPY --from=api /app/target/release/server /usr/local/bin/server
 COPY --from=web /web/dist/client /app/web
-USER operon
+USER lovecode
 ENV RUST_LOG=info \
-    OPERON_MIGRATE=1 \
-    OPERON_WEB_DIR=/app/web \
-    OPERON_API_BIND=0.0.0.0:8080 \
-    OPERON_WORKSPACE_ROOT=/data/workspaces \
+    LOVECODE_MIGRATE=1 \
+    LOVECODE_WEB_DIR=/app/web \
+    LOVECODE_API_BIND=0.0.0.0:8080 \
+    LOVECODE_WORKSPACE_ROOT=/data/workspaces \
     CHROME_BIN=/usr/bin/chromium
 EXPOSE 8080
 CMD ["server"]

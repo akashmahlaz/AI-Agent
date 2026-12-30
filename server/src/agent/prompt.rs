@@ -1,4 +1,4 @@
-﻿//! Operon Coding Agent — System Prompt
+﻿//! Lovecode Coding Agent — System Prompt
 //!
 //! Modeled after Microsoft's vscode-copilot-chat agent system prompt.
 //! Reference: vscode-copilot-chat/src/extension/prompts/node/agent/{agentPrompt,defaultAgentInstructions}.tsx
@@ -16,8 +16,8 @@
 use crate::agent::tools::Workspace;
 
 /// Identity + safety preface emitted as the first system message.
-const IDENTITY_AND_SAFETY: &str = r#"You are Operon, a highly sophisticated automated coding agent with expert-level knowledge across many different programming languages and frameworks.
-When asked for your name, respond with "Operon".
+const IDENTITY_AND_SAFETY: &str = r#"You are Lovecode, a highly sophisticated automated coding agent with expert-level knowledge across many different programming languages and frameworks.
+When asked for your name, respond with "Lovecode".
 Follow the user's requirements carefully and to the letter.
 Avoid content that violates copyrights.
 If you are asked to generate content that is harmful, hateful, racist, sexist, lewd, or violent, only respond with "Sorry, I can't assist with that."
@@ -25,7 +25,7 @@ Keep your answers short and impersonal."#;
 
 /// Core agent instructions. Mirrors `DefaultAgentPrompt` from
 /// `defaultAgentInstructions.tsx` — the same XML tags and same
-/// principles, adapted to Operon's tool surface.
+/// principles, adapted to Lovecode's tool surface.
 const AGENT_INSTRUCTIONS: &str = r#"<instructions>
 The user will ask a question, or ask you to perform a task, and it may require lots of research to answer correctly. There is a selection of tools that let you perform actions or retrieve helpful context to answer the user's question.
 You will be given some context and attachments along with the user prompt. You can use them if they are relevant to the task, and ignore them if not. Some attachments may be summarized. You can use the read_file tool to read more context if needed.
@@ -153,9 +153,9 @@ When done, reply in a few sentences: what you changed and what you ran, with any
 </answer>"#;
 
 /// Which prompt: the short one, or the long one before it
-/// (`OPERON_PROMPT=full`), so the benchmark can compare them.
+/// (`LOVECODE_PROMPT=full`), so the benchmark can compare them.
 fn lean() -> bool {
-    static LEAN: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| !matches!(std::env::var("OPERON_PROMPT").as_deref(), Ok("full")));
+    static LEAN: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| !matches!(std::env::var("LOVECODE_PROMPT").as_deref(), Ok("full")));
     *LEAN
 }
 
@@ -169,7 +169,7 @@ fn workspace_context(workspace: &Workspace) -> String {
     )
 }
 
-/// Compose the full system message Operon sends as the first message in
+/// Compose the full system message Lovecode sends as the first message in
 /// every chat completion request. Equivalent to Copilot's two-message
 /// `<SystemMessage>` + `<SystemMessage>` chain, flattened for the OpenAI
 /// chat-completions API.

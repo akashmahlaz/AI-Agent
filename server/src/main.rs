@@ -54,7 +54,7 @@ async fn serve() -> Result<()> {
     env::init(config.workspace_root.clone());
     let pool = db::connect(&config.database_url).await?;
     // Opt-in so an existing database that was set up by hand isn't touched.
-    if matches!(std::env::var("OPERON_MIGRATE").as_deref(), Ok("1" | "true")) {
+    if matches!(std::env::var("LOVECODE_MIGRATE").as_deref(), Ok("1" | "true")) {
         db::migrate(&pool).await?;
         tracing::info!("database migrations applied");
     }
@@ -116,7 +116,7 @@ async fn serve() -> Result<()> {
         }
     });
 
-    tracing::info!(addr = %bound_addr, "operonx api listening");
+    tracing::info!(addr = %bound_addr, "lovecode api listening");
     // into_make_service turns the routes into services once. Handing the
     // Router to serve directly would rebuild its whole route table for every
     // new connection (about 90 KB each with this many routes).
@@ -131,7 +131,7 @@ async fn serve() -> Result<()> {
 
 fn init_tracing() {
     let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("operonx=debug,tower_http=info,sqlx=warn"));
+        .unwrap_or_else(|_| EnvFilter::new("lovecode=debug,tower_http=info,sqlx=warn"));
 
     tracing_subscriber::registry()
         .with(filter)
@@ -159,7 +159,7 @@ async fn bind_with_dev_fallback(preferred: SocketAddr) -> Result<(TcpListener, S
                 tracing::warn!(
                     preferred = %preferred,
                     bound = %candidate,
-                    "operonx bound to fallback development port"
+                    "lovecode bound to fallback development port"
                 );
                 return Ok((listener, candidate));
             }
@@ -168,7 +168,7 @@ async fn bind_with_dev_fallback(preferred: SocketAddr) -> Result<(TcpListener, S
         }
     }
 
-    anyhow::bail!("no available operonx API port found near {preferred}")
+    anyhow::bail!("no available lovecode API port found near {preferred}")
 }
 
 fn is_addr_in_use(error: &io::Error) -> bool {

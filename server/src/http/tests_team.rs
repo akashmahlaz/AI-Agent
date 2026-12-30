@@ -97,7 +97,7 @@ async fn state() -> Option<AppState> {
     let url = std::env::var("TEST_DATABASE_URL").ok()?;
     let model = mock_model().await;
     // SAFETY: every test here sets the same value before a run reads it.
-    unsafe { std::env::set_var("OPERON_OPENAI_BASE_URL", &model) };
+    unsafe { std::env::set_var("LOVECODE_OPENAI_BASE_URL", &model) };
     let db = crate::db::connect(&url).await.expect("test database");
     crate::db::migrate(&db).await.expect("migrations");
     let config = Config {
@@ -112,7 +112,7 @@ async fn state() -> Option<AppState> {
         default_agent_model: "openai/mock-coder".into(),
         workspace_root: std::env::temp_dir().join("w2-team-tests"),
         internal_secret: None,
-        jwt_audience: "operon".into(),
+        jwt_audience: "lovecode".into(),
         google_client_id: None,
         google_client_secret: None,
         oauth_redirect_base: "http://api.test".into(),

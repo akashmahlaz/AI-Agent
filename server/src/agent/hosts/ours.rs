@@ -2,7 +2,7 @@
 //! in Postgres and served by http/sites.rs from an address of its own.
 //!
 //! Like previews, a site runs code nobody here wrote, so it never shares the
-//! app's domain. OPERON_SITES_DOMAIN needs a wildcard DNS record and
+//! app's domain. LOVECODE_SITES_DOMAIN needs a wildcard DNS record and
 //! certificates that lead to this server; on a developer's machine it is
 //! `localhost`, whose subdomains browsers send here already.
 
@@ -35,9 +35,9 @@ pub struct Place {
 pub fn place() -> Option<&'static Place> {
     static PLACE: LazyLock<Option<Place>> = LazyLock::new(|| {
         let var = |k: &str| std::env::var(k).ok().map(|v| v.trim().trim_matches('.').to_ascii_lowercase()).filter(|v| !v.is_empty());
-        let app = var("OPERON_WEB_ORIGIN").unwrap_or_else(|| "http://localhost:3000".into());
-        let bind = var("OPERON_API_BIND").unwrap_or_else(|| "127.0.0.1:8080".into());
-        of(var("OPERON_SITES_DOMAIN"), &app, &bind, var("OPERON_SITES_IP"))
+        let app = var("LOVECODE_WEB_ORIGIN").unwrap_or_else(|| "http://localhost:3000".into());
+        let bind = var("LOVECODE_API_BIND").unwrap_or_else(|| "127.0.0.1:8080".into());
+        of(var("LOVECODE_SITES_DOMAIN"), &app, &bind, var("LOVECODE_SITES_IP"))
     });
     PLACE.as_ref()
 }
@@ -47,7 +47,7 @@ fn of(domain: Option<String>, app: &str, bind: &str, ip: Option<String>) -> Opti
     match domain {
         // A site there could set cookies for the app.
         Some(d) if host == d || host.ends_with(&format!(".{d}")) => {
-            tracing::error!("OPERON_SITES_DOMAIN is the app's own domain, so sites are off. Use a different one.");
+            tracing::error!("LOVECODE_SITES_DOMAIN is the app's own domain, so sites are off. Use a different one.");
             None
         }
         Some(d) => Some(Place { domain: d, local: false, port: String::new(), ip }),

@@ -127,9 +127,9 @@ jobs:
           cat > .env <<ENV
           DATABASE_URL=postgres://lovecode:check@db:5432/lovecode
           POSTGRES_PASSWORD=check
-          OPERON_JWT_SECRET=$(openssl rand -hex 32)
-          OPERON_SECRETS_KEY=$(openssl rand -hex 32)
-          OPERON_WEB_ORIGIN=http://localhost:8080
+          LOVECODE_JWT_SECRET=$(openssl rand -hex 32)
+          LOVECODE_SECRETS_KEY=$(openssl rand -hex 32)
+          LOVECODE_WEB_ORIGIN=http://localhost:8080
           ENV
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           docker compose --profile db up -d

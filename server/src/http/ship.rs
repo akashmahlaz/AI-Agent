@@ -92,7 +92,7 @@ async fn waiting(root: &std::path::Path, sha: Option<&str>) -> Option<bool> {
     if !root.join(".git").exists() || !sandbox::available() {
         return None;
     }
-    let script = "b=$(git config operon.base) || exit 1; git -c core.fsmonitor=false status --porcelain | head -n 1; echo; git rev-parse HEAD; git rev-list --count \"origin/$b..HEAD\"";
+    let script = "b=$(git config lovecode.base) || exit 1; git -c core.fsmonitor=false status --porcelain | head -n 1; echo; git rev-parse HEAD; git rev-list --count \"origin/$b..HEAD\"";
     let mut cmd = sandbox::shell(script, root, root);
     cmd.kill_on_drop(true);
     let out = tokio::time::timeout(Duration::from_secs(15), cmd.output()).await.ok()?.ok()?;

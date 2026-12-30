@@ -237,8 +237,8 @@ async fn spawn_session(command: &str) -> Result<Arc<Session>> {
             "initialize",
             json!({
                 "clientInfo": {
-                    "name": "operon",
-                    "title": "Operon",
+                    "name": "lovecode",
+                    "title": "Lovecode",
                     "version": env!("CARGO_PKG_VERSION"),
                 },
                 "capabilities": {
@@ -281,7 +281,7 @@ async fn handle_inbound(
                 let _ = writer_tx.send(line);
             }
             let _ = notifier.send(json!({
-                "method": "_operon/serverRequestAutoApproved",
+                "method": "_lovecode/serverRequestAutoApproved",
                 "params": {
                     "originalMethod": method,
                     "originalParams": value.get("params"),

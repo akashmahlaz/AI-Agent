@@ -33,7 +33,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
-!operonx/.env.example
+!lovecode/.env.example
 !web/.env.example
 
 # vercel
@@ -43,7 +43,7 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 pnpm-lock.yaml
-/operonx/target/
+/lovecode/target/
 
 # Rust server build + sqlx + nested git
 server/.git/

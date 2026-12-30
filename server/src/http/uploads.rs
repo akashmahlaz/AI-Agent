@@ -322,11 +322,11 @@ async fn upload_to_local(
         AppError::Internal(format!("Failed to write file to disk: {e}"))
     })?;
 
-    // Use OPERON_PUBLIC_URL when set (required in production where the Rust
+    // Use LOVECODE_PUBLIC_URL when set (required in production where the Rust
     // server's bind address is an internal socket, not the public domain).
-    // Example: OPERON_PUBLIC_URL=https://api.operon.ai
+    // Example: LOVECODE_PUBLIC_URL=https://api.lovecode.ai
     // Falls back to bind_addr for local dev (zero-config).
-    let public_base = std::env::var("OPERON_PUBLIC_URL")
+    let public_base = std::env::var("LOVECODE_PUBLIC_URL")
         .map(|u| u.trim_end_matches('/').to_string())
         .unwrap_or_else(|_| format!("http://{}", state.config.bind_addr));
     let public_url = format!("{public_base}/local-uploads/{key}");

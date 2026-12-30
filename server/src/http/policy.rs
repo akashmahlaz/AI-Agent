@@ -146,7 +146,7 @@ pub fn glob(pattern: &str, branch: &str) -> bool {
 
 /// The work branches agents use; protecting them would stop every task.
 fn agents_own(branch: &str) -> bool {
-    branch.starts_with("lc/") || branch.starts_with("operon/")
+    branch.starts_with("lc/") || branch.starts_with("lovecode/")
 }
 
 pub fn valid_branch_pattern(p: &str) -> Result<(), &'static str> {

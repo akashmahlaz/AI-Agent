@@ -1325,7 +1325,7 @@ pub(crate) async fn poll_one(state: &AppState, task: Uuid, owner: Uuid, repo: &s
                 .bearer_auth(token)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("User-Agent", "operon-agent")
+                .header("User-Agent", "lovecode-agent")
                 .send()
                 .await?
                 .error_for_status()?;
@@ -1446,7 +1446,7 @@ async fn learn_history(state: &AppState) -> anyhow::Result<()> {
                 .bearer_auth(token)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("User-Agent", "operon-agent")
+                .header("User-Agent", "lovecode-agent")
                 .send()
                 .await?
                 .error_for_status()?;

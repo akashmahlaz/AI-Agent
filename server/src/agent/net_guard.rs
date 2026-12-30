@@ -139,7 +139,7 @@ static CLIENT: LazyLock<Client> = LazyLock::new(|| {
         }))
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(60))
-        .user_agent("Mozilla/5.0 (compatible; Operon/1.0)")
+        .user_agent("Mozilla/5.0 (compatible; Lovecode/1.0)")
         .build()
         .expect("building guarded HTTP client")
 });

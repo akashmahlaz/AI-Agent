@@ -93,8 +93,8 @@ export function Composer(props: ComposerProps) {
   // A note left on the home page before signing up comes along once.
   const [text, setText] = useState(() => {
     try {
-      const draft = sessionStorage.getItem('operon:draft') ?? ''
-      if (draft) sessionStorage.removeItem('operon:draft')
+      const draft = sessionStorage.getItem('lovecode:draft') ?? ''
+      if (draft) sessionStorage.removeItem('lovecode:draft')
       return draft
     } catch {
       return ''

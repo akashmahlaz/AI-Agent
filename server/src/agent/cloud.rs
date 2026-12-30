@@ -216,7 +216,7 @@ pub fn server_creds() -> Result<Creds> {
 /// The account this server's credentials belong to, for key policies the
 /// admin pastes ("arn:aws:iam::<account>:root"), when it is set.
 pub fn server_account() -> Option<String> {
-    std::env::var("OPERON_AWS_ACCOUNT_ID").ok().filter(|a| a.len() == 12 && a.chars().all(|c| c.is_ascii_digit()))
+    std::env::var("LOVECODE_AWS_ACCOUNT_ID").ok().filter(|a| a.len() == 12 && a.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// Assumed roles, kept until five minutes before they expire.
@@ -393,7 +393,7 @@ fn fresh(email: &str) -> Option<String> {
 
 /// This server's own service account key (JSON), from the environment.
 fn server_google_key() -> Result<Value> {
-    let raw = match std::env::var("OPERON_GOOGLE_SERVICE_ACCOUNT_JSON") {
+    let raw = match std::env::var("LOVECODE_GOOGLE_SERVICE_ACCOUNT_JSON") {
         Ok(v) if !v.trim().is_empty() => v,
         _ => {
             let path = std::env::var("GOOGLE_APPLICATION_CREDENTIALS").map_err(|_| anyhow!("this server has no Google service account set up"))?;

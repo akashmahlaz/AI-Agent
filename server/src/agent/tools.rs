@@ -6,7 +6,7 @@
 //! the host can read every user's data.
 //!
 //! Shell tools (`exec`, background tasks) run on the API host and are off
-//! unless `OPERON_HOST_EXEC=1`. They are meant for local development until
+//! unless `LOVECODE_HOST_EXEC=1`. They are meant for local development until
 //! runs move into per-user sandboxes. Even when on, child processes start
 //! with an empty environment so server secrets are never inherited.
 //!
@@ -53,12 +53,12 @@ async fn read_text_capped(mut resp: reqwest::Response, cap: usize) -> Result<Str
 }
 
 /// Host shell tools (`exec`, background tasks) are off unless
-/// `OPERON_HOST_EXEC=1`. They run on the API host itself, so they are only
+/// `LOVECODE_HOST_EXEC=1`. They run on the API host itself, so they are only
 /// safe for single-user local development until runs move into sandboxes.
 pub fn host_exec_enabled() -> bool {
     static ENABLED: LazyLock<bool> = LazyLock::new(|| {
         matches!(
-            std::env::var("OPERON_HOST_EXEC").as_deref(),
+            std::env::var("LOVECODE_HOST_EXEC").as_deref(),
             Ok("1" | "true" | "yes")
         )
     });
@@ -82,7 +82,7 @@ const HOST_EXEC_TOOLS: &[&str] = &[
 
 /// The command an agent asked to run: in the bubblewrap sandbox when there
 /// is one (full shell syntax), otherwise directly on the host with a clean
-/// environment, which only happens when OPERON_HOST_EXEC=1.
+/// environment, which only happens when LOVECODE_HOST_EXEC=1.
 fn shell_command(command_line: &str, ws: &Workspace, cwd: &Path) -> Result<Command> {
     if command_line.trim().is_empty() {
         bail!("empty command");
@@ -250,9 +250,9 @@ pub fn only_reads(name: &str) -> bool {
 }
 
 /// A catalog tool that waits for `tool_search` (unless the server sends the
-/// whole catalog: `OPERON_LEAN_TOOLS=off`).
+/// whole catalog: `LOVECODE_LEAN_TOOLS=off`).
 pub fn deferred(name: &str) -> bool {
-    static LEAN: LazyLock<bool> = LazyLock::new(|| !matches!(std::env::var("OPERON_LEAN_TOOLS").as_deref(), Ok("off" | "0" | "false")));
+    static LEAN: LazyLock<bool> = LazyLock::new(|| !matches!(std::env::var("LOVECODE_LEAN_TOOLS").as_deref(), Ok("off" | "0" | "false")));
     static CATALOG: LazyLock<std::collections::HashSet<String>> = LazyLock::new(|| {
         all_tool_definitions().iter().filter_map(|d| d.pointer("/function/name").and_then(Value::as_str).map(str::to_owned)).collect()
     });
@@ -1245,7 +1245,7 @@ async fn web_search(ctx: &AgentContext, input: &Value) -> Result<Value> {
     );
     let resp = ctx.http
         .get(&url)
-        .header("User-Agent", "Mozilla/5.0 (compatible; OpeRon/1.0)")
+        .header("User-Agent", "Mozilla/5.0 (compatible; Lovecode/1.0)")
         .send()
         .await
         .context("web_search request failed")?;

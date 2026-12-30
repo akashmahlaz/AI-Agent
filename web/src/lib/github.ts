@@ -1,6 +1,6 @@
 import { api, post } from './api'
 
-const BEGAN = 'operon:github-state'
+const BEGAN = 'lovecode:github-state'
 
 /** Starts the GitHub App connect: install on the repos you choose, approve, come back to `back`. */
 export async function connectGitHub(back = location.pathname + location.search) {

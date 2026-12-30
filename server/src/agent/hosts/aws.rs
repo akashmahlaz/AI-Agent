@@ -55,7 +55,7 @@ pub async fn check(id: &str, secret: &str, session_token: Option<&str>, region: 
 /// look at it and press Create. None: this server has no AWS account to
 /// name in it, or no public copy of aws/lovecode-deploy.yaml.
 pub fn role_link(external: &str) -> Option<String> {
-    let template = std::env::var("OPERON_AWS_TEMPLATE_URL").ok().filter(|t| t.starts_with("https://"))?;
+    let template = std::env::var("LOVECODE_AWS_TEMPLATE_URL").ok().filter(|t| t.starts_with("https://"))?;
     let account = cloud::server_account()?;
     cloud::server_creds().ok()?;
     let e = |s: &str| urlencoding::encode(s).into_owned();

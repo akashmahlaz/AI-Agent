@@ -23,7 +23,7 @@ fn is_local(address: &str) -> bool {
 pub async fn cli() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     let config = crate::config::Config::from_env()?;
-    anyhow::ensure!(is_local(&config.web_origin), "dev-account only works when OPERON_WEB_ORIGIN is localhost");
+    anyhow::ensure!(is_local(&config.web_origin), "dev-account only works when LOVECODE_WEB_ORIGIN is localhost");
     anyhow::ensure!(is_local(&config.database_url), "dev-account only works with a database on localhost");
 
     let db = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&config.database_url).await?;
@@ -65,10 +65,10 @@ mod tests {
     #[test]
     fn only_this_machine_counts_as_local() {
         assert!(is_local("http://localhost:3000"));
-        assert!(is_local("postgres://me:pw@127.0.0.1:5432/operon"));
+        assert!(is_local("postgres://me:pw@127.0.0.1:5432/lovecode"));
         assert!(!is_local("https://lovecode.ai"));
         assert!(!is_local("https://localhost.example.com"));
-        assert!(!is_local("postgres://me:localhost@db.example.com/operon"));
+        assert!(!is_local("postgres://me:localhost@db.example.com/lovecode"));
         assert!(!is_local(""));
     }
 }

@@ -1,6 +1,6 @@
-# Operon web (TanStack Start, SPA mode)
+# Lovecode web (TanStack Start, SPA mode)
 
-The browser app for Operon: sign in, chat with the coding agent (live
+The browser app for Lovecode: sign in, chat with the coding agent (live
 streaming of text, reasoning and tool calls), and settings for model keys
 and GitHub. It replaces the Next.js app in the repo root.
 
@@ -20,7 +20,7 @@ npm run dev            # http://localhost:3000
 npm run build          # dist/client, plus .br/.gz copies of every asset
 ```
 
-In production, leave `VITE_API_URL` empty and set `OPERON_WEB_DIR` on the
+In production, leave `VITE_API_URL` empty and set `LOVECODE_WEB_DIR` on the
 Rust server to `dist/client`: one binary serves the API and the app.
 `Dockerfile.app` in the repo root builds exactly that image.
 

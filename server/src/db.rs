@@ -5,7 +5,7 @@ use sqlx::{Pool, Postgres, postgres::PgPoolOptions};
 
 pub async fn connect(database_url: &str) -> Result<Pool<Postgres>> {
     let pool = PgPoolOptions::new()
-        .max_connections(std::env::var("OPERON_DB_POOL").ok().and_then(|v| v.parse().ok()).unwrap_or(20))
+        .max_connections(std::env::var("LOVECODE_DB_POOL").ok().and_then(|v| v.parse().ok()).unwrap_or(20))
         .acquire_timeout(Duration::from_secs(5))
         .connect(database_url)
         .await?;

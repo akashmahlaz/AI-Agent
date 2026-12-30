@@ -35,14 +35,14 @@ use crate::{
     state::AppState,
 };
 
-const LINK_COOKIE: &str = "operon_gh_link";
+const LINK_COOKIE: &str = "lovecode_gh_link";
 pub(crate) use crate::agent::github::{API_BASE as API, WEB_BASE as WEB};
 
 pub(crate) fn http() -> &'static reqwest::Client {
     static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
-            .user_agent("operonx")
+            .user_agent("lovecode")
             .build()
             .expect("building GitHub HTTP client")
     });
@@ -62,16 +62,16 @@ pub fn app_config() -> Option<&'static AppConfig> {
     static CONFIG: std::sync::LazyLock<Option<AppConfig>> = std::sync::LazyLock::new(|| {
         let var = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
         let (app_id, slug, client_id, client_secret, pem) = (
-            var("OPERON_GITHUB_APP_ID")?,
-            var("OPERON_GITHUB_APP_SLUG")?,
+            var("LOVECODE_GITHUB_APP_ID")?,
+            var("LOVECODE_GITHUB_APP_SLUG")?,
             var("GITHUB_CLIENT_ID")?,
             var("GITHUB_CLIENT_SECRET")?,
-            var("OPERON_GITHUB_APP_PRIVATE_KEY")?,
+            var("LOVECODE_GITHUB_APP_PRIVATE_KEY")?,
         );
         match parse_private_key(&pem) {
             Ok(key) => Some(AppConfig { app_id, slug, client_id, client_secret, key }),
             Err(err) => {
-                tracing::error!(error = %err, "OPERON_GITHUB_APP_PRIVATE_KEY could not be read; GitHub App disabled");
+                tracing::error!(error = %err, "LOVECODE_GITHUB_APP_PRIVATE_KEY could not be read; GitHub App disabled");
                 None
             }
         }

@@ -30,7 +30,7 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: operon
+          POSTGRES_DB: lovecode
         options: >-
           --health-cmd pg_isready
           --health-interval 5s
@@ -39,7 +39,7 @@ jobs:
         ports:
           - 5432:5432
     env:
-      DATABASE_URL: postgres://postgres:postgres@localhost:5432/operon
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/lovecode
       PERF_OUT: ${{ github.workspace }}/perf-results.json
       CARGO_TERM_COLOR: always
     steps:

@@ -482,7 +482,7 @@ pub(crate) async fn fetch_models(provider: &str, api_key: &str, base_url: Option
         "github-code" => {
             client
                 .get("https://api.github.com/user")
-                .header("User-Agent", "operon")
+                .header("User-Agent", "lovecode")
                 .bearer_auth(api_key)
                 .send()
                 .await

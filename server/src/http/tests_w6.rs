@@ -26,7 +26,7 @@ pub(super) async fn state() -> Option<AppState> {
         default_agent_model: "m".into(),
         workspace_root: std::env::temp_dir().join("w6-tests"),
         internal_secret: None,
-        jwt_audience: "operon".into(),
+        jwt_audience: "lovecode".into(),
         google_client_id: None,
         google_client_secret: None,
         oauth_redirect_base: "http://api.test".into(),
@@ -116,8 +116,8 @@ async fn the_checker_saves_rolls_up_and_answers_the_summary() {
     let st = st!();
     // Nothing outside is reached in tests.
     unsafe {
-        std::env::set_var("OPERON_STATUS_GITHUB", "off");
-        std::env::set_var("OPERON_STATUS_PROVIDERS", "off");
+        std::env::set_var("LOVECODE_STATUS_GITHUB", "off");
+        std::env::set_var("LOVECODE_STATUS_PROVIDERS", "off");
     }
     let checks = super::status::check_all(&st).await;
     assert_eq!(checks.len(), super::status::COMPONENTS.len());
@@ -163,7 +163,7 @@ async fn incidents_need_a_status_admin_and_reach_subscribers() {
     let base = serve(&st).await;
     let (admin, admin_email, _) = signup(&base, "ops").await;
     let (someone, _, _) = signup(&base, "someone").await;
-    unsafe { std::env::set_var("OPERON_STATUS_ADMINS", format!("nobody@x.example, {admin_email}")) };
+    unsafe { std::env::set_var("LOVECODE_STATUS_ADMINS", format!("nobody@x.example, {admin_email}")) };
 
     // A subscriber who follows the GitHub App, confirmed.
     let sub = format!("sub.{}@reader.example", Uuid::now_v7().simple());
@@ -270,8 +270,8 @@ async fn subscribing_is_double_opt_in_and_bots_get_nothing() {
 async fn contact_messages_get_a_reference_a_receipt_and_reach_the_team() {
     let st = st!();
     unsafe {
-        std::env::set_var("OPERON_INBOX", "team@lovecode.example");
-        std::env::set_var("OPERON_INBOX_SECURITY", "security@lovecode.example");
+        std::env::set_var("LOVECODE_INBOX", "team@lovecode.example");
+        std::env::set_var("LOVECODE_INBOX_SECURITY", "security@lovecode.example");
     }
     let base = serve(&st).await;
     let from = ip();
@@ -309,7 +309,7 @@ async fn contact_messages_get_a_reference_a_receipt_and_reach_the_team() {
 #[tokio::test]
 async fn applications_trust_requests_waitlist_and_feedback_are_kept() {
     let st = st!();
-    unsafe { std::env::set_var("OPERON_INBOX", "team@lovecode.example") };
+    unsafe { std::env::set_var("LOVECODE_INBOX", "team@lovecode.example") };
     let base = serve(&st).await;
     let email = format!("asha.{}@mail.example", Uuid::now_v7().simple());
     let (code, v, _) = call(&base, "POST", "/careers/applications", "", &ip(), Some(json!({ "name": "Asha Rao", "email": email, "role": "general", "link": "https://asha.example/work", "note": "I build developer tools and would love to help agents ship safely.", "ticket": ticket(&st) }))).await;

@@ -47,8 +47,8 @@ pub fn init() -> bool {
 }
 
 fn setup() -> Result<PathBuf, String> {
-    if matches!(std::env::var("OPERON_TASK_LIMITS").as_deref(), Ok("off" | "0" | "false")) {
-        return Err("turned off by OPERON_TASK_LIMITS".into());
+    if matches!(std::env::var("LOVECODE_TASK_LIMITS").as_deref(), Ok("off" | "0" | "false")) {
+        return Err("turned off by LOVECODE_TASK_LIMITS".into());
     }
     let own = std::fs::read_to_string("/proc/self/cgroup").map_err(|e| format!("reading /proc/self/cgroup: {e}"))?;
     let rel = own.lines().find_map(|l| l.strip_prefix("0::")).ok_or("no cgroup v2")?.trim().trim_start_matches('/');

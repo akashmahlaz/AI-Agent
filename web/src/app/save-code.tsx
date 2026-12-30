@@ -63,11 +63,11 @@ export function SaveCode({ id, title, busy }: { id: string; title: string; busy:
   )
 }
 
-const AFTER = 'operon:code-after'
+const AFTER = 'lovecode:code-after'
 /** How long to look for the repository they make on GitHub's page. */
 const LOOK_FOR = 10 * 60_000
 /** The repository a task waits for, kept in case GitHub's page opens in this same tab. */
-const MAKING = 'operon:code-making'
+const MAKING = 'lovecode:code-making'
 interface Making {
   task: string
   repo: string

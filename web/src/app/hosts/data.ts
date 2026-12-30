@@ -114,8 +114,8 @@ export interface Domains {
 }
 export const domainsQuery = (project: string) => ({ queryKey: ['domains', project] as const, queryFn: () => api<Domains>(`/projects/${project}/domains`) })
 
-const CONNECTING = 'operon:connecting'
-const CONNECTING_HOST = 'operon:connecting-host'
+const CONNECTING = 'lovecode:connecting'
+const CONNECTING_HOST = 'lovecode:connecting-host'
 
 async function startOAuth(host: 'vercel' | 'netlify') {
   const { url } = await post<{ url: string }>(`/hosts/${host}/start`, { back: location.pathname + location.search })
@@ -151,7 +151,7 @@ export function cameBackHost(): 'vercel' | 'netlify' | null {
 }
 
 /** The task whose Publish menu sent them to a host's page, kept so it opens again there. */
-const FOR_TASK = 'operon:publish-after'
+const FOR_TASK = 'lovecode:publish-after'
 export function publishAfter(task: string) {
   try {
     sessionStorage.setItem(FOR_TASK, task)
@@ -170,7 +170,7 @@ export function backToPublish(task: string): 'vercel' | 'netlify' | null {
   return cameBackHost()
 }
 
-const OPEN_FOR = 'operon:open-publish'
+const OPEN_FOR = 'lovecode:open-publish'
 /** The task's page opens with its Publish menu open. */
 export function openPublish(task: string) {
   try {

@@ -32,10 +32,10 @@ pub fn routes() -> Router<AppState> {
         .route("/docs/feedback", post(docs_feedback))
 }
 
-/// The team's address for one inbox: OPERON_INBOX_<NAME>, else OPERON_INBOX.
+/// The team's address for one inbox: LOVECODE_INBOX_<NAME>, else LOVECODE_INBOX.
 pub fn inbox(name: &str) -> Option<String> {
     let var = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_owned()).filter(|v| v.contains('@'));
-    var(&format!("OPERON_INBOX_{}", name.to_uppercase())).or_else(|| var("OPERON_INBOX"))
+    var(&format!("LOVECODE_INBOX_{}", name.to_uppercase())).or_else(|| var("LOVECODE_INBOX"))
 }
 
 fn web(state: &AppState) -> String {

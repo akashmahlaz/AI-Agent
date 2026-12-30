@@ -57,7 +57,7 @@ node scripts/perf/server-size.mjs
 # everything: needs a Postgres database (it gets migrated) and, for the page
 # loads, puppeteer-core in some folder plus a Chrome
 npm i --prefix /tmp/perf-deps puppeteer-core@26.3.0
-DATABASE_URL=postgres://postgres@localhost:5432/operon_perf \
+DATABASE_URL=postgres://postgres@localhost:5432/lovecode_perf \
 PERF_DEPS=/tmp/perf-deps CHROME_PATH=/usr/bin/google-chrome \
   scripts/perf/run-all.sh
 ```
