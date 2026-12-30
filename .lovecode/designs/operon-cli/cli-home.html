@@ -1,0 +1,110 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap');
+*{box-sizing:border-box;margin:0;min-width:0}
+html,body{height:100%}
+:root{--night:#060810;--ink:#eef0f6;--soft:#96a1b8;--faint:#5e6980;--line:#1b2030;--line2:#2b3349;--dawn:#ff8a5c;--dusk:#ff5c8a;--haze:#8a93ff;--gold:#ffc46b;--mint:#6fe0ae;--serif:'Instrument Serif',Georgia,serif;--mono:'JetBrains Mono',ui-monospace,Menlo,monospace;--fs:13px;--stars:radial-gradient(1.8px 1.8px at 32.7% 15.6%,#dbe4ff3f,transparent),
+radial-gradient(1.5px 1.5px at 10.2% 57.5%,#ffd9b05a,transparent),
+radial-gradient(1.5px 1.5px at 42.0% 24.3%,#dbe4ff7c,transparent),
+radial-gradient(1.8px 1.8px at 13.1% 22.7%,#dbe4ff95,transparent),
+radial-gradient(1.5px 1.5px at 67.8% 11.0%,#dbe4ff9e,transparent),
+radial-gradient(1.0px 1.0px at 29.4% 15.0%,#dbe4ff93,transparent),
+radial-gradient(1.0px 1.0px at 57.8% 45.3%,#dbe4ffcf,transparent),
+radial-gradient(1.8px 1.8px at 30.4% 78.1%,#ffd9b0b5,transparent),
+radial-gradient(1.2px 1.2px at 53.1% 76.4%,#dbe4ff96,transparent),
+radial-gradient(1.8px 1.8px at 22.4% 28.9%,#dbe4ff5f,transparent),
+radial-gradient(1.5px 1.5px at 94.4% 68.0%,#dbe4ffd0,transparent),
+radial-gradient(1.8px 1.8px at 67.8% 44.2%,#dbe4ff76,transparent),
+radial-gradient(1.8px 1.8px at 73.5% 45.3%,#dbe4ffb8,transparent),
+radial-gradient(1.2px 1.2px at 86.4% 8.8%,#dbe4ff78,transparent),
+radial-gradient(1.2px 1.2px at 23.7% 23.6%,#dbe4ffbd,transparent),
+radial-gradient(1.8px 1.8px at 92.5% 41.9%,#dbe4ff44,transparent),
+radial-gradient(1.0px 1.0px at 3.2% 45.8%,#dbe4ff9a,transparent),
+radial-gradient(1.0px 1.0px at 78.3% 80.4%,#dbe4ffa7,transparent),
+radial-gradient(1.2px 1.2px at 97.1% 12.5%,#dbe4ff52,transparent),
+radial-gradient(1.8px 1.8px at 40.1% 11.0%,#dbe4ff78,transparent),
+radial-gradient(1.0px 1.0px at 54.1% 49.8%,#dbe4ff5b,transparent),
+radial-gradient(1.8px 1.8px at 75.3% 29.9%,#dbe4ffc2,transparent)}
+body{background:var(--night);color:var(--ink);font:400 var(--fs)/1.55 var(--mono);-webkit-font-smoothing:antialiased;overflow:hidden}
+.sky{position:fixed;inset:0;background:radial-gradient(120% 75% at 68% 112%,#3a1f2e 0%,#161a33 34%,#0a0e1c 62%,var(--night) 84%)}
+.skyst{position:fixed;inset:0;background-image:var(--stars);background-repeat:no-repeat;animation:tw 8s ease-in-out infinite}
+@keyframes tw{0%,100%{opacity:.55}50%{opacity:1}}
+.horizon{position:fixed;left:0;right:0;bottom:0;height:44%;background:radial-gradient(58% 100% at 78% 118%,#ff8a5c30,#ff5c8a10 46%,transparent 76%);pointer-events:none}
+.deck{position:relative;z-index:2;height:100%;display:grid;grid-template-rows:58px 1fr 46px}
+.top,.foot{display:flex;align-items:center;gap:12px;padding:0 36px;white-space:nowrap}
+.foot{border-top:1px solid #ffffff0d;font-size:11.5px;color:var(--faint);gap:18px}
+.mark{width:17px;height:17px;border-radius:5px;flex:none;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#8a93ff,#ffc46b,#ff8a5c);box-shadow:inset 0 0 0 3px #ffffff30}
+.word{font-family:var(--serif);font-size:21px;letter-spacing:.01em}
+.lbl{font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:var(--faint)}
+.sp{flex:1}
+.kbd{font:inherit;font-size:10.5px;line-height:1;border:1px solid var(--line2);border-radius:5px;padding:4px 6px;background:#ffffff09;color:var(--ink);margin-right:6px}
+.ctx{font-size:11.5px;color:var(--faint)} .ctx i{font-style:normal;color:var(--dawn);margin:0 4px}
+main{display:grid;grid-template-columns:1fr 286px;overflow:hidden}
+.hero{padding:0 36px;display:flex;flex-direction:column;justify-content:center;gap:20px}
+.kicker{color:#7d88a0}
+h1{font-family:var(--serif);font-weight:400;font-size:76px;line-height:.97;letter-spacing:-.02em}
+h1 em{font-style:italic;background:linear-gradient(96deg,#ff8a5c,#ff5c8a 45%,#a99bff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.ask{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line2);padding:16px 2px;cursor:pointer}
+.ask:hover{border-color:var(--dawn)}
+.chev{color:var(--dawn);font-size:20px;line-height:1}
+.q{font-size:19px;letter-spacing:-.01em;color:#dfe6f5}
+.cur{width:9px;height:21px;background:var(--dawn);border-radius:2px;animation:blink 1.15s step-end infinite;box-shadow:0 0 14px #ff8a5c99}
+@keyframes blink{0%,55%{opacity:1}56%,100%{opacity:0}}
+.go{font-size:11.5px;color:#ffb18c;letter-spacing:.06em;text-transform:uppercase;display:flex;align-items:center;gap:8px}
+.whisper{font-family:var(--serif);font-style:italic;font-size:18px;color:#8b93a9}
+.tries{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.tr{font:inherit;font-size:11.5px;color:var(--soft);background:none;border:0;border-bottom:1px dashed #3a445e;padding:0 0 2px;cursor:pointer}
+.tr:hover{color:var(--ink);border-color:var(--dawn)}
+aside{border-left:1px solid #ffffff0c;padding:26px 26px 26px 24px;display:flex;flex-direction:column;overflow:hidden}
+aside .lbl{margin-bottom:8px}
+.rec{display:flex;gap:12px;align-items:flex-start;text-align:left;background:none;border:0;border-bottom:1px solid #ffffff0b;color:inherit;padding:11px 0;cursor:pointer;font:inherit}
+.rec:hover b{color:var(--dawn)}
+.rec .g{font-size:15px;color:var(--dawn);width:16px;line-height:1.3} .rec .g.l{color:#7fbf9b}
+.rec b{font-family:var(--serif);font-weight:400;font-size:17.5px;line-height:1.2;display:block}
+.rec small{font-size:11px;color:var(--faint);display:block;margin-top:3px}
+.sproutwrap{margin-top:auto;display:flex;flex-direction:column;align-items:flex-end;gap:10px;position:relative}
+.plant{position:relative;font-family:var(--mono);font-size:14px;line-height:1;letter-spacing:0;user-select:none;transform-origin:50% 100%;animation:sway 9s ease-in-out infinite}
+.plant .pr{white-space:pre;height:14px}
+.plant i{font-style:normal}
+.plant .s{color:#4f8f6c}.plant .l{color:#8fd3ad}.plant .v{color:#c6edd8}.plant .f{color:#ff8a5c;text-shadow:0 0 14px #ff8a5c66}.plant .o{color:#ffc46b}.plant .g{color:#3f7a5e}.plant .r{color:#3c4a63}
+@keyframes sway{0%,100%{transform:rotate(-.45deg)}50%{transform:rotate(.6deg)}}
+.seednote{font-family:var(--serif);font-style:italic;font-size:16px;color:#7f8aa2}
+.fly{position:absolute;width:3px;height:3px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px 3px #ffc46b88;animation:fly 7s ease-in-out infinite}
+.f1{right:18px;bottom:96px;animation-delay:.2s}
+.f2{right:96px;bottom:64px;animation:fly 9s ease-in-out infinite;animation-delay:1.4s;background:#ffd9a0}
+@keyframes fly{0%,100%{transform:translate(0,0);opacity:.15}45%{transform:translate(-16px,-26px);opacity:.95}70%{transform:translate(6px,-40px);opacity:.5}}
+</style></head><body>
+<div class="sky"></div><div class="skyst"></div><div class="horizon"></div>
+<div class="deck">
+ <div class="top"><span class="mark"></span><span class="word">operon</span><span class="sp"></span><span class="lbl">a quiet night · 23:41</span></div>
+ <main>
+  <div class="hero">
+   <div class="lbl kicker">billing-api · 41 tests green · nobody waiting</div>
+   <h1>What shall we<br><em>grow</em> tonight?</h1>
+   <div class="ask" data-go="cli-plan" role="textbox">
+     <span class="chev">›</span><span class="q">fix the webhook retry storm</span><span class="cur"></span><span class="sp"></span>
+     <span class="go">plant <span class="kbd" style="margin:0">⏎</span></span>
+   </div>
+   <p class="whisper">Nothing is written until you say so.</p>
+   <div class="tries"><span class="lbl">or try</span><button class="tr">plant a Retry-After test</button><button class="tr">why is CI slow?</button><button class="tr">explain worker.ts</button></div>
+  </div>
+  <aside>
+   <div class="lbl">the garden remembers</div>
+   <button class="rec" data-go="cli-plan"><span class="g">✿</span><span><b>Fix the webhook retry storm</b><small>2h ago · 4 files · 43 tests</small></span></button>
+   <button class="rec" data-go="cli-plan"><span class="g l">❧</span><span><b>Move invoice totals to cents</b><small>yesterday · 2 files</small></span></button>
+   <button class="rec"><span class="g l">❧</span><span><b>Add Stripe idempotency test</b><small>Monday · 1 file</small></span></button>
+   <div class="sproutwrap">
+     <div class="fly f1"></div><div class="fly f2"></div>
+     <div class="plant"><div class="pr">⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀<i class="l">⢀⡤⠤</i><i class="v">⢤⡄</i>⠀⠀⠀⠀⠀</div>
+<div class="pr">⠀⠀⠀⠀<i class="v">⣾⣍</i><i class="l">⠙⠒⠦⡀⢷</i><i class="v">⣃⣠⠴⢋</i><i class="l">⡇</i>⠀⠀⠀⠀⠀</div>
+<div class="pr">⠀⠀⠀⠀<i class="l">⢸</i><i class="v">⡈⠑⠦⣄⣹⢸⠓</i><i class="l">⠦⠤⠞</i>⠀⠀⠀⠀⠀⠀</div>
+<div class="pr">⠀⠀⠀⠀⠀<i class="l">⠑⠦⠤⠒</i><i class="v">⠋</i><i class="s">⡎</i>⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀</div>
+<div class="pr">⠀⠀⠀<i class="g">⡄</i>⠀⠀⠀⠀⠀⠀<i class="s">⡇</i>⠀⠀⠀⠀<i class="g">⢀</i>⠀⠀⠀⠀⠀</div>
+<div class="pr"><i class="g">⠱⡀⢠⠃</i>⠀⠀⠀⠀⠀<i class="r">⣀⣇⡀</i>⠀⠀⠀<i class="g">⠘⡄</i>⠀<i class="g">⡸</i>⠀⠀</div>
+<div class="pr"><i class="g">⠁⠁⠊⠁⠁⠂⠁⠁⠂⠁</i><i class="s">⠁</i><i class="g">⠂⠁⠁⠂⠁⠁⠂⠁⠁⠂</i></div></div>
+     <p class="seednote">a sentence is a seed.</p>
+   </div>
+  </aside>
+ </main>
+ <div class="foot"><span><span class="kbd">⏎</span>plant</span><span><span class="kbd">⌘K</span>commands</span><span><span class="kbd">⌥R</span>resume</span><span class="sp"></span><span class="ctx">~/acme/billing-api<i>❧</i>feat/webhook-backoff</span></div>
+</div>
+</body></html>

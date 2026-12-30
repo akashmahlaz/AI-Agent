@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>operon — what shall we grow tonight?</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body data-scene="home">
+<div class="sky night"></div><div class="sky dawn"></div><div class="sky sunrise"></div>
+<div class="stars"></div><div class="sun"></div>
+
+<header class="bar top">
+  <span class="mark"></span><span class="word">operon</span>
+  <span class="stage" id="stage">a quiet night</span>
+  <span class="sp"></span>
+  <span class="clock" id="clock">23:41</span>
+  <span class="ctx" id="ctx">~/acme/billing-api<i>❧</i>feat/webhook-backoff</span>
+</header>
+
+<main>
+  <section class="scene" id="home">
+    <div class="hero">
+      <p class="eyebrow">billing-api · 41 tests green · nobody waiting</p>
+      <h1>What shall we<br><em>grow</em> tonight?</h1>
+      <form class="ask" id="askForm" autocomplete="off">
+        <span class="chev">›</span>
+        <input id="ask" class="q" spellcheck="false" aria-label="What shall we grow tonight?">
+        <span class="caret" aria-hidden="true"></span>
+        <button class="go" id="goBtn" type="submit">plant <kbd>⏎</kbd></button>
+      </form>
+      <p class="whisper">Nothing is written until you say so.</p>
+      <div class="tries"><span class="lbl">or try</span>
+        <button class="tr" data-prompt="plant a Retry-After test">plant a Retry-After test</button>
+        <button class="tr" data-prompt="why is CI slow?">why is CI slow?</button>
+        <button class="tr" data-prompt="explain worker.ts">explain worker.ts</button>
+      </div>
+    </div>
+    <aside class="sessions">
+      <div class="lbl">the garden remembers</div>
+      <button class="rec" data-resume="Fix the webhook retry storm"><span class="g">✿</span><span><b>Fix the webhook retry storm</b><small>2h ago · 4 files · 43 tests</small></span></button>
+      <button class="rec" data-resume="Move invoice totals to cents"><span class="g">❧</span><span><b>Move invoice totals to cents</b><small>yesterday · 2 files</small></span></button>
+      <button class="rec" data-resume="Add a Stripe idempotency test"><span class="g">❧</span><span><b>Add a Stripe idempotency test</b><small>Monday · 1 file</small></span></button>
+      <div class="sproutwrap">
+        <div class="fly f1"></div><div class="fly f2"></div>
+        <div class="plant sprout" data-art="sprout"></div>
+        <p class="seednote">a sentence is a seed.</p>
+      </div>
+    </aside>
+  </section>
+
+  <section class="scene" id="plan">
+    <div class="shape">
+      <div class="plant plant-h" data-art="plant" data-mood="ghost"></div>
+      <p class="caption">a sketch — before any soil is disturbed</p>
+    </div>
+    <div class="plan">
+      <div class="lbl">the shape of it</div>
+      <h2>Here's what I'd grow.</h2>
+      <p class="lead">The worker ignores <b>Retry-After</b> and retries every 60s, forever — 1,204 deliveries are stuck in that loop. I'd teach it to wait, then let it rest.</p>
+      <ol class="steps">
+        <li><span class="n">i</span><div><h3>Read the worker</h3><p>Replay 200 failed deliveries and log the attempt spacing. <code>worker.ts</code></p></div></li>
+        <li><span class="n">ii</span><div><h3>Give it patience</h3><p>30s doubling to a 10m cap, ±20% jitter, honouring Retry-After. <code class="new">lib/backoff.ts +24</code><code>worker.ts +18 −6</code></p></div></li>
+        <li><span class="n">iii</span><div><h3>Teach it to rest</h3><p>Dead-letter after 8 tries, emit <b>webhook.dead_letter</b>, end the chain. <code>delivery.ts +13 −6</code></p></div></li>
+        <li><span class="n">iv</span><div><h3>Prove it</h3><p>A burst of 200 failures, and one poison message that must end dead-lettered. <code class="new">worker.spec.ts +18 −2</code></p></div></li>
+      </ol>
+      <p class="promise">I won't touch the Stripe signature check — you pinned that test on Friday.</p>
+      <div class="ledgerline"><span><b>4</b> files</span><span><b class="a">+73</b> <b class="d">−14</b></span><span>no new deps</span><span><b>41</b> tests green today</span><span>~38s · $0.05</span></div>
+      <div class="acts">
+        <button class="primary" id="plantIt">plant it <kbd>⏎</kbd></button>
+        <button class="ghostbtn" id="redraw">redraw <kbd>r</kbd></button>
+        <button class="ghostbtn" id="rethink">rethink <kbd>esc</kbd></button>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" id="work">
+    <div class="growwrap">
+      <div class="ploy"><div class="plant plant-h" id="workPlant" data-art="plant" data-mood="grow"></div></div>
+      <div class="fly f1"></div><div class="fly f2"></div><div class="fly f3"></div>
+      <p class="caption" id="workCap">growing…</p>
+    </div>
+    <div class="stream" id="stream">
+      <h2 id="workTitle">fix the webhook retry storm</h2>
+      <div class="line" data-at=".08"><span class="a">▸</span> read <b>services/webhook/worker.ts</b></div>
+      <p class="think" data-at=".18">Ah — it retries every sixty seconds, no matter what the server asked for.</p>
+      <div class="line" data-at=".32"><span class="a">▸</span> wrote <b>lib/backoff.ts</b> <span class="a">+24</span></div>
+      <pre class="diff" data-at=".34"><span class="a">+</span> export function backoff(attempt) {
+<span class="a">+</span>   const base = 30_000 * 2 ** (attempt - 1)
+<span class="a">+</span>   return Math.min(base, 600_000) * jitter()
+<span class="a">+</span> }</pre>
+      <p class="think" data-at=".52">Now the worker listens.</p>
+      <div class="line" data-at=".64"><span class="a">▸</span> edited <b>services/webhook/worker.ts</b> <span class="a">+18</span> <span class="d">−6</span></div>
+      <pre class="diff" data-at=".66"><span class="d">−</span> const delay = 60_000
+<span class="a">+</span> const hinted = res.headers.get('retry-after')
+<span class="a">+</span> const delay = hinted ? Number(hinted) * 1000 : backoff(attempt)</pre>
+      <div class="pass" data-at=".88"><span class="bloom">✿</span> 43 passing <small>+2 new</small><span class="sp"></span><span class="lbl">worker.spec.ts</span></div>
+      <div class="done"><button class="primary" id="reviewBtn">look at it <kbd>⏎</kbd></button><span class="lbl">or keep working — I'll wait.</span></div>
+    </div>
+  </section>
+
+  <section class="scene" id="review">
+    <div class="reviewleft">
+      <div class="lbl">first light · 06:12</div>
+      <h2>Prune what<br>isn't right.</h2>
+      <div class="ploy"><div class="plant plant-h" data-art="plant" data-mood="full"></div></div>
+      <p class="caption">one leaf is still in bud — it's yours.</p>
+    </div>
+    <div class="sheet">
+      <div class="sheethead"><div class="tabs" id="tabs"></div><span class="lbl">+73 −14 · 43 tests</span></div>
+      <div class="hunk" id="hunk"></div>
+      <p class="marginnote" id="marginnote"></p>
+      <div class="hunkrow">
+        <button class="keep" id="keepBtn">keep <kbd>k</kbd></button>
+        <button class="prune" id="pruneBtn">prune <kbd>p</kbd></button>
+        <span class="hstate" id="hstate"></span>
+        <span class="sp"></span><span class="lbl" id="hcount"></span>
+      </div>
+      <div class="namerow">
+        <label class="lbl" for="commit">name this plant</label>
+        <input id="commit" class="commit" spellcheck="false" value="fix(webhook): honour Retry-After, dead-letter after 8 attempts">
+      </div>
+      <div class="sheetfoot"><button class="primary ink" id="commitBtn">commit &amp; push <kbd>c</kbd></button><span class="lbl">or <b>esc</b> back to the dark</span></div>
+    </div>
+  </section>
+
+  <section class="scene" id="ship">
+    <div class="harvestleft">
+      <div class="lbl">harvest · 06:12</div>
+      <h2>It grew.</h2>
+      <div class="ploy"><div class="plant plant-h bloom" data-art="plant" data-mood="full"></div></div>
+      <p class="caption">2m 41s · 4 files · 43 tests green</p>
+    </div>
+    <div class="receipt" id="receipt">
+      <div class="rhead"><span class="word">operon</span><span class="lbl">garden ledger · 29 december</span></div>
+      <div class="rrow"><span>what</span><i></i><b id="rWhat">fix the webhook retry storm</b></div>
+      <div class="rrow"><span>branch</span><i></i><b>feat/webhook-backoff</b></div>
+      <div class="rrow"><span>commit</span><i></i><b><code>7c1e9ab</code> <span id="rCommit">honour Retry-After, dead-letter after 8</span></b></div>
+      <div class="rrow"><span>pull</span><i></i><b>#412 opened → acme/billing-api</b></div>
+      <div class="rrow"><span>tests</span><i></i><b>43 passing · 0 failing <small>was 41</small></b></div>
+      <div class="rrow"><span>changed</span><i></i><b>4 files · <em class="a">+73</em> <em class="d">−14</em></b></div>
+      <div class="rrow"><span>time</span><i></i><b>2m 41s · $0.05</b></div>
+      <div class="rrule"></div>
+      <div class="rtotal"><span>it grew</span><b>4 files, 43 tests,<br>one quiet night</b></div>
+      <div class="seal"><span>grown</span><small>verified</small></div>
+    </div>
+    <div class="shipact"><button class="primary" id="again">start another <kbd>⏎</kbd></button><button class="ghostbtn" id="openpr">open PR <kbd>o</kbd></button></div>
+    <div class="petals"><i>❀</i><i>❀</i><i>❀</i><i>❀</i></div>
+  </section>
+</main>
+
+<footer class="bar foot">
+  <span class="keys" id="keys"></span><span class="sp"></span><span class="note" id="note"></span>
+</footer>
+
+<template id="tpl-plant"><svg class="art" viewBox="0 0 58 116" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+<path class="c-r" d="M16 92h.01M37 92h.01M40 92h1M16 93h.01M19 93h.01M35 93h.01M37 93h.01M39 93h1M42 93h.01M15 94h1M19 94h1M31 94h.01M35 94h3M43 94h.01M15 95h.01M18 95h2M22 95h.01M25 95h.01M33 95h.01M36 95h3M44 95h.01M15 96h.01M19 96h.01M22 96h1M27 96h.01M30 96h.01M34 96h.01M36 96h.01M40 96h.01M42 96h2M14 97h2M19 97h.01M23 97h.01M27 97h.01M29 97h.01M34 97h.01M40 97h1M44 97h.01M14 98h.01M20 98h.01M25 98h.01M31 98h.01M35 98h.01M37 98h1M43 98h1M15 99h.01M21 99h.01M27 99h.01M33 99h.01M36 99h.01M38 99h.01M42 99h2M14 100h2M18 100h.01M22 100h.01M29 100h.01M34 100h1M37 100h2M42 100h.01M44 100h.01M17 101h.01M23 101h.01M25 101h.01M29 101h.01M31 101h.01M35 101h.01M38 101h.01M40 101h.01M43 101h.01M45 101h.01M18 102h1M25 102h.01M31 102h.01M36 102h.01M38 102h.01M42 102h.01M45 102h.01M17 103h1M25 103h.01M33 103h.01M37 103h.01M39 103h.01M43 103h.01M45 103h.01M22 104h.01M26 104h.01M34 104h.01M38 104h.01M40 104h.01M44 104h2M27 105h.01M35 105h.01M38 105h3M44 105h1M28 106h.01M32 106h.01M35 106h1M38 106h1M42 106h.01M47 106h.01M29 107h.01M40 107h.01M43 107h.01M48 107h.01M27 108h.01M30 108h.01M37 108h.01M41 108h.01M45 108h.01M49 108h.01M38 109h.01M42 109h1M47 109h.01M50 109h.01M38 110h.01M49 110h.01M36 111h.01M39 111h1M45 111h.01M49 111h.01M51 112h.01"/>
+<path class="c-g" d="M5 82h.01M5 83h.01M50 83h.01M6 84h.01M40 84h.01M50 84h.01M2 85h.01M6 85h.01M41 85h.01M50 85h.01M2 86h.01M7 86h.01M13 86h.01M41 86h.01M48 86h.01M50 86h.01M3 87h.01M7 87h.01M13 87h.01M42 87h.01M48 87h.01M50 87h.01M3 88h.01M7 88h.01M12 88h.01M42 88h.01M48 88h.01M50 88h.01M4 89h.01M7 89h.01M12 89h.01M42 89h.01M47 89h.01M50 89h.01M4 90h.01M7 90h.01M12 90h.01M42 90h.01M47 90h.01M49 90h.01M0 91h.01M4 91h.01M6 91h1M10 91h2M16 91h.01M18 91h.01M22 91h.01M24 91h.01M30 91h.01M34 91h.01M36 91h.01M40 91h.01M42 91h.01M46 91h.01M48 91h1M52 91h.01M54 91h.01M2 92h.01M8 92h.01M14 92h.01M20 92h.01M26 92h.01M32 92h.01M38 92h.01M44 92h.01M50 92h.01M56 92h.01"/>
+<path class="c-s" d="M28 24h.01M28 25h.01M28 26h.01M28 27h.01M28 28h.01M28 29h.01M28 30h.01M28 31h.01M28 32h.01M28 33h1M29 34h.01M30 35h.01M30 36h.01M31 37h.01M31 38h.01M31 39h.01M32 41h.01M32 42h.01M32 43h.01M39 43h.01M38 44h.01M37 45h.01M37 46h.01M36 47h.01M32 48h.01M35 48h.01M32 49h2M32 50h.01M32 51h.01M31 52h1M31 56h.01M30 57h.01M30 58h.01M30 59h.01M29 60h.01M29 61h.01M29 62h.01M28 65h.01M27 66h.01M27 67h.01M26 68h1M26 69h.01M26 70h.01M26 71h.01M26 72h.01M25 74h.01M25 75h.01M24 77h.01M24 78h.01M24 82h.01M24 83h.01M24 84h1M25 85h.01M25 86h.01M25 87h.01M26 88h.01M26 89h1M26 90h1M27 91h1"/>
+<path class="c-l" d="M35 31h3M33 32h2M39 32h3M33 33h.01M43 33h.01M32 34h1M43 34h.01M32 35h.01M42 35h.01M32 36h.01M42 36h.01M32 37h.01M41 37h.01M32 38h.01M40 38h.01M18 39h10M39 39h1M16 40h1M28 40h1M32 40h2M37 40h.01M39 40h.01M29 41h1M34 41h3M17 42h.01M30 42h1M17 43h1M31 43h.01M15 44h5M32 44h.01M15 45h.01M18 45h.01M21 45h3M32 45h.01M15 46h.01M19 46h.01M25 46h1M32 46h.01M15 47h.01M19 47h1M27 47h1M31 47h1M15 48h.01M20 48h.01M28 48h3M15 49h.01M21 49h.01M28 49h2M15 50h.01M22 50h8M16 51h.01M30 51h.01M11 52h6M30 52h.01M11 53h.01M16 53h.01M18 53h3M31 53h.01M11 54h.01M16 54h1M22 54h1M31 54h.01M12 55h.01M17 55h.01M24 55h1M31 55h.01M12 56h.01M18 56h.01M25 56h.01M28 56h2M12 57h.01M19 57h2M25 57h2M12 58h.01M21 58h3M26 58h1M12 59h.01M27 59h.01M12 60h.01M27 60h.01M13 61h.01M28 61h.01M13 62h.01M28 62h.01M10 63h7M28 63h.01M9 64h1M14 64h.01M17 64h3M27 64h1M15 65h1M20 65h2M24 65h2M10 66h.01M16 66h7M10 67h.01M23 67h.01M10 68h.01M24 68h.01M10 69h1M24 69h1M11 70h.01M25 70h.01M11 71h.01M25 71h.01M11 72h1M25 72h.01M12 73h.01M24 73h1M28 73h6M13 74h1M22 74h1M26 74h1M34 74h2M14 75h1M19 75h2M26 75h.01M37 75h1M16 76h3M25 76h1M38 76h.01M25 77h.01M37 77h.01M25 78h.01M36 78h1M24 79h1M36 79h.01M24 80h.01M35 80h.01M24 81h.01M34 81h.01M25 82h1M32 82h1M26 83h5"/>
+<path class="c-v" d="M42 33h.01M39 34h2M37 35h2M35 36h2M34 37h1M33 38h1M32 39h1M17 41h2M19 42h1M20 43h2M23 44h1M25 45h2M16 46h.01M28 46h3M17 47h.01M18 48h.01M19 49h1M20 50h1M21 51h2M23 52h1M12 53h.01M25 53h1M13 54h.01M27 54h2M14 55h.01M30 55h.01M14 56h1M15 57h1M16 58h2M18 59h1M19 60h2M21 61h1M23 62h1M25 63h2M10 65h1M12 66h1M13 67h.01M14 68h1M15 69h2M17 70h2M19 71h2M21 72h3M33 76h4M31 77h2M29 78h1M27 79h1M26 80h1M25 81h.01"/>
+<path class="c-f" d="M31 1h.01M29 2h1M32 2h.01M27 3h1M32 3h.01M20 4h7M33 4h.01M19 5h1M25 5h3M33 5h1M19 6h.01M24 6h1M28 6h1M34 6h.01M19 7h.01M24 7h.01M29 7h7M19 8h.01M24 8h.01M29 8h1M34 8h.01M36 8h1M19 9h.01M21 9h3M29 9h.01M34 9h.01M38 9h1M19 10h2M25 10h1M28 10h1M34 10h.01M40 10h.01M19 11h1M25 11h1M33 11h1M39 11h.01M18 12h2M31 12h4M39 12h.01M18 13h.01M20 13h1M25 13h.01M31 13h.01M35 13h1M38 13h.01M17 14h.01M21 14h4M36 14h2M17 15h.01M22 15h1M30 15h1M36 15h1M16 16h.01M22 16h.01M27 16h1M30 16h1M35 16h2M17 17h1M22 17h.01M27 17h.01M32 17h3M37 17h.01M19 18h1M22 18h.01M26 18h1M32 18h.01M37 18h.01M20 19h7M32 19h.01M37 19h.01M22 20h.01M27 20h1M31 20h1M37 20h.01M22 21h1M28 21h3M36 21h1M23 22h.01M29 22h7M24 23h.01M28 23h1M24 24h.01M26 24h1M25 25h.01M40 37h.01M39 38h.01M41 38h.01M38 39h.01M42 39h.01M38 40h.01M42 40h.01M39 41h.01M41 41h.01M40 42h.01"/>
+<path class="c-o" d="M27 11h2M26 12h4M26 13h4M26 14h4M27 15h2"/>
+</svg></template>
+
+<template id="tpl-sprout"><svg class="art" viewBox="0 0 42 28" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+<path class="c-g" d="M6 18h.01M6 19h.01M31 19h.01M0 20h.01M6 20h.01M31 20h.01M37 20h.01M1 21h.01M6 21h.01M31 21h.01M37 21h.01M1 22h.01M5 22h.01M32 22h.01M37 22h.01M2 23h.01M5 23h.01M32 23h.01M36 23h.01M0 24h.01M2 24h.01M5 24h1M8 24h.01M12 24h.01M14 24h.01M18 24h.01M24 24h.01M26 24h.01M30 24h.01M32 24h.01M36 24h.01M38 24h.01M4 25h.01M10 25h.01M16 25h.01M22 25h.01M28 25h.01M34 25h.01M40 25h.01"/>
+<path class="c-s" d="M20 4h.01M20 5h.01M20 6h.01M21 9h.01M21 10h.01M21 11h.01M21 12h.01M20 13h.01M20 14h.01M20 15h.01M20 16h.01M20 17h.01M20 18h.01M20 19h.01M20 20h.01M20 21h.01M20 22h.01M20 24h.01"/>
+<path class="c-r" d="M18 23h4"/>
+<path class="c-v" d="M29 3h1M28 4h1M9 5h.01M27 5h1M9 6h1M25 6h2M10 7h1M22 7h3M11 8h1M21 8h1M13 9h1M14 10h2M16 11h2M18 12h.01"/>
+<path class="c-l" d="M24 2h6M23 3h1M9 4h4M22 4h.01M30 4h.01M8 5h.01M13 5h3M21 5h1M30 5h.01M8 6h.01M16 6h1M21 6h.01M30 6h.01M8 7h1M18 7h.01M21 7h.01M29 7h1M9 8h.01M18 8h1M29 8h.01M9 9h.01M19 9h.01M22 9h2M28 9h1M9 10h.01M19 10h.01M24 10h4M9 11h1M19 11h.01M10 12h.01M19 12h.01M11 13h1M16 13h2M12 14h3"/>
+</svg></template>
+
+<script src="app.js"></script>
+</body>
+</html>

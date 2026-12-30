@@ -1,0 +1,89 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@import url('https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap');
+:root{--bg:#0e0e12;--panel:#16161b;--panel2:#1d1d24;--line:#26262e;--line2:#33333d;--ink:#ececf1;--soft:#a3a3ae;--faint:#6c6c78;--coral:#ff8a5c;--green:#4ad189;--amber:#f5b453;--violet:#a99bff;--fs:13px;--radius:14px;--mono:'Geist Mono',ui-monospace,Menlo,monospace;--display:'Space Grotesk',system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:#070709;color:var(--ink);font-family:var(--mono);font-size:var(--fs);line-height:1.5}
+.stage{height:100%;padding:14px;display:flex}
+.app{flex:1;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);display:grid;grid-template-rows:46px 1fr 36px;overflow:hidden;box-shadow:0 40px 90px -40px #000}
+.top{display:flex;align-items:center;gap:11px;padding:0 16px;background:var(--panel);border-bottom:1px solid var(--line);white-space:nowrap}
+.mark{width:16px;height:16px;border-radius:5px;flex:none;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c);box-shadow:inset 0 0 0 3.5px #ffffff38}
+.word{font-family:var(--display);font-weight:600;letter-spacing:-.02em;font-size:14px}
+.vr{width:1px;height:15px;background:var(--line2);flex:none}
+.meta{font-size:11.5px;color:var(--faint)}
+.meta b{color:var(--soft);font-weight:400}
+.spacer{flex:1}
+.foot{display:flex;align-items:center;gap:17px;padding:0 16px;background:var(--panel);border-top:1px solid var(--line);font-size:11.5px;color:var(--faint);white-space:nowrap;overflow:hidden}
+kbd{font-family:inherit;font-size:10.5px;color:var(--ink);background:var(--panel2);border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;padding:1px 5px;margin-right:5px}
+kbd.acc{color:#1a0f06;background:var(--coral);border-color:var(--coral)}
+.body{display:grid;grid-template-columns:216px 1fr;overflow:hidden}
+aside{border-right:1px solid var(--line);background:var(--panel);padding:16px 12px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.lbl{margin:0 0 6px 4px;font-size:11.5px;color:var(--faint)}
+.fl{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--soft);padding:8px 9px;border-radius:7px;border-left:2px solid transparent}
+.fl.sel{background:var(--panel2);color:var(--ink);border-left-color:var(--coral)}
+.fl span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fl em{font-style:normal;color:var(--green);flex:none}
+.fl i{font-style:normal;color:#ff8f82;flex:none}
+.checks{border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:7px;font-size:11.5px;color:var(--soft)}
+.checks div{display:flex;justify-content:space-between;gap:8px}
+.checks b{color:var(--green);font-weight:400}
+.main{padding:18px 24px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+.head{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--soft)}
+.head b{color:var(--ink);font-weight:400}
+.nb{font-size:11px;color:var(--green);background:#13251c;border-radius:5px;padding:1px 6px}
+.cnt{margin-left:auto;font-size:12px;color:var(--faint)}
+.cnt em{font-style:normal;color:var(--green)}
+.cnt i{font-style:normal;color:#ff8f82}
+.diff{border:1px solid var(--line);border-radius:10px;background:#0a0a0d;overflow:hidden}
+.hunk{font-size:11.5px;color:var(--faint);padding:7px 12px;border-bottom:1px solid var(--line);background:#0f0f14}
+.dl{display:flex;gap:12px;padding:0 12px;font-size:12.5px;line-height:1.75;white-space:pre;color:var(--soft);overflow:hidden}
+.dl .ln{color:#4b4b57;width:22px;text-align:right;flex:none}
+.dl.a{background:#12291e;color:#9df0bd}
+.dl.d{background:#2b1719;color:#ffada2}
+.hunkbar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid var(--line);background:var(--panel);font-size:11.5px;color:var(--faint)}
+.sbtn{font-family:inherit;font-size:11.5px;border:1px solid var(--line2);background:transparent;color:var(--soft);border-radius:6px;padding:4px 9px;cursor:pointer}
+.sbtn.on{background:#14301f;border-color:#204d31;color:var(--green)}
+.more{font-size:12px;color:var(--faint);padding-left:2px}
+.commit{margin-top:auto;border:1px solid var(--line2);border-radius:12px;background:var(--panel);padding:13px 14px;display:flex;flex-direction:column;gap:10px}
+.commit label{font-size:11.5px;color:var(--faint)}
+.commit input{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--ink);font:inherit;font-size:12.5px;padding:9px 11px;outline:0}
+.commit input:focus{border-color:var(--coral)}
+.crow{display:flex;gap:8px;align-items:center}
+.btn{font-family:inherit;font-size:12px;cursor:pointer;border:1px solid var(--line2);background:transparent;color:var(--soft);border-radius:7px;padding:9px 13px;display:inline-flex;align-items:center;gap:7px}
+.btn.primary{background:var(--coral);border-color:var(--coral);color:#180e05;font-weight:500}
+.btn kbd{margin:0;font-size:10px;background:#0000001f;border-color:#0000002e;color:#180e05}
+</style></head><body><div class="stage"><div class="app">
+<div class="top"><span class="mark"></span><span class="word">operon</span><span class="vr"></span><span class="meta">~/acme/<b>billing-api</b></span><span class="meta">on <b>feat/webhook-backoff</b></span><span class="spacer"></span><span class="meta"><b>4</b> files · <b>3</b> hunks left</span></div>
+<div class="body">
+ <aside>
+  <div><p class="lbl">Changed</p>
+   <div class="fl sel"><span>lib/backoff.ts</span><em>+24</em></div>
+   <div class="fl"><span>services/webhook/worker.ts</span><em>+18</em><i>−6</i></div>
+   <div class="fl"><span>models/delivery.ts</span><em>+13</em><i>−6</i></div>
+   <div class="fl"><span>test/webhook.worker.spec.ts</span><em>+18</em><i>−2</i></div>
+  </div>
+  <div class="checks"><div><span>vitest</span><b>41 passed</b></div><div><span>tsc --noEmit</span><b>clean</b></div><div><span>eslint</span><b>clean</b></div><div><span>run time</span><b>1m 04s</b></div></div>
+ </aside>
+ <div class="main">
+  <div class="head"><b>lib/backoff.ts</b><span class="nb">new file</span><span class="cnt"><em>+24</em> −0</span></div>
+  <div class="diff">
+   <div class="hunk">@@ -0,0 +1,24 @@ · retry delay, shared by worker and drip jobs</div>
+   <div class="dl a"><span class="ln">1</span><span>/** 30s doubling to a 10m cap, ±20% jitter, Retry-After wins. */</span></div>
+   <div class="dl a"><span class="ln">2</span><span>export const MAX_ATTEMPTS = 8</span></div>
+   <div class="dl a"><span class="ln">3</span><span>export function backoff(attempt: number, retryAfter?: number) {</span></div>
+   <div class="dl a"><span class="ln">4</span><span>  if (retryAfter) return retryAfter * 1000</span></div>
+   <div class="dl a"><span class="ln">5</span><span>  const base = Math.min(30_000 * 2 ** attempt, 600_000)</span></div>
+   <div class="dl a"><span class="ln">6</span><span>  return Math.round(base * (0.8 + Math.random() * 0.4))</span></div>
+   <div class="dl a"><span class="ln">7</span><span>}</span></div>
+   <div class="hunkbar"><span>keep this hunk?</span><button class="sbtn on">✓ keep</button><button class="sbtn">edit</button><button class="sbtn">revert</button><span class="spacer"></span><span>hunk 1 of 2</span></div>
+  </div>
+  <p class="more">··· 1 more hunk in lib/backoff.ts · 5 in the other 3 files</p>
+  <div class="commit">
+   <label for="msg">Commit message — written by operon, yours to edit</label>
+   <input id="msg" value="fix(webhook): exponential backoff with jitter, dead-letter after 8 attempts">
+   <div class="crow"><button class="btn">Revert file</button><button class="spacer" style="border:0;background:none;padding:0"></button><button class="btn primary" data-go="cli-ship">Commit &amp; push <kbd>c</kbd></button></div>
+  </div>
+ </div>
+</div>
+<div class="foot"><span><kbd>a</kbd>keep hunk</span><span><kbd>r</kbd>revert</span><span><kbd>e</kbd>edit in $EDITOR</span><span><kbd>tab</kbd>next file</span><span class="spacer"></span><span><kbd>esc</kbd>back</span></div>
+</div></div></body></html>

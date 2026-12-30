@@ -1,0 +1,71 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap');
+:root{--paper:#f4efe6;--inkp:#1b1916;--rule:#ddd3c1;--sheet:#fbf8f1;--pine:#2c7a55;--rust:#b03a2e;--dawn:#ff8a5c;--softp:#6f6757;--fs:13px;--r:10px;--serif:'Instrument Serif',Georgia,serif;--mono:'JetBrains Mono',ui-monospace,Menlo,monospace}
+*{box-sizing:border-box;margin:0;min-width:0}
+html,body{height:100%}
+body{background:var(--paper);color:var(--inkp);font:400 var(--fs)/1.55 var(--mono);-webkit-font-smoothing:antialiased;overflow:hidden}
+.lbl{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:#8e8472}
+.kbd{font:inherit;font-size:10.5px;line-height:1;border:1px solid var(--rule);border-radius:5px;padding:4px 6px;background:#fff8;color:var(--inkp);margin-right:6px}
+.mark{width:17px;height:17px;border-radius:5px;flex:none;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#8a93ff,#ffc46b,#ff8a5c);box-shadow:inset 0 0 0 3px #ffffff45}
+.word{font-family:var(--serif);font-size:20px}
+.sp{flex:1}
+.deck{height:100%;display:grid;grid-template-rows:54px 1fr 44px;overflow:hidden}
+.top{display:flex;align-items:center;gap:12px;padding:0 30px;border-bottom:1px solid var(--rule);white-space:nowrap}
+.foot{display:flex;align-items:center;gap:18px;padding:0 30px;border-top:1px solid var(--rule);font-size:11.5px;color:var(--softp);white-space:nowrap}
+.body{display:grid;grid-template-columns:292px 1fr;overflow:hidden}
+.rail{padding:20px 18px 16px;border-right:1px solid var(--rule);display:flex;flex-direction:column;gap:5px}
+.rail .lbl{margin:0 8px 8px}
+.fr{display:flex;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:8px;font-size:12px;color:#4a4336}
+.fr b{font-weight:400}
+.fr.sel{background:var(--inkp);color:var(--paper)}
+.fr em{font-style:normal;color:var(--pine)}
+.fr i{font-style:normal;color:var(--rust)}
+.fr.sel em{color:#93e0b4}
+.fr.sel i{color:#ffb3a2}
+.checks{margin-top:auto;border-top:1px solid var(--rule);padding-top:12px;display:flex;flex-direction:column;gap:7px;font-size:11.5px;color:var(--softp)}
+.checks b{font-weight:400;color:var(--inkp)}
+main{padding:18px 26px 14px;display:flex;flex-direction:column;gap:11px;overflow:hidden}
+.hh{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--rule);padding-bottom:9px;font-size:11.5px;color:var(--softp)}
+.hh b{font-weight:400;color:var(--inkp)}
+.pill{font:inherit;font-size:10.5px;border:1px solid var(--rule);background:#fff9;border-radius:999px;padding:4px 10px;color:#4a4336;cursor:pointer;margin-left:6px}
+.code{border:1px solid var(--rule);border-radius:var(--r);background:var(--sheet);overflow:hidden}
+.cl{display:grid;grid-template-columns:36px 1fr;gap:10px;padding:1px 12px 1px 0;font-size:12px;line-height:1.75;white-space:pre}
+.ln{text-align:right;font-family:var(--serif);font-size:13px;color:#b0a694}
+.add{background:#e8f1e4;box-shadow:inset 3px 0 var(--pine)} .add .ln{color:#6d9078}
+.del{background:#fbeae4;box-shadow:inset 3px 0 var(--rust)} .del .ln{color:#b18a80}
+.cl s{text-decoration:none}
+.add s{color:var(--pine)} .del s{color:var(--rust)}
+.think{font-family:var(--serif);font-style:italic;font-size:17px;line-height:1.35;color:#5e5646;border-left:2px solid var(--dawn);padding-left:12px}
+.commit{margin-top:auto;display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;border-top:1px solid var(--rule);padding-top:12px}
+.msg{font:inherit;font-size:12px;color:var(--inkp);background:var(--sheet);border:1px solid var(--rule);border-radius:8px;padding:12px;width:100%;outline:0}
+.go{font:inherit;font-size:12px;background:var(--inkp);color:var(--paper);border:0;border-radius:8px;padding:12px 18px;cursor:pointer;white-space:nowrap}
+</style></head><body><div class="deck">
+<div class="top"><span class="mark"></span><span class="word">operon</span><span class="lbl">review · 3 of 4 files</span><span class="sp"></span><span class="lbl">+73 −14 · 43 tests</span></div>
+<div class="body">
+ <div class="rail"><div class="lbl">files in this pass</div>
+  <div class="fr"><b>lib/backoff.ts</b><span><em>+24</em></span></div>
+  <div class="fr sel"><b>webhook/worker.ts</b><span><em>+18</em> <i>−6</i></span></div>
+  <div class="fr"><b>models/delivery.ts</b><span><em>+13</em> <i>−6</i></span></div>
+  <div class="fr"><b>worker.spec.ts</b><span><em>+18</em> <i>−2</i></span></div>
+  <div class="checks"><span><b>✓</b> bun test · 43 passing</span><span><b>✓</b> tsc --noEmit · clean</span><span><b>✓</b> no new dependencies</span></div>
+ </div>
+ <main>
+  <div class="hh"><span>services/webhook/<b>worker.ts</b></span><span>@@ −64,7 +64,18 @@</span><span class="sp"></span><button class="pill">keep</button><button class="pill">edit</button><button class="pill">revert</button></div>
+  <div class="code">
+   <div class="cl"><span class="ln">64</span><span>const attempt = job.attemptsMade + 1</span></div>
+   <div class="cl del"><span class="ln">65</span><span><s>- const delay = 60_000</s></span></div>
+   <div class="cl add"><span class="ln">65</span><span><s>+ const hinted = res.headers.get('retry-after')</s></span></div>
+   <div class="cl add"><span class="ln">66</span><span><s>+ const delay = hinted ? Number(hinted) * 1000 : backoff(attempt)</s></span></div>
+   <div class="cl"><span class="ln">67</span><span> </span></div>
+   <div class="cl add"><span class="ln">68</span><span><s>+ if (attempt >= MAX_ATTEMPTS) {</s></span></div>
+   <div class="cl add"><span class="ln">69</span><span><s>+   await deadLetter(job, 'retry budget spent')</s></span></div>
+   <div class="cl add"><span class="ln">70</span><span><s>+   return</s></span></div>
+   <div class="cl"><span class="ln">71</span><span> </span></div>
+   <div class="cl"><span class="ln">72</span><span>await queue.add(job.data, { delay })</span></div>
+  </div>
+  <p class="think">I capped it at ten minutes rather than an hour — Stripe retries a failed event themselves after fifteen, so waiting longer just wastes a slot.</p>
+  <div class="commit"><input class="msg" value="fix(webhook): honour Retry-After, dead-letter after 8 attempts" aria-label="Commit message"><button class="go" data-go="cli-ship">Commit &amp; push ⏎</button></div>
+ </main>
+</div>
+<div class="foot"><span><span class="kbd">j</span>next hunk</span><span><span class="kbd">k</span>previous</span><span><span class="kbd">esc</span>back to run</span><span class="sp"></span><span>paper view · operon 1.4</span></div>
+</div></body></html>

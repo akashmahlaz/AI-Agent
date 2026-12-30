@@ -1,0 +1,84 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap');
+:root{--night:#090a10;--panel:#0f1119;--line:#1b1e28;--line2:#2a2e3c;--ink:#edeef4;--soft:#98a0b4;--faint:#6a7184;--dawn:#ff8a5c;--dusk:#ff5c8a;--haze:#8a93ff;--gold:#ffc46b;--mint:#5fd6a4;--rose:#ff7a8a;--paper:#f4efe6;--rule:#dcd3c4;--inkp:#1b1916;--fs:13px;--r:10px;--serif:'Instrument Serif',Georgia,serif;--mono:'JetBrains Mono',ui-monospace,Menlo,monospace}
+*{box-sizing:border-box;margin:0;min-width:0}
+html,body{height:100%}
+body{background:var(--night);color:var(--ink);font:400 var(--fs)/1.55 var(--mono);-webkit-font-smoothing:antialiased;overflow:hidden}
+.deck{height:100%;display:grid;grid-template-rows:56px 1fr 44px}
+.lbl{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--faint)}
+.kbd{font:inherit;font-size:10.5px;line-height:1;border:1px solid var(--line2);border-radius:5px;padding:4px 6px;background:#ffffff08;color:var(--ink)}
+.mark{width:17px;height:17px;border-radius:5px;flex:none;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#8a93ff,#ffc46b,#ff8a5c);box-shadow:inset 0 0 0 3px #ffffff30}
+.word{font-family:var(--serif);font-size:20px}
+.top{display:flex;align-items:center;gap:12px;padding:0 30px;border-bottom:1px solid var(--line);white-space:nowrap}
+.sp{flex:1}
+.chip{display:inline-flex;align-items:center;gap:7px;font-size:11px;color:var(--soft);border:1px solid var(--line2);border-radius:999px;padding:4px 10px}
+.body{display:grid;grid-template-columns:1fr 318px;overflow:hidden}
+.main{padding:22px 30px 14px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+.tag{display:inline-flex;align-items:center;gap:9px;font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--dawn)}
+.tag i{width:5px;height:5px;border-radius:50%;background:var(--dawn);display:block}
+h1{font:400 43px/1.03 var(--serif);letter-spacing:-.015em}
+.lead{font:italic 400 18px/1.35 var(--serif);color:#c6cbd9;max-width:660px}
+.steps{margin-top:4px}
+.step{display:grid;grid-template-columns:58px 1fr;gap:14px;padding:11px 0;border-top:1px solid var(--line)}
+.num{font-family:var(--serif);font-size:27px;line-height:1;color:var(--dawn);opacity:.9}
+.step h3{font-size:13.5px;font-weight:500;letter-spacing:-.01em}
+.step p{font-size:12px;color:var(--soft);line-height:1.5;margin:2px 0 7px}
+.f{display:inline-flex;gap:6px;align-items:center;font-size:11px;color:#aab1c8;background:#ffffff08;border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin-right:6px}
+.f small{color:var(--faint);font-size:10.5px}
+.f.new{color:var(--mint);border-color:#1e3a30;background:#10201b}
+aside{border-left:1px solid var(--line);background:var(--panel);padding:22px 24px 18px;display:flex;flex-direction:column;gap:16px;overflow:hidden}
+.ledger{border-top:1px solid var(--line2)}
+.k{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:8px 0;border-bottom:1px solid var(--line);color:var(--soft)}
+.k b{font-weight:400;color:var(--ink)}
+.k b.add{color:var(--mint)}.k b.del{color:var(--rose)}
+.bar{display:flex;gap:3px;height:7px;margin:6px 0 7px}
+.bar span{border-radius:3px}
+.bar i{display:block}
+.times{display:flex;gap:3px;font-size:10px;color:var(--faint)}
+.note{font:italic 400 16px/1.38 var(--serif);color:#c6cbd9;border-left:2px solid var(--dawn);padding-left:12px}
+.acts{margin-top:auto;display:flex;flex-direction:column;gap:8px}
+.btn{font:inherit;font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px 13px;border:1px solid var(--line2);background:transparent;color:var(--soft);border-radius:var(--r);cursor:pointer;width:100%}
+.btn.primary{background:linear-gradient(100deg,var(--dawn),var(--dusk));border:0;color:#1a0d06;font-weight:500}
+.btn.primary .kbd{border-color:#1a0d0640;background:#1a0d0618;color:#1a0d06}
+.foot{display:flex;align-items:center;gap:18px;padding:0 30px;border-top:1px solid var(--line);font-size:11.5px;color:var(--faint);white-space:nowrap}
+.foot .kbd{margin-right:6px}
+</style></head><body><div class="deck">
+<div class="top"><span class="mark"></span><span class="word">operon</span><span class="lbl">plan</span><span class="sp"></span><span class="lbl">~/acme/billing-api</span><span class="chip">feat/webhook-backoff</span></div>
+<div class="body">
+ <div class="main">
+  <span class="tag"><i></i>nothing written yet · 4.1s</span>
+  <h1>Fix the webhook retry storm</h1>
+  <p class="lead">The worker ignores Retry-After and retries every 60s forever — 1,204 deliveries are stuck in that loop. I would back off properly and dead-letter after eight tries.</p>
+  <div class="steps">
+   <div class="step"><span class="num">01</span><div><h3>Reproduce the storm</h3><p>Replay 200 failed deliveries and log the spacing between attempts.</p><span class="f">services/webhook/worker.ts <small>read</small></span></div></div>
+   <div class="step"><span class="num">02</span><div><h3>Back off with jitter</h3><p>30s doubling to a 10m cap, ±20% jitter, honouring Retry-After when present.</p><span class="f new">lib/backoff.ts <small>+24</small></span><span class="f">worker.ts <small>+18 −6</small></span></div></div>
+   <div class="step"><span class="num">03</span><div><h3>Stop after eight attempts</h3><p>Mark the delivery dead-lettered and emit webhook.dead_letter.</p><span class="f">models/delivery.ts <small>+13 −6</small></span></div></div>
+   <div class="step"><span class="num">04</span><div><h3>Prove it</h3><p>A burst test for 200 failures and a poison message that must end dead-lettered.</p><span class="f new">test/webhook.worker.spec.ts <small>+18 −2</small></span></div></div>
+  </div>
+ </div>
+ <aside>
+  <div>
+   <div class="lbl">measure</div>
+   <div class="ledger">
+    <div class="k"><span>files</span><b>4</b></div>
+    <div class="k"><span>lines</span><b><b class="add">+73</b> <b class="del">−14</b></b></div>
+    <div class="k"><span>migrations</span><b>none</b></div>
+    <div class="k"><span>new deps</span><b>none</b></div>
+    <div class="k"><span>existing tests</span><b>41 green</b></div>
+   </div>
+  </div>
+  <div>
+   <div class="lbl">cadence</div>
+   <div class="bar"><span style="width:31%;background:var(--dawn)"></span><span style="width:26%;background:var(--dusk)"></span><span style="width:18%;background:var(--haze)"></span><span style="width:25%;background:var(--gold)"></span></div>
+   <div class="times"><span style="width:31%">12s</span><span style="width:26%">10s</span><span style="width:18%">7s</span><span style="width:25%">9s</span></div>
+  </div>
+  <p class="note">I will not touch the Stripe signature check — you pinned a test on it last week.</p>
+  <div class="acts">
+   <button class="btn primary" data-go="cli-work"><span>Approve &amp; run</span><span class="kbd">a</span></button>
+   <button class="btn"><span>Edit the plan</span><span class="kbd">e</span></button>
+   <button class="btn" data-go="cli-home"><span>Start over</span><span class="kbd">esc</span></button>
+  </div>
+ </aside>
+</div>
+<div class="foot"><span><span class="kbd">a</span>approve</span><span><span class="kbd">e</span>edit</span><span><span class="kbd">r</span>regenerate</span><span class="sp"></span><span><span class="kbd">esc</span>back</span></div>
+</div></body></html>

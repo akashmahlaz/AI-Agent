@@ -1,0 +1,138 @@
+{
+  "slug": "operon-cli",
+  "title": "Operon CLI — night, dawn and paper",
+  "brief": "",
+  "createdAt": "2026-12-29T11:58:45.778207115+00:00",
+  "updatedAt": "2026-12-29T12:18:03.856487052+00:00",
+  "version": 10,
+  "versionAt": "2026-12-29T12:18:03.856682871+00:00",
+  "versionBy": "agent",
+  "picked": null,
+  "artboards": [
+    {
+      "id": "cli-home",
+      "name": "Night · the prompt as a title page",
+      "device": "desktop",
+      "width": 1180,
+      "height": 760,
+      "notes": "No chrome, no widgets: a 52px serif invitation sitting on a sunrise horizon. The repo and branch are engraved labels, not panels.",
+      "group": "Flow",
+      "links": [
+        {
+          "to": "cli-plan",
+          "label": "Run task"
+        }
+      ]
+    },
+    {
+      "id": "cli-plan",
+      "name": "Plan · a contents page, not a checklist",
+      "device": "desktop",
+      "width": 1180,
+      "height": 760,
+      "notes": "The plan reads like the front matter of a book: serif numerals down the margin, the agent's voice in italic, and a measure ledger with a cadence bar.",
+      "group": "Flow",
+      "links": [
+        {
+          "to": "cli-work",
+          "label": "Approve & run"
+        },
+        {
+          "to": "cli-home",
+          "label": "esc"
+        }
+      ]
+    },
+    {
+      "id": "cli-work",
+      "name": "Work · an instrument, not a log",
+      "device": "desktop",
+      "width": 1180,
+      "height": 760,
+      "notes": "The run gets a cadence trace like a recording console: a serif clock, a dawn-to-violet activity line, a spine of knots on the left and edits inline in the stream.",
+      "group": "Flow",
+      "links": [
+        {
+          "to": "cli-review",
+          "label": "Review the diff"
+        }
+      ]
+    },
+    {
+      "id": "cli-review",
+      "name": "Review · daylight, on paper",
+      "device": "desktop",
+      "width": 1180,
+      "height": 760,
+      "notes": "The moment judgment starts, the terminal turns to warm paper: serif line numbers, a coral margin rule on additions, and the agent's reasoning set as an italic marginal note.",
+      "group": "Flow",
+      "links": [
+        {
+          "to": "cli-ship",
+          "label": "Commit & push"
+        }
+      ]
+    },
+    {
+      "id": "cli-ship",
+      "name": "Ship · a receipt and a stamp",
+      "device": "desktop",
+      "width": 1180,
+      "height": 760,
+      "notes": "The session ends as a printed receipt with perforated edges and a rubber-stamped seal — proof, not a log. Closing the flow returns to the night prompt.",
+      "group": "Flow",
+      "links": [
+        {
+          "to": "cli-home",
+          "label": "Start another task"
+        }
+      ]
+    }
+  ],
+  "tweaks": [
+    {
+      "id": "dawn",
+      "label": "Dawn accent",
+      "kind": "color",
+      "var": "--dawn",
+      "value": "#ff8a5c"
+    },
+    {
+      "id": "night",
+      "label": "Night ground",
+      "kind": "color",
+      "var": "--night",
+      "value": "#090a10"
+    },
+    {
+      "id": "paper",
+      "label": "Paper (review + receipt)",
+      "kind": "color",
+      "var": "--paper",
+      "value": "#f4efe6"
+    },
+    {
+      "id": "fs",
+      "label": "Terminal type",
+      "kind": "range",
+      "var": "--fs",
+      "min": 12.0,
+      "max": 15.0,
+      "step": 0.5,
+      "unit": "px",
+      "value": 13
+    },
+    {
+      "id": "r",
+      "label": "Corner radius",
+      "kind": "range",
+      "var": "--r",
+      "min": 0.0,
+      "max": 20.0,
+      "step": 1.0,
+      "unit": "px",
+      "value": 10
+    }
+  ],
+  "comments": []
+}

@@ -1,0 +1,60 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap');
+:root{--night:#090a10;--panel:#0f1119;--line:#1b1e28;--line2:#2a2e3c;--ink:#edeef4;--soft:#98a0b4;--faint:#6a7184;--dawn:#ff8a5c;--dusk:#ff5c8a;--haze:#8a93ff;--gold:#ffc46b;--mint:#5fd6a4;--rose:#ff7a8a;--paper:#f4efe6;--rule:#dcd3c4;--inkp:#1b1916;--fs:13px;--r:10px;--serif:'Instrument Serif',Georgia,serif;--mono:'JetBrains Mono',ui-monospace,Menlo,monospace}
+*{box-sizing:border-box;margin:0;min-width:0}
+html,body{height:100%;position:relative}
+body{background:var(--night);color:var(--ink);font:400 var(--fs)/1.55 var(--mono);-webkit-font-smoothing:antialiased;overflow:hidden}
+.lbl{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--faint)}
+.kbd{font:inherit;font-size:10.5px;line-height:1;border:1px solid var(--line2);border-radius:5px;padding:4px 6px;background:#ffffff08;color:var(--ink)}
+.mark{width:17px;height:17px;border-radius:5px;flex:none;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#8a93ff,#ffc46b,#ff8a5c);box-shadow:inset 0 0 0 3px #ffffff30}
+.word{font-family:var(--serif);font-size:20px;letter-spacing:.01em}
+.top{height:56px;display:flex;align-items:center;gap:12px;padding:0 30px;border-bottom:1px solid var(--line);white-space:nowrap}
+.sp{flex:1}
+.chip{display:inline-flex;align-items:center;gap:7px;font-size:11px;color:var(--soft);border:1px solid var(--line2);border-radius:999px;padding:4px 10px}
+.dot-m{width:6px;height:6px;border-radius:50%;background:var(--mint);box-shadow:0 0 9px #5fd6a4}
+.foot{height:44px;display:flex;align-items:center;gap:18px;padding:0 30px;border-top:1px solid var(--line);font-size:11.5px;color:var(--faint);white-space:nowrap;font-size:11px}
+.foot .kbd{margin-right:6px}
+.sky{position:absolute;left:50%;bottom:44px;width:1180px;height:600px;transform:translate(-50%,46%);border-radius:50%;background:radial-gradient(closest-side,#ff8a5c4d,#ff5c8a2e 40%,#8a93ff1f 60%,transparent 74%);filter:blur(4px);pointer-events:none;z-index:0}
+.sun{position:absolute;left:50%;bottom:44px;width:520px;height:520px;transform:translate(-50%,54%);border-radius:50%;background:radial-gradient(circle at 50% 36%,#fff4e0,var(--gold) 20%,var(--dawn) 38%,var(--dusk) 55%,var(--haze) 72%,#8a93ff00 77%);opacity:.46;pointer-events:none;z-index:0}
+.shade{position:absolute;inset:0;background:linear-gradient(180deg,var(--night) 6%,#090a10cc 26%,#090a1055 44%,#090a1000 58%);pointer-events:none;z-index:1}
+.ruler{position:absolute;left:0;right:0;bottom:44px;height:8px;background:repeating-linear-gradient(90deg,var(--line2) 0 1px,transparent 1px 19px);opacity:.55;pointer-events:none;z-index:1}
+.deck{position:relative;z-index:2;height:100%;display:grid;grid-template-rows:56px 1fr 44px}
+.mid{display:grid;grid-template-columns:1fr 282px;gap:44px;padding:0 30px 26px;align-items:end;min-height:0}
+main{display:flex;flex-direction:column}
+.kicker{margin-bottom:20px}
+.ask-form{display:grid;grid-template-columns:34px 1fr auto;align-items:center;gap:12px;border-bottom:1px solid var(--line2);padding-bottom:12px}
+.chev{font-family:var(--serif);font-size:40px;line-height:1;color:var(--dawn);cursor:pointer}
+.ask{width:100%;background:transparent;border:0;outline:0;color:var(--ink);font-family:var(--serif);font-size:52px;line-height:1.12;letter-spacing:-.01em;padding:0;caret-color:var(--dawn)}
+.ask::placeholder{color:#6f778d}
+.enter{font:inherit;font-size:11.5px;color:var(--ink);background:#ffffff0d;border:1px solid var(--line2);border-radius:8px;padding:10px 13px;cursor:pointer;white-space:nowrap}
+.hints{display:flex;gap:8px;margin-top:18px;flex-wrap:wrap}
+.hint{font:inherit;font-size:11.5px;color:var(--soft);background:#ffffff08;border:1px solid var(--line);border-radius:999px;padding:6px 13px;cursor:pointer}
+.recent{display:flex;flex-direction:column;padding-bottom:4px}
+.recent .lbl{margin-bottom:10px}
+.rec{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:baseline;text-align:left;font:inherit;color:inherit;background:transparent;border:0;border-top:1px solid var(--line);padding:10px 0;cursor:pointer}
+.rt{font-size:12.5px}
+.rm{font-size:11px;color:var(--faint)}
+</style></head><body>
+<div class="sky"></div><div class="sun"></div><div class="shade"></div><div class="ruler"></div>
+<div class="deck">
+ <div class="top"><span class="mark"></span><span class="word">operon</span><span class="lbl">cli 1.4</span><span class="sp"></span><span class="lbl">~/acme/billing-api</span><span class="chip"><span class="dot-m"></span>feat/webhook-backoff</span></div>
+ <div class="mid">
+  <main>
+   <div class="lbl kicker">a quiet session · 23:41 · 41 tests green</div>
+   <form class="ask-form" data-go="cli-plan">
+    <label class="chev" for="ask">›</label>
+    <input id="ask" class="ask" name="task" autocomplete="off" placeholder="Fix the webhook retry storm">
+    <button class="enter" type="submit">run ⏎</button>
+   </form>
+   <div class="hints"><button class="hint">add a Retry-After test</button><button class="hint">explain services/webhook/worker.ts</button><button class="hint">why is CI slow?</button></div>
+  </main>
+  <aside class="recent">
+   <div class="lbl">where you left off</div>
+   <button class="rec" data-go="cli-plan"><span class="rt">Fix the webhook retry storm</span><span class="rm">2h ago</span></button>
+   <button class="rec" data-go="cli-plan"><span class="rt">Move invoice totals to cents</span><span class="rm">yesterday</span></button>
+   <button class="rec"><span class="rt">Add Stripe idempotency test</span><span class="rm">Mon</span></button>
+  </aside>
+ </div>
+ <div class="foot"><span><span class="kbd">⏎</span>run</span><span><span class="kbd">⌘K</span>commands</span><span><span class="kbd">⌥R</span>resume</span><span class="sp"></span><span>operon --help</span></div>
+</div>
+</body></html>

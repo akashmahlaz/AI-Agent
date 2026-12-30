@@ -1,0 +1,61 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@import url('https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap');
+:root{--bg:#0e0e12;--panel:#16161b;--panel2:#1d1d24;--line:#26262e;--line2:#33333d;--ink:#ececf1;--soft:#a3a3ae;--faint:#6c6c78;--coral:#ff8a5c;--green:#4ad189;--amber:#f5b453;--violet:#a99bff;--fs:13px;--radius:14px;--mono:'Geist Mono',ui-monospace,Menlo,monospace;--display:'Space Grotesk',system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:#070709;color:var(--ink);font-family:var(--mono);font-size:var(--fs);line-height:1.5}
+.stage{height:100%;padding:14px;display:flex}
+.app{flex:1;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);display:grid;grid-template-rows:46px 1fr 36px;overflow:hidden;box-shadow:0 40px 90px -40px #000}
+.top{display:flex;align-items:center;gap:11px;padding:0 16px;background:var(--panel);border-bottom:1px solid var(--line);white-space:nowrap}
+.mark{width:16px;height:16px;border-radius:5px;flex:none;background:conic-gradient(from 200deg,#ff8a5c,#ff5c8a,#7a8cff,#ffb35c,#ff8a5c);box-shadow:inset 0 0 0 3.5px #ffffff38}
+.word{font-family:var(--display);font-weight:600;letter-spacing:-.02em;font-size:14px}
+.vr{width:1px;height:15px;background:var(--line2);flex:none}
+.meta{font-size:11.5px;color:var(--faint)}
+.meta b{color:var(--soft);font-weight:400}
+.spacer{flex:1}
+.foot{display:flex;align-items:center;gap:17px;padding:0 16px;background:var(--panel);border-top:1px solid var(--line);font-size:11.5px;color:var(--faint);white-space:nowrap;overflow:hidden}
+kbd{font-family:inherit;font-size:10.5px;color:var(--ink);background:var(--panel2);border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;padding:1px 5px;margin-right:5px}
+kbd.acc{color:#1a0f06;background:var(--coral);border-color:var(--coral)}
+.ship{display:grid;place-items:center;padding:20px 24px;overflow:hidden}
+.card{width:668px;max-width:100%;border:1px solid var(--line2);border-radius:16px;background:var(--panel);padding:24px 26px;display:flex;flex-direction:column;gap:13px;box-shadow:0 34px 80px -46px #000}
+.chk{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:#13251c;color:var(--green);font-size:16px;border:1px solid #1f4b30}
+h1{font-family:var(--display);font-weight:600;font-size:30px;letter-spacing:-.03em;margin:0;line-height:1.1}
+.sub{margin:0;color:var(--soft);font-size:12.5px;line-height:1.6}
+.receipt{border-top:1px solid var(--line);display:flex;flex-direction:column}
+.r{display:flex;justify-content:space-between;gap:18px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--faint)}
+.r b{color:var(--ink);font-weight:400;text-align:right}
+.r em{font-style:normal;color:var(--green)}
+.r i{font-style:normal;color:#ff8f82}
+.r .ok{color:var(--green)}
+.next{display:flex;flex-direction:column;gap:7px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:12px 14px}
+.cmd{display:flex;align-items:baseline;gap:9px;font-size:12.5px;color:var(--ink)}
+.cmd .p{color:var(--coral)}
+.cmd small{color:var(--faint);font-size:11.5px;margin-left:auto;text-align:right}
+.btn{font-family:inherit;font-size:12.5px;cursor:pointer;border:1px solid var(--line2);background:transparent;color:var(--soft);border-radius:8px;padding:10px 16px;display:inline-flex;align-items:center;gap:8px;width:fit-content}
+.btn.primary{background:var(--coral);border-color:var(--coral);color:#180e05;font-weight:500}
+.btn kbd{margin:0;font-size:10px;background:#00000024;border-color:#00000033;color:#180e05}
+</style></head><body><div class="stage"><div class="app">
+<div class="top"><span class="mark"></span><span class="word">operon</span><span class="vr"></span><span class="meta">~/acme/<b>billing-api</b></span><span class="meta">on <b>feat/webhook-backoff</b></span><span class="spacer"></span><span class="meta">session <b>8c1f</b> · 1m 12s</span></div>
+<div class="ship">
+ <section class="card">
+  <div class="chk">✓</div>
+  <h1>Shipped.</h1>
+  <p class="sub">fix(webhook): exponential backoff with jitter, dead-letter after 8 attempts</p>
+  <div class="receipt">
+   <div class="r"><span>branch</span><b>feat/webhook-backoff → origin</b></div>
+   <div class="r"><span>commit</span><b>8c1f4a2</b></div>
+   <div class="r"><span>pull request</span><b>#412 · acme/billing-api</b></div>
+   <div class="r"><span>changes</span><b>4 files · <em>+73</em> <i>−14</i></b></div>
+   <div class="r"><span>tests</span><b class="ok">41 passed · 0 failed</b></div>
+   <div class="r"><span>run</span><b>38.4k tokens · $0.06</b></div>
+  </div>
+  <div class="next">
+   <div class="cmd"><span class="p">$</span> operon open <small>open PR #412 in your browser</small></div>
+   <div class="cmd"><span class="p">$</span> operon undo <small>revert the branch, keep the diff</small></div>
+   <div class="cmd"><span class="p">$</span> operon watch <small>follow CI on #412</small></div>
+  </div>
+  <button class="btn primary" data-go="cli-home">Start another task <kbd>⏎</kbd></button>
+ </section>
+</div>
+<div class="foot"><span><kbd class="acc">⏎</kbd>new task</span><span><kbd>o</kbd>open pr</span><span><kbd>u</kbd>undo</span><span class="spacer"></span><span><kbd>q</kbd>quit</span></div>
+</div></div></body></html>
