@@ -277,11 +277,10 @@ mod tests {
     /// app's port through the relay.
     #[tokio::test]
     async fn the_preview_relay_reaches_the_apps_port() {
-        let relay = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("server");
-        if !relay.exists() {
+        let Some(relay) = crate::agent::sandbox::built_server() else {
             eprintln!("the server binary is missing; skipping");
             return;
-        }
+        };
         let path = socket_path(&std::env::temp_dir(), uuid::Uuid::now_v7());
         let listener = Arc::new(std::os::unix::net::UnixListener::bind(&path).unwrap());
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();

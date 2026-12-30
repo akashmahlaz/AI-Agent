@@ -114,7 +114,7 @@ The agent is written once. `cli/` includes the server's agent files, so a better
 - Keys are sealed with AES-256-GCM and never shown to a model. Secrets are cut out of what the agent reads.
 - Nothing reaches your repository until you push it or open a pull request.
 
-Found a hole? Please [report it privately](https://github.com/akashmahlaz/LoveCode/security/advisories/new).
+Found a hole? Please open an issue that says only that you found one, without the details, and we'll arrange a private way to share them.
 
 ## Where it stands
 

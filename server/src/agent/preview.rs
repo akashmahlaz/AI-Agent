@@ -731,7 +731,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_page_runs_and_stops() {
-        if !sandbox::available() {
+        if !sandbox::can_run_apps() {
             eprintln!("no sandbox; skipping");
             return;
         }
@@ -756,7 +756,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failure_says_why_and_hides_secrets() {
-        if !sandbox::available() {
+        if !sandbox::can_run_apps() {
             eprintln!("no sandbox; skipping");
             return;
         }
@@ -773,7 +773,7 @@ mod tests {
     /// The pipe closing is how the app learns the server is gone.
     #[tokio::test]
     async fn the_app_ends_when_the_server_does() {
-        if !sandbox::available() {
+        if !sandbox::can_run_apps() {
             eprintln!("no sandbox; skipping");
             return;
         }

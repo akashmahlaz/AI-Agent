@@ -352,19 +352,9 @@ mod tests {
     #[tokio::test]
     async fn requests_and_live_connections_reach_the_app() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        if !sandbox::available() {
+        if !sandbox::can_run_apps() {
             eprintln!("no sandbox; skipping");
             return;
-        }
-        // On Linux the server's own binary lets requests into the sandbox.
-        if cfg!(target_os = "linux") {
-            let relay = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("server");
-            if !relay.exists() {
-                eprintln!("no server binary; skipping");
-                return;
-            }
-            // SAFETY: the same value in every test that sets it.
-            unsafe { std::env::set_var("LOVECODE_RELAY_BIN", &relay) };
         }
         let dir = std::env::temp_dir().join(format!("pv-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();

@@ -243,12 +243,27 @@ pub(crate) fn hand_over(cmd: &mut Command, listener: std::sync::Arc<std::os::uni
     }
 }
 
-/// The binary that serves as the relay: this one (LOVECODE_RELAY_BIN in tests).
+/// The binary that serves as the relay: this one.
+#[cfg(not(test))]
 fn relay_exe() -> std::io::Result<std::path::PathBuf> {
-    match std::env::var_os("LOVECODE_RELAY_BIN") {
-        Some(p) => Ok(p.into()),
-        None => std::env::current_exe(),
-    }
+    std::env::current_exe()
+}
+
+/// A test isn't the server, so it uses the one `cargo build` put above it.
+#[cfg(test)]
+fn relay_exe() -> std::io::Result<std::path::PathBuf> {
+    built_server().ok_or_else(|| std::io::Error::other("run `cargo build` first: this test needs the server's binary"))
+}
+
+#[cfg(test)]
+pub(crate) fn built_server() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok()?.ancestors().skip(1).map(|d| d.join("server")).find(|p| p.is_file())
+}
+
+/// Whether a test can run an app in the sandbox: on Linux that takes the relay.
+#[cfg(test)]
+pub(crate) fn can_run_apps() -> bool {
+    available() && (!cfg!(target_os = "linux") || built_server().is_some())
 }
 
 /// Package managers keep their downloads under /cache.
@@ -581,13 +596,10 @@ mod tests {
     /// list is refused and logged; once the proxy is gone there is no way out.
     #[tokio::test]
     async fn setup_reaches_only_the_proxy() {
-        let relay = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("server");
-        if !available() || !relay.exists() || !std::path::Path::new("/usr/bin/curl").exists() {
+        if !available() || built_server().is_none() || !std::path::Path::new("/usr/bin/curl").exists() {
             eprintln!("bwrap, curl or the server binary missing; skipping");
             return;
         }
-        // SAFETY: tests in this module don't read it concurrently.
-        unsafe { std::env::set_var("LOVECODE_RELAY_BIN", &relay) };
         let dir = std::env::temp_dir().join(format!("sbx-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

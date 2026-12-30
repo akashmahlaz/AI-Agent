@@ -213,13 +213,11 @@ async fn environment_recipe_hosts_cache_and_secrets() {
 #[tokio::test]
 async fn setup_runs_in_the_sandbox_and_is_stored() {
     let st = st!();
-    let relay = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("server");
-    if !crate::agent::sandbox::available() || !relay.exists() || !std::path::Path::new("/usr/bin/curl").exists() {
-        eprintln!("sandbox, curl or the server binary missing; skipping");
+    // /cache is a folder only the Linux sandbox can put in place.
+    if !cfg!(target_os = "linux") || !crate::agent::sandbox::available() || crate::agent::sandbox::built_server().is_none() || !std::path::Path::new("/usr/bin/curl").exists() {
+        eprintln!("not Linux, or the sandbox, curl or the server binary is missing; skipping");
         return;
     }
-    // SAFETY: the same value in every test that sets it.
-    unsafe { std::env::set_var("LOVECODE_RELAY_BIN", &relay) };
     let owner = person(&st, "Rohan").await;
     let ws = team(&st, &owner, &[]).await;
     let repo = "kirana-labs/dukaan-web";
