@@ -448,7 +448,7 @@ mod tests {
         let started = publish(&ws, "o/r", "token", "lovecode/abc12345", "Add b").await.unwrap();
         assert_eq!(started.0, "main");
         let heads = git(&bare, &["for-each-ref", "--format=%(refname)", "refs/heads"]);
-        assert_eq!(heads.lines().collect::<Vec<_>>(), vec!["refs/heads/main", "refs/heads/lovecode/abc12345"]);
+        assert_eq!(heads.lines().collect::<Vec<_>>(), vec!["refs/heads/lovecode/abc12345", "refs/heads/main"]);
         assert_eq!(git(&bare, &["rev-parse", "refs/heads/main"]), main_before);
         let files = git(&bare, &["ls-tree", "--name-only", "refs/heads/lovecode/abc12345"]);
         assert!(files.contains("b.txt"), "{files}");
