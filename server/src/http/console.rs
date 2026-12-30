@@ -115,7 +115,7 @@ async fn overview(State(state): State<AppState>, headers: HeaderMap) -> AppResul
             { "name": "PayPal webhook", "ok": pay.as_ref().is_some_and(paypal::PayPal::has_webhook), "say": format!("Send events to {}/webhooks/paypal and set PAYPAL_WEBHOOK_ID. Without it, plans are checked once a day.", state.config.web_origin) },
             { "name": "Email", "ok": has("RESEND_API_KEY"), "say": "Sign-up codes and receipts need RESEND_API_KEY." },
             { "name": "lovecode models", "ok": !ours::all().is_empty(), "say": "Add a provider and a model so people can start without a key of their own." },
-            { "name": "GitHub", "ok": has("GITHUB_APP_ID"), "say": "People connect repositories through the GitHub App (GITHUB_APP_ID)." },
+            { "name": "GitHub", "ok": has("OPERON_GITHUB_APP_ID"), "say": "People connect repositories through the GitHub App (OPERON_GITHUB_APP_ID)." },
             { "name": "Sandbox", "ok": crate::agent::sandbox::available(), "say": "Agents need it to run commands safely." },
         ],
     })))
