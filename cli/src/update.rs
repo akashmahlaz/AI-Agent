@@ -12,7 +12,7 @@ use futures::StreamExt;
 use sha2::{Digest, Sha256};
 
 const NOW: &str = env!("CARGO_PKG_VERSION");
-const RELEASES: &str = "https://github.com/akashmahlaz/AI-Agent/releases";
+const RELEASES: &str = "https://github.com/akashmahlaz/LoveCode/releases";
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// More than love has ever weighed by far.
 const MOST: usize = 64 * 1024 * 1024;

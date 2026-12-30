@@ -5,7 +5,7 @@
 # itself new; LOVE_NO_UPDATE=1 turns that off.
 set -eu
 
-releases="${LOVE_RELEASES:-https://github.com/akashmahlaz/AI-Agent/releases}"
+releases="${LOVE_RELEASES:-https://github.com/akashmahlaz/LoveCode/releases}"
 dir="${LOVE_DIR:-$HOME/.local/bin}"
 
 stop() { printf '%s\n' "$1" >&2; exit 1; }
