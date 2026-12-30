@@ -74,8 +74,8 @@ impl Default for Trying {
 
 /// Opens a page to say yes on, and waits for the browser to come back with a
 /// code. None: it can't come back here, so the page shows the code instead.
-fn wait_for(app: &App, page: impl Fn(Option<u16>) -> String, tell: Sender<Told>, n: u32) -> (String, Option<tokio::task::AbortHandle>) {
-    let door = providers::has_browser().then(|| std::net::TcpListener::bind(("127.0.0.1", 0)).ok()).flatten();
+fn wait_for(app: &App, here: bool, page: impl Fn(Option<u16>) -> String, tell: Sender<Told>, n: u32) -> (String, Option<tokio::task::AbortHandle>) {
+    let door = (here && providers::has_browser()).then(|| std::net::TcpListener::bind(("127.0.0.1", 0)).ok()).flatten();
     let door = door.and_then(|d| Some((d.local_addr().ok()?.port(), d))).filter(|(_, d)| d.set_nonblocking(true).is_ok());
     let Some((port, door)) = door else { return (page(None), None) };
     let _in = app.runtime.enter();
@@ -188,6 +188,7 @@ impl App {
     fn open(&mut self, place: Place) {
         let at = |p: &Provider| format!("Connect › {}", p.name);
         match place {
+            Place::Chat if self.welcome.is_some() => self.greet(),
             Place::Chat => (self.pick, self.prompt, self.fault) = (None, None, None),
             Place::Providers => self.connect(),
             Place::Ways(p) => {
@@ -291,7 +292,7 @@ impl App {
         self.stop_waiting();
         self.pass = Pass::new();
         let pass = self.pass.clone();
-        let (page, waits) = wait_for(self, |port| pass.page(port), self.wire.tell.clone(), self.n);
+        let (page, waits) = wait_for(self, true, |port| pass.page(port), self.wire.tell.clone(), self.n);
         self.waits = waits;
         self.ask_for(Prompt {
             title: format!("Connect › {} › Browser", p.name),
@@ -383,6 +384,7 @@ impl App {
         self.models.retain(|m| m.provider != p.id);
         self.models.extend(all);
         self.think();
+        self.greeted();
         self.space();
         self.say(&format!("{} is connected, with {}. /model picks another.", p.name, choice.name));
         self.space();
@@ -479,16 +481,22 @@ impl App {
     /* ---------- lovecode ---------- */
 
     pub fn login(&mut self) {
+        self.login_by(false);
+    }
+
+    /// `elsewhere`: the browser is on another device, so its page shows a
+    /// code to paste here.
+    pub fn login_by(&mut self, elsewhere: bool) {
         self.stop_waiting();
         self.pass = Pass::new();
         let (config, pass) = (self.config.clone(), self.pass.clone());
-        let (page, waits) = wait_for(self, |port| cloud::page(&config, &pass, port), self.wire.tell.clone(), self.n);
+        let (page, waits) = wait_for(self, !elsewhere, |port| cloud::page(&config, &pass, port), self.wire.tell.clone(), self.n);
         self.waits = waits;
         self.ask_for(Prompt {
             title: "Sign in to lovecode".into(),
-            label: "Say yes in your browser, or paste the code it shows, or an API key from Settings. The page:".into(),
+            label: if elsewhere { "Open this page on any device, say yes, and paste the code it shows:" } else { "Say yes in your browser, or paste the code it shows, or an API key from Settings. The page:" }.into(),
             page: Some(page),
-            help: "ctrl+o opens it again   ctrl+y copies it   esc goes back",
+            help: if elsewhere { "enter signs in   ctrl+y copies the link   esc goes back" } else { "ctrl+o opens it again   ctrl+y copies it   esc goes back" },
             secret: true,
             want: Want::Login,
             input: Input::default(),
@@ -516,6 +524,9 @@ impl App {
         self.trying = Trying::default();
         match r {
             Ok(c) => {
+                self.config = c;
+                self.greeted();
+                let c = self.config.clone();
                 self.space_say(&format!("Signed in to lovecode as {}. Your cloud tasks are in /sessions.", c.cloud_user));
                 self.config = c;
                 // Nobody thinks yet: lovecode's own models may, with no key to bring.
@@ -528,6 +539,11 @@ impl App {
                         self.say("Your plan's lovecode models are in /connect.");
                     }
                 }
+            }
+            Err(e) if self.welcome.is_some() => {
+                self.greet();
+                self.fault = Some(e);
+                return;
             }
             Err(e) => self.wrong(&e),
         }
@@ -556,6 +572,10 @@ impl App {
         match providers::get("openrouter").filter(|_| !login) {
             Some(p) => {
                 self.open(Place::Ways(p));
+                self.fault = Some(why);
+            }
+            None if self.welcome.is_some() => {
+                self.greet();
                 self.fault = Some(why);
             }
             None => self.wrong(&why),

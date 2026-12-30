@@ -13,7 +13,7 @@ use crate::clip;
 use crate::config::{Config, Effort};
 use crate::connect::{Place, Prompt, Trying};
 use crate::input::Input;
-use crate::pick::{Kind, Pick};
+use crate::pick::{Item, Kind, Pick};
 use crate::providers::{Model, Pass};
 use crate::scout::Scout;
 use crate::session::{self, Session};
@@ -116,6 +116,8 @@ pub struct App {
     pub trying: Trying,
     /// The last whole answer, for /copy.
     last: String,
+    /// The first screen stands, since then: nobody thinks yet.
+    pub welcome: Option<Instant>,
     /// love was only opened to sign in.
     pub only_login: bool,
     leaving: Option<Instant>,
@@ -167,6 +169,7 @@ impl App {
             pass: Pass::new(),
             trying: Trying::default(),
             last: String::new(),
+            welcome: None,
             only_login: false,
             leaving: None,
             hint: None,
@@ -481,7 +484,9 @@ impl App {
             help = Some("esc goes back".into());
         } else if let Some(p) = &self.pick {
             if own.is_some() {
-                rows.push(title(&p.title));
+                if p.kind != Kind::Welcome {
+                    rows.push(title(&p.title));
+                }
                 help = Some(p.help(self.effort));
             }
             rows.extend(p.rows(room, self.term.rows.saturating_sub(9)));
@@ -491,6 +496,22 @@ impl App {
         }
         if self.ask.is_none() {
             rows.extend(self.shown.iter().map(|s| format!("  {DIM}{}{END}", s.name)));
+        }
+
+        // The first screen is a whole one, from the top.
+        if let Some(since) = self.welcome {
+            let choosing = self.pick.as_ref().is_some_and(|p| p.kind == Kind::Welcome) && self.prompt.is_none() && self.trying.what.is_empty();
+            let more = if choosing { 2 } else { 5 };
+            let mut all = self.greeting(since.elapsed().as_millis(), room, self.term.rows.saturating_sub(rows.len() + more + 1));
+            let above = all.len();
+            all.append(&mut rows);
+            if choosing {
+                let at = above + self.pick.as_ref().map_or(0, |p| p.at * 3);
+                all.push(format!("  {DIM}{}{END}", text::cut(&help.unwrap_or_default(), room)));
+                all.resize(all.len().max(self.term.rows - 1), String::new());
+                return (all, (at.min(self.term.rows.saturating_sub(2)), 2));
+            }
+            rows = all;
         }
 
         let rule = format!("{DIM}{}{END}", "─".repeat(self.term.cols));
@@ -514,7 +535,39 @@ impl App {
             Some(h) if self.leaving.is_none() => format!("  {DIM}{}{END}", text::cut(&h, room)),
             _ => self.status(),
         });
+        if self.welcome.is_some() {
+            rows.resize(rows.len().max(self.term.rows - 1), String::new());
+        }
         (rows, cursor)
+    }
+
+    /// The head of the first screen, in so many rows as there are.
+    fn greeting(&self, age: u128, room: usize, most: usize) -> Vec<String> {
+        let name = format!("{BOLD}Welcome to {END}{}", text::glow("lovecode", 0));
+        let what = "A coding agent that stays until the work is done.";
+        if most < 10 {
+            return if most < 3 { vec![] } else { vec![String::new(), format!("  {name}"), String::new()] };
+        }
+        let mut rows = vec![String::new()];
+        let beside = [name.clone(), String::new(), what.to_owned(), String::new(), format!("{DIM}v{} · {}{END}", env!("CARGO_PKG_VERSION"), text::cut(&self.place(), room.saturating_sub(42)))];
+        let wide = room >= 74;
+        for (i, r) in text::heart(age).into_iter().enumerate() {
+            let said = beside.get(i.wrapping_sub(1)).filter(|s| wide && !s.is_empty());
+            let gap = " ".repeat(26usize.saturating_sub(crate::term::width(&r)));
+            rows.push(said.map_or_else(|| format!("  {r}"), |s| format!("  {r}{gap}{s}")));
+        }
+        rows.push(String::new());
+        if !wide {
+            rows.push(format!("  {name}"));
+        }
+        rows.push(String::new());
+        rows
+    }
+
+    /// The folder, as you would write it.
+    fn place(&self) -> String {
+        let home = crate::config::home();
+        text::plain(&self.root.strip_prefix(&home).map_or_else(|_| self.root.display().to_string(), |p| format!("~/{}", p.display())))
     }
 
     /// A chat that hasn't begun, and a line with nothing in it.
@@ -570,6 +623,16 @@ impl App {
     pub fn rest(&self) -> Option<Duration> {
         if self.leaving.is_some() || self.hint.is_some() {
             return Some(if self.working.is_some() { Duration::from_millis(TURN as u64) } else { Duration::from_secs(3) });
+        }
+        // The heart is written, beats a few times, and rests; it beats on
+        // while the browser is waited for.
+        if let Some(age) = self.welcome.map(|w| w.elapsed().as_millis()) {
+            if age < text::WRITTEN {
+                return Some(Duration::from_millis(30));
+            }
+            if age < text::WRITTEN + 3 * text::BEAT || self.waits.is_some() {
+                return Some(Duration::from_millis(60));
+            }
         }
         // Until the sign turns again.
         let since = if self.trying.what.is_empty() { self.working.filter(|_| self.ask.is_none())? } else { self.trying.since };
@@ -827,6 +890,14 @@ impl App {
         if !self.trying.what.is_empty() {
             return;
         }
+        // A key on the first screen says whose it is.
+        if !one && self.pick.as_ref().is_some_and(|p| p.kind == Kind::Welcome) {
+            match crate::providers::whose(t.trim()) {
+                Some(who) => self.attempt(who, t.trim().to_owned(), String::new(), false, None, Place::Chat),
+                None => self.fault = Some("I don't know whose key that is. Choose 3 and pick the provider.".into()),
+            }
+            return;
+        }
         self.typing().put(if one { t.trim() } else { &t });
         self.typed();
     }
@@ -869,6 +940,22 @@ impl App {
             return;
         }
         if self.ask.is_some() && self.asked(k.code, ctrl || alt || shift) {
+            return;
+        }
+        if self.prompt.is_none() && self.pick.as_ref().is_some_and(|p| p.kind == Kind::Welcome) {
+            match k.code {
+                KeyCode::Up | KeyCode::Down => self.arrow(k.code == KeyCode::Down),
+                KeyCode::Char('k' | 'j') if !ctrl && !alt => self.arrow(k.code == KeyCode::Char('j')),
+                KeyCode::Enter => self.choose(false),
+                KeyCode::Esc => self.greeted(),
+                KeyCode::Char(c @ '1'..='3') if !ctrl && !alt => {
+                    if let Some(p) = &mut self.pick {
+                        p.at = c as usize - '1' as usize;
+                    }
+                    self.choose(false);
+                }
+                _ => {}
+            }
             return;
         }
         let before = self.typing().text.clone();
@@ -1013,7 +1100,7 @@ impl App {
 
     fn leave(&mut self) {
         let empty = self.typing().text.is_empty() && self.working.is_none();
-        if self.leaving.is_some() || (empty && self.prompt.is_some()) {
+        if self.leaving.is_some() || (empty && self.prompt.is_some()) || (self.welcome.is_some() && self.trying.what.is_empty()) {
             self.over = true;
         } else if !self.trying.what.is_empty() {
             self.escape();
@@ -1150,6 +1237,11 @@ impl App {
             Kind::Model => self.pick_model(&item.id),
             Kind::Provider => self.pick_provider(&item.id),
             Kind::Way => self.pick_way(&item.id),
+            Kind::Welcome => match item.id.as_str() {
+                "browser" => self.pick_provider(crate::providers::CLOUD),
+                "code" => self.login_by(true),
+                _ => self.connect(),
+            },
             Kind::Chat => {
                 self.pick = None;
                 if item.id.starts_with("http") {
@@ -1296,11 +1388,48 @@ impl App {
         }
     }
 
-    /// The first rows: nothing but what is needed.
+    /// Who comes for the first time is asked how to begin.
     pub fn hello(&mut self) {
-        let home = crate::config::home();
-        let place = self.root.strip_prefix(&home).map_or_else(|_| self.root.display().to_string(), |p| format!("~/{}", p.display()));
-        let place = text::cut(&text::plain(&place), self.room().saturating_sub(10));
+        if self.config.first().is_none() && !self.only_login {
+            self.welcome = Some(Instant::now());
+            return self.greet();
+        }
+        self.head();
+    }
+
+    /// The choices of the first screen.
+    pub fn greet(&mut self) {
+        let item = |id: &str, name: &str, note: String| Item { id: id.into(), name: name.into(), note, asks: false, at: None, group: "" };
+        let first = if self.config.signed_in() {
+            item("browser", "Go on with your lovecode account", format!("Signed in as {}.", text::plain(&self.config.cloud_user)))
+        } else {
+            item("browser", "Sign in with lovecode", "Opens your browser. Your plan's models, with no key to bring.".into())
+        };
+        let mut pick = Pick::new(
+            Kind::Welcome,
+            "",
+            vec![
+                first,
+                item("code", "Sign in from another device", "For a server or SSH: open a link anywhere, paste the code here.".into()),
+                item("own", "Bring your own key, or a local model", "Claude, GPT, OpenRouter, Ollama and more. No account needed.".into()),
+            ],
+        );
+        // Over SSH no browser opens here.
+        pick.at = usize::from(!self.config.signed_in() && !crate::providers::has_browser());
+        (self.prompt, self.fault, self.pick) = (None, None, Some(pick));
+    }
+
+    /// The first screen has done its work.
+    pub fn greeted(&mut self) {
+        if self.welcome.take().is_some() {
+            (self.pick, self.prompt, self.fault) = (None, None, None);
+            self.head();
+        }
+    }
+
+    /// The first rows: nothing but what is needed.
+    fn head(&mut self) {
+        let place = text::cut(&self.place(), self.room().saturating_sub(10));
         let who = self.config.first().map_or_else(|| "no model yet".to_owned(), |c| text::plain(&format!("{} · {}", c.name, self.effort.name())));
         self.space();
         // The heart is the o.
@@ -1320,9 +1449,6 @@ impl App {
             self.row(format!("  {DIM}/ for commands · @ for files · ! to run a command yourself{END}"));
         }
         self.space();
-        if self.config.first().is_none() && !self.only_login {
-            self.connect();
-        }
     }
 
     pub fn ask_for(&mut self, prompt: Prompt) {

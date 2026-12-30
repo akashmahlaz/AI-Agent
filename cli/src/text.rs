@@ -39,6 +39,41 @@ pub fn glow(s: &str, at: usize) -> String {
     out + END
 }
 
+/// The heart, which is five lines of code: where each begins and ends, and its colour.
+const LINES: [&[(usize, usize, &str)]; 4] = [&[(1, 9, HEART), (13, 21, HEART)], &[(0, 22, "\x1b[38;5;209m")], &[(2, 20, "")], &[(7, 15, HEART)]];
+/// It is written in this many milliseconds, and beats this often.
+pub const WRITTEN: u128 = 900;
+pub const BEAT: u128 = 1_400;
+
+/// The big heart, `age` milliseconds after it began: it is typed line by
+/// line, then it beats. 24 wide and 7 high.
+pub fn heart(age: u128) -> Vec<String> {
+    let cells: usize = LINES.iter().flat_map(|l| l.iter()).map(|b| b.1 - b.0).sum();
+    let mut left = if age >= WRITTEN { usize::MAX } else { cells * age as usize / WRITTEN as usize };
+    let beat = age >= WRITTEN && matches!((age - WRITTEN) % BEAT, 500..620 | 760..880);
+    let mut rows = Vec::new();
+    for (i, line) in LINES.iter().enumerate() {
+        if i > 0 {
+            rows.push(String::new());
+        }
+        let (mut row, mut at) = (String::new(), 0);
+        for (from, to, colour) in line.iter() {
+            // A beat makes every line a little longer.
+            let (from, to) = if beat { (*from, to + 2) } else { (from + 1, to + 1) };
+            if left == 0 {
+                break;
+            }
+            let n = (to - from).min(left);
+            let whole = n == to - from;
+            left = left.saturating_sub(n);
+            row.push_str(&format!("{}{colour}▐{}{}{END}", " ".repeat(from - at), "█".repeat(n.saturating_sub(2)), if whole { "▌" } else { "█" }));
+            at = from + n.max(2);
+        }
+        rows.push(row);
+    }
+    rows
+}
+
 /// The pulse: how much came in each moment, as bars of one row. Silence is a
 /// flat line.
 pub fn pulse(came: &[u32]) -> String {

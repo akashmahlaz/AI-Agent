@@ -77,3 +77,16 @@ fn the_glow_changes_no_letter() {
         assert_eq!(printed(&text::glow("Writing cart.py ♥", at)), "Writing cart.py ♥");
     }
 }
+
+#[test]
+fn the_heart_is_typed_and_then_beats_in_its_place() {
+    let wide = |age| bare(text::heart(age)).iter().map(|r| r.chars().count()).max().unwrap_or(0);
+    // It takes its whole room from the start, so nothing under it moves.
+    assert_eq!(bare(text::heart(0)), [""; 7]);
+    assert!(bare(text::heart(text::WRITTEN / 2))[6].is_empty());
+    let still = bare(text::heart(text::WRITTEN));
+    assert_eq!(still, ["  ▐██████▌    ▐██████▌", "", " ▐████████████████████▌", "", "   ▐████████████████▌", "", "        ▐██████▌"]);
+    assert_eq!((wide(text::WRITTEN), wide(text::WRITTEN + 550)), (23, 24));
+    // Never more than its room, at any moment.
+    assert!((0..6_000).step_by(7).all(|age| wide(age) <= 24 && text::heart(age).len() <= 7));
+}

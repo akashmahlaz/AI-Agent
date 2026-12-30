@@ -475,7 +475,7 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(p): 
     .await?
     .rows_affected();
     if inserted == 0 {
-        return Err(AppError::Conflict(format!("lovecode.app/{slug} belongs to another workspace.")));
+        return Err(AppError::Conflict(format!("lovecode.in/{slug} belongs to another workspace.")));
     }
     sqlx::query("insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'owner')").bind(ws).bind(auth.user_id).execute(&mut *tx).await?;
     audit::write(&mut *tx, Audit::person(auth.user_id, "workspace.created").workspace(ws).target("workspace", ws, Some(&name)).after(json!({ "slug": slug, "plan": if trial { "trial" } else { "team" }, "period": period })).req(&headers)).await?;

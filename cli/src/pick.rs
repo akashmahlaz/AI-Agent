@@ -17,6 +17,8 @@ pub enum Kind {
     /// How a provider is reached.
     Way,
     Chat,
+    /// The first screen: how to begin.
+    Welcome,
 }
 
 impl Kind {
@@ -185,6 +187,7 @@ impl Pick {
             Kind::Way if self.sure.is_some() => "enter again takes it out, with its key".into(),
             Kind::Way => "enter chooses   esc goes back".into(),
             Kind::Chat if self.sure.is_some() => "ctrl+x again deletes this chat".into(),
+            Kind::Welcome => "enter chooses   or paste an API key right here   esc looks around first".into(),
             Kind::Chat => "enter opens   ctrl+x deletes   type to search".into(),
             _ => String::new(),
         }
@@ -192,6 +195,14 @@ impl Pick {
 
     pub fn rows(&self, room: usize, most: usize) -> Vec<String> {
         let shown = self.shown();
+        if self.kind == Kind::Welcome {
+            let rows = shown.iter().enumerate().flat_map(|(n, i)| {
+                let name = text::cut(&i.name, room.saturating_sub(5));
+                let first = if n == self.at { format!("{CODE}❯ {}. {name}{END}", n + 1) } else { format!("  {}. {name}", n + 1) };
+                [first, format!("     {DIM}{}{END}", text::cut(&i.note, room.saturating_sub(5))), String::new()]
+            });
+            return rows.map(|r| if r.is_empty() { r } else { format!("  {r}") }).collect();
+        }
         if shown.is_empty() {
             let why = match self.kind {
                 Kind::Provider if crate::providers::whose(self.search.text.trim()).is_some() => "That is a key. enter tries it.",
