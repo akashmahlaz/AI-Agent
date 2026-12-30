@@ -1,0 +1,49 @@
+# lovecode on one server: the app, and a database for those who have none.
+# Settings are in .env beside this file; example.env lists them.
+name: lovecode
+
+services:
+  app:
+    image: ${LOVECODE_IMAGE:-lovecode}
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      # Only for the web server in front of it, which does https.
+      - "127.0.0.1:${PORT:-8080}:8080"
+    volumes:
+      - workspaces:/data/workspaces
+      - uploads:/app/local_uploads
+    # Agents' commands run in bubblewrap, which makes namespaces of its own.
+    # Docker's usual profiles forbid exactly that.
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+    # Running tasks get time to write down where they are.
+    stop_grace_period: 30s
+    init: true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    logging:
+      options: { max-size: 20m, max-file: "5" }
+
+  # docker compose --profile db up -d
+  db:
+    image: postgres:16
+    profiles: [db]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lovecode
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: lovecode
+    volumes:
+      - db:/var/lib/postgresql/data
+
+volumes:
+  workspaces:
+  uploads:
+  db:

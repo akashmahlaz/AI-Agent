@@ -16,6 +16,7 @@ mod session;
 mod term;
 mod text;
 mod told;
+mod update;
 
 /// Names the shared sandbox file uses for the server's relay, which `love`
 /// never starts.
@@ -45,6 +46,7 @@ love                open it in this folder
 love \"what to do\"   open it and begin
 love -c             go on with the last chat here
 love login          sign in to lovecode, for your cloud tasks
+love update         get the newest one now; it also does so by itself, once a day
 
 / shows every command, @ points at a file, !command runs it yourself.
 
@@ -175,6 +177,12 @@ fn run(config: Config, start: Start) -> Result<()> {
         app.think();
         let brain = agent::brain::Brain::new(root.clone(), wire, session::Session::new(&root))?;
         handle.spawn(brain.live(jobs));
+        let news = tell.clone();
+        handle.spawn(async move {
+            if let Some(v) = update::quietly().await {
+                let _ = news.send(Told::Say(format!("love {v} is here. It opens the next time you start love.")));
+            }
+        });
         std::thread::spawn(move || surroundings(&root, &tell));
         if start.go_on {
             app.go_on();
@@ -245,6 +253,10 @@ fn begin() -> Result<()> {
         ["logout"] => {
             config::signed(None)?;
             println!("Signed out of lovecode on this computer.");
+            return Ok(());
+        }
+        ["update"] => {
+            println!("{}", tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(update::asked())?);
             return Ok(());
         }
         _ => start.first = Some(words.join(" ")).filter(|w| !w.trim().is_empty()),

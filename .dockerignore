@@ -1,0 +1,12 @@
+# Only what Dockerfile.app needs goes along; no secret and nothing built here.
+*
+!web
+!server
+**/node_modules
+**/dist
+**/target
+**/.env*
+**/.vite
+server/workspaces
+server/local_uploads
+server/uploads

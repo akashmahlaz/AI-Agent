@@ -2,7 +2,7 @@
 # SPA (OPERON_WEB_DIR), so there is no Node server in production.
 # Build from the repo root:  docker build -f Dockerfile.app .
 
-FROM node:22-alpine AS web
+FROM node:22-bookworm-slim AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -11,17 +11,24 @@ COPY web ./
 ENV VITE_API_URL=
 RUN npm run build
 
-FROM rust:1-alpine AS api
-RUN apk add --no-cache build-base cmake perl
+FROM rust:1-bookworm AS api
+RUN apt-get update && apt-get install -y --no-install-recommends cmake && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY server/Cargo.toml server/Cargo.lock server/rust-toolchain.toml ./
+COPY server/Cargo.toml server/Cargo.lock server/rust-toolchain.toml server/build.rs ./
 COPY server/migrations ./migrations
+COPY server/bench ./bench
+COPY server/aws ./aws
 COPY server/src ./src
 RUN cargo build --release --locked
 
-FROM alpine:3
-RUN apk add --no-cache ca-certificates \
-    && adduser -D -u 10001 operon \
+# What agents need to work with: git, the sandbox, and the usual languages.
+FROM node:22-bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates curl git bubblewrap openssl openssh-client \
+        python3 python3-venv python3-pip build-essential ripgrep chromium \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -m -u 10001 operon \
     && mkdir -p /data/workspaces /app/local_uploads \
     && chown -R operon /data /app
 WORKDIR /app
@@ -29,8 +36,10 @@ COPY --from=api /app/target/release/server /usr/local/bin/server
 COPY --from=web /web/dist/client /app/web
 USER operon
 ENV RUST_LOG=info \
+    OPERON_MIGRATE=1 \
     OPERON_WEB_DIR=/app/web \
     OPERON_API_BIND=0.0.0.0:8080 \
-    OPERON_WORKSPACE_ROOT=/data/workspaces
+    OPERON_WORKSPACE_ROOT=/data/workspaces \
+    CHROME_BIN=/usr/bin/chromium
 EXPOSE 8080
 CMD ["server"]

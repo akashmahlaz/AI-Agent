@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { NAME } from '@/lib/brand'
 import { MAC_POINTS, PHONE_POINTS } from './download.data'
 import { Check } from './icons'
@@ -12,6 +13,51 @@ function Points({ items }: { items: readonly React.ReactNode[] }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+const INSTALL = 'curl -fsSL https://ai-agent.fireclaw.in/install.sh | sh'
+
+/** love, the terminal agent: out today, installed with one line. */
+export function TerminalSection() {
+  const [copied, setCopied] = useState(false)
+  const copy = () =>
+    void navigator.clipboard.writeText(INSTALL).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1600)
+    })
+  return (
+    <section className="sec wrap" id="terminal">
+      <div className="surf">
+        <div className="paint p3 term-stage reveal" aria-hidden="true">
+          <div className="term">
+            <p>
+              <i>$</i> love "the cart total is wrong with a coupon"
+            </p>
+            <p className="d">Read cart.py, tests/test_cart.py</p>
+            <p>
+              Edited cart.py <em>+3</em> <del>−1</del>
+            </p>
+            <p className="d">Ran python -m pytest · 24 passed</p>
+            <p>The coupon was taken off after tax. It comes off before it now, and a test holds it there.</p>
+          </div>
+        </div>
+        <div className="copy reveal">
+          <span className="eyebrow">Available today</span>
+          <h3 className="h2" style={{ fontSize: 'clamp(30px,3.4vw,44px)' }}>
+            love, in your terminal
+          </h3>
+          <p>One small program for macOS and Linux. It works in the folder you open it in, shows every step, and keeps itself up to date.</p>
+          <div className="cmd">
+            <code>{INSTALL}</code>
+            <button type="button" className="btn" onClick={copy}>
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+          <Points items={['Bring a model key, or run a model on your own computer', 'Then type love in any project', 'love login brings your cloud tasks along']} />
+        </div>
+      </div>
+    </section>
   )
 }
 

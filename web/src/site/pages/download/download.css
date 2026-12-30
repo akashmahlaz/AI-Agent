@@ -176,3 +176,13 @@
   .site .pg-dl .drop{width:100%;margin:8px 0 0}
   .site .pg-dl .lock{width:100%}
 }
+
+.site .pg-dl .term-stage{display:grid;place-items:center;padding:40px 28px}
+.site .pg-dl .term{width:100%;max-width:520px;background:#0b0b10;color:#e9e9ee;border-radius:16px;padding:22px 24px;font:13.5px/1.65 var(--mono);display:grid;gap:8px;box-shadow:0 30px 60px -30px #3a1f5a88}
+.site .pg-dl .term i{font-style:normal;color:#ff8a5c}
+.site .pg-dl .term .d{color:#9a9aa6}
+.site .pg-dl .term em{font-style:normal;color:#6fd08c}
+.site .pg-dl .term del{text-decoration:none;color:#ff8b8b}
+.site .pg-dl .cmd{display:flex;align-items:center;gap:10px;margin-top:22px;padding:8px 8px 8px 16px;border:1px solid var(--line);border-radius:16px;background:#fff}
+.site .pg-dl .cmd code{flex:1;min-width:0;font:13px/1.5 var(--mono);overflow-wrap:anywhere}
+.site .pg-dl .cmd .btn{height:38px;padding:0 16px;font-size:14px}

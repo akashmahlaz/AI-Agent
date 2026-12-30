@@ -5,7 +5,7 @@ import { useReveal } from '@/site/use-reveal'
 import { DeskScene } from './desk-scene'
 import { REQUIREMENTS } from './download.data'
 import { DeviceIcon } from './icons'
-import { MacSection, PhoneSection } from './surfaces'
+import { MacSection, PhoneSection, TerminalSection } from './surfaces'
 import { Waitlist } from './waitlist'
 import './download.css'
 
@@ -38,12 +38,12 @@ export function DownloadPage() {
             Start at your desk. Finish from anywhere.
           </h1>
           <p className="lead">
-            The Mac app and the phone apps aren't out yet. Join the waitlist and we'll email you once, the day they're ready. Until then, everything works in your
-            browser.
+            Everything works in your browser and in your terminal today. The Mac app and the phone apps aren't out yet: join the waitlist and we'll email you
+            once, the day they're ready.
           </p>
           <div className="ctas">
-            <a className="btn" href="#waitlist">
-              Join the waitlist
+            <a className="btn" href="#terminal">
+              Get it for your terminal
             </a>
             <Link className="btn ghost" to="/chat">
               Open in the browser
@@ -53,6 +53,7 @@ export function DownloadPage() {
         <DeskScene />
         <div className="fade" />
       </section>
+      <TerminalSection />
       <MacSection />
       <PhoneSection />
       <section className="sec wrap">

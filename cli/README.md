@@ -4,10 +4,17 @@ A coding agent in your terminal: one line to write in, and every step of the
 work above it as it happens.
 
 ```sh
-cargo install --path cli --locked   # from the repository's folder
+curl -fsSL https://ai-agent.fireclaw.in/install.sh | sh
 cd your/project
 love
 ```
+
+It runs on macOS and Linux (there it needs `bubblewrap`), and on Windows inside
+WSL. Once a day it looks for a newer version, checks it and takes it for the
+next start; `love update` does so now, and `LOVE_NO_UPDATE=1` turns it off.
+From source: `cargo install --path cli --locked`.
+
+To release: raise `version` in `Cargo.toml` and push to main.
 
 The first start brings you a model: paste a key, sign in to OpenRouter in your
 browser, use a key that is already in your shell, or pick a model that runs on
@@ -24,6 +31,7 @@ by itself, so start it with `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`.
 | --- | --- |
 | `love "what to do"` | Open it and begin |
 | `love -c` | Go on with the last chat of this folder |
+| `love update` | Get the newest version now |
 | `love login` | Sign in to lovecode, so your cloud tasks stand among your chats |
 
 ## Your line

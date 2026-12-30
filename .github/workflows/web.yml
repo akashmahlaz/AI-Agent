@@ -1,0 +1,174 @@
+# lovecode on the web: the site and its server. Every change is checked; what
+# is on main becomes one image (Dockerfile.app), is started once here to see
+# that it answers, and then goes to the server. deploy/README.md says what to
+# set up. Without DEPLOY_HOST the image is only built and kept.
+name: Web
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: [cli/**, Android/**, docs/**, "*.md", .github/workflows/love.yml]
+  pull_request:
+    paths-ignore: [cli/**, Android/**, docs/**, "*.md", .github/workflows/love.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A deploy that has begun is never cut off.
+  group: web-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  site:
+    name: Site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      # The build writes the route tree the types need.
+      - run: npm run build
+        env:
+          VITE_API_URL: ""
+      - run: npm run typecheck
+
+  server:
+    name: Server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: one
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+        ports:
+          - 5432:5432
+    env:
+      CARGO_TERM_COLOR: always
+      AT: postgres://postgres:postgres@localhost:5432
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            server/target/
+          key: web-server-${{ hashFiles('server/Cargo.lock', 'server/rust-toolchain.toml') }}
+          restore-keys: web-server-
+      - name: The sandbox agents' commands run in
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build
+        run: cargo test --bins --locked --no-run
+      - name: Test
+        run: |
+          psql "$AT/one" -c 'create database two'
+          TEST_DATABASE_URL="$AT/one" cargo test --bins --locked http:: & a=$!
+          TEST_DATABASE_URL="$AT/two" cargo test --bins --locked -- --skip http:: & b=$!
+          wait $a; x=$?; wait $b && exit $x
+        shell: bash --noprofile --norc {0}
+
+  image:
+    name: Image
+    needs: [site, server]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.app
+          load: true
+          tags: ${{ steps.name.outputs.image }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Does it start
+        env:
+          LOVECODE_IMAGE: ${{ steps.name.outputs.image }}
+        run: |
+          cd deploy
+          cat > .env <<ENV
+          DATABASE_URL=postgres://lovecode:check@db:5432/lovecode
+          POSTGRES_PASSWORD=check
+          OPERON_JWT_SECRET=$(openssl rand -hex 32)
+          OPERON_SECRETS_KEY=$(openssl rand -hex 32)
+          OPERON_WEB_ORIGIN=http://localhost:8080
+          ENV
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker compose --profile db up -d
+          for i in $(seq 60); do curl -fsS localhost:8080/readyz && ok=1 && break; sleep 1; done
+          docker compose logs app | tail -40
+          [ "${ok:-}" = 1 ]
+          curl -fsS localhost:8080/ | grep -q '<html'
+          docker compose logs app | grep -q 'sandbox available'
+          docker compose --profile db down -v
+      - run: docker push ${{ steps.name.outputs.image }}
+
+  deploy:
+    name: Deploy
+    needs: image
+    if: vars.DEPLOY_HOST != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    environment: production
+    env:
+      TO: ${{ vars.DEPLOY_USER }}@${{ vars.DEPLOY_HOST }}
+      DIR: ${{ vars.DEPLOY_DIR || '/opt/lovecode' }}
+      IMAGE: ${{ needs.image.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$KEY" > ~/.ssh/id; printf '%s\n' "$HOSTS" > ~/.ssh/known_hosts)
+          printf 'Host *\n  IdentityFile ~/.ssh/id\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  Port %s\n' "${{ vars.DEPLOY_PORT || 22 }}" > ~/.ssh/config
+      - name: Update the server
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          scp deploy/compose.yml deploy/update.sh "$TO:$DIR/"
+          printf %s "$TOKEN" | ssh "$TO" docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          ssh "$TO" "sh '$DIR/update.sh' '$IMAGE'; code=\$?; docker logout ghcr.io >/dev/null; exit \$code"
