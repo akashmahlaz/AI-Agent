@@ -24,8 +24,8 @@ export function PricingPage() {
             Pay for the team, not the tokens
           </h1>
           <p className="lead">
-            You bring your own model keys and pay your provider directly, with no markup from us. We charge for the agent and the private workspaces it
-            works in.
+            Start with the models we include, or bring your own keys and pay your provider directly, with no markup from us. We charge for the agent and
+            the private workspaces it works in.
           </p>
           <BillingToggle yearly={yearly} onChange={setYearly} />
         </div>

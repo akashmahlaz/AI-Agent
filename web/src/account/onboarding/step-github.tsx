@@ -14,10 +14,12 @@ interface Props {
   error: string
   onInstall: () => void
   onNext: () => void
+  /** Sets up with no repository: the work is kept in the account. */
+  onNone: () => void
 }
 
 /** Step 1: install the GitHub App. The page checks GitHub by itself while you finish there. */
-export function StepGitHub({ headingRef, nextRef, access, onAccess, login, waiting, error, onInstall, onNext }: Props) {
+export function StepGitHub({ headingRef, nextRef, access, onAccess, login, waiting, error, onInstall, onNext, onNone }: Props) {
   const connected = login !== null
   return (
     <Step n={1} title="Connect GitHub." headingRef={headingRef} sub="Install the GitHub App where your code lives. You decide which repositories the team can see, and you can change that on GitHub at any time.">
@@ -84,6 +86,11 @@ export function StepGitHub({ headingRef, nextRef, access, onAccess, login, waiti
       </div>
 
       <div className="foot">
+        {!connected && (
+          <button className="btn ghost" type="button" onClick={onNone}>
+            Continue without GitHub
+          </button>
+        )}
         <button ref={nextRef} className="btn next" type="button" disabled={!connected} onClick={onNext}>
           Continue
         </button>

@@ -38,5 +38,5 @@ export function legalEntry(key: LegalKey) {
   return { doc: at(i), prev: at(i - 1), next: at(i + 1) }
 }
 
-export const LAST_UPDATED = '18 December 2026'
+export const LAST_UPDATED = '30 December 2026'
 export const EFFECTIVE = '1 January 2027'

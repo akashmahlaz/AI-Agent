@@ -1,6 +1,6 @@
-// The plan: what it includes, and the others to compare it with. Changing it
-// waits for payments, and says so.
-import { Link } from '@tanstack/react-router'
+// The plan: what it includes, and the others to compare it with. It is bought
+// and cancelled under Billing.
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { Check } from '../icons'
 import { PLAN_RANK, PLANS, type PlanName } from '../settings.data'
@@ -17,12 +17,13 @@ export function PlanCard({ canChange }: { canChange: boolean }) {
   const store = useStore()
   const { plan, billed, members } = store
   const P = PLANS[plan]
+  const navigate = useNavigate()
   const [picker, setPicker] = useState(false)
   const [pick, setPick] = useState<PlanName>(plan)
 
   const n = members.length
   const Q = PLANS[pick]
-  const up = PLAN_RANK[pick] > PLAN_RANK[plan] ? ' Upgrades start right away and are prorated.' : ''
+  const up = PLAN_RANK[pick] > PLAN_RANK[plan] ? ' It starts as soon as it is paid.' : ''
   const diff =
     pick === plan
       ? `You're on ${pick}${pick === 'Free' ? '.' : `, billed monthly. Yearly billing is $${Q.y} ${Q.perMember ? 'per member ' : ''}a month${pick === 'Team' ? ', 20% less' : ''}.`}`
@@ -124,8 +125,8 @@ export function PlanCard({ canChange }: { canChange: boolean }) {
             >
               Cancel
             </button>
-            <button type="button" className={cx(s.btn, s.pri)} disabled={!canApply} onClick={() => store.toast('Payments aren\u2019t connected yet, so the plan can\u2019t change.')}>
-              Switch plan
+            <button type="button" className={cx(s.btn, s.pri)} disabled={!canApply} onClick={() => void (pick === 'Team' ? navigate({ to: '/workspace/new' }) : navigate({ to: '/settings', search: { section: 'billing' } }))}>
+              {pick === 'Team' ? 'Create a team' : pick === 'Free' ? 'Go to billing to cancel' : 'Continue'}
             </button>
           </div>
         </div>

@@ -13,7 +13,7 @@ import { route } from '@/app/org/routes'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { AdminTop } from '../shell'
-import { useWorkspaceId } from '@/app/org/workspace'
+import { useWorkspaceId, useWorkspaces } from '@/app/org/workspace'
 import { DEF_B, SEATS, TAX0, USED, cloneB, type Budget, type Budgets as BudgetMap, type TaxForm } from './billing.data'
 import { applyLive, applySample, billingApi, useLiveBilling } from './billing.api'
 import { Svg, useBillingToast } from './bits'
@@ -21,6 +21,8 @@ import { Tiles } from './tiles'
 import { Budgets } from './budgets'
 import { Usage } from './usage'
 import { ExtraHours, PaymentMethod } from './extra'
+import { Payment } from '@/app/pay/payment'
+import { errText, payInvoice } from '@/app/pay/api'
 import { Invoices } from './invoices'
 import { TaxDetails } from './tax'
 
@@ -48,6 +50,7 @@ export function BillingPage() {
   const later = useCallback((fn: () => void, ms: number) => void timers.current.push(setTimeout(fn, ms)), [])
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
   const wsId = useWorkspaceId()
+  const wsNow = useWorkspaces().current
   const isLive = state === 'filled' && !!wsId
   const q = useLiveBilling(wsId, isLive)
   const live = isLive ? q.data : undefined
@@ -183,7 +186,14 @@ export function BillingPage() {
         </div>
       )}
 
-      <Tiles n={empty ? 1 : SEATS} used={empty ? 6 : USED} inv={empty ? 40 : live ? live.b.upcoming.total : 1920} invited={live ? Math.min(live.b.invited, 12) : 3} extra={live ? live.b.extra : 0} loading={loading} yearly={yearly} onYearly={() => setYOpen(true)} onMonthly={() => setYearly(false)} />
+      {live && wsId && (
+        <section className="blk" id="plan-pay" style={{ marginBottom: 22 }}>
+          <h2>Plan and payment</h2>
+          <Payment ws={wsId} team owner={wsNow?.role === 'owner'} members={live.b.seats} toast={toast} />
+        </section>
+      )}
+
+      <Tiles n={empty ? 1 : SEATS} used={empty ? 6 : USED} inv={empty ? 40 : live ? live.b.upcoming.total : 1920} invited={live ? Math.min(live.b.invited, 12) : 3} extra={live ? live.b.extra : 0} loading={loading} yearly={yearly} onYearly={() => (live ? document.getElementById('plan-pay')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) : setYOpen(true))} onMonthly={() => setYearly(false)} />
 
       <Budgets key={drawn} B={B} setB={setB} capUsd={capUsd} mode={mode} toast={toast} live={liveOps} />
 
@@ -210,13 +220,14 @@ export function BillingPage() {
             else toast(`Extra hours capped at ${money(capUsd)} a month`)
           }}
         />
-        <PaymentMethod none={!!live} declined={state === 'error'} onUpdate={() => toast(live ? 'Payments aren’t connected yet, so there’s no card to add.' : 'The card form from our payment provider opens here. Card numbers never touch our servers.')} />
+{!live && <PaymentMethod declined={state === 'error'} onUpdate={() => toast('The card form from our payment provider opens here. Card numbers never touch our servers.')} />}
       </div>
 
       <Invoices
         mode={mode}
         failed={failed}
         toast={toast}
+        onPay={live && wsId && wsNow?.role === 'owner' ? (id) => void payInvoice(wsId, id).catch((e: unknown) => toast(errText(e))) : undefined}
         live={live ? { date: day.format(new Date(live.b.upcoming.date)), period: month.format(new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1))), seats: live.b.upcoming.seats, total: live.b.upcoming.total, legal: TAX0.legal || live.b.workspace } : undefined}
       />
 
@@ -239,7 +250,6 @@ export function BillingPage() {
         }
         onSubmit={(v) => {
           if (v !== 'ok') return
-          if (live) return void toast('Payments aren\u2019t connected yet, so the plan can\u2019t switch to yearly.')
           setYearly(true)
           toast('Switching to yearly on January 1. You save $4,608.')
         }}
@@ -263,9 +273,7 @@ export function BillingPage() {
           </table>
         </div>
         <p style={{ fontSize: 13, color: 'var(--soft)' }}>
-          {live
-            ? `Would start ${day.format(new Date(live.b.upcoming.date))}. Payments aren\u2019t connected yet, so nothing can be charged and the plan stays monthly for now.`
-            : 'Starts January 1, charged to the Visa ending in 4242. Seats you add later are billed for the rest of the year at the same price.'}
+          {'Starts January 1, charged to the Visa ending in 4242. Seats you add later are billed for the rest of the year at the same price.'}
         </p>
       </Dialog>
 

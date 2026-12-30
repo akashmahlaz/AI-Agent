@@ -1,5 +1,5 @@
-// Billing of a personal workspace: the card on file, billing details and
-// invoices. A team's are under Workspace.
+// Billing of a personal workspace: the plan and its payment, billing details
+// and invoices. A team's are under Workspace.
 import { useEffect, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
@@ -7,14 +7,18 @@ import type { ApiInvoice } from '@/app/admin/billing/billing.api'
 import { COUNTRIES, INVOICES, invoiceTotal, PLANS, type Invoice } from '../settings.data'
 import s from '../settings.module.css'
 import { cx, emailOk, Sec, useStore } from '../store'
+import { errText, payInvoice } from '@/app/pay/api'
+import { printInvoice } from '@/app/pay/invoice'
+import { Payment } from '@/app/pay/payment'
 
 type Details = { contacts: string[]; legalName: string | null; country: string | null; taxId: string | null; poNumber: string | null; owner: string | null }
 
 /** An invoice row: the server's drafted invoices for the workspace, or the design's sample in development. */
-type Row = Invoice & { total: number; status: string; seatPrice: number; extraRate: number }
+type Row = Invoice & { key?: string; total: number; status: string; seatPrice: number; extraRate: number }
 const fromApi = (i: ApiInvoice): Row => ({
   date: new Date(i.issuedOn).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
   id: i.number,
+  key: i.id,
   members: i.seats,
   extraHours: i.extraHours,
   extraMonth: new Date(i.period).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' }),
@@ -87,12 +91,12 @@ export function Billing() {
     void store
       .dialog({
         title: `Invoice ${inv.id}`,
-        text: bq.data ? `Issued ${inv.date} to ${billName || 'you'} · ${inv.status === 'paid' ? 'paid' : 'not charged: payments aren\u2019t connected yet'}` : `Issued ${inv.date} to ${billName || 'you'} · paid with Visa ending 4242`,
+        text: bq.data ? `Issued ${inv.date} to ${billName || 'you'} · ${inv.status === 'paid' ? 'paid' : 'not paid yet'}` : `Issued ${inv.date} to ${billName || 'you'} · paid with Visa ending 4242`,
         body: (
           <div className={s.inv}>
             <div className={s.ln}>
               <span>
-                Team plan, monthly · {inv.members} members × ${inv.seatPrice}
+                {base > 0 ? `Plan · ${inv.members} × $${inv.seatPrice}` : 'Plan, paid separately'}
               </span>
               <span className="mono">${base.toFixed(2)}</span>
             </div>
@@ -115,53 +119,25 @@ export function Billing() {
           </div>
         ),
         actions: [
-          ['Print', 'print'],
+          ['Save as PDF', 'print'],
           ['Close', 'cancel', 'pri'],
         ],
       })
-      .then((r) => r === 'print' && print())
+      .then((r) => {
+        if (r !== 'print') return
+        const ok = printInvoice({
+          number: inv.id, date: inv.date, period: inv.extraMonth ?? '', to: [billName, billMail, billTax, billCountry], paid: inv.status === 'paid', total: `$${total.toFixed(2)}`,
+          lines: [...(base > 0 ? [[`Plan · ${inv.members} × $${inv.seatPrice}`, `$${base.toFixed(2)}`] as [string, string]] : []), ...(extra > 0 ? [[`Extra workspace hours in ${inv.extraMonth} · ${inv.extraHours} × $${inv.extraRate.toFixed(2)}`, `$${extra.toFixed(2)}`] as [string, string]] : [])],
+        })
+        if (!ok) store.toast('Your browser blocked the window. Allow pop-ups for this page and try again.')
+      })
   }
 
   return (
-    <Sec id="billing" desc="You pay us for the agent and the private workspaces it works in. Model costs go straight to your providers on your own keys.">
-      <div className={s.blk}>
-        <h2>Payment method</h2>
-        <div className={s.card}>
-          <div className={s.row}>
-            <span className={s.cardvis} aria-hidden />
-            <div className={s.rl}>
-              {import.meta.env.DEV ? (
-                <>
-                  <b>Visa ending 4242</b>
-                  <small>Expires 08/28 · charged on the 1st of each month</small>
-                </>
-              ) : (
-                <>
-                  <b>No card on file</b>
-                  <small>Payments aren{'\u2019'}t connected yet, so nothing is charged.</small>
-                </>
-              )}
-            </div>
-            <div className={s.rc}>
-              <button
-                type="button"
-                className={cx(s.btn, s.sm)}
-                onClick={() =>
-                  void store.dialog({
-                    title: 'Update payment method',
-                    text: "Card details are entered on our payment processor's secure page, never in this app. You'll come back here when you're done.",
-                    actions: [
-                      ['Not now', 'cancel'],
-                      ['Continue to secure page', 'cancel', 'pri'],
-                    ],
-                  })
-                }
-              >
-                Update
-              </button>
-            </div>
-          </div>
-        </div>
+    <Sec id="billing" desc="You pay us for the agent and the private workspaces it works in. Your own model keys are billed by their providers.">
+      <div className={cx(s.blk, 'kit')} style={{ background: 'none' }}>
+        <h2>Plan and payment</h2>
+        {store.wsId && <Payment ws={store.wsId} team={false} owner={store.current?.role === 'owner'} members={1} toast={store.toast} />}
       </div>
       <div className={s.blk}>
         <h2>Billing details</h2>
@@ -216,7 +192,7 @@ export function Billing() {
               {!ROWS.length && (
                 <tr>
                   <td colSpan={5} style={{ color: 'var(--faint)' }}>
-                    No invoices yet. The first one is drafted at the start of next month.
+                    No invoices yet. One is made only for a month with extra hours.
                   </td>
                 </tr>
               )}
@@ -228,10 +204,15 @@ export function Billing() {
                   <td className={s['hide-s']}>
                     <span className={cx(s.tag, inv.status === 'paid' && s.ok)}>
                       <i />
-                      {inv.status === 'paid' ? 'Paid' : 'Not charged'}
+                      {inv.status === 'paid' ? 'Paid' : 'Not paid'}
                     </span>
                   </td>
                   <td style={{ textAlign: 'right' }}>
+                    {inv.key && inv.status === 'issued' && inv.total > 0 && store.wsId && (
+                      <button type="button" className={cx(s.btn, s.sm, s.pri)} style={{ marginRight: 6 }} onClick={() => void payInvoice(store.wsId!, inv.key!).catch((e: unknown) => store.toast(errText(e)))}>
+                        Pay
+                      </button>
+                    )}
                     <button type="button" className={cx(s.btn, s.sm)} onClick={() => viewInvoice(i)}>
                       View
                     </button>

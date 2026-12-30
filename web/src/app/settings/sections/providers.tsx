@@ -5,7 +5,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type FormEvent } from 'react'
 import { apiFetch } from '@/lib/api'
-import { providersQuery } from '@/lib/queries'
+import { providersQuery, type ProvidersResponse } from '@/lib/queries'
+import { Link } from '@tanstack/react-router'
 import { providerCatalog, type ProviderMeta } from '@/components/settings/provider-catalog'
 import s from '../settings.module.css'
 import { cx, Sec, useStore } from '../store'
@@ -21,6 +22,7 @@ export interface Profile {
   updatedAt: string
 }
 export interface ProviderState {
+  lovecode?: ProvidersResponse['lovecode']
   providers?: ProviderMeta[]
   profiles: Profile[]
   defaultModel: string
@@ -65,6 +67,12 @@ export function Providers() {
     return [...list.filter((r) => r.profile), ...list.filter((r) => !r.profile)]
   }, [state])
   const connected = rows.filter((r) => r.profile)
+  const ours = state?.lovecode?.models ?? []
+  const open = ours.filter((m) => !m.locked).map((m) => m.id.slice('lovecode/'.length))
+  // lovecode's own models are one more place to think with.
+  const routes: Row[] = open.length
+    ? [{ id: 'lovecode', name: 'lovecode models', desc: '', profile: { profileId: 'lovecode', provider: 'lovecode', models: open, defaultModel: state?.lovecode?.defaultModel ?? null, updatedAt: '' } }, ...connected]
+    : connected
   const defaultModel = state?.defaultModel ?? ''
   const defaultProvider = defaultModel.split('/')[0] ?? ''
 
@@ -90,10 +98,10 @@ export function Providers() {
   }
 
   const disconnect = async (row: Row) => {
-    if (connected.length <= 1) return store.toast('Keep at least one provider connected')
+    if (connected.length <= 1 && !open.length) return store.toast('Keep at least one provider connected')
     const r = await store.dialog({
       title: `Disconnect ${row.name}?`,
-      text: 'Its key is deleted. Anything using it moves to your first connected provider.',
+      text: open.length ? 'Its key is deleted. Anything using it moves to another provider or to lovecode’s own models.' : 'Its key is deleted. Anything using it moves to your first connected provider.',
       actions: [
         ['Cancel', 'cancel'],
         ['Disconnect', 'ok', 'redfill'],
@@ -121,8 +129,42 @@ export function Providers() {
   const shown = rows.filter((r) => r.name.toLowerCase().includes(q))
 
   return (
-    <Sec id="providers" desc="Bring your own keys. You pay the provider directly, with no markup from us.">
-      <RoutingMap connected={connected} defaultModel={defaultModel} setDefault={setDefault} />
+    <Sec id="providers" desc="Use the models lovecode includes, or bring your own keys. With your own key you pay the provider directly, with no markup from us.">
+      {ours.length > 0 && (
+        <div className={s.blk}>
+          <h2>lovecode models</h2>
+          <div className={s.card}>
+            {ours.map((m) => (
+              <div key={m.id} className={s.row}>
+                <div className={s.rl}>
+                  <b>{m.name}</b>
+                  {m.description && <small>{m.description}</small>}
+                </div>
+                <div className={s.rc}>
+                  {m.locked ? (
+                    <Link className={cx(s.btn, s.sm)} to="/settings" search={{ section: 'billing' }}>
+                      Needs {m.minPlan === 'team' ? 'Team' : 'Pro'}
+                    </Link>
+                  ) : defaultModel === m.id ? (
+                    <span className={cx(s.tag, s.ok)}>
+                      <i />
+                      Default
+                    </span>
+                  ) : (
+                    <button type="button" className={cx(s.btn, s.sm)} onClick={() => void setDefault(m.id).then(() => store.toast(`New tasks use ${m.name}`), (e: unknown) => store.toast(errText(e)))}>
+                      Make default
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+            <div className={s.cfoot}>
+              <small>Included in your plan, no key needed. {state?.lovecode?.usedPercent ?? 0}% of this month’s use is gone.</small>
+            </div>
+          </div>
+        </div>
+      )}
+      <RoutingMap connected={routes} defaultModel={defaultModel} setDefault={setDefault} />
       <div className={s.blk}>
         <h2>
           Providers<span className={s.sp} />

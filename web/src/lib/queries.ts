@@ -63,8 +63,18 @@ export interface ProviderProfile {
   updatedAt: string
 }
 
+/** A model lovecode itself offers; `locked` when the plan doesn't have it. */
+export interface OurModel {
+  id: string
+  name: string
+  description: string
+  minPlan: 'free' | 'pro' | 'team'
+  locked: boolean
+}
+
 export interface ProvidersResponse {
   profiles: ProviderProfile[]
+  lovecode?: { models: OurModel[]; defaultModel: string | null; usedPercent?: number }
   defaultModel: string
 }
 
@@ -88,6 +98,20 @@ export const githubReposQuery = {
   // repositorySelection: what was chosen on GitHub's install page ("all" or "selected").
   queryFn: () => api<{ repos: GithubRepo[]; repositorySelection?: 'all' | 'selected' | null }>('/integrations/github/repos'),
   staleTime: 5 * 60_000,
+}
+
+export interface Me {
+  id: string
+  email: string
+  role?: 'user' | 'admin'
+  email_verified?: boolean
+  onboarded?: boolean
+}
+/** The signed-in account. Settings › Account reads the same one, so the shape is the server's whole answer. */
+export const meQuery = {
+  queryKey: ['me'] as const,
+  queryFn: () => api<Me>('/auth/me'),
+  staleTime: 60_000,
 }
 
 export const githubBranchesQuery = (repo: string) => ({

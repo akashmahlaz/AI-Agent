@@ -8,9 +8,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { useMutation, useQueries, useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
-import { api, clearSession, getUser } from '@/lib/api'
+import { api, getUser, signOut } from '@/lib/api'
 import { splitDiff } from '@/lib/diff'
-import { conversationQuery, conversationsQuery, runsQuery, type Conversation, type ConversationDetail, type RunLog } from '@/lib/queries'
+import { conversationQuery, conversationsQuery, meQuery, runsQuery, type Conversation, type ConversationDetail, type RunLog } from '@/lib/queries'
 import { ago } from '@/lib/time'
 import { findPr, type PrInfo } from './reply'
 import { changesQuery, type Changes } from './review-panel'
@@ -275,6 +275,7 @@ function Me({ line }: { line: string }) {
       document.removeEventListener('keydown', onKey, true)
     }
   }, [open, close])
+  const admin = useQuery(meQuery).data?.role === 'admin'
   return (
     <div className="me" ref={ref}>
       <button ref={btn} type="button" className="who-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
@@ -295,6 +296,12 @@ function Me({ line }: { line: string }) {
             <Ic.Gear />
             <span>Settings</span>
           </Link>
+          {admin && (
+            <Link to="/console" className="opt" role="menuitem" onClick={close}>
+              <Ic.Grid />
+              <span>Console</span>
+            </Link>
+          )}
           <Link to="/activity" className="opt" role="menuitem" onClick={close}>
             <Ic.Pulse />
             <span>Activity</span>
@@ -313,12 +320,7 @@ function Me({ line }: { line: string }) {
             type="button"
             className="opt"
             role="menuitem"
-            onClick={() => {
-              clearSession()
-              // A full reload drops every cache from memory, so the next
-              // account never sees this one's tasks.
-              location.replace('/login')
-            }}
+            onClick={() => void signOut()}
           >
             <Ic.SignOut />
             <span>Sign out</span>

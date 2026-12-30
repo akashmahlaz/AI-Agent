@@ -142,7 +142,7 @@ export function Plans({ yearly }: { yearly: boolean }) {
             <circle cx="5.5" cy="10.5" r="3" />
             <path d="M7.7 8.3L14 2M11.5 4.5l1.5 1.5" />
           </svg>
-          Every plan runs on your own model keys. Your provider bills you for model usage, we never add a markup.
+          Every plan includes some use of our own models. Bring your own keys too: your provider bills you, and we never add a markup.
         </p>
       </div>
     </>

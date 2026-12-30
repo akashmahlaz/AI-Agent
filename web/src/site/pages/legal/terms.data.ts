@@ -8,7 +8,7 @@ export const terms: LegalDoc = {
   short: [
     ['You own your code, and you own what the agents write for you.'],
     ['Agents can make mistakes. Nothing reaches your repository until you open the pull request, and what you merge is your decision.'],
-    ["You bring your own model keys. Your use of each model provider is also covered by that provider's terms."],
+    ["You can use the models included in your plan or bring your own keys. Your use of each model is also covered by its provider's terms."],
     ['Paid plans renew until you cancel. You can cancel at any time, effective at the end of the billing period.'],
     ['Use the service lawfully and within our ', { to: '/acceptable-use', t: ['Acceptable Use Policy'] }, '.'],
   ],
@@ -139,12 +139,12 @@ export const terms: LegalDoc = {
       blocks: [
         {
           p: [
-            'The service works with model providers you choose. You add your own API keys for those providers. Your use of each provider is also governed by your agreement with that provider, including its pricing, usage policies and data terms.',
+            'You can use the models included in your plan, up to its monthly allowance, or add your own API keys for providers you choose. When you use your own key, your use is also governed by your agreement with that provider, including its pricing, usage policies and data terms.',
           ],
         },
         {
           p: [
-            "Charges for model usage are billed to you by the provider under your key. We are not responsible for a provider's availability, output, pricing or practices. You can remove a key at any time in your settings, which stops all further use of it by the service.",
+            "Usage under your own key is billed to you by the provider. The included models may change, and we will not charge you beyond your plan for using them. We are not responsible for a provider's availability, output, pricing or practices. You can remove a key at any time in your settings, which stops all further use of it by the service.",
           ],
         },
         { p: ['We store your keys encrypted and use them only to make requests that you or your agents initiate.'] },
@@ -199,7 +199,7 @@ export const terms: LegalDoc = {
         },
         {
           p: [
-            'Paid plans are billed in advance, monthly or yearly, and renew automatically for the same period until cancelled. You can cancel at any time in your settings. Cancellation takes effect at the end of the current billing period, and you keep access until then.',
+            'Paid plans are billed in advance, monthly or yearly, and renew automatically for the same period until cancelled. Payments are taken by PayPal. A coupon lowers the price for the time it states; after that the plan renews at the normal price unless you cancel. You can cancel at any time in your settings. Cancellation takes effect at the end of the current billing period, and you keep access until then.',
           ],
         },
         {

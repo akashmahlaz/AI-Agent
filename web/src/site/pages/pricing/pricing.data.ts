@@ -28,7 +28,7 @@ export const PLANS: readonly Plan[] = [
     cta: { label: 'Start for free', to: '/signup', ghost: true },
     team: ['P', 'C'],
     teamLabel: 'The whole agent, on every plan',
-    features: ['1 task at a time', '20 workspace hours a month', 'Public and private repositories', '7 days of task history'],
+    features: ['1 task at a time', '20 workspace hours a month', 'Some use of our own models', 'Public and private repositories', '7 days of task history'],
   },
   {
     name: 'Pro',
@@ -41,7 +41,7 @@ export const PLANS: readonly Plan[] = [
     team: ['P', 'C', 'T', 'R'],
     teamLabel: 'Agents included: the full team',
     leadIn: 'Everything in Free, plus',
-    features: ['3 tasks in parallel', 'Agents of your own', '150 workspace hours a month', 'Phone and Mac apps', '30 days of task history'],
+    features: ['3 tasks in parallel', 'Agents of your own', '150 workspace hours a month', 'More use of our own models', '30 days of task history'],
   },
   {
     name: 'Team',
@@ -186,8 +186,8 @@ export const FAQ: readonly { q: string; a: string }[] = [
     a: "The time a task's private workspace is running, counted by the minute. A task runs in one workspace even when your own agents join, so it counts once. A typical task takes 10 to 20 minutes. Workspaces stop when a task is waiting for you, so idle time isn't counted.",
   },
   {
-    q: 'Why do I bring my own model keys?',
-    a: 'So you choose the provider, keep your existing agreement with them, and see exactly what you spend. We never resell model usage or add a markup. Add keys from the providers you already use, or point to your own compatible endpoint.',
+    q: 'Do I need my own model keys?',
+    a: 'No. Every plan includes some use of our own models each month, so you can start right away. For more, or for a model we don\'t offer, add keys from the providers you already use, or point to your own compatible endpoint. They bill you directly and we never add a markup.',
   },
   {
     q: 'What happens if we run out of hours?',
@@ -195,7 +195,7 @@ export const FAQ: readonly { q: string; a: string }[] = [
   },
   {
     q: 'Can I change plans or cancel?',
-    a: "Yes, any time from Settings. Upgrades start right away and are prorated. If you cancel, you keep your plan until the end of the period you've paid for, then move to Free. Your task history stays for the length your plan keeps it.",
+    a: "Yes, any time from Settings. A paid plan starts as soon as the payment goes through. If you cancel, you keep your plan until the end of the period you've paid for, then move to Free. Your task history stays for the length your plan keeps it.",
   },
   {
     q: 'Is there a trial for Team?',

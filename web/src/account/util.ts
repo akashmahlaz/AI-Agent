@@ -9,6 +9,6 @@ export const easyPassword = (v: string) =>
   '12345678901234567890'.includes(v)
 
 /** A safe in-app path from ?next=, or undefined. */
-export const safeNext = (next?: string) => (next && next.startsWith('/') && !next.startsWith('//') ? next : undefined)
+export const safeNext = (next?: string) => (next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\') ? next : undefined)
 
 export const reducedMotion = () => typeof window !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches

@@ -1,0 +1,16 @@
+/* The plan and its payment, in Settings and in a team's billing. */
+.pay { display: grid; gap: 10px; }
+.pay .buy { padding: 18px; display: grid; gap: 16px; }
+.pay .buy .pick { display: flex; gap: 14px 20px; align-items: end; flex-wrap: wrap; }
+.pay .buy .pick .inp { width: 110px; }
+.pay .buy .code { display: flex; gap: 8px; max-width: 360px; }
+.pay .buy .code .inp { text-transform: uppercase; }
+.pay .buy .code .inp::placeholder { text-transform: none; }
+.pay .sum { display: flex; align-items: center; gap: 16px; padding: 14px 18px; border-top: 1px solid var(--line); background: var(--bg); flex-wrap: wrap; }
+.pay .sum .tx { flex: 1 1 260px; }
+.pay .sum b { font: 500 20px/1.2 var(--sans); letter-spacing: -.02em; }
+.pay .sum s { color: var(--faint); margin-left: 6px; }
+.pay .sum small { display: block; color: var(--soft); font-size: 13px; margin-top: 2px; }
+.pay .hint { font-size: 13px; color: var(--soft); }
+.pay .bad { color: var(--del); font-size: 13px; }
+.pay .good { color: var(--add); font-size: 13px; }

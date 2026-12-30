@@ -6,6 +6,8 @@ import { KEY_MODES, MODES, NEEDS_URL, PROVIDERS, type KeyMode, type Mode } from 
 import { Radio, Step } from './parts'
 
 interface Props {
+  /** lovecode's own models the plan has; null while loading. */
+  included: string[] | null
   headingRef: Ref<HTMLHeadingElement>
   provRef: Ref<HTMLSelectElement>
   urlRef: Ref<HTMLInputElement>
@@ -26,6 +28,7 @@ interface Props {
   onMode: (v: Mode) => void
   onBack: () => void
   onNext: () => void
+  onLater: () => void
 }
 
 /**
@@ -33,12 +36,13 @@ interface Props {
  * POST /providers on Continue; the default mode is saved to preferences.
  */
 export function StepModels(p: Props) {
+  const none = p.included?.length === 0
   return (
-    <Step n={3} title="Choose what powers the team." headingRef={p.headingRef} sub="Start with the included models, or bring a key from the provider you already pay. You can mix both later in Settings.">
+    <Step n={3} title="Choose what powers the team." headingRef={p.headingRef} sub={none ? 'Bring a key from the provider you already pay. You can add more in Settings.' : 'Start with the included models, or bring a key from the provider you already pay. You can mix both later in Settings.'}>
       <div className="block">
         <div className="opts" role="radiogroup" aria-label="Models">
-          {KEY_MODES.map((o) => (
-            <Radio key={o.value} name="km" value={o.value} checked={p.km === o.value} onChange={() => p.onKm(o.value)} title={o.title} note={o.note} rec={o.rec} />
+          {KEY_MODES.filter((o) => !(none && o.value === 'included')).map((o) => (
+            <Radio key={o.value} name="km" value={o.value} checked={p.km === o.value} onChange={() => p.onKm(o.value)} title={o.title} note={o.value === 'included' && p.included?.length ? `${p.included.slice(0, 3).join(', ')}${p.included.length > 3 ? ' and more' : ''}. No key needed.` : o.note} rec={o.rec} />
           ))}
         </div>
         <div className={p.km === 'own' ? 'keybox on' : 'keybox'}>
@@ -116,7 +120,12 @@ export function StepModels(p: Props) {
         <button className="btn ghost" type="button" onClick={p.onBack}>
           Back
         </button>
-        <button className="btn next" type="button" onClick={p.onNext}>
+        {none && (
+          <button className="btn ghost next" type="button" onClick={p.onLater}>
+            Add a key later
+          </button>
+        )}
+        <button className={none ? 'btn' : 'btn next'} type="button" onClick={p.onNext}>
           Continue
         </button>
       </div>

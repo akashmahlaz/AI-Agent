@@ -5,7 +5,7 @@ import { AccountPage, AuBar } from './au-bar'
 import { CodeBoxes } from './code-boxes'
 import { useCountdown, useToast } from './toast'
 import { reducedMotion } from './util'
-import { api, ApiError, getToken, post } from '@/lib/api'
+import { api, ApiError, getToken, post, signOut } from '@/lib/api'
 import './verify.css'
 
 /**
@@ -93,7 +93,7 @@ export function VerifyPage() {
       bar={
         <AuBar plain>
           <span className="alt">
-            Wrong email? <Link to="/signup">Change it</Link>
+            Wrong email? <button type="button" onClick={() => void signOut('/signup')}>Change it</button>
           </span>
         </AuBar>
       }
@@ -107,7 +107,7 @@ export function VerifyPage() {
               <small>now</small>
             </b>
             <p>
-              Your sign-in code is <span className="dots">••• •••</span>
+              Your code is <span className="dots">••• •••</span>
             </p>
           </div>
         </div>
@@ -128,7 +128,7 @@ export function VerifyPage() {
               {left > 0 ? `Resend code in 0:${String(left).padStart(2, '0')}` : 'Resend code'}
             </button>
           </span>
-          <Link to="/signup">Use a different email</Link>
+          <Link to="/onboarding">Do this later</Link>
         </div>
         <p className="tip">
           Tip: paste the whole code with <kbd>⌘V</kbd> or <kbd>Ctrl V</kbd>

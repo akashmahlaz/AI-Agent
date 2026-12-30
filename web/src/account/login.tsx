@@ -1,7 +1,7 @@
 import { Logo } from '@/components/logo'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { ApiError, login } from '@/lib/api'
+import { ApiError, landing, login } from '@/lib/api'
 import { NAME } from '@/lib/brand'
 import { passkeyAutofill } from '@/lib/passkey'
 import { AccountPage, AuBar } from './au-bar'
@@ -42,6 +42,11 @@ export function LoginPage({ next, github, google }: { next?: string; github?: st
   const pwRef = useRef<HTMLInputElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
+  const enter = async () => {
+    const began = Date.now()
+    const href = await landing(safeNext(next))
+    timer.current = setTimeout(() => void navigate({ href, replace: true }), Math.max(0, (reducedMotion() ? 200 : 1000) - (Date.now() - began)))
+  }
   // This device's passkeys show in the email field's suggestions; picking
   // one signs in with no password.
   useEffect(() => {
@@ -50,13 +55,13 @@ export function LoginPage({ next, github, google }: { next?: string; github?: st
       .then((auth) => {
         if (!auth || ac.signal.aborted) return
         setEntering(true)
-        timer.current = setTimeout(() => void navigate({ to: safeNext(next) ?? '/chat', replace: true }), reducedMotion() ? 200 : 1000)
+        void enter()
       })
       .catch((err: unknown) => {
         if (!ac.signal.aborted) setErrs({ email: err instanceof Error && err.message ? err.message : 'That passkey didn’t work. Sign in with your password.' })
       })
     return () => ac.abort()
-  }, [navigate, next])
+  }, [navigate, next]) // eslint-disable-line react-hooks/exhaustive-deps
   const note = (github ? GITHUB_NOTES[github] : undefined) ?? (google ? GOOGLE_NOTES[google] : undefined)
 
   const submit = async (e: FormEvent) => {
@@ -97,7 +102,7 @@ export function LoginPage({ next, github, google }: { next?: string; github?: st
       return
     }
     setEntering(true)
-    timer.current = setTimeout(() => void navigate({ to: safeNext(next) ?? '/chat', replace: true }), reducedMotion() ? 200 : 1000)
+    void enter()
   }
 
   return (

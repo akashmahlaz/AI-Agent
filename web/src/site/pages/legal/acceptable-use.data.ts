@@ -125,7 +125,7 @@ export const acceptableUse: LegalDoc = {
       blocks: [
         {
           p: [
-            "When agents use a model through your key, that provider's usage policies also apply. You are responsible for following them. If they are stricter than this policy on a point, follow theirs.",
+            "When agents use a model, through your key or as part of your plan, its provider's usage policies also apply. You are responsible for following them. If they are stricter than this policy on a point, follow theirs.",
           ],
         },
       ],

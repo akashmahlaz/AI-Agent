@@ -23,7 +23,7 @@ const MORE: { q: string; a: ReactNode }[] = [
   },
   {
     q: 'How can we pay?',
-    a: "All major cards on every plan. Team plans billed yearly and Enterprise can also pay by invoice. Prices are in US dollars and don't include sales tax or VAT, which is added at checkout where it applies.",
+    a: "With PayPal, from your balance or a card. Enterprise can also pay by invoice. Prices are in US dollars. Have a coupon? Enter it in Settings, under Billing, when you choose a plan.",
   },
 ]
 

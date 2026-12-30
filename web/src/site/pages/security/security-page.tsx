@@ -176,8 +176,8 @@ export function SecurityPage() {
 
           <Sec id="models" n="07" title="Your code and models">
             <p className="lede">
-              You choose the model providers and bring your own keys. Your code is sent to the provider you choose, under your agreement with them, only as
-              needed to do the task.
+              You choose the model: one included in your plan, or one from a provider whose key you add. Your code is sent only to that model's provider, and
+              only as needed to do the task.
             </p>
             <SpecGrid items={MODELS} />
           </Sec>

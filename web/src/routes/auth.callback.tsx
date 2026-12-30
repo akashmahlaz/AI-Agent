@@ -1,5 +1,5 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
-import { api, saveSession } from '@/lib/api'
+import { api, landing, saveSession } from '@/lib/api'
 
 // The Rust OAuth callback redirects here with the session in the URL.
 // Store it, then replace the URL so the token doesn't stay in history.
@@ -27,6 +27,6 @@ export const Route = createFileRoute('/auth/callback')({
     // Company sign-in from an invite comes back to the invite to join.
     const next = params.get('next')
     if (next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')) throw redirect({ href: next, replace: true })
-    throw redirect({ to: '/chat', replace: true })
+    throw redirect({ href: await landing(), replace: true })
   },
 })

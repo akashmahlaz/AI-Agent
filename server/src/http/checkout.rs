@@ -461,7 +461,7 @@ pub async fn gift_seats(db: &sqlx::PgPool, ws: Uuid) -> AppResult<Option<i64>> {
 
 /// How the workspace pays, for the billing pages.
 pub async fn status(state: &AppState, ws: Uuid) -> AppResult<Value> {
-    let w = sqlx::query("select plan, plan_until from workspaces where id = $1").bind(ws).fetch_one(&state.db).await?;
+    let w = sqlx::query("select plan, plan_until, trial_ends_at from workspaces where id = $1").bind(ws).fetch_one(&state.db).await?;
     let sub = sqlx::query(
         "select s.plan, s.period, s.seats, s.unit_cents, s.coupon_cents, s.status, s.paid_until, c.code from plan_subscriptions s left join coupons c on c.id = s.coupon_id
           where s.workspace_id = $1 and s.status <> 'pending' order by s.created_at desc limit 1",
@@ -475,6 +475,8 @@ pub async fn status(state: &AppState, ws: Uuid) -> AppResult<Value> {
     let mut out = json!({
         "status": if on { "none" } else { "not_set_up" },
         "note": if on { "" } else { "Payments aren't connected yet. Nothing is charged." },
+        "current": plan,
+        "trialEndsAt": w.try_get::<Option<DateTime<Utc>>, _>("trial_ends_at")?,
         "testMoney": paypal::get().is_some_and(|p| p.env != "live"),
         "planUntil": w.try_get::<Option<DateTime<Utc>>, _>("plan_until")?,
         "gift": gift.filter(|_| matches!(plan.as_str(), "pro" | "team")),

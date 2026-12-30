@@ -11,8 +11,6 @@
 .site main.pg-legal .lhead .lead{margin-top:16px;max-width:36em}
 .site main.pg-legal .meta{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:24px;font-size:14px;color:var(--soft)}
 .site main.pg-legal .meta b{font-weight:500;color:var(--ink)}
-.site main.pg-legal .draft{display:inline-flex;align-items:center;gap:10px;margin-top:24px;padding:10px 14px;border-radius:12px;background:#fff8e6;border:1px solid #f6e2a8;color:#6b4e00;font-size:14px}
-.site main.pg-legal .draft svg{flex:none}
 .site main.pg-legal .docs{display:flex;gap:6px;flex-wrap:wrap;margin-top:30px}
 .site main.pg-legal .docs a{height:34px;padding:0 14px;border-radius:999px;display:inline-flex;align-items:center;font-size:14px;color:var(--soft);background:#ffffff99;border:1px solid #ffffffd9;backdrop-filter:blur(8px)}
 .site main.pg-legal .docs a:hover{color:var(--ink);background:#fff}
@@ -97,7 +95,6 @@
   .site main.pg-legal .next{grid-template-columns:minmax(0,1fr)}
   .site main.pg-legal .next a:last-child{text-align:left}
   .site main.pg-legal .end{padding:20px}
-  .site main.pg-legal .draft{display:flex}
 }
 @media print{
   .site .site-header,.site .site-footer,.site main.pg-legal .toc,.site main.pg-legal .mtoc,.site main.pg-legal .docs,.site main.pg-legal .end,.site main.pg-legal .next{display:none!important}

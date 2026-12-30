@@ -1,0 +1,55 @@
+// The console's data (server/src/http/console.rs, /platform/…). Only people
+// whose account has the role "admin" get an answer; anyone else gets a 404.
+import { api, apiFetch, post } from '@/lib/api'
+
+export interface Overview {
+  users: number; newUsers: number; activeUsers: number; teams: number; paying: number; mrrCents: number; takenCents: number
+  tasksToday: number; failedToday: number; running: number; modelCostMicros: number; openTickets: number
+  days: { day: string; users: number; tasks: number }[]
+  checks: { name: string; ok: boolean; say: string }[]
+}
+export interface Person {
+  id: string; email: string; name: string | null; role: 'user' | 'admin'; joinedAt: string; activeAt: string | null; verified: boolean
+  suspendedAt: string | null; suspendedReason: string | null; workspaceId: string | null; plan: string | null; planUntil: string | null
+  tasks: number; costMicros: number; teams: number
+}
+export interface Team {
+  id: string; name: string; slug: string | null; plan: string; planUntil: string | null; trialEndsAt: string | null; createdAt: string
+  company: boolean; members: number; owner: string | null; tasks: number; pays: boolean
+}
+export interface Coupon {
+  id: string; code: string; kind: 'free' | 'percent'; percent: number | null; months: number | null; plan: 'pro' | 'team' | null
+  maxUses: number | null; maxSeats: number; expiresAt: string | null; active: boolean; note: string; createdAt: string; used: number
+  people: { email: string; at: string }[]
+}
+export interface Payment {
+  id: string; cents: number; currency: string; status: string; at: string; workspace: string | null; email: string | null; plan: string | null; invoice: string | null; test: boolean
+}
+export interface Subscription {
+  id: string | null; plan: string; period: string; seats: number; unitCents: number; couponCents: number | null; status: string; test: boolean
+  paidUntil: string | null; startedAt: string; workspace: string | null; email: string | null; coupon: string | null
+}
+export type ApiStyle = 'openai' | 'responses' | 'anthropic'
+export interface Provider {
+  id: string; name: string; baseUrl: string; apiStyle: ApiStyle; authHeader: string | null; hasKey: boolean; enabled: boolean
+}
+export interface Model {
+  id: string; providerId: string; slug: string; model: string; name: string; description: string; minPlan: 'free' | 'pro' | 'team'
+  priceIn: number; priceOut: number; priceCached: number | null; contextTokens: number | null; enabled: boolean; isDefault: boolean; sort: number
+  requests: number; costMicros: number
+}
+export interface Models { providers: Provider[]; models: Model[]; allowance: { free: number; pro: number; team: number } }
+export interface Listed { id: string; name: string | null; context: number | null; priceIn: number | null; priceOut: number | null; priceCached: number | null }
+export interface Change { id: string; what: string; at: string; target: string | null; after: Record<string, unknown> | null; who: string | null }
+
+export const put = <T>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body: JSON.stringify(body) })
+export const drop = (path: string) => api<unknown>(path, { method: 'DELETE' })
+export { api, apiFetch, post }
+
+export const say = (e: unknown) => (e instanceof Error && e.message ? e.message : 'That didn’t work. Try again.')
+export const usd = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100)
+/** Model costs come in millionths of a dollar. */
+export const cost = (micros: number) => (micros === 0 ? '$0' : micros < 10_000 ? '<$0.01' : usd(Math.round(micros / 10_000)))
+export const day = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+export const when = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+export const PLAN: Record<string, string> = { free: 'Free', pro: 'Pro', trial: 'Trial', team: 'Team', enterprise: 'Enterprise' }

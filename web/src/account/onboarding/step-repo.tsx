@@ -36,11 +36,15 @@ interface Props {
   canContinue: boolean
   onBack: () => void
   onNext: () => void
+  /** Loads the list again after it failed. */
+  onRetry: () => void
+  /** Goes on without a repository. */
+  onNone: () => void
 }
 
 /** Step 2: pick a repository the app can see, and the branch the team works on. */
 export function StepRepo(p: Props) {
-  const list = p.repos ? p.repos.filter((r) => repoName(r).toLowerCase().includes(p.find.trim().toLowerCase())) : []
+  const list = p.repos ? p.repos.filter((r) => r.full_name.toLowerCase().includes(p.find.trim().toLowerCase())) : []
   const buttons = useRef<(HTMLButtonElement | null)[]>([])
   // Up and down move between repositories, as in a radio group.
   const onKeyDown = (e: KeyboardEvent) => {
@@ -58,13 +62,18 @@ export function StepRepo(p: Props) {
       <div className="block">
         <div className="find">
           <Search />
-          <input className="input" value={p.find} onChange={(e) => p.onFind(e.target.value)} placeholder="Find a repository" aria-label="Find a repository" autoComplete="off" />
+          <input className="input" value={p.find} onChange={(e) => p.onFind(e.target.value)} placeholder="Find a repository" aria-label="Find a repository" autoComplete="off" spellCheck={false} />
+          {!!p.repos?.length && <span className="n">{p.find.trim() ? `${list.length} of ${p.repos.length}` : p.repos.length}</span>}
         </div>
         <div className="repos" role="radiogroup" aria-label="Repositories" onKeyDown={onKeyDown}>
           {p.repos === undefined ? (
-            <div className="none">Loading your repositories…</div>
+            <div className="none" role="status">Loading your repositories…</div>
           ) : p.repos === null ? (
-            <div className="none">Couldn't load your repositories. Try again in a moment.</div>
+            <div className="none">Couldn't load your repositories.{' '}
+              <button type="button" className="ulink" onClick={p.onRetry}>
+                Try again
+              </button>
+            </div>
           ) : list.length === 0 ? (
             <div className="none">
               {p.repos.length === 0 ? "The app can't see any repositories yet. " : `No repository called “${p.find}”. `}
@@ -92,7 +101,7 @@ export function StepRepo(p: Props) {
                   </b>
                   <small>
                     <i style={{ background: langColor(r.language, i) }} />
-                    {[r.language ?? r.full_name.split('/')[0], updatedAgo(r.pushed_at ?? r.updated_at)].filter(Boolean).join(' · ')}
+                    {[r.full_name.split('/')[0], r.language, updatedAgo(r.pushed_at ?? r.updated_at)].filter(Boolean).join(' · ')}
                   </small>
                 </span>
                 <Check className="ck" stroke={2.2} />
@@ -172,7 +181,10 @@ export function StepRepo(p: Props) {
         <button className="btn ghost" type="button" onClick={p.onBack}>
           Back
         </button>
-        <button className="btn next" type="button" disabled={!p.canContinue} onClick={p.onNext}>
+        <button className="btn ghost next" type="button" onClick={p.onNone}>
+          No repository
+        </button>
+        <button className="btn" type="button" disabled={!p.canContinue} onClick={p.onNext}>
           Continue
         </button>
       </div>

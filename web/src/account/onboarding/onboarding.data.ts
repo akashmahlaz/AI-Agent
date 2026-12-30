@@ -48,6 +48,9 @@ export type Mode = (typeof MODES)[number]['value']
 /** Starting points while the repository's own ideas load (GET /integrations/github/profile), or if it can't be read. */
 export const IDEAS = ['Fix a flaky test', 'Write tests for the code with none', 'Find slow database queries', 'Add a health check endpoint']
 
+/** Starting points with no repository: something new. */
+export const NEW_IDEAS = ['A landing page for my shop', 'A to-do app with sign-in', 'A dashboard from a CSV file', 'A small API with tests']
+
 /** Dots for repositories whose language isn't known. */
 export const DOTS = ['#3178c6', '#00add8', '#dea584', '#663399', '#2d8a52']
 

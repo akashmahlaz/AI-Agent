@@ -394,12 +394,12 @@ export function RunStateCard({ conversationId, busy, wait, onRun }: { conversati
         <StateCard
           ok={!!card.resolved}
           badge={card.resolved ? <Badge tone="ok" icon={<Icon n="check" />} /> : <Badge tone="warn" icon={<Icon n="key" />} />}
-          title={card.resolved ? 'The agents are working again' : card.cause === 'credit' ? 'Your provider is out of credit' : "Your provider isn't answering"}
+          title={card.resolved ? 'The agents are working again' : card.cause === 'credit' ? 'The model has no credit left' : "Your provider isn't answering"}
           cause={
             card.resolved
               ? 'The provider answered again and the run carried on from where it stopped.'
               : card.cause === 'credit'
-                ? `Your provider key answered that the balance is used up at ${clockAt(card.at)}. Add credit or switch keys, then retry; the work so far is kept.`
+                ? `The balance behind this model was used up at ${clockAt(card.at)}. Choose another model, add credit or move to a bigger plan, then retry; the work so far is kept.`
                 : `The provider kept returning server errors, and retrying with growing gaps didn't help (at ${clockAt(card.at)}). Retry once it's answering again.`
           }
           foot={
@@ -409,7 +409,7 @@ export function RunStateCard({ conversationId, busy, wait, onRun }: { conversati
                 {retryButtons(false)}
                 <span className={s.sp} />
                 <Lnk to="/integrations" search={{ open: 'models' }}>
-                  {card.cause === 'credit' ? 'Add credit or change keys' : 'Check provider settings'}
+                  {card.cause === 'credit' ? 'Choose another model' : 'Check provider settings'}
                 </Lnk>
               </>
             )

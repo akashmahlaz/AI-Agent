@@ -126,7 +126,7 @@ export const dpa: LegalDoc = {
             'We impose data protection terms on each subprocessor that are at least as protective as this DPA, and we remain responsible for their performance.',
           ],
         },
-        { p: ['Model providers you configure with your own keys are engaged by you, under your agreement with them. They are not our subprocessors.'] },
+        { p: ['Model providers you configure with your own keys are engaged by you, under your agreement with them. They are not our subprocessors. The providers behind the models included in your plan are.'] },
       ],
     },
     {
@@ -326,7 +326,8 @@ export const dpa: LegalDoc = {
                 ['European Union or United States, as chosen by the customer'],
               ],
               [['Email delivery provider'], ['Sending sign-in links and service notifications'], ['United States']],
-              [['Payment processor'], ['Processing subscription payments'], ['United States and European Union']],
+              [['Providers of the included models'], ['Running the models included in a plan, when a task uses them'], ['Depends on the model']],
+              [['PayPal'], ['Processing subscription payments'], ['United States and European Union']],
               [['Customer support platform'], ['Handling support conversations'], ['United States']],
               [['Error monitoring service'], ['Diagnosing application errors, with task content excluded'], ['European Union']],
             ],

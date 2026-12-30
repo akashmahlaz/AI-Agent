@@ -1,0 +1,61 @@
+/* The console: lovecode's own admin pages. Controls come from ui-kit/kit.css. */
+.cs .set-nav .ct { margin-left: auto; }
+.cs-sk { height: 14px; display: block; }
+.cs .wrap { display: flex; flex-direction: column; gap: 22px; }
+.cs .wrap .phead { margin-bottom: 4px; }
+.cs .scrollx { overflow-x: auto; }
+.cs .tbl td { white-space: nowrap; }
+.cs .tbl td.wide { white-space: normal; min-width: 200px; }
+.cs .tbl td small { display: block; color: var(--faint); font-size: 12.5px; }
+.cs .tbl td .btn + .btn { margin-left: 6px; }
+.cs .tbl th.num { font: inherit; }
+.cs .tbl .end { text-align: right; }
+/* What to do with a row stays in reach when the table is wider than the page. */
+.cs .tbl td.end { position: sticky; right: 0; background: linear-gradient(to right, transparent, var(--card) 12px); }
+.cs .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+.cs .bar .inp { flex: 1 1 220px; max-width: 360px; height: 34px; }
+.cs .bar small { margin-left: auto; color: var(--faint); }
+.cs .tiles { display: grid; grid-template-columns: repeat(4, 1fr); }
+.cs .tiles > div { padding: 18px; display: grid; gap: 4px; align-content: start; }
+.cs .tiles > div + div { border-left: 1px solid var(--line); }
+.cs .tiles span { color: var(--soft); font-size: 13px; }
+.cs .tiles b { font: 500 26px/1.15 var(--sans); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.cs .tiles small { color: var(--faint); font-size: 12.5px; }
+.cs .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.cs .plot { padding: 16px 18px 14px; position: relative; }
+.cs .plot h2 { font: 500 14.5px var(--sans); display: flex; justify-content: space-between; gap: 10px; }
+.cs .plot h2 small { color: var(--faint); font-weight: 400; font-size: 12.5px; }
+.cs .plot .cols { display: flex; align-items: flex-end; gap: 2px; height: 120px; margin-top: 14px; border-bottom: 1px solid var(--line2); }
+.cs .plot .cols i { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.cs .plot .cols i::before { content: ""; width: 100%; max-width: 20px; margin: 0 auto; height: var(--h); background: var(--series); border-radius: 4px 4px 0 0; }
+.cs .plot .cols:hover i { opacity: .45; }
+.cs .plot .cols i:hover { opacity: 1; }
+.cs .plot .ax { display: flex; justify-content: space-between; color: var(--faint); font-size: 12px; margin-top: 6px; }
+.cs .checks .row { align-items: flex-start; }
+.cs .checks .tag { margin-top: 1px; min-width: 78px; }
+.cs code.code { font: 500 13px var(--mono); }
+.cs .off { opacity: .55; }
+.cs .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.cs .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
+.cs .made { display: flex; gap: 8px; align-items: center; padding: 14px 16px; border: 1px solid var(--line2); border-radius: 12px; }
+.cs .made code { flex: 1; font: 500 17px var(--mono); overflow-wrap: anywhere; }
+.cs .prov + .prov { border-top: 1px solid var(--line); }
+.cs .trysay { font-size: 12.5px; color: var(--soft); max-width: 340px; white-space: normal; }
+.cs .trysay.bad { color: var(--del); }
+.cs .models { max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.cs .models button { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 8px 12px; text-align: left; font-size: 13px; }
+.cs .models button + button { border-top: 1px solid var(--line); }
+.cs .models button:hover { background: var(--hover); }
+.cs .models small { color: var(--faint); white-space: nowrap; }
+@container (max-width: 860px) {
+  .cs .tbl .less { display: none; }
+}
+@container (max-width: 760px) {
+  .cs .tiles { grid-template-columns: 1fr 1fr; }
+  .cs .tiles > div:nth-child(3) { border-left: 0; }
+  .cs .tiles > div:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .cs .two { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .cs .grid2, .cs .grid3 { grid-template-columns: 1fr; }
+}

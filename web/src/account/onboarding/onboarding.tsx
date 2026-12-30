@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { api, post } from '@/lib/api'
-import { githubBranchesQuery, githubQuery, githubReposQuery, type GithubRepo } from '@/lib/queries'
+import { githubBranchesQuery, githubQuery, githubReposQuery, providersQuery, type GithubRepo } from '@/lib/queries'
 import { reasoningFor } from '@/lib/reasoning'
 import { createRun } from '@/lib/stream'
 import { AccountPage, AuBar } from '../au-bar'
@@ -142,6 +142,11 @@ export function OnboardingPage() {
 
   // 3. Models. A key is saved on Continue (POST /providers); the mode is the default for new tasks.
   const [km, setKm] = useState<KeyMode>('included')
+  const provs = useQuery(providersQuery)
+  const included = provs.data ? (provs.data.lovecode?.models ?? []).filter((m) => !m.locked).map((m) => m.name) : provs.isError ? [] : null
+  useEffect(() => {
+    if (included?.length === 0) setKm('own')
+  }, [included?.length])
   const [prov, setProv] = useState('')
   const [urlRaw, setUrl] = useState('')
   const [keyRaw, setApiKey] = useState('')
@@ -181,7 +186,7 @@ export function OnboardingPage() {
       firstKm.current = false
       return
     }
-    if (km === 'own') provRef.current?.focus()
+    if (km === 'own' && included?.length) provRef.current?.focus()
   }, [km])
   const next3 = async () => {
     if (saving) return
@@ -204,7 +209,11 @@ export function OnboardingPage() {
         // Custom endpoints are saved under their host, like Settings does.
         const provider = needsUrl ? 'custom-' + (new URL(url).host.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'endpoint') : prov
         await post('/providers', { provider, apiKey, baseUrl: needsUrl ? url : undefined })
+      } else {
+        const ours = provs.data?.lovecode?.defaultModel
+        if (ours && provs.data?.defaultModel !== ours) await post('/providers', { action: 'set-default', model: ours })
       }
+      void provs.refetch()
       await api('/preferences', { method: 'PUT', body: JSON.stringify({ defaultEffort: MODE_PREF[mode] }) })
       go(4)
     } catch (e) {
@@ -227,7 +236,6 @@ export function OnboardingPage() {
   const title = t.length > 46 ? t.slice(0, 44) + '…' : t
   const start = async () => {
     if (t.length < 8) return setTaskErr('Add a little more detail, even one sentence helps.')
-    if (!repo) return setTaskErr('Pick a repository first.')
     setStarting(true)
     bump('task')
     const began = Date.now()
@@ -236,9 +244,7 @@ export function OnboardingPage() {
       const { defaultModel } = await api<{ defaultModel?: string }>('/providers').catch(() => ({ defaultModel: undefined }))
       const run = await createRun({
         prompt: t,
-        repo: repo.full_name,
-        branch: bm === 'new' ? baseShown : exShown,
-        work_branch: bm === 'new' ? nb : undefined,
+        ...(repo && { repo: repo.full_name, branch: bm === 'new' ? baseShown : exShown, work_branch: bm === 'new' ? nb : undefined }),
         reasoning_level: defaultModel ? reasoningFor(defaultModel, MODE_LEVEL[mode]) : undefined,
       })
       await markOnboarded()
@@ -256,6 +262,10 @@ export function OnboardingPage() {
     setStep(n)
     setDone((d) => Math.max(d, n - 1))
   }
+  const noRepo = () => {
+    setRepo(null)
+    go(3)
+  }
   const moved = useRef(false)
   useEffect(() => {
     if (!moved.current) {
@@ -267,7 +277,9 @@ export function OnboardingPage() {
   }, [step])
 
   const name = repo ? repoName(repo) : null
-  const line = !login
+  const line = step > 2 && !repo
+    ? 'Ready when you are.'
+    : !login
     ? 'Connect a repository to begin.'
     : !repo
       ? 'GitHub is connected. Now pick a repository.'
@@ -321,6 +333,7 @@ export function OnboardingPage() {
                 error={installErr}
                 onInstall={() => void install()}
                 onNext={() => go(2)}
+                onNone={noRepo}
               />
             )}
             {step === 2 && (
@@ -347,11 +360,15 @@ export function OnboardingPage() {
                 canContinue={canContinue2}
                 onBack={() => go(1)}
                 onNext={() => go(3)}
+                onRetry={() => void repos.refetch()}
+                onNone={noRepo}
               />
             )}
             {step === 3 && (
               <StepModels
                 headingRef={heading}
+                included={included}
+                onLater={() => go(4)}
                 provRef={provRef}
                 urlRef={urlRef}
                 keyRef={keyRef}
@@ -390,7 +407,7 @@ export function OnboardingPage() {
                 urlErr={urlErrShown}
                 mode={mode}
                 onMode={setMode}
-                onBack={() => go(2)}
+                onBack={() => go(repo || login ? 2 : 1)}
                 onNext={() => void next3()}
               />
             )}

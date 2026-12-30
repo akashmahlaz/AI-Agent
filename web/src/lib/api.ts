@@ -91,7 +91,10 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
 
 /** JSON request; throws ApiError with the server's message on non-2xx. */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await apiFetch(path, init)
+  const res = await apiFetch(path, init).catch((e: unknown) => {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e
+    throw new ApiError(0, navigator.onLine ? 'Couldn’t reach the server. Try again in a moment.' : 'You’re offline. Check your connection and try again.', 'offline')
+  })
   if (!res.ok) {
     const text = await res.text().catch(() => '')
     let message = text
@@ -103,7 +106,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       code = body.error
       detail = body.detail
     } catch {
-      /* plain-text error */
+      // A proxy's own error page says nothing a person can use.
+      if (/^\s*</.test(text) || res.status >= 502) message = 'The server isn’t answering right now. Try again in a moment.'
     }
     throw new ApiError(res.status, message || res.statusText, code, detail)
   }
@@ -112,6 +116,21 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const post = <T>(path: string, body: unknown) =>
   api<T>(path, { method: 'POST', body: JSON.stringify(body) })
+
+/** Signs out for good: the server forgets the session, then this browser does. */
+export async function signOut(to = '/login') {
+  if (getToken()) await apiFetch('/auth/logout', { method: 'POST', keepalive: true }).catch(() => {})
+  clearSession()
+  // A full reload drops every cache from memory, so the next account never sees this one's tasks.
+  location.replace(to)
+}
+
+/** Where a person lands after signing in: where they were going, else an admin on the console and everyone else on a new task. */
+export async function landing(next?: string): Promise<string> {
+  if (next) return next
+  const me = await api<{ role?: string }>('/auth/me').catch(() => null)
+  return me?.role === 'admin' ? '/console' : '/chat'
+}
 
 export async function login(email: string, password: string) {
   const auth = await post<AuthResponse>('/auth/login', { email, password })

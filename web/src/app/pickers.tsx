@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import * as Ic from '@/components/icons'
-import { githubBranchesQuery, githubReposQuery } from '@/lib/queries'
+import { githubBranchesQuery, githubReposQuery, providersQuery } from '@/lib/queries'
 import { connectGitHub } from '@/lib/github'
 import { modelSupportsReasoning, type ReasoningLevel } from '@/lib/reasoning'
 import { useMenu } from './use-menu'
@@ -259,8 +259,16 @@ export function EffortChip(props: {
   onLevel: (l: ReasoningLevel) => void
 }) {
   const thinks = !!props.chosenModel && modelSupportsReasoning(props.chosenModel)
-  const short = (m: string) => m.slice(m.indexOf('/') + 1)
+  const ours = useQuery(providersQuery).data?.lovecode
+  const short = (m: string) => ours?.models.find((o) => o.id === m)?.name ?? m.slice(m.indexOf('/') + 1)
+  const own = props.models.filter((m) => !m.startsWith('lovecode/'))
   if (props.models.length === 0) return null
+  const option = (m: string, note: string) => (
+    <button key={m} type="button" className="opt" role="menuitemradio" aria-checked={props.model === m} onClick={() => props.onModel(m)}>
+      <span>{short(m)}</span>
+      {props.model === m ? check : <small>{note}</small>}
+    </button>
+  )
   return (
     <Picker
       label="Model and effort"
@@ -290,12 +298,23 @@ export function EffortChip(props: {
               <span>Auto</span>
               {!props.model ? check : <small>your default</small>}
             </button>
-            {props.models.map((m) => (
-              <button key={m} type="button" className="opt" role="menuitemradio" aria-checked={props.model === m} onClick={() => props.onModel(m)}>
-                <span>{short(m)}</span>
-                {props.model === m ? check : <small>{m.slice(0, m.indexOf('/'))}</small>}
-              </button>
-            ))}
+            {!!ours?.models.length && (
+              <>
+                <div className="lab">lovecode{ours.usedPercent ? ` · ${ours.usedPercent}% used this month` : ''}</div>
+                {ours.models.map((m) =>
+                  m.locked ? (
+                    <Link key={m.id} to="/settings" search={{ section: 'billing' }} className="opt">
+                      <span style={{ opacity: 0.55 }}>{m.name}</span>
+                      <small>needs {m.minPlan === 'team' ? 'Team' : 'Pro'}</small>
+                    </Link>
+                  ) : (
+                    option(m.id, '')
+                  ),
+                )}
+                {own.length > 0 && <div className="lab">Your own keys</div>}
+              </>
+            )}
+            {own.map((m) => option(m, m.slice(0, m.indexOf('/'))))}
           </div>
           {thinks && (
             <>

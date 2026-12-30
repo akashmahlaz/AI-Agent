@@ -5,10 +5,18 @@ import { NAME } from '@/lib/brand'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { EXTRA, INV, PRICE, invTotal, type Invoice } from './billing.data'
 import { Skel, Svg } from './bits'
+import { printInvoice } from '@/app/pay/invoice'
 
-export function Invoices({ mode, failed, toast, live }: { mode: 'filled' | 'loading' | 'empty'; failed: boolean; toast: (m: string) => void; live?: { date: string; period: string; seats: number; total: number; legal: string } }) {
-  // PDFs come once payments are connected; live invoices are records for now.
-  const pdf = (i: Invoice) => toast(live ? `${i.id} is kept as a record. PDF invoices come once payments are connected.` : `${i.id}.pdf is downloading`)
+export function Invoices({ mode, failed, toast, live, onPay }: { onPay?: (id: string) => void; mode: 'filled' | 'loading' | 'empty'; failed: boolean; toast: (m: string) => void; live?: { date: string; period: string; seats: number; total: number; legal: string } }) {
+  const pdf = (i: Invoice) => {
+    if (!live) return toast(`${i.id}.pdf is downloading`)
+    const seatsTotal = i.seatTotal ?? 0
+    const ok = printInvoice({
+      number: i.id, date: i.date, period: i.period, to: [live.legal], paid: i.st !== 'issued', total: money(invTotal(i)),
+      lines: [...(seatsTotal ? [[`Team plan · ${i.seats} seats`, money(seatsTotal)] as [string, string]] : []), ...(i.extra ? [[`Extra hours · ${fmt(i.extra)}`, money(i.extraTotal ?? 0)] as [string, string]] : [])],
+    })
+    if (!ok) toast('Your browser blocked the window. Allow pop-ups for this page and try again.')
+  }
   const [open, setOpen] = useState<Invoice | null>(null)
   let body
   if (mode === 'loading')
@@ -80,7 +88,7 @@ export function Invoices({ mode, failed, toast, live }: { mode: 'filled' | 'load
                 ) : i.st === 'issued' ? (
                   <span className="tag">
                     <i />
-                    Not charged
+                    Not paid
                   </span>
                 ) : (
                   <span className="tag ok">
@@ -90,6 +98,11 @@ export function Invoices({ mode, failed, toast, live }: { mode: 'filled' | 'load
                 )}
               </td>
               <td style={{ textAlign: 'right' }}>
+                {onPay && i.key && i.st === 'issued' && invTotal(i) > 0 && (
+                  <button type="button" className="btn sm pri" onClick={(e) => (e.stopPropagation(), onPay(i.key!))}>
+                    Pay
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn sm ghost"
@@ -115,14 +128,14 @@ export function Invoices({ mode, failed, toast, live }: { mode: 'filled' | 'load
     <div className="blk mt">
       <h2>
         Invoices<span className="sp" />
-        <small>{live ? 'Issued on the 1st · not charged while payments aren’t connected' : 'Paid automatically on the 1st'}</small>
+        <small>{live ? 'Issued on the 1st' : 'Paid automatically on the 1st'}</small>
       </h2>
       <div className="card">{body}</div>
       <Dialog
         open={open != null}
         onClose={() => setOpen(null)}
         title={open?.id ?? 'Invoice'}
-        sub={open ? (open.st === 'issued' ? `Issued ${open.date} · ${open.period} · not charged` : `Issued ${open.date} · ${open.period} · paid with the Visa ending in 4242`) : ''}
+        sub={open ? (open.st === 'issued' ? `Issued ${open.date} · ${open.period} · not paid yet` : live ? `Issued ${open.date} · ${open.period} · paid` : `Issued ${open.date} · ${open.period} · paid with the Visa ending in 4242`) : ''}
         left={live ? live.legal : 'Kirana Labs Private Limited · GSTIN 29ABCDE1234F1Z5'}
         actions={
           <>

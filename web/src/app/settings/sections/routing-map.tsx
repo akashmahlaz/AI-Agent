@@ -22,6 +22,7 @@ const ICONS = new Set(['openai', 'anthropic', 'google', 'openrouter', 'github', 
 const TINT: Record<string, string> = { vertex: '#3a7bf0', azure: '#2f7ad8', bedrock: '#e8912d' }
 
 export function ProviderMark({ id, name }: { id: string; name: string }) {
+  if (id === 'lovecode') return <Logo size={28} />
   if (ICONS.has(id)) return <ProviderIcon provider={id} className="size-7 shrink-0 rounded-[8px] text-[18px]" />
   return (
     <span className={s['mono-ic']} style={{ background: TINT[id] ?? '#55565f' }}>
@@ -185,8 +186,8 @@ export function RoutingMap({ connected, defaultModel, setDefault }: { connected:
         const t0 = performance.now()
         results.set(
           a.prov,
-          providerPost({ action: 'refresh-models', provider: a.prov }).then(
-            () => `${Math.round(performance.now() - t0)} ms`,
+          (a.prov === 'lovecode' ? Promise.resolve() : providerPost({ action: 'refresh-models', provider: a.prov })).then(
+            () => (a.prov === 'lovecode' ? 'Included' : `${Math.round(performance.now() - t0)} ms`),
             () => 'failed',
           ),
         )

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, type Ref } from 'react'
 import { GitHubIcon } from '../icons'
 import { STEPS } from '../steps'
-import { IDEAS } from './onboarding.data'
+import { IDEAS, NEW_IDEAS } from './onboarding.data'
 import { Step } from './parts'
 
 interface Props {
@@ -35,7 +35,7 @@ export function StepTask(p: Props) {
           <textarea
             ref={ta}
             rows={4}
-            placeholder="For example: the login test fails about one run in ten. Find out why and fix it."
+            placeholder={p.repo ? 'For example: the login test fails about one run in ten. Find out why and fix it.' : 'For example: build a page where customers can book a table and I get an email.'}
             aria-label="First task"
             aria-describedby="taskErr"
             value={p.task}
@@ -46,19 +46,19 @@ export function StepTask(p: Props) {
           />
           <div className="meta">
             <span className="chipx">
-              <GitHubIcon size={12} />
-              <b>{p.repo}</b>
+              {p.repo && <GitHubIcon size={12} />}
+              <b>{p.repo || 'New project'}</b>
             </span>
-            <span className="chipx mono br">{p.branch}</span>
+            {p.repo && <span className="chipx mono br">{p.branch}</span>}
             <span className="chipx">{p.modeLabel}</span>
           </div>
         </div>
         <p className={p.error ? 'err on' : 'err'} id="taskErr" role="alert">
           {p.error}
         </p>
-        <div className="lab ideas-lab">{p.ideas ? `Ideas from reading ${p.repo}` : `Ideas to start with in ${p.repo}`}</div>
+        <div className="lab ideas-lab">{!p.repo ? 'Ideas to start with' : p.ideas ? `Ideas from reading ${p.repo}` : `Ideas to start with in ${p.repo}`}</div>
         <div className="ideas">
-          {(p.ideas ?? IDEAS).map((idea) => (
+          {(p.repo ? (p.ideas ?? IDEAS) : NEW_IDEAS).map((idea) => (
             <button
               key={idea}
               type="button"
@@ -81,7 +81,7 @@ export function StepTask(p: Props) {
               <span className="ar">→</span>
             </Fragment>
           ))}
-          <span>you open the PR</span>
+          <span>{p.repo ? 'you open the PR' : 'you see it running'}</span>
         </div>
       </div>
 

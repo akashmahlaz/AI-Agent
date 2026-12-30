@@ -8,7 +8,7 @@ export const privacy: LegalDoc = {
   short: [
     ['We collect what we need to run your account and your tasks, and nothing more.'],
     ['We never sell your personal data, and we never train models on your code.'],
-    ['Your code goes only to the model providers whose keys you add, and only as a task needs.'],
+    ['Your code goes only to the provider of the model you choose, and only as a task needs.'],
     ['Workspaces are deleted 7 days after a task closes. Closing your account deletes your data within 30 days.'],
     ['You can access, correct, export or delete your data at any time.'],
   ],
@@ -45,7 +45,7 @@ export const privacy: LegalDoc = {
             [{ b: ['Model keys'] }, ': API keys you add for model providers. We store these encrypted and can never show them again once saved.'],
             [
               { b: ['Billing details'] },
-              ': billing name, address and tax details. Card payments are handled by our payment processor; we see only the card brand, expiry month and last four digits.',
+              ': billing name, address and tax details, and what you paid and when. Payments are handled by PayPal; we never see your card or bank details.',
             ],
             [{ b: ['Messages'] }, ': what you send us through support, sales or press forms, and job applications.'],
           ],
@@ -115,7 +115,7 @@ export const privacy: LegalDoc = {
       blocks: [
         {
           p: [
-            "We do not use your repositories, task threads, diffs or other content to train any machine learning model, and our subprocessors are not permitted to do so. Model providers receive your content under your own agreement with them, through the keys you add. Check each provider's terms to understand how they handle your data.",
+            "We do not use your repositories, task threads, diffs or other content to train any machine learning model, and our subprocessors are not permitted to do so. When you use your own key, the model provider receives your content under your own agreement with it. When you use a model included in your plan, it receives your content through our account with it. Check each provider's terms to understand how they handle your data.",
           ],
         },
       ],
@@ -127,7 +127,7 @@ export const privacy: LegalDoc = {
         { p: ['We share personal data only in these situations:'] },
         {
           ul: [
-            [{ b: ['Model providers you choose'] }, ', when a task sends them content using your key.'],
+            [{ b: ['Model providers you choose'] }, ', when a task sends them content, using your key or, for the models included in your plan, ours.'],
             [
               { b: ['Subprocessors'] },
               ' who help us run the service, such as cloud hosting, email delivery, payment processing and customer support tools. They act on our instructions and under written agreements. A list is available on request through our ',

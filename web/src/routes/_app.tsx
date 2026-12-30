@@ -24,7 +24,7 @@ const phone = () => matchMedia('(max-width: 820px)').matches
 const OWN_MENU = [
   '/chat', '/review', '/settings', '/admin',
   '/inbox', '/board', '/automations', '/analytics', '/integrations', '/agents', '/environments', '/secrets', '/repos', '/projects',
-  '/states', '/emails', '/mobile',
+  '/states', '/console', '/emails', '/mobile',
 ]
 
 function readCollapsed(): boolean {

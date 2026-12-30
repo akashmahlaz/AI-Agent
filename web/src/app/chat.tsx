@@ -122,7 +122,10 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
   // Coming from the New task page with Design on: the column slides in.
   const [arriving] = useState(() => !!conversationId && takeArrival())
   const { data: providers } = useQuery(providersQuery)
-  const models = useMemo(() => (providers?.profiles ?? []).flatMap((p) => p.models.map((m) => `${p.provider}/${m}`)), [providers])
+  const models = useMemo(
+    () => [...(providers?.lovecode?.models ?? []).filter((m) => !m.locked).map((m) => m.id), ...(providers?.profiles ?? []).flatMap((p) => p.models.map((m) => `${p.provider}/${m}`))],
+    [providers],
+  )
   const [model, setModel] = useState('')
   const [level, setLevel] = useState<ReasoningLevel>(loadLevel)
   // The repository and branches are chosen when a task starts and stay with it.

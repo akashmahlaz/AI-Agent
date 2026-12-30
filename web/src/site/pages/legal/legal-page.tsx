@@ -44,15 +44,6 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
             </span>
             <span>About {minutes} min read</span>
           </div>
-          <p className="draft" role="note">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-              <path d="M8 2l6.5 11.5h-13z" />
-              <path d="M8 6.5v3M8 11.5v.5" />
-            </svg>
-            <span>
-              <b style={{ fontWeight: 500 }}>Draft.</b> To be reviewed by counsel before launch.
-            </span>
-          </p>
           <nav className="docs" aria-label="Legal documents">
             {LEGAL_INDEX.map((d) => (
               <Link key={d.key} to={d.to} aria-current={d.key === doc.key ? 'page' : undefined}>
