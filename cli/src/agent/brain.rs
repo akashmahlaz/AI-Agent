@@ -142,6 +142,27 @@ fn in_words(e: &str) -> (&'static str, &'static str) {
     }
 }
 
+/// What a call is going to do, from as much of it as is written: its verb,
+/// what it is about, and the lines so far.
+fn about(tool: &str, args: &str) -> Option<(&'static str, String, usize)> {
+    let text = |k: &str| partial(args, k).unwrap_or_default();
+    let path = || visible(text("path").trim_start_matches("./"));
+    Some(match tool {
+        "read_file" => ("Reading", path(), 0),
+        "list_dir" => ("Looking through", path(), 0),
+        "search" => ("Searching", visible(&text("query")), 0),
+        "exec" => ("Preparing", visible(text("command").lines().next().unwrap_or("")), 0),
+        "write_file" => ("Writing", path(), text("contents").lines().count()),
+        "edit_file" => ("Editing", path(), text("new_text").lines().count()),
+        "apply_patch" => {
+            let diff = text("diff");
+            let file = diff.lines().rev().find_map(|l| l.strip_prefix("+++ ")).map(|p| visible(p.trim_start_matches("b/").trim())).unwrap_or_default();
+            ("Editing", file, diff.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++")).count())
+        }
+        _ => return None,
+    })
+}
+
 /// Whether a file is only read by people.
 fn prose(path: &str) -> bool {
     [".md", ".txt", ".rst", ".adoc"].iter().any(|e| path.to_ascii_lowercase().ends_with(e))
@@ -437,11 +458,13 @@ impl Brain {
             let cut = context::trim(&mut self.messages, &self.tools, limit, self.scale);
             if cut != Cut::No {
                 self.hands.forget();
+                self.wire.tell(Told::Say("The chat got long, so older output was taken out of the model's sight.".into()));
             }
             if cut == Cut::NeedsMore {
                 context::drop_old(&mut self.messages, &self.tools, limit, self.scale, None);
             }
             let sent = context::estimate(&self.messages, &self.tools);
+            self.wire.tell(Told::Context((sent as f64 * self.scale * 100.0 / limit as f64) as usize));
             let e = match self.reply(sent).await {
                 Ok(t) => return Ok(t),
                 Err(e) => format!("{e:#}"),
@@ -459,7 +482,7 @@ impl Brain {
             let Some(wait) = patience.wait(&e) else { bail!("{e}") };
             if patience.tries() > 1 {
                 let why = if relay::status_of(&e) == 0 { "Can't reach the model" } else { "The model is busy" };
-                self.wire.tell(Told::Waiting { why: why.into(), wait });
+                self.wire.tell(Told::Waiting { why: why.into(), said: String::new(), wait });
             }
             tokio::time::sleep(wait).await;
         }
@@ -481,10 +504,10 @@ impl Brain {
     }
 
     async fn reply(&mut self, sent: usize) -> Result<Turn> {
-        self.wire.tell(Told::Thinking);
-        let mut stream = self.open().await?;
+        self.wire.tell(Told::Asked);
+        let mut stream = super::states::HEARS.scope(self.wire.clone(), self.open()).await?;
         let mut turn = Turn { text: String::new(), reasoning: String::new(), calls: vec![], cut_off: false };
-        // Files as they are written: the call, its tool, when it was counted.
+        // Calls as they are written: each one, its tool, when it was shown.
         let mut writing: Vec<(String, String, Option<Instant>)> = Vec::new();
         let mut ended = false;
         while let Some(event) = stream.next().await {
@@ -493,17 +516,26 @@ impl Brain {
                     self.wire.tell(Told::Text(redact::text(Some(self.hands.run), &d).into_owned()));
                     turn.text.push_str(&d);
                 }
-                OpenAiEvent::ReasoningDelta(d) => turn.reasoning.push_str(&d),
-                OpenAiEvent::ToolCallBegin { id, name, .. } if matches!(name.as_str(), "write_file" | "edit_file") => writing.push((id, name, None)),
+                OpenAiEvent::ReasoningDelta(d) => {
+                    self.wire.tell(Told::Thought(redact::text(Some(self.hands.run), &d).into_owned()));
+                    turn.reasoning.push_str(&d);
+                }
+                OpenAiEvent::ToolCallBegin { id, name, .. } => {
+                    if let Some((verb, what, lines)) = about(&name, "") {
+                        self.wire.tell(Told::Calling { verb, what, lines });
+                    }
+                    writing.push((id, name, None));
+                }
                 OpenAiEvent::ToolCallInputDelta { id, arguments } => {
                     let Some(w) = writing.iter_mut().find(|w| w.0 == id) else { continue };
-                    if w.2.is_some_and(|t| t.elapsed() < LIVE) || !arguments.contains(if w.1 == "write_file" { "\"contents\"" } else { "\"old_text\"" }) {
+                    if w.2.is_some_and(|t| t.elapsed() < LIVE) {
                         continue;
                     }
                     w.2 = Some(Instant::now());
-                    let Some(path) = partial(&arguments, "path") else { continue };
-                    let text = partial(&arguments, if w.1 == "write_file" { "contents" } else { "new_text" }).unwrap_or_default();
-                    self.wire.tell(Told::Writing { path: visible(path.trim_start_matches("./")), lines: text.lines().count() });
+                    if let Some((verb, what, lines)) = about(&w.1, &arguments) {
+                        let what = redact::text(Some(self.hands.run), &what).into_owned();
+                        self.wire.tell(Told::Calling { verb, what, lines });
+                    }
                 }
                 OpenAiEvent::Usage { prompt_tokens, .. } if prompt_tokens > 0 && sent > 0 => {
                     self.scale = (prompt_tokens as f64 / sent as f64).clamp(0.7, 2.5);
@@ -533,7 +565,7 @@ impl Brain {
         let done = tokio::select! {
             biased;
             () = stopped(&mut stop) => None,
-            r = files::run(open_shell(&command, &self.root), &command, Some(1800)) => Some(r),
+            r = files::run_live(open_shell(&command, &self.root), &command, Some(1800), Some(self.hands.live())) => Some(r),
         };
         self.wire.stop(false);
         let (ok, printed) = match done {
@@ -550,7 +582,7 @@ impl Brain {
             self.wire.tell(Told::Print(printed));
         }
         if !ok {
-            self.wire.tell(Told::Ran { command, ok, note: String::new(), took: started.elapsed() });
+            self.wire.tell(Told::Ran { command, ok, note: String::new(), end: vec![], took: started.elapsed() });
         }
         self.wire.tell(Told::Done { files: vec![] });
     }

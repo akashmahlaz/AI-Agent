@@ -44,12 +44,24 @@ pub mod cloud {
     }
 }
 
-/// The server tells the task's page when a provider makes it wait.
+/// When a provider makes it wait, the window says so and counts down.
 pub mod states {
-    use std::time::Duration;
+    use std::{sync::Arc, time::Duration};
 
-    pub async fn rate_wait(_: Duration, _: &str) {}
-    pub async fn rate_resumed(_: Duration) {}
+    use crate::told::{Told, Wire};
+
+    tokio::task_local! {
+        /// Who hears it, while a model is asked.
+        pub static HEARS: Arc<Wire>;
+    }
+
+    pub async fn rate_wait(wait: Duration, _: &str, said: &str) {
+        let said = super::redact::text(None, said).into_owned();
+        let _ = HEARS.try_with(|w| w.tell(Told::Waiting { why: "The provider's limit is reached".into(), said, wait }));
+    }
+    pub async fn rate_resumed(_: Duration) {
+        let _ = HEARS.try_with(|w| w.tell(Told::Asked));
+    }
 }
 
 /// The server caps a task's CPU and memory; a person's own computer is theirs.

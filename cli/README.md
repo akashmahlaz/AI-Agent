@@ -1,7 +1,7 @@
 # love
 
-A coding agent in your terminal: one line to write in, and only the progress
-that matters.
+A coding agent in your terminal: one line to write in, and every step of the
+work above it as it happens.
 
 ```sh
 cargo install --path cli --locked   # from the repository's folder
@@ -9,9 +9,11 @@ cd your/project
 love
 ```
 
-The first start brings you a model: sign in to OpenRouter in your browser, use
-a key that is already in your shell, paste one, or pick a model that runs on
-this computer with Ollama or LM Studio. `/connect` adds more later. On a Mac
+The first start brings you a model: paste a key, sign in to OpenRouter in your
+browser, use a key that is already in your shell, or pick a model that runs on
+this computer with Ollama or LM Studio. `/connect` adds more later, and takes
+one out again. Esc always goes one step back, and a key that doesn't work can
+be put right where you wrote it. On a Mac
 keys rest in the Keychain; elsewhere in `~/.config/lovecode/config.json`,
 which only you can read.
 
@@ -35,12 +37,30 @@ by itself, so start it with `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`.
 | Key | What it does |
 | --- | --- |
 | enter | Send, also while it works: it reads that before its next step |
-| esc | Stop |
+| esc | Stop, or go one step back |
+| ctrl+o | The model's last thought, whole |
 | shift+tab | How freely it works |
 | alt+enter, ctrl+j | A new line |
 | up, down | What you wrote before |
 | ctrl+v, or drop a file | Show it a picture |
 | ctrl+c twice | Leave |
+
+## What you see while it works
+
+- The chat begins at the top, and your line stays at the bottom. Right above it
+  stands what happens now, and for how long. "Waiting for" a model means it was
+  asked and is silent. When its provider allows no more for now, love says so
+  in the provider's words and counts down.
+- The model's thought, the file it writes and what a command prints show in the
+  chat as they come.
+- What was done stays: `Update(file)` with the changed lines, and
+  `Bash(command)` with how it ended. A green dot went well, a red one didn't.
+  `/diff` shows every change whole.
+- Under your line: how freely it works, the model and its effort, and how much
+  of the model's room this chat takes. When that gets full, older output is
+  left out by itself.
+
+Not every model shows its thoughts.
 
 ## How freely it works
 
@@ -75,7 +95,7 @@ browser the page shows a code to paste, and an API key from Settings works too.
 
 ## Why it is fast
 
-- Your line stays at the bottom and the chat flows above it. Rows that leave at
+- Your line stays at the bottom and the chat stands above it. Rows that leave at
   the top go into the terminal's own scrollback. Only what changed is sent, and
   only when something changed: a letter you type is one byte.
 - The line to the provider is opened while you write. Your words are searched
@@ -94,6 +114,7 @@ browser the page shows a code to paste, and an API key from Settings works too.
   it may do, what it is told, and undo.
 - `src/term.rs`, `text.rs`, `input.rs`: rows, words and your line.
 - `src/app.rs`, `pick.rs`, `connect.rs`: the window, its lists, connecting.
+- `tests/`: how answers, tables, code, diffs and output look as rows.
 - `src/scout.rs`, `session.rs`: looking ahead, and chats that stay.
 - `src/providers.rs`, `keys.rs`, `config.rs`, `cloud.rs`: who can think, their
   keys, and lovecode in the cloud.

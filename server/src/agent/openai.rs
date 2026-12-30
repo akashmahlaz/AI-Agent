@@ -384,6 +384,11 @@ pub async fn stream_chat_with(
     if supports_stream_options(base_url) {
         body["stream_options"] = serde_json::json!({ "include_usage": true });
     }
+    // Claude's cache has to be asked for; the others keep theirs by themselves.
+    // https://openrouter.ai/docs/guides/best-practices/prompt-caching
+    if openrouter(base_url) && model.contains("claude") {
+        body["cache_control"] = serde_json::json!({ "type": "ephemeral" });
+    }
     let long = draws_pages(tools);
     if let Some(mut max_tokens) = provider_max_output_tokens(base_url, model, long) {
         if let Some(cap) = cached_max_tokens_cap(base_url, model) {
@@ -578,7 +583,7 @@ async fn send_openai_stream_request(
                 message: format!("{label} was rate limited; retried request"),
             });
             let delay = delay.min(LONGEST_RATE_WAIT);
-            crate::agent::states::rate_wait(delay, "openai").await;
+            crate::agent::states::rate_wait(delay, "openai", &said_in(&text)).await;
             tokio::time::sleep(delay).await;
             crate::agent::states::rate_resumed(delay).await;
             continue;
@@ -588,6 +593,14 @@ async fn send_openai_stream_request(
     }
 
     Err(anyhow!("{label} error: exhausted retry attempts"))
+}
+
+/// The provider's own words in an error's body, one line, at most 240 letters.
+pub fn said_in(body: &str) -> String {
+    let v: Value = serde_json::from_str(body).unwrap_or_default();
+    let v = if v.is_array() { &v[0] } else { &v };
+    let said = [&v["error"]["message"], &v["message"], &v["error"]].into_iter().find_map(Value::as_str).unwrap_or("");
+    said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(240).collect()
 }
 
 /// The longest one wait for a rate limit, whatever the provider asks: the
@@ -1129,6 +1142,15 @@ mod stream_tests {
 #[cfg(test)]
 mod output_limit_tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_is_told_in_the_providers_own_words() {
+        assert_eq!(said_in(r#"{"error":{"message":"Only 5 requests\n per minute.","code":"x"}}"#), "Only 5 requests per minute.");
+        assert_eq!(said_in(r#"[{"error":{"message":"Quota"}}]"#), "Quota");
+        assert_eq!(said_in(r#"{"error":"slow down"}"#), "slow down");
+        assert_eq!(said_in("<html>busy</html>"), "");
+        assert_eq!(said_in(&format!(r#"{{"message":"{}"}}"#, "é".repeat(999))).chars().count(), 240);
+    }
 
     #[test]
     fn writing_files_gets_room_and_a_refused_limit_is_recognised() {

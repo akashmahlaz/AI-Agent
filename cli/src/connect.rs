@@ -2,7 +2,7 @@
 //! or a server on this computer. And signing in to lovecode itself.
 
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::app::App;
 use crate::cloud;
@@ -14,11 +14,29 @@ use crate::told::Told;
 
 /// Something only you can write.
 pub struct Prompt {
+    /// Where you are: `Connect › OpenRouter`.
+    pub title: String,
     pub label: String,
+    /// A page to say yes on.
+    pub page: Option<String>,
     pub help: &'static str,
     pub secret: bool,
     pub want: Want,
     pub input: Input,
+}
+
+/// A step on the way to a model. Esc goes one back, never out of all.
+#[derive(Clone, Copy, Default)]
+pub enum Place {
+    #[default]
+    Chat,
+    Providers,
+    /// The ways to reach this one.
+    Ways(&'static Provider),
+    Key(&'static Provider),
+    /// An address of one's own, and then its key.
+    Address,
+    OwnKey,
 }
 
 pub enum Want {
@@ -34,13 +52,24 @@ pub enum Want {
 }
 
 /// What is being tried now.
-#[derive(Default)]
 pub struct Trying {
     pub provider: Option<&'static Provider>,
     pub key: String,
     pub base: String,
     pub anthropic: bool,
     pub shell: Option<&'static str>,
+    /// What it says meanwhile. Empty: nothing is tried.
+    pub title: String,
+    pub what: String,
+    pub since: Instant,
+    /// Where it began, and where it goes back to.
+    from: Place,
+}
+
+impl Default for Trying {
+    fn default() -> Self {
+        Trying { provider: None, key: String::new(), base: String::new(), anthropic: false, shell: None, title: String::new(), what: String::new(), since: Instant::now(), from: Place::Chat }
+    }
 }
 
 /// Opens a page to say yes on, and waits for the browser to come back with a
@@ -72,54 +101,229 @@ impl App {
         let mut all: Vec<Item> = PROVIDERS
             .iter()
             .map(|p| {
-                let note = match (self.config.have.get(p.id), p.found()) {
-                    (Some(h), _) if h.tail.is_empty() => "connected".to_owned(),
-                    (Some(h), _) => format!("connected, key ends in {}", h.tail),
-                    (None, Some((var, _))) => format!("uses your {var}"),
-                    _ => p.text().to_owned(),
+                let (group, note) = match (self.config.have.get(p.id), p.found()) {
+                    (Some(h), _) if h.tail.is_empty() => ("Connected", h.name.clone()),
+                    (Some(h), _) => ("Connected", format!("{}, key ends in {}", h.name, h.tail)),
+                    (None, Some((var, _))) => ("Found in your shell", var.to_owned()),
+                    _ => ("All", p.text().to_owned()),
                 };
-                Item { id: p.id.into(), name: p.name.into(), note, asks: false, at: None }
+                Item { id: p.id.into(), name: p.name.into(), note, asks: false, at: None, group }
             })
             .collect();
         // What works without a word more comes first.
-        all.sort_by_key(|i| if self.config.have.contains_key(&i.id) { 0 } else if i.note.starts_with("uses your") { 1 } else { 2 });
+        all.sort_by_key(|i| ["Connected", "Found in your shell", "All"].iter().position(|g| *g == i.group));
+        // Alone, that heading says nothing.
+        if all.iter().all(|i| i.group == "All") {
+            all.iter_mut().for_each(|i| i.group = "");
+        }
+        (self.prompt, self.fault) = (None, None);
         self.pick = Some(Pick::new(Kind::Provider, "Connect a model", all));
+    }
+
+    /// The ways to reach a provider, and what else can be done with it.
+    fn ways(&self, p: &'static Provider) -> Vec<Item> {
+        let have = self.config.have.contains_key(p.id);
+        let mut all: Vec<(&str, String, String)> = Vec::new();
+        if have {
+            all.push(("model", "Choose a model".into(), String::new()));
+        }
+        if let Some((var, _)) = p.found() {
+            all.push(("shell", format!("Use {var}"), "it is in your shell already".into()));
+        }
+        match p.how {
+            How::Key | How::Browser => all.push(("key", if have { "Paste another API key" } else { "Paste an API key" }.into(), format!("made at {}", p.site()))),
+            How::Local if have => all.push(("local", "Look for it again".into(), String::new())),
+            How::Own if have => all.push(("address", "Another address".into(), String::new())),
+            How::Local | How::Own => {}
+        }
+        if p.how == How::Browser {
+            all.push(("browser", "Sign in with your browser".into(), "makes a key for this computer".into()));
+        }
+        if have {
+            all.push(("out", "Disconnect".into(), "takes its key away from this computer".into()));
+        }
+        all.into_iter().map(|(id, name, note)| Item { id: format!("{}\n{id}", p.id), name, note, asks: false, at: None, group: "" }).collect()
     }
 
     pub fn pick_provider(&mut self, id: &str) {
         let Some(p) = providers::get(id) else { return };
-        self.pick = None;
-        if let Some((var, key)) = p.found().filter(|_| !self.config.have.contains_key(id)) {
-            return self.attempt(p, key, String::new(), false, Some(var));
+        if self.ways(p).len() > 1 {
+            return self.open(Place::Ways(p));
         }
         match p.how {
-            How::Local => self.attempt(p, String::new(), String::new(), false, None),
-            How::Key => self.ask_for(format!("Your {} key. Make one at {}, ctrl+o opens it.", p.name, p.site()), "enter tries it   esc goes back", true, Want::Key(p)),
-            How::Own => self.ask_for("The address, like https://models.example.com/v1".into(), "enter goes on   esc goes back", false, Want::Address),
-            How::Browser => {
-                self.stop_waiting();
-                self.pass = Pass::new();
-                let pass = self.pass.clone();
-                let (page, waits) = wait_for(self, |port| pass.page(port), self.wire.tell.clone(), self.n);
-                self.waits = waits;
-                self.show_page(&page);
-                self.ask_for("Say yes in your browser.".into(), "or paste a code or a key here   esc goes back", true, Want::Code);
+            How::Local => self.attempt(p, String::new(), String::new(), false, None, Place::Providers),
+            How::Own => self.open(Place::Address),
+            How::Key | How::Browser => self.open(Place::Key(p)),
+        }
+    }
+
+    pub fn pick_way(&mut self, id: &str) {
+        let Some((p, way)) = id.split_once('\n').and_then(|(p, w)| Some((providers::get(p)?, w))) else { return };
+        match way {
+            "model" => self.choose_model(),
+            "shell" => {
+                if let Some((var, key)) = p.found() {
+                    self.attempt(p, key, String::new(), false, Some(var), Place::Ways(p));
+                }
+            }
+            "local" => self.attempt(p, String::new(), String::new(), false, None, Place::Ways(p)),
+            "address" => self.open(Place::Address),
+            "browser" => self.browser(p),
+            "out" => {
+                let Some(l) = &mut self.pick else { return };
+                if l.sure.is_none() {
+                    l.sure = Some(id.to_owned());
+                } else {
+                    self.forget_provider(p.id);
+                }
+            }
+            _ => self.open(Place::Key(p)),
+        }
+    }
+
+    /// Shows a step.
+    fn open(&mut self, place: Place) {
+        let at = |p: &Provider| format!("Connect › {}", p.name);
+        match place {
+            Place::Chat => (self.pick, self.prompt, self.fault) = (None, None, None),
+            Place::Providers => self.connect(),
+            Place::Ways(p) => {
+                (self.prompt, self.fault) = (None, None);
+                self.pick = Some(Pick::new(Kind::Way, &at(p), self.ways(p)));
+            }
+            Place::Key(p) => self.ask_for(Prompt {
+                title: format!("{} › API key", at(p)),
+                label: format!("Paste your {} key. You make one at {}.", p.name, p.site()),
+                page: None,
+                help: "enter tries it   ctrl+o opens that page   esc goes back",
+                secret: true,
+                want: Want::Key(p),
+                input: Input::default(),
+            }),
+            Place::Address => {
+                let mut input = Input::default();
+                input.set(std::mem::take(&mut self.trying.base));
+                self.ask_for(Prompt {
+                    title: "Connect › Your own address".into(),
+                    label: "The address, like https://models.example.com/v1".into(),
+                    page: None,
+                    help: "enter goes on   esc goes back",
+                    secret: false,
+                    want: Want::Address,
+                    input,
+                });
+            }
+            Place::OwnKey => {
+                let base = std::mem::take(&mut self.trying.base);
+                self.ask_for(Prompt {
+                    title: "Connect › Your own address › Key".into(),
+                    label: format!("The key for {base}. Leave it empty if it needs none."),
+                    page: None,
+                    help: "enter tries it   esc goes back",
+                    secret: true,
+                    want: Want::OwnKey(base),
+                    input: Input::default(),
+                });
             }
         }
     }
 
-    pub fn open_keys(&mut self) {
-        if let Some(Prompt { want: Want::Key(p), .. }) = &self.prompt {
-            providers::open_page(p.keys);
+    /// One step back. False: nothing is open.
+    pub fn go_back(&mut self) -> bool {
+        if !self.trying.what.is_empty() {
+            self.stop_waiting();
+            let t = std::mem::take(&mut self.trying);
+            let from = t.from;
+            // Only an address of your own is kept: another provider's must
+            // never stand where your next key goes.
+            if matches!(from, Place::OwnKey) {
+                self.trying.base = t.base;
+            }
+            self.over |= self.only_login;
+            self.open(from);
+            return true;
+        }
+        if let Some(p) = self.prompt.take() {
+            self.stop_waiting();
+            self.over |= self.only_login;
+            let (to, last) = match p.want {
+                Want::Key(p) if self.ways(p).len() > 1 => (Place::Ways(p), "key"),
+                Want::Key(p) => (Place::Providers, p.id),
+                Want::Code => providers::get("openrouter").map_or((Place::Providers, ""), |p| (Place::Ways(p), "browser")),
+                Want::Address => (Place::Providers, "own"),
+                Want::OwnKey(base) => {
+                    self.trying.base = base;
+                    (Place::Address, "")
+                }
+                Want::Login => (Place::Chat, ""),
+            };
+            self.open(to);
+            self.stand_on(last);
+            return true;
+        }
+        let Some(p) = &mut self.pick else { return false };
+        if !p.kind.inline() && !p.search.text.is_empty() {
+            p.search.take();
+            p.at = 0;
+        } else if p.sure.take().is_some() {
+        } else if p.kind == Kind::Way {
+            let of = p.all.first().and_then(|i| i.id.split_once('\n')).map_or_else(String::new, |i| i.0.to_owned());
+            self.connect();
+            self.stand_on(&of);
+        } else {
+            self.open(Place::Chat);
+        }
+        true
+    }
+
+    /// Where you came from is where you stand again.
+    fn stand_on(&mut self, id: &str) {
+        if let Some(p) = &mut self.pick {
+            p.at = p.all.iter().position(|i| i.id == id || i.id.split_once('\n').is_some_and(|i| i.1 == id)).unwrap_or(0);
         }
     }
 
-    /// Tries a key, off to the side.
-    pub fn attempt(&mut self, p: &'static Provider, key: String, base: String, anthropic: bool, shell: Option<&'static str>) {
+    /// Opens a page to say yes on, and waits for it.
+    fn browser(&mut self, p: &'static Provider) {
         self.stop_waiting();
+        self.pass = Pass::new();
+        let pass = self.pass.clone();
+        let (page, waits) = wait_for(self, |port| pass.page(port), self.wire.tell.clone(), self.n);
+        self.waits = waits;
+        self.ask_for(Prompt {
+            title: format!("Connect › {} › Browser", p.name),
+            label: "Say yes in your browser, or paste the code it shows. The page:".into(),
+            page: Some(page),
+            help: "ctrl+o opens it again   ctrl+y copies it   esc goes back",
+            secret: true,
+            want: Want::Code,
+            input: Input::default(),
+        });
+    }
+
+    /// Opens the page of the prompt: to say yes on, or to make a key.
+    pub fn open_page(&mut self) {
+        match &self.prompt {
+            Some(Prompt { page: Some(page), .. }) => _ = providers::open_page(page),
+            Some(Prompt { want: Want::Key(p), .. }) => _ = providers::open_page(p.keys),
+            _ => {}
+        }
+    }
+
+    pub fn copy_page(&mut self) {
+        if let Some(Prompt { page: Some(page), help, .. }) = &mut self.prompt {
+            crate::clip::copy(page);
+            *help = "Copied.   ctrl+o opens it again   esc goes back";
+        }
+    }
+
+    /// Tries a key, off to the side. `from`: where to go when it doesn't do.
+    #[allow(clippy::too_many_arguments)]
+    pub fn attempt(&mut self, p: &'static Provider, key: String, base: String, anthropic: bool, shell: Option<&'static str>, from: Place) {
+        self.stop_waiting();
+        (self.pick, self.prompt, self.fault) = (None, None, None);
         let base = if base.is_empty() { p.base() } else { base };
-        self.trying = Trying { provider: Some(p), key: key.clone(), base: base.clone(), anthropic, shell };
-        self.space_say(&format!("Trying {}…", p.name));
+        self.trying = Trying { provider: Some(p), key: key.clone(), base: base.clone(), anthropic, shell, title: format!("Connect › {}", p.name), what: format!("Trying {}…", if p.how == How::Own { base.as_str() } else { p.name }), from, ..Trying::default() };
         let (n, tell) = (self.n, self.wire.tell.clone());
         let own = p.how == How::Own;
         self.waits = Some(
@@ -140,9 +344,15 @@ impl App {
     pub fn tried(&mut self, r: Result<Vec<Model>, Fault>) {
         let t = std::mem::take(&mut self.trying);
         let Some(p) = t.provider else { return };
+        // Back where it was written, with why: a wrong letter is quickly put right.
+        let from = t.from;
+        let base = t.base.clone();
         let again = |app: &mut Self, why: String| {
-            app.wrong(&why);
-            app.connect();
+            if matches!(from, Place::OwnKey) {
+                app.trying.base = base;
+            }
+            app.open(from);
+            app.fault = Some(why);
         };
         let all = match r {
             Ok(all) => all,
@@ -163,7 +373,8 @@ impl App {
         self.models.retain(|m| m.provider != p.id);
         self.models.extend(all);
         self.think();
-        self.say(&format!("{} is connected, and {} thinks. /model picks another.", p.name, choice.name));
+        self.space();
+        self.say(&format!("{} is connected, with {}. /model picks another.", p.name, choice.name));
         self.space();
     }
 
@@ -195,7 +406,10 @@ impl App {
         if self.config.have.is_empty() {
             return self.connect();
         }
-        self.pick = Some(Pick::new(Kind::Model, "Model", vec![]));
+        (self.prompt, self.fault) = (None, None);
+        let mut pick = Pick::new(Kind::Model, "Model", vec![]);
+        pick.waits = PROVIDERS.iter().filter(|p| self.config.have.contains_key(p.id)).count();
+        self.pick = Some(pick);
         self.fill_models();
         for p in PROVIDERS.iter().filter(|p| self.config.have.contains_key(p.id)) {
             let (config, tell) = (self.config.clone(), self.wire.tell.clone());
@@ -203,11 +417,11 @@ impl App {
                 let have = config.have[p.id].clone();
                 let base = if have.base.is_empty() { p.base() } else { have.base };
                 let key = tokio::task::spawn_blocking(move || config.key(p.id)).await.ok().flatten();
-                if let Some(key) = key
-                    && let Ok(all) = providers::attempt(p, &key, &base, have.anthropic || p.id == "anthropic").await
-                {
-                    let _ = tell.send(Told::Models(p.id, all));
-                }
+                let all = match key {
+                    Some(key) => providers::attempt(p, &key, &base, have.anthropic || p.id == "anthropic").await.unwrap_or_default(),
+                    None => vec![],
+                };
+                let _ = tell.send(Told::Models(p.id, all));
             });
         }
     }
@@ -219,13 +433,13 @@ impl App {
             let from = providers::get(m.provider).map_or("", |p| p.name);
             let size = m.size.map(|s| format!(", {:.0} GB", s as f64 / 1e9)).unwrap_or_default();
             let note = if m.provider == now.provider && m.id == now.model { format!("{from}, now") } else { format!("{from}{size}") };
-            Item { id: format!("{}\n{}", m.provider, m.id), name: m.name.clone(), note, asks: false, at: None }
+            Item { id: format!("{}\n{}", m.provider, m.id), name: m.name.clone(), note, asks: false, at: None, group: "" }
         };
         let mut all: Vec<Item> = self.models.iter().filter(|m| m.tools).map(item).collect();
         let id = format!("{}\n{}", now.provider, now.model);
         match all.iter().position(|i| i.id == id) {
             Some(i) => all[..=i].rotate_right(1),
-            None if !now.model.is_empty() => all.insert(0, Item { id, name: now.name.clone(), note: "now".into(), asks: false, at: None }),
+            None if !now.model.is_empty() => all.insert(0, Item { id, name: now.name.clone(), note: "now".into(), asks: false, at: None, group: "" }),
             None => {}
         }
         if let Some(p) = &mut self.pick {
@@ -260,12 +474,20 @@ impl App {
         let (config, pass) = (self.config.clone(), self.pass.clone());
         let (page, waits) = wait_for(self, |port| cloud::page(&config, &pass, port), self.wire.tell.clone(), self.n);
         self.waits = waits;
-        self.show_page(&page);
-        self.ask_for("Sign in to lovecode in your browser.".into(), "or paste the code, or an API key from Settings   esc goes back", true, Want::Login);
+        self.ask_for(Prompt {
+            title: "Sign in to lovecode".into(),
+            label: "Say yes in your browser, or paste the code it shows, or an API key from Settings. The page:".into(),
+            page: Some(page),
+            help: "ctrl+o opens it again   ctrl+y copies it   esc goes back",
+            secret: true,
+            want: Want::Login,
+            input: Input::default(),
+        });
     }
 
     fn sign_in(&mut self, code: String) {
         self.stop_waiting();
+        self.trying = Trying { title: "Sign in to lovecode".into(), what: "Signing in…".into(), ..Trying::default() };
         let (config, pass, n, tell) = (self.config.clone(), self.pass.clone(), self.n, self.wire.tell.clone());
         self.waits = Some(
             self.runtime
@@ -281,6 +503,7 @@ impl App {
     }
 
     pub fn signed(&mut self, r: Result<Config, String>) {
+        self.trying = Trying::default();
         match r {
             Ok(c) => {
                 self.space_say(&format!("Signed in to lovecode as {}. Your cloud tasks are in /sessions.", c.cloud_user));
@@ -302,16 +525,22 @@ impl App {
             return;
         }
         let login = matches!(self.prompt.as_ref().map(|p| &p.want), Some(Want::Login));
-        let signing = login && matches!(k, Some(Ok(_)));
         self.prompt = None;
-        match k {
-            Some(Ok(code)) if login => self.sign_in(code),
-            Some(Ok(code)) => self.code(code),
-            Some(Err(Fault::Quiet(why))) => self.wrong(&why),
-            Some(Err(_)) => self.wrong("That code didn't work."),
-            None => self.say("You said no in the browser, so nothing changed."),
+        let why = match k {
+            Some(Ok(code)) if login => return self.sign_in(code),
+            Some(Ok(code)) => return self.code(code),
+            Some(Err(Fault::Quiet(why))) => why,
+            Some(Err(_)) => "That code didn't work.".into(),
+            None => "You said no in the browser, so nothing changed.".into(),
+        };
+        match providers::get("openrouter").filter(|_| !login) {
+            Some(p) => {
+                self.open(Place::Ways(p));
+                self.fault = Some(why);
+            }
+            None => self.wrong(&why),
         }
-        self.over |= self.only_login && !signing;
+        self.over |= self.only_login;
     }
 
     /// OpenRouter's code becomes a key, and the key is tried.
@@ -319,7 +548,7 @@ impl App {
         self.stop_waiting();
         let Some(p) = providers::get("openrouter") else { return };
         let (pass, n, tell) = (self.pass.clone(), self.n, self.wire.tell.clone());
-        self.trying = Trying { provider: Some(p), base: p.base(), ..Trying::default() };
+        self.trying = Trying { provider: Some(p), base: p.base(), title: "Connect › OpenRouter".into(), what: "Fetching the key…".into(), from: Place::Ways(p), ..Trying::default() };
         self.waits = Some(
             self.runtime
                 .spawn(async move {
@@ -342,36 +571,31 @@ impl App {
             return;
         }
         match p.want {
-            Want::Key(who) => self.attempt(who, text, String::new(), false, None),
+            Want::Key(who) => self.attempt(who, text, String::new(), false, None, Place::Key(who)),
             Want::Code if text.starts_with("sk-or-") => {
                 if let Some(who) = providers::get("openrouter") {
-                    self.attempt(who, text, String::new(), false, None);
+                    self.attempt(who, text, String::new(), false, None, Place::Ways(who));
                 }
             }
             Want::Code => self.code(text),
             Want::Address => match url::Url::parse(&text) {
                 Ok(u) if matches!(u.scheme(), "http" | "https") && u.host().is_some() => {
-                    self.ask_for("Its key. Leave it empty if it needs none.".into(), "enter tries it   esc goes back", true, Want::OwnKey(text.trim_end_matches('/').to_owned()));
+                    self.trying.base = text.trim_end_matches('/').to_owned();
+                    self.open(Place::OwnKey);
                 }
                 _ => {
-                    self.wrong("That isn't an address. It begins with https:// or http://");
-                    self.pick_provider("own");
+                    self.trying.base = text;
+                    self.open(Place::Address);
+                    self.fault = Some("That isn't an address. It begins with https:// or http://".into());
                 }
             },
             Want::OwnKey(base) => {
                 if let Some(own) = providers::get("own") {
-                    self.attempt(own, text, base, false, None);
+                    self.attempt(own, text, base, false, None, Place::OwnKey);
                 }
             }
             Want::Login => self.sign_in(text),
         }
-    }
-
-    /// The page's address, whole, so a terminal can open it and copy it.
-    fn show_page(&mut self, page: &str) {
-        self.space_say("The page, if it doesn't open by itself:");
-        self.row(page.to_owned());
-        self.space();
     }
 
     fn space_say(&mut self, s: &str) {

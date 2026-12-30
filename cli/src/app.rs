@@ -11,14 +11,14 @@ use tokio::runtime::Handle;
 
 use crate::clip;
 use crate::config::{Config, Effort};
-use crate::connect::{Prompt, Trying, Want};
+use crate::connect::{Place, Prompt, Trying};
 use crate::input::Input;
 use crate::pick::{Kind, Pick};
 use crate::providers::{Model, Pass};
 use crate::scout::Scout;
 use crate::session::{self, Session};
 use crate::term::Term;
-use crate::text::{self, BLUE, BOLD, CODE, DIM, END, GREEN, RED, WARM};
+use crate::text::{self, BLUE, BOLD, CODE, DIM, END, GREEN, HEART, Markdown, RED, WARM};
 use crate::told::{ANYTHING, ASKS, Change, FOLDER, Job, Look, Reply, Shown, Told, Wire};
 
 const REVIEW: &str = "Look over the changes in this folder that aren't committed yet: `git status`, `git diff HEAD`, and the new files. Look for real faults: wrong behaviour, missed cases, security, broken callers, missing tests. Read the code around each change before you judge it. Don't change any file. Answer with what you found, the worst first, each with its file and line and what goes wrong; when there is nothing, say so.";
@@ -26,6 +26,28 @@ const INIT: &str = "Write AGENTS.md in this folder's root: the notes a coding ag
 
 /// Rows of a question that are shown at once.
 const SHOWN: usize = 24;
+/// Rows of a change that stand in the chat; /diff shows the rest.
+const CHANGED: usize = 14;
+/// Rows of a thought, and of a command's output, while they come.
+const THOUGHT: usize = 2;
+const OUTPUT: usize = 4;
+/// Of what comes live, this much is kept.
+const KEPT: usize = 4_000;
+/// The sign that something moves, and how fast it does.
+const SPIN: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+const TURN: u128 = 120;
+
+/// What happens right now.
+enum Now {
+    /// The model was asked and is silent.
+    Asked,
+    Thinking,
+    /// A call is being written, or a thing is being done: its verb, and what
+    /// it is about.
+    Doing(String, String),
+    /// It has to wait: why, what the provider says, and until when.
+    Held(String, String, Instant),
+}
 
 /// A question the agent waits on.
 struct Ask {
@@ -50,18 +72,27 @@ pub struct App {
     shown: Vec<Shown>,
     /// The line of the answer that is still being written.
     line: String,
-    code: bool,
+    markdown: Markdown,
     /// The answer has begun: its dot is there.
     begun: bool,
     looks: Vec<Look>,
     /// Those looks are back.
     seen: bool,
     /// What happens now, and since when.
-    now: Option<(String, Instant)>,
+    now: Option<(Now, Instant)>,
+    /// The thought that comes, and the last one that is whole.
+    thought: String,
+    thoughts: String,
+    /// What the running command has printed last.
+    output: String,
+    /// How much of the model's room the chat takes, in percent.
+    context: usize,
     pub working: Option<Instant>,
     ask: Option<Ask>,
     pub pick: Option<Pick>,
     pub prompt: Option<Prompt>,
+    /// Why the last try in a list or a prompt didn't do.
+    pub fault: Option<String>,
     pub config: Config,
     pub effort: Effort,
     pub models: Vec<Model>,
@@ -99,15 +130,20 @@ impl App {
             draft: String::new(),
             shown: vec![],
             line: String::new(),
-            code: false,
+            markdown: Markdown::default(),
             begun: false,
             looks: vec![],
             seen: false,
             now: None,
+            thought: String::new(),
+            thoughts: String::new(),
+            output: String::new(),
+            context: 0,
             working: None,
             ask: None,
             pick: None,
             prompt: None,
+            fault: None,
             effort: config.effort,
             config,
             models: vec![],
@@ -165,6 +201,7 @@ impl App {
 
     /// The answer, row by row as its lines are finished.
     fn write(&mut self, d: &str) {
+        self.thought_out();
         self.looked();
         self.now = None;
         if self.line.is_empty() && !self.begun {
@@ -182,48 +219,104 @@ impl App {
     }
 
     fn answer(&mut self, line: &str) {
-        let (first, mut code) = (!self.begun, self.code);
-        if first && line.is_empty() {
+        if !self.begun && line.is_empty() {
             return;
         }
-        if first {
+        if !self.begun {
             self.space();
         }
-        if line.is_empty() && !code {
+        if line.is_empty() && !self.markdown.in_code() {
+            let rows = self.markdown.end(self.room());
+            self.told_rows(rows);
             return self.space();
         }
-        for (i, r) in text::markdown(line, self.room(), &mut code).into_iter().enumerate() {
-            let lead = if first && i == 0 { format!("{BLUE}●{END} ") } else { "  ".into() };
+        let rows = self.markdown.line(line, self.room());
+        self.told_rows(rows);
+    }
+
+    fn told_rows(&mut self, rows: Vec<String>) {
+        for r in rows {
+            let lead = if self.begun { "  " } else { "● " };
             self.row(format!("{lead}{r}"));
             self.begun = true;
         }
-        self.code = code;
     }
 
     /// Whatever is half said or half shown becomes rows.
     fn flush(&mut self) {
+        self.thought_out();
         self.looked();
+        self.said();
+    }
+
+    /// The answer so far is all there is of it.
+    fn said(&mut self) {
         let line = std::mem::take(&mut self.line);
         if !line.trim().is_empty() {
             self.answer(line.trim_end());
         }
-        (self.begun, self.code) = (false, false);
+        let rows = self.markdown.end(self.room());
+        self.told_rows(rows);
+        (self.begun, self.markdown) = (false, Markdown::default());
+    }
+
+    /// The thought is over. A long one leaves a row.
+    fn thought_out(&mut self) {
+        if self.thought.trim().is_empty() {
+            return;
+        }
+        self.thoughts = std::mem::take(&mut self.thought);
+        let took = match &self.now {
+            Some((Now::Thinking, since)) => since.elapsed(),
+            _ => Duration::ZERO,
+        };
+        if took >= Duration::from_secs(3) {
+            self.looked();
+            self.said();
+            self.space();
+            self.row(format!("  {DIM}Thought for {} (ctrl+o to show){END}", text::took(took)));
+        }
+    }
+
+    /// One thing that was done, and what it was about. The dot tells how it
+    /// went.
+    fn step(&mut self, ok: Option<bool>, verb: &str, about: &str) {
+        self.space();
+        self.row(did(ok, verb, about));
+    }
+
+    /// What came of it, under it.
+    fn under(&mut self, s: String) {
+        self.row(format!("  {DIM}⎿{END}  {s}"));
     }
 
     /// Everything that was looked at in a row is one row.
     fn looked(&mut self) {
         if !self.looks.is_empty() {
             let looks = std::mem::take(&mut self.looks);
-            let s = looks_of(&looks, true, self.room());
-            self.row(format!("  {s}"));
+            self.space();
+            self.row(quiet(looks_of(&looks, true, self.room())));
         }
     }
 
     fn change(&mut self, c: &Change) {
         self.flush();
-        let verb = if c.new { "Wrote" } else { "Edited" };
-        let path = text::cut(&c.path, self.room().saturating_sub(24));
-        self.row(format!("  {DIM}{verb}{END} {path}  {}", counts(c.added, c.gone)));
+        let path = text::cut(&c.path, self.room().saturating_sub(12));
+        self.step(Some(true), if c.new { "Write" } else { "Update" }, &path);
+        let lines = |n: usize| format!("{BOLD}{n}{END} line{}", if n == 1 { "" } else { "s" });
+        self.under(match (c.added, c.gone) {
+            (a, 0) if c.new => format!("Wrote {}", lines(a)),
+            (a, 0) => format!("Added {}", lines(a)),
+            (0, g) => format!("Removed {}", lines(g)),
+            (a, g) => format!("Added {}, removed {}", lines(a), lines(g)),
+        });
+        let (rows, left) = text::changes(&c.diff, self.room().saturating_sub(5), if c.new { CHANGED / 2 } else { CHANGED });
+        for r in rows {
+            self.row(format!("     {r}"));
+        }
+        if left > 0 {
+            self.row(format!("     {DIM}… +{left} lines (/diff to see all){END}"));
+        }
     }
 
     /* ---------- the window ---------- */
@@ -232,36 +325,102 @@ impl App {
         let room = self.room();
         // The chat's end, which still moves.
         let mut flow: Vec<String> = Vec::new();
-        if !self.line.trim().is_empty() {
-            if !self.begun && !self.gap {
-                flow.push(String::new());
-            }
-            let mut code = self.code;
-            for (i, r) in text::markdown(self.line.trim_end(), room, &mut code).into_iter().enumerate() {
-                flow.push(format!("{}{r}", if i == 0 && !self.begun { format!("{BLUE}●{END} ") } else { "  ".into() }));
-            }
+        let mut markdown = self.markdown.clone();
+        let mut rows = if self.line.trim().is_empty() { vec![] } else { markdown.line(self.line.trim_end(), room) };
+        rows.extend(markdown.end(room));
+        if !rows.is_empty() && !self.begun && !self.gap {
+            flow.push(String::new());
+        }
+        for (i, r) in rows.into_iter().enumerate() {
+            flow.push(format!("{}{r}", if i == 0 && !self.begun { "● " } else { "  " }));
         }
         // More may be looked at yet, so its row isn't finished.
         if self.seen && !self.looks.is_empty() {
-            flow.push(format!("  {}", looks_of(&self.looks, true, room)));
+            if !self.gap || !flow.is_empty() {
+                flow.push(String::new());
+            }
+            flow.push(quiet(looks_of(&self.looks, true, room)));
         }
+        // The line needs air above it, also when the chat fills the window.
+        let (mut passing, mut low) = (Vec::new(), vec![String::new()]);
         if let Some(since) = self.working.filter(|_| self.ask.is_none()) {
-            let (what, from) = match &self.now {
-                Some((w, t)) => (w.clone(), *t),
-                None if !self.looks.is_empty() && !self.seen => (looks_of(&self.looks, false, room.saturating_sub(18)), since),
-                None => (String::new(), since),
-            };
-            let secs = from.elapsed().as_secs();
-            let clock = if secs >= 2 { format!("  {}", if secs < 60 { format!("{secs} s") } else { format!("{} min {} s", secs / 60, secs % 60) }) } else { String::new() };
-            flow.push(format!("  {}{DIM}{clock}  esc stops{END}", if what.is_empty() { format!("{DIM}Working{END}") } else { what }));
-        }
-        if !flow.is_empty() || !self.gap {
-            flow.push(String::new());
+            passing = self.live(room);
+            if !passing.is_empty() && (!flow.is_empty() || !self.gap) {
+                passing.insert(0, String::new());
+            }
+            low = self.moving(since, room);
+            low.insert(0, String::new());
+            low.push(String::new());
         }
         let (bottom, at) = self.bottom(room);
-        let passing = usize::from(self.working.is_some() && self.ask.is_none());
-        self.term.paint(&mut self.done, &flow, passing, bottom, at)?;
+        self.term.paint(&mut self.done, &flow, &passing, &low, bottom, at)?;
         Ok(())
+    }
+
+    /// What is done right now, as it will stand in the chat, with the last
+    /// of what comes of it.
+    fn live(&self, room: usize) -> Vec<String> {
+        // A window that is small has no room for it.
+        if self.term.rows < 16 {
+            return vec![];
+        }
+        match &self.now {
+            Some((Now::Thinking, _)) => {
+                let said = text::wrap(&self.thought.split_whitespace().collect::<Vec<_>>().join(" "), room.saturating_sub(2), DIM);
+                said[said.len().saturating_sub(THOUGHT)..].iter().map(|r| format!("  {r}")).collect()
+            }
+            Some((Now::Doing(verb, what), _)) => {
+                let name = match verb.as_str() {
+                    "Running" | "Preparing" => "Bash",
+                    "Writing" => "Write",
+                    "Editing" => "Update",
+                    _ => return vec![],
+                };
+                if what.is_empty() {
+                    return vec![];
+                }
+                let mut rows = vec![did(None, name, what)];
+                let said = text::printed(&self.output);
+                let said: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
+                for (i, l) in said[said.len().saturating_sub(OUTPUT)..].iter().enumerate() {
+                    rows.push(format!("  {}  {DIM}{}{END}", if i == 0 { format!("{DIM}⎿{END}") } else { " ".into() }, text::cut(l, room.saturating_sub(5))));
+                }
+                rows
+            }
+            _ => vec![],
+        }
+    }
+
+    /// The row that tells what happens, and for how long.
+    fn moving(&self, since: Instant, room: usize) -> Vec<String> {
+        let from = self.now.as_ref().map_or(since, |n| n.1);
+        let verb: String = match &self.now {
+            Some((Now::Asked, _)) => format!("Waiting for {}", text::cut(&self.thinker(), room.saturating_sub(30))),
+            Some((Now::Thinking, _)) => "Thinking".into(),
+            Some((Now::Doing(verb, what), _)) => {
+                let what = what.split("  ").next().unwrap_or("");
+                // A command stands above already.
+                if matches!(verb.as_str(), "Running" | "Preparing") || what.is_empty() { verb.clone() } else { format!("{verb} {}", text::cut(what, room.saturating_sub(34))) }
+            }
+            Some((Now::Held(why, said, until), _)) => {
+                let left = until.saturating_duration_since(Instant::now()).as_secs() + 1;
+                let mut rows = vec![format!("{} {WARM}{}{END} {DIM}(going on in {left}s){END}", spin(since), text::cut(why, room.saturating_sub(24)))];
+                rows.extend(text::wrap(said, room, DIM).into_iter().take(3).map(|r| format!("  {r}")));
+                return rows;
+            }
+            None if !self.looks.is_empty() && !self.seen => {
+                let (verb, rest) = looks_of(&self.looks, false, room.saturating_sub(24));
+                format!("{verb} {}", text::printed(&rest))
+            }
+            None if self.begun || !self.line.trim().is_empty() => "Answering".into(),
+            None => "Working".into(),
+        };
+        vec![format!("{} {HEART}{verb}…{END} {DIM}({}){END}", spin(since), clock(from.elapsed()))]
+    }
+
+    /// The name of who thinks.
+    fn thinker(&self) -> String {
+        self.config.first().map_or_else(|| "the model".into(), |c| text::plain(&c.name))
     }
 
     /// What stands under the chat: the question or the list that is open,
@@ -270,32 +429,52 @@ impl App {
         let mut rows = Vec::new();
         let own = self.pick.as_ref().filter(|p| !p.kind.inline());
         let mut help = None;
+        let title = |t: &str| {
+            // Where you are, from the outside in: only the last is bright.
+            let (way, last) = t.rsplit_once(" › ").map_or((String::new(), t), |(w, l)| (format!("{DIM}{w} ›{END} "), l));
+            format!("  {way}{BOLD}{last}{END}")
+        };
         if let Some(a) = &self.ask {
-            rows.extend(text::wrap(&a.question, room, BOLD).into_iter().map(|r| format!("  {r}")));
+            rows.push(format!("{CODE}{}{END}", "─".repeat(self.term.cols)));
+            let rail = |l: String| format!("  {l}");
+            rows.extend(text::wrap(&a.question, room, BOLD).into_iter().map(rail));
             let most = SHOWN.min(self.term.rows.saturating_sub(12)).max(3);
             for l in a.shown.iter().take(most) {
-                rows.extend(text::diff(&text::cut(l, room)).into_iter().map(|l| format!("  {l}")));
+                rows.extend(text::diff(&text::cut(l, room.saturating_sub(2))).into_iter().map(rail));
             }
             if a.shown.len() > most {
-                rows.push(format!("  {DIM}… {} more lines{END}", a.shown.len() - most));
+                rows.push(rail(format!("{DIM}… {} more lines{END}", a.shown.len() - most)));
             }
+            rows.push(String::new());
             let mut all = vec!["Yes".to_owned()];
-            all.extend(a.always.iter().map(|w| format!("Yes, and don't ask again for {w}")));
+            all.extend(a.always.iter().map(|w| text::cut(&format!("Yes, and don't ask again for {w}"), room.saturating_sub(5))));
             all.push("No".into());
             let chosen = self.input.text.is_empty();
             for (i, o) in all.iter().enumerate() {
-                rows.push(if chosen && i == a.at { format!("{WARM}❯{END} {o}") } else { format!("  {DIM}{o}{END}") });
+                rows.push(if chosen && i == a.at { format!("  {CODE}❯ {}. {o}{END}", i + 1) } else { format!("    {}. {o}", i + 1) });
             }
-            help = Some(if chosen { "enter chooses, or write what to do instead" } else { "enter says no, and this instead" }.to_owned());
+            help = Some(if chosen { "enter to choose · esc to interrupt · or write what to do instead" } else { "enter says no, and this instead" }.to_owned());
         } else if let Some(p) = &self.prompt {
+            rows.push(title(&p.title));
             rows.extend(text::wrap(&p.label, room, "").into_iter().map(|r| format!("  {r}")));
+            if let Some(page) = &p.page {
+                // Whole, and from edge to edge, so it can be opened and copied.
+                rows.extend(crate::term::whole(page, self.term.cols));
+            }
             help = Some(p.help.to_owned());
+        } else if !self.trying.what.is_empty() {
+            rows.push(title(&self.trying.title));
+            rows.push(format!("  {} {}", spin(self.trying.since), self.trying.what));
+            help = Some("esc goes back".into());
         } else if let Some(p) = &self.pick {
             if own.is_some() {
-                rows.push(format!("  {BOLD}{}{END}", p.title));
+                rows.push(title(&p.title));
                 help = Some(p.help(self.effort));
             }
             rows.extend(p.rows(room, self.term.rows.saturating_sub(9)));
+        }
+        if let Some(f) = self.fault.as_ref().filter(|_| self.prompt.is_some() || own.is_some()) {
+            rows.extend(text::wrap(f, room, RED).into_iter().map(|r| format!("  {r}")));
         }
         if self.ask.is_none() {
             rows.extend(self.shown.iter().map(|s| format!("  {DIM}{}{END}", s.name)));
@@ -314,43 +493,69 @@ impl App {
         let from = (at.0 + 1).saturating_sub(most);
         let cursor = (rows.len() + at.0 - from, at.1 + 2);
         for (i, r) in lines.iter().enumerate().skip(from).take(most) {
-            rows.push(if i == 0 { format!("{WARM}❯{END} {r}") } else { format!("  {r}") });
+            rows.push(if i == 0 { format!("❯ {r}") } else { format!("  {r}") });
         }
         rows.push(rule);
+        rows.push(String::new());
         rows.push(match help {
             Some(h) if self.leaving.is_none() => format!("  {DIM}{}{END}", text::cut(&h, room)),
-            _ => self.status(room),
+            _ => self.status(),
         });
         (rows, cursor)
     }
 
-    fn status(&self, room: usize) -> String {
+    /// How freely it works on the left; who thinks on the right.
+    fn status(&self) -> String {
+        let room = self.term.cols.saturating_sub(3);
         if self.leaving.is_some_and(|l| l.elapsed() < Duration::from_secs(2)) {
             return format!("  {DIM}ctrl+c again leaves{END}");
         }
         if let Some((_, h)) = self.hint {
             return format!("  {WARM}{}{END}", text::cut(h, room));
         }
-        let mode = match self.mode {
-            ASKS => "asks before every change",
-            ANYTHING => "does anything without asking",
-            _ => "free in this folder",
+        let (mode, colour) = match self.mode {
+            ASKS => ("⏸ asks before every change", BLUE),
+            ANYTHING => ("⏵⏵ does anything without asking", RED),
+            _ => ("⏵⏵ free in this folder", WARM),
         };
-        let who = self.config.first().map_or_else(|| "no model yet, /connect".to_owned(), |c| format!("{} {}", c.name, self.effort.name()));
-        let place = self.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let place = if self.branch.is_empty() { place } else { format!("{place} on {}", self.branch) };
-        let s = text::cut(&text::plain(&format!("{who}, {mode}, {place}")), room);
-        if self.mode == ANYTHING { format!("  {RED}{s}{END}") } else { format!("  {DIM}{s}{END}") }
+        let mode = text::cut(mode, room);
+        let mut left = room - crate::term::width(&mode);
+        let mut said = format!("  {colour}{mode}{END}");
+        // What doesn't fit is left out, the least first.
+        let who = self.config.first().map_or_else(|| "no model yet, /connect".to_owned(), |c| text::plain(&format!("{} · {}", c.name, self.effort.name())));
+        let full = if self.context > 0 { format!(" · {}% context", self.context.min(100)) } else { String::new() };
+        let mut add = |s: &str, keep: usize| {
+            let w = crate::term::width(s);
+            let fits = w + keep <= left;
+            if fits {
+                left -= w;
+            }
+            fits
+        };
+        if self.working.is_some() && add(" · esc to interrupt", 0) {
+            said.push_str(&format!("{DIM} · esc to interrupt{END}"));
+        }
+        let right = if add(&format!("{who}{full}"), 2) {
+            format!("{DIM}{who}{END}{}{full}{END}", if self.context >= 80 { WARM } else { DIM })
+        } else if add(&who, 2) {
+            format!("{DIM}{who}{END}")
+        } else {
+            return said;
+        };
+        if add(" (shift+tab to cycle)", 2) {
+            said = said.replacen(END, &format!("{END}{DIM} (shift+tab to cycle){END}"), 1);
+        }
+        format!("{said}{}{right}", " ".repeat(left))
     }
 
     /// How long nothing has to be drawn when nothing happens.
     pub fn rest(&self) -> Option<Duration> {
         if self.leaving.is_some() || self.hint.is_some() {
-            return Some(Duration::from_secs(if self.working.is_some() { 1 } else { 3 }));
+            return Some(if self.working.is_some() { Duration::from_millis(TURN as u64) } else { Duration::from_secs(3) });
         }
-        let since = self.now.as_ref().map(|n| n.1).or(self.working)?;
-        // Until the clock's next second.
-        self.ask.is_none().then(|| Duration::from_millis(1_005 - u64::from(since.elapsed().subsec_millis())))
+        // Until the sign turns again.
+        let since = if self.trying.what.is_empty() { self.working.filter(|_| self.ask.is_none())? } else { self.trying.since };
+        Some(Duration::from_millis((TURN - since.elapsed().as_millis() % TURN) as u64 + 1))
     }
 
     pub fn tick(&mut self) {
@@ -373,25 +578,38 @@ impl App {
         match t {
             Told::Term(e) => self.event(e),
             Told::Text(d) => self.write(&d),
-            Told::Thinking => {
-                let line = std::mem::take(&mut self.line);
-                if !line.trim().is_empty() {
-                    self.answer(line.trim_end());
+            Told::Asked => {
+                self.thought_out();
+                self.said();
+                self.now = Some((Now::Asked, Instant::now()));
+            }
+            Told::Thought(d) => {
+                if !matches!(self.now, Some((Now::Thinking, _))) {
+                    self.said();
+                    self.thought.clear();
+                    self.now = Some((Now::Thinking, Instant::now()));
                 }
-                (self.begun, self.code) = (false, false);
-                self.now = None;
+                self.thought.push_str(&text::plain(&d));
             }
-            Told::Writing { path, lines } => {
-                self.flush();
-                let from = self.now.take().map_or_else(Instant::now, |n| n.1);
-                self.now = Some((format!("{DIM}Writing{END} {path}{}", if lines > 1 { format!("  {GREEN}+{lines}{END}") } else { String::new() }), from));
+            Told::Calling { verb, what, lines } => {
+                self.thought_out();
+                self.said();
+                if verb == "Writing" || verb == "Editing" {
+                    self.looked();
+                }
+                // The clock goes on while the same thing is written.
+                let from = match self.now.take() {
+                    Some((Now::Doing(v, _), from)) if v == verb => from,
+                    _ => Instant::now(),
+                };
+                self.output.clear();
+                let what = text::cut(&what, self.room().saturating_sub(40));
+                self.now = Some((Now::Doing(verb.into(), format!("{what}{}", if lines > 1 { format!("  {GREEN}+{lines}{END}") } else { String::new() })), from));
             }
+            Told::Context(n) => self.context = n,
             Told::Looking(looks) => {
-                let line = std::mem::take(&mut self.line);
-                if !line.trim().is_empty() {
-                    self.answer(line.trim_end());
-                }
-                self.begun = false;
+                self.thought_out();
+                self.said();
                 (self.now, self.seen) = (None, false);
                 for l in looks {
                     if !self.looks.contains(&l) {
@@ -401,37 +619,51 @@ impl App {
             }
             Told::Looked => self.seen = true,
             Told::Edited(c) => {
-                self.now = None;
                 self.change(&c);
+                self.now = None;
                 self.scout.forget();
             }
             Told::Running(command) => {
                 self.flush();
                 self.working.get_or_insert_with(Instant::now);
-                self.now = Some((format!("{DIM}Running{END} {}", text::cut(&command, self.room().saturating_sub(28))), Instant::now()));
+                self.output.clear();
+                self.now = Some((Now::Doing("Running".into(), text::cut(&command, self.room().saturating_sub(34))), Instant::now()));
             }
-            Told::Ran { command, ok, note, took } => {
-                self.now = None;
+            Told::Output(d) => {
+                self.output.push_str(&d);
+                if self.output.len() > 2 * KEPT {
+                    let from = crate::agent::files::floor_char_boundary(&self.output, self.output.len() - KEPT);
+                    self.output.drain(..from);
+                }
+            }
+            Told::Ran { command, ok, note, end, took } => {
                 self.flush();
+                self.now = None;
+                self.output.clear();
                 let note = text::cut(&note, 60);
                 let note = match (ok, note.is_empty()) {
                     (_, true) if ok => String::new(),
-                    (true, _) => format!("  {GREEN}{note}{END}"),
-                    (false, true) => format!("  {RED}failed{END}"),
-                    (false, _) => format!("  {RED}{note}{END}"),
+                    (true, _) => note,
+                    (false, true) => format!("{RED}Failed{END}"),
+                    (false, _) => format!("{RED}{note}{END}"),
                 };
-                let time = if took >= Duration::from_millis(500) { format!("  {DIM}{}{END}", text::took(took)) } else { String::new() };
-                let command = text::cut(&command, self.room().saturating_sub(crate::term::width(&note) + 16).max(20));
-                self.row(format!("  {DIM}Ran{END} {command}{note}{time}"));
+                let time = if took >= Duration::from_millis(500) { format!("{DIM}{}{}{END}", if note.is_empty() { "" } else { " · " }, text::took(took)) } else { String::new() };
+                let command = text::cut(&command, self.room().saturating_sub(6));
+                self.step(Some(ok), "Bash", &command);
+                let said = format!("{note}{time}");
+                self.under(if said.is_empty() { format!("{DIM}Done{END}") } else { said });
+                for l in end {
+                    self.row(format!("     {DIM}{}{END}", text::cut(&l, self.room().saturating_sub(5))));
+                }
             }
             Told::Ask { question, shown, always } => {
                 self.flush();
                 self.now = None;
                 self.ask = Some(Ask { question, shown, always, at: 0, since: Instant::now() });
             }
-            Told::Waiting { why, wait } => {
+            Told::Waiting { why, said, wait } => {
                 self.flush();
-                self.now = Some((format!("{RED}{why}{END}{DIM}, trying again in {} s{END}", wait.as_secs().max(1)), Instant::now()));
+                self.now = Some((Now::Held(why, text::plain(&said), Instant::now() + wait), Instant::now()));
             }
             Told::Fault { what, help, whole } => {
                 self.flush();
@@ -442,16 +674,25 @@ impl App {
             }
             Told::Done { files } => {
                 self.flush();
-                if !files.is_empty() {
-                    let (added, gone) = files.iter().fold((0, 0), |(a, g), c| (a + c.added, g + c.gone));
-                    let time = self.working.map(|w| text::took(w.elapsed())).unwrap_or_default();
+                if let Some(since) = self.working {
+                    let mut said = format!("Worked for {}", clock(since.elapsed()));
+                    if !files.is_empty() {
+                        let (added, gone) = files.iter().fold((0, 0), |(a, g), c| (a + c.added, g + c.gone));
+                        said.push_str(&format!(" · {} file{} {}{DIM}", files.len(), if files.len() == 1 { "" } else { "s" }, counts(added, gone)));
+                    }
+                    said.push_str(&format!(" · done {}", crate::now()));
+                    if !files.is_empty() && self.room() > 80 {
+                        said.push_str(" · /diff /undo /commit");
+                    }
                     self.space();
-                    self.row(format!("  {} file{}  {}  {DIM}{time}   /diff  /undo  /commit{END}", files.len(), if files.len() == 1 { "" } else { "s" }, counts(added, gone)));
+                    self.row(format!("{DIM}✻ {said}{END}"));
                 }
                 self.rest_now();
             }
             Told::Stopped => {
-                self.say("Stopped.");
+                self.flush();
+                self.under(format!("{RED}Interrupted{END}{DIM} · what should it do instead?{END}"));
+                self.space();
                 self.rest_now();
             }
             Told::Say(s) => {
@@ -467,9 +708,12 @@ impl App {
             Told::Picture(p) => self.shown.push(p),
             Told::Pasted(t) => self.paste(&t),
             Told::Models(id, all) => {
-                self.models.retain(|m| m.provider != id);
-                self.models.extend(all);
-                if self.pick.as_ref().is_some_and(|p| p.kind == Kind::Model) {
+                if !all.is_empty() {
+                    self.models.retain(|m| m.provider != id);
+                    self.models.extend(all);
+                }
+                if let Some(p) = self.pick.as_mut().filter(|p| p.kind == Kind::Model) {
+                    p.waits = p.waits.saturating_sub(1);
                     self.fill_models();
                 }
             }
@@ -483,7 +727,7 @@ impl App {
             Told::Signed(n, r) if n == self.n => self.signed(r),
             Told::Connected(n, key) if n == self.n => {
                 if let Some(p) = self.trying.provider {
-                    self.attempt(p, key, String::new(), false, None);
+                    self.attempt(p, key, String::new(), false, None, Place::Ways(p));
                 }
             }
             Told::Connected(..) | Told::Tried(..) | Told::Key(..) | Told::Signed(..) => {}
@@ -552,12 +796,16 @@ impl App {
         }
         let t = text::plain(t);
         let one = self.prompt.is_some();
+        if !self.trying.what.is_empty() {
+            return;
+        }
         self.typing().put(if one { t.trim() } else { &t });
         self.typed();
     }
 
     /// Something was written or taken away.
     fn typed(&mut self) {
+        self.fault = None;
         if self.prompt.is_some() {
             return;
         }
@@ -585,6 +833,13 @@ impl App {
             return self.leave();
         }
         self.leaving = None;
+        // While something is tried there is only the way back.
+        if !self.trying.what.is_empty() && self.ask.is_none() {
+            if k.code == KeyCode::Esc {
+                self.escape();
+            }
+            return;
+        }
         if self.ask.is_some() && self.asked(k.code, ctrl || alt || shift) {
             return;
         }
@@ -624,7 +879,8 @@ impl App {
             KeyCode::Char('u') if ctrl => self.typing().back_line(),
             KeyCode::Char('k') if ctrl => self.typing().rest_of_line(),
             KeyCode::Char('x') if ctrl => return self.take_out(),
-            KeyCode::Char('o') if ctrl => return self.open_keys(),
+            KeyCode::Char('o') if ctrl => return if self.prompt.is_some() { self.open_page() } else { self.show_thought() },
+            KeyCode::Char('y') if ctrl => return self.copy_page(),
             KeyCode::Char('v') if ctrl => {
                 let tell = self.wire.tell.clone();
                 self.runtime.spawn_blocking(move || tell.send(clip::paste()));
@@ -653,6 +909,14 @@ impl App {
             }
             return false;
         }
+        // 1, 2 and 3 choose at once.
+        let k = match k {
+            KeyCode::Char(c @ '1'..='3') if ready && c as usize - '1' as usize <= last => {
+                a.at = c as usize - '1' as usize;
+                KeyCode::Enter
+            }
+            k => k,
+        };
         match k {
             KeyCode::Up => a.at = a.at.saturating_sub(1),
             KeyCode::Down => a.at = (a.at + 1).min(last),
@@ -703,12 +967,7 @@ impl App {
     }
 
     fn escape(&mut self) {
-        if self.prompt.take().is_some() {
-            self.stop_waiting();
-            if self.only_login {
-                self.over = true;
-            }
-        } else if self.pick.take().is_some() {
+        if self.go_back() {
         } else if self.working.is_some() {
             self.wire.stop(true);
         } else {
@@ -728,6 +987,8 @@ impl App {
         let empty = self.typing().text.is_empty() && self.working.is_none();
         if self.leaving.is_some() || (empty && self.prompt.is_some()) {
             self.over = true;
+        } else if !self.trying.what.is_empty() {
+            self.escape();
         } else if self.working.is_some() {
             self.wire.stop(true);
         } else {
@@ -799,7 +1060,7 @@ impl App {
         self.flush();
         self.space();
         for (i, r) in text::wrap(&text::plain(text), self.room(), "").into_iter().enumerate() {
-            self.row(if i == 0 { format!("{WARM}❯{END} {r}") } else { format!("  {r}") });
+            self.row(format!("{}{} {r}", crate::term::BAR, if i == 0 { "❯" } else { " " }));
         }
         for s in std::mem::take(&mut self.shown) {
             self.row(format!("  {DIM}{}{END}", s.name));
@@ -833,8 +1094,7 @@ impl App {
             if kind == Kind::Provider {
                 let key = p.search.text.trim().to_owned();
                 if let Some(who) = crate::providers::whose(&key) {
-                    self.pick = None;
-                    self.attempt(who, key, String::new(), false, None);
+                    self.attempt(who, key, String::new(), false, None, Place::Providers);
                 }
             }
             return;
@@ -857,6 +1117,7 @@ impl App {
             }
             Kind::Model => self.pick_model(&item.id),
             Kind::Provider => self.pick_provider(&item.id),
+            Kind::Way => self.pick_way(&item.id),
             Kind::Chat => {
                 self.pick = None;
                 if item.id.starts_with("http") {
@@ -874,7 +1135,9 @@ impl App {
         let Some(p) = &mut self.pick else { return };
         let Some(item) = p.chosen().cloned() else { return };
         match p.kind {
-            Kind::Provider => self.forget_provider(&item.id),
+            Kind::Provider if !self.config.have.contains_key(&item.id) => {}
+            Kind::Provider if p.sure.as_deref() == Some(item.id.as_str()) => self.forget_provider(&item.id),
+            Kind::Provider => p.sure = Some(item.id),
             Kind::Chat if !item.id.starts_with("http") => {
                 if p.sure.as_deref() == Some(item.id.as_str()) {
                     let _ = std::fs::remove_file(&item.id);
@@ -1001,26 +1264,82 @@ impl App {
 
     /// The first rows: nothing but what is needed.
     pub fn hello(&mut self) {
-        self.row(format!("{BLUE}●{END} {BOLD}love{END}  {DIM}/ commands   @ files   ! runs a command{END}"));
+        let home = crate::config::home();
+        let place = self.root.strip_prefix(&home).map_or_else(|_| self.root.display().to_string(), |p| format!("~/{}", p.display()));
+        let place = text::cut(&text::plain(&place), self.room().saturating_sub(10));
+        let who = self.config.first().map_or_else(|| "no model yet".to_owned(), |c| text::plain(&format!("{} · {}", c.name, self.effort.name())));
+        self.space();
+        for (heart, said) in [
+            ("▄██▄██▄", format!("{BOLD}love{END} {DIM}v{}{END}", env!("CARGO_PKG_VERSION"))),
+            ("▀█████▀", format!("{DIM}{}{END}", text::cut(&who, self.room().saturating_sub(10)))),
+            ("  ▀█▀  ", format!("{DIM}{place}{END}")),
+        ] {
+            self.row(format!(" {HEART}{heart}{END}   {said}"));
+        }
+        self.space();
+        if self.room() > 60 {
+            self.row(format!("  {DIM}/ for commands · @ for files · ! to run a command yourself{END}"));
+        }
         self.space();
         if self.config.first().is_none() && !self.only_login {
             self.connect();
         }
     }
 
-    pub fn ask_for(&mut self, label: String, help: &'static str, secret: bool, want: Want) {
-        self.pick = None;
-        self.prompt = Some(Prompt { label, help, secret, want, input: Input::default() });
+    pub fn ask_for(&mut self, prompt: Prompt) {
+        (self.pick, self.fault) = (None, None);
+        self.prompt = Some(prompt);
+    }
+
+    /// The whole last thought, for who wants to know.
+    fn show_thought(&mut self) {
+        let thought = if self.thought.trim().is_empty() { self.thoughts.clone() } else { self.thought.clone() };
+        if thought.trim().is_empty() {
+            return self.hint("This model has shown no thoughts yet.");
+        }
+        self.looked();
+        self.said();
+        self.space();
+        for r in text::wrap(thought.trim(), self.room().saturating_sub(2), DIM) {
+            self.row(format!("  {DIM}│{END} {r}"));
+        }
+        self.space();
     }
 
     /// Rows that are left when the window closes.
     pub fn close(&mut self) -> Result<()> {
         self.flush();
         (self.pick, self.prompt, self.ask, self.now, self.working) = (None, None, None, None, None);
+        self.trying = Trying::default();
         self.draw()?;
         self.term.close()?;
         Ok(())
     }
+}
+
+/// Something that is done, with a dot for how it went.
+fn did(ok: Option<bool>, verb: &str, about: &str) -> String {
+    let colour = match ok {
+        Some(true) => GREEN,
+        Some(false) => RED,
+        None => DIM,
+    };
+    format!("{colour}●{END} {BOLD}{verb}{END}({about})")
+}
+
+/// Looking around, which matters little afterwards.
+fn quiet((verb, rest): (&str, String)) -> String {
+    format!("  {DIM}{verb} {}{END}", rest.replace(END, &format!("{END}{DIM}")))
+}
+
+fn clock(d: Duration) -> String {
+    let s = d.as_secs();
+    if s < 60 { format!("{s}s") } else { format!("{}m {}s", s / 60, s % 60) }
+}
+
+/// The sign that turns while something happens.
+fn spin(since: Instant) -> String {
+    format!("{HEART}{}{END}", SPIN[(since.elapsed().as_millis() / TURN) as usize % SPIN.len()])
 }
 
 fn counts(added: usize, gone: usize) -> String {
@@ -1031,26 +1350,21 @@ fn counts(added: usize, gone: usize) -> String {
     }
 }
 
-/// `Read a.rs, b.rs  Searched "pay"`.
-fn looks_of(looks: &[Look], past: bool, room: usize) -> String {
+/// What was looked at, as one row: its verb, and the rest.
+fn looks_of(looks: &[Look], past: bool, room: usize) -> (&'static str, String) {
     let name = |p: &str| p.rsplit('/').next().unwrap_or(p).to_owned();
     let read: Vec<String> = looks.iter().filter_map(|l| if let Look::Read(p) = l { Some(name(p)) } else { None }).collect();
     let found: Vec<String> = looks.iter().filter_map(|l| if let Look::Search(q) = l { Some(format!("{CODE}{}{END}", text::cut(q, 30))) } else { None }).collect();
-    let listed = looks.iter().filter(|l| matches!(l, Look::List(_))).count();
     let some = |all: &[String], most: usize| {
         let more = all.len().saturating_sub(most);
         format!("{}{}", all[..all.len().min(most)].join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })
     };
-    let mut parts = Vec::new();
     let most = (room / 22).clamp(1, 4);
-    if !read.is_empty() {
-        parts.push(format!("{DIM}{}{END} {}", if past { "Read" } else { "Reading" }, some(&read, most)));
+    let searched = if past { "Searched" } else { "Searching" };
+    match (read.is_empty(), found.is_empty()) {
+        (false, true) => (if past { "Read" } else { "Reading" }, some(&read, most)),
+        (true, false) => (searched, some(&found, most)),
+        (false, false) => (if past { "Read" } else { "Reading" }, format!("{}  {BOLD}{searched}{END} {}", some(&read, most.min(3)), some(&found, most.min(2)))),
+        _ => (if past { "Looked through" } else { "Looking through" }, "the folder".into()),
     }
-    if !found.is_empty() {
-        parts.push(format!("{DIM}{}{END} {}", if past { "Searched" } else { "Searching" }, some(&found, most.min(2))));
-    }
-    if parts.is_empty() && listed > 0 {
-        parts.push(format!("{DIM}{} the folder{END}", if past { "Looked through" } else { "Looking through" }));
-    }
-    parts.join("  ")
 }

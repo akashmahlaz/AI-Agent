@@ -88,7 +88,7 @@ impl Provider {
 
     pub fn text(&self) -> &'static str {
         match self.how {
-            How::Browser => "sign in with your browser",
+            How::Browser => "with a key, or in your browser",
             How::Key => "with your own key",
             How::Local => "on this computer, no key",
             How::Own => "a company gateway, or a server of yours",

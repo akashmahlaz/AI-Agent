@@ -35,6 +35,7 @@ pub struct Change {
     pub added: usize,
     pub gone: usize,
     pub new: bool,
+    pub diff: String,
 }
 
 /// To the window.
@@ -43,18 +44,27 @@ pub enum Told {
     Term(crossterm::event::Event),
     /// The answer, as it is written.
     Text(String),
-    /// The model thinks and has said nothing yet.
-    Thinking,
-    /// A file, as far as the model has written it.
-    Writing { path: String, lines: usize },
+    /// The model was asked, and nothing has come back yet.
+    Asked,
+    /// What the model thinks, as it comes.
+    Thought(String),
+    /// What the model is about to do, as far as it has written it: a verb,
+    /// a file or a command, and the lines so far.
+    Calling { verb: &'static str, what: String, lines: usize },
     Looking(Vec<Look>),
     Looked,
     Edited(Change),
     Running(String),
-    Ran { command: String, ok: bool, note: String, took: Duration },
+    /// What the running command prints.
+    Output(String),
+    /// `end`: the last lines it printed, when it failed.
+    Ran { command: String, ok: bool, note: String, end: Vec<String>, took: Duration },
+    /// How much of the model's room the chat takes, in percent.
+    Context(usize),
     Ask { question: String, shown: Vec<String>, always: Option<String> },
     /// The provider is away; asked again after a while.
-    Waiting { why: String, wait: Duration },
+    /// `said`: the provider's own words for it.
+    Waiting { why: String, said: String, wait: Duration },
     Fault { what: String, help: String, whole: String },
     /// The turn is over: what changed in it.
     Done { files: Vec<Change> },

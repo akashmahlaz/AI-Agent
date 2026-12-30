@@ -23,8 +23,9 @@ tokio::task_local! {
 }
 
 /// The provider asked us to wait (429 with Retry-After): the thread shows
-/// the countdown, then that the run resumed.
-pub async fn rate_wait(delay: Duration, provider: &str) {
+/// the countdown, then that the run resumed. `_said`: the provider's own
+/// words, which only the terminal shows.
+pub async fn rate_wait(delay: Duration, provider: &str, _said: &str) {
     if let Ok(h) = RUN.try_with(|h| h.clone()) {
         let until = chrono::Utc::now() + chrono::Duration::milliseconds(delay.as_millis() as i64);
         let _ = h

@@ -65,7 +65,10 @@ fn plain(tool: &str, r: &Value) -> Option<String> {
             if hits.is_empty() {
                 out.push_str("No matches.");
             }
-            more(&mut out, r);
+            match super::files::left_out(r) {
+                Some(l) => out.push_str(&l),
+                None => more(&mut out, r),
+            }
             out
         }
         "list_dir" => {

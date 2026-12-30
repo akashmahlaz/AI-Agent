@@ -1835,6 +1835,38 @@ async fn web_scrape(_ctx: &AgentContext, input: &Value) -> Result<Value> {
 #[cfg(test)]
 mod workspace_tests {
     use super::Workspace;
+    use serde_json::json;
+
+    #[test]
+    fn a_search_with_too_many_matches_hides_no_folder() {
+        let base = std::env::temp_dir().join(format!("find-{}", uuid::Uuid::now_v7()));
+        for (path, text) in [
+            ("aaa/noise.txt", "stream\n".repeat(900)),
+            ("docs/a.md", "the stream\n".repeat(300)),
+            ("server/pipe.rs", format!("{}pub fn stream(x: u8) {{}}\n", "// stream\n".repeat(400))),
+            ("web/one.ts", "stream()\n".into()),
+        ] {
+            std::fs::create_dir_all(base.join(path).parent().unwrap()).unwrap();
+            std::fs::write(base.join(path), text).unwrap();
+        }
+        let ws = super::Workspace::new(base.clone()).unwrap();
+        let search = super::search;
+        let r = search(&ws, &json!({ "query": "stream" })).unwrap();
+        let hits = r["hits"].as_array().unwrap();
+        assert_eq!((hits.len(), r["truncated"].as_bool(), r["total"].as_u64()), (200, Some(true), Some(1602)));
+        // Where it is defined comes first, however deep in the file it is.
+        assert_eq!(hits[0]["path"], "server/pipe.rs");
+        assert!(hits.iter().any(|h| h["path"] == "server/pipe.rs" && h["line"] == 401));
+        for path in ["aaa/noise.txt", "docs/a.md", "web/one.ts"] {
+            assert!(hits.iter().any(|h| h["path"] == path), "{path} is missing");
+        }
+        let told = super::super::render::for_model("search", &r);
+        assert!(told.contains("1602 matches in all") && told.contains("aaa/noise.txt (895)"), "{}", &told[told.len() - 300..]);
+        // What fits is all there, in order.
+        let r = search(&ws, &json!({ "query": "stream", "path": "web" })).unwrap();
+        assert_eq!((r["hits"].as_array().unwrap().len(), r["truncated"].as_bool(), r.get("total")), (1, Some(false), None));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn resolve_refuses_symlinks_that_leave_the_workspace() {

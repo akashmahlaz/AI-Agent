@@ -49,24 +49,36 @@ love login          sign in to lovecode, for your cloud tasks
 / shows every command, @ points at a file, !command runs it yourself.
 
 enter               send, also while it works
-esc                 stop
+esc                 stop, or go one step back
+ctrl+o              the model's last thought
 shift+tab           how freely it works
 alt+enter, ctrl+j   a new line
 up, down            what you wrote before
 ctrl+v, or a drop   show it a picture
 ctrl+c twice        leave";
 
-/// The day, as in Dec 29.
-pub fn today() -> String {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/// This moment, where the person is.
+fn here() -> libc::tm {
     // SAFETY: both calls only write to the values handed to them.
-    let t = unsafe {
+    unsafe {
         let now = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&now, &mut tm);
         tm
-    };
+    }
+}
+
+/// The day, as in Dec 29.
+pub fn today() -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let t = here();
     format!("{} {}", MONTHS[t.tm_mon.clamp(0, 11) as usize], t.tm_mday)
+}
+
+/// The time, as in 8:41 AM.
+pub fn now() -> String {
+    let t = here();
+    format!("{}:{:02} {}", (t.tm_hour + 11) % 12 + 1, t.tm_min, if t.tm_hour < 12 { "AM" } else { "PM" })
 }
 
 /// Gives the terminal back as it was, whatever happens.

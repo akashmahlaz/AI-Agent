@@ -504,22 +504,22 @@ pub fn search(ws: &Workspace, input: &Value) -> Result<Value> {
     }
 
     // Files are read on several threads; the matches are put in order after.
-    const GATHER: usize = 4_000;
-    let found: std::sync::Mutex<Vec<(String, usize, String)>> = std::sync::Mutex::new(Vec::new());
+    // Every file is looked at: stopping early would hide whole folders.
+    const GATHER: usize = 20_000;
+    let word = !args.regex && args.query.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$');
+    let found: std::sync::Mutex<(usize, Vec<Found>)> = std::sync::Mutex::default();
     w.build_parallel().run(|| {
         let (re, found, ws) = (&re, &found, &ws);
         Box::new(move |entry| {
-            use ignore::WalkState::{Continue, Quit};
+            use ignore::WalkState::Continue;
             let Ok(entry) = entry else { return Continue };
             if !entry.file_type().is_some_and(|t| t.is_file()) {
                 return Continue;
             }
-            let rel = rel_path(ws, entry.path());
-            let mut mine = Vec::new();
+            let path = rel_path(ws, entry.path());
+            let mut f = Found { named: re.is_match(path.rsplit('/').next().unwrap_or(&path)), ..Found::default() };
             if args.names {
-                if re.is_match(&rel) {
-                    mine.push((rel, 0, String::new()));
-                }
+                f.all = usize::from(re.is_match(&path));
             } else {
                 if entry.metadata().map(|m| m.len() > MAX_FILE_BYTES as u64).unwrap_or(true) {
                     return Continue;
@@ -530,32 +530,114 @@ pub fn search(ws: &Workspace, input: &Value) -> Result<Value> {
                 }
                 for (i, line) in text.lines().enumerate() {
                     if let Some(m) = re.find(line) {
-                        // Around the match, so a long line still shows it.
-                        let from = floor_char_boundary(line, m.start().saturating_sub(80));
-                        mine.push((rel.clone(), i + 1, line[from..].chars().take(240).collect()));
-                        if mine.len() > MAX_SEARCH_RESULTS {
-                            break;
+                        f.all += 1;
+                        let defines = word && defines(line, m.start(), m.end());
+                        if f.lines.len() < MAX_SEARCH_RESULTS || defines && !f.defines {
+                            // Around the match, so a long line still shows it.
+                            let from = floor_char_boundary(line, m.start().saturating_sub(80));
+                            f.lines.push((!defines, i + 1, line[from..].chars().take(240).collect()));
                         }
+                        f.defines |= defines;
                     }
                 }
             }
-            if mine.is_empty() {
+            if f.all == 0 {
                 return Continue;
             }
+            f.path = path;
             let mut all = found.lock().unwrap_or_else(|e| e.into_inner());
-            all.extend(mine);
-            if all.len() >= GATHER { Quit } else { Continue }
+            if all.0 >= GATHER {
+                f.lines.sort();
+                f.lines.truncate(SHARE);
+            }
+            all.0 += f.lines.len();
+            all.1.push(f);
+            Continue
         })
     });
-    let mut found = found.into_inner().unwrap_or_else(|e| e.into_inner());
-    found.sort();
-    let truncated = found.len() > MAX_SEARCH_RESULTS;
-    found.truncate(MAX_SEARCH_RESULTS);
-    if args.names {
-        return Ok(json!({ "query": args.query, "files": found.into_iter().map(|f| f.0).collect::<Vec<_>>(), "truncated": truncated }));
+    let mut found = found.into_inner().unwrap_or_else(|e| e.into_inner()).1;
+    let total: usize = found.iter().map(|f| f.all).sum();
+    let truncated = total > MAX_SEARCH_RESULTS;
+    if truncated {
+        // What doesn't fit is chosen by what it is, not by the alphabet: where
+        // the word is defined, then files named after it, code before prose.
+        found.sort_by(|a, b| a.rank().cmp(&b.rank()).then_with(|| a.path.cmp(&b.path)));
+    } else {
+        found.sort_by(|a, b| a.path.cmp(&b.path));
     }
-    let hits: Vec<Value> = found.into_iter().map(|(path, line, preview)| json!({ "path": path, "line": line, "preview": preview })).collect();
-    Ok(json!({ "query": args.query, "hits": hits, "truncated": truncated }))
+    if args.names {
+        found.truncate(MAX_SEARCH_RESULTS);
+        return Ok(json!({ "query": args.query, "files": found.into_iter().map(|f| f.path).collect::<Vec<_>>(), "truncated": truncated }));
+    }
+    let mut left = MAX_SEARCH_RESULTS;
+    // Every file gets a few lines before any gets all of its own.
+    let mut take: Vec<usize> = found.iter().map(|f| if truncated { let n = f.lines.len().min(SHARE).min(left); left -= n; n } else { f.lines.len() }).collect();
+    if truncated {
+        for (f, n) in found.iter().zip(&mut take) {
+            let more = (f.lines.len() - *n).min(left);
+            *n += more;
+            left -= more;
+        }
+    }
+    let (mut hits, mut more) = (Vec::new(), std::collections::BTreeMap::<String, usize>::new());
+    for (mut f, n) in found.into_iter().zip(take) {
+        f.lines.sort();
+        f.lines.truncate(n);
+        f.lines.sort_by_key(|l| l.1);
+        if f.all > n {
+            let place = f.path.split('/').take(2).collect::<Vec<_>>().join("/");
+            *more.entry(place).or_default() += f.all - n;
+        }
+        hits.extend(f.lines.into_iter().map(|(_, line, preview)| json!({ "path": f.path, "line": line, "preview": preview })));
+    }
+    let mut out = json!({ "query": args.query, "hits": hits, "truncated": truncated });
+    if truncated {
+        let mut more: Vec<(String, usize)> = more.into_iter().collect();
+        more.sort_by_key(|m| std::cmp::Reverse(m.1));
+        out["total"] = json!(total);
+        out["not_shown"] = more.into_iter().take(12).map(|(path, hits)| json!({ "path": path, "hits": hits })).collect();
+    }
+    Ok(out)
+}
+
+/// What a search left out, and where that is, in words for the model.
+pub fn left_out(found: &Value) -> Option<String> {
+    let places: Vec<String> = found["not_shown"].as_array()?.iter().map(|m| format!("{} ({})", m["path"].as_str().unwrap_or(""), m["hits"])).collect();
+    Some(format!("{} matches in all. More of them in: {}. To see those, search with `path`, or for something narrower.", found["total"], places.join(", ")))
+}
+
+/// Lines each file is sure of when there are too many matches.
+const SHARE: usize = 5;
+
+/// What was found in one file.
+#[derive(Default)]
+struct Found {
+    path: String,
+    /// The match is in the file's own name.
+    named: bool,
+    /// The word is defined here.
+    defines: bool,
+    /// Every line that matches, also those that aren't kept.
+    all: usize,
+    /// Whether it is an ordinary line, its number, and the line.
+    lines: Vec<(bool, usize, String)>,
+}
+
+impl Found {
+    fn rank(&self) -> (bool, bool, bool) {
+        let name = self.path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+        let beside = [".md", ".mdx", ".txt", ".rst", ".json", ".lock", ".csv", ".svg", ".snap", ".map", ".min.js", ".yaml", ".yml"].iter().any(|e| name.ends_with(e));
+        (!self.defines, !self.named, beside)
+    }
+}
+
+/// Whether a line defines the word it holds between these places.
+fn defines(line: &str, from: usize, to: usize) -> bool {
+    const KINDS: [&str; 20] = [
+        "fn", "struct", "enum", "trait", "type", "mod", "macro_rules!", "const", "static", "let", "var", "class", "interface", "function", "function*", "def", "func", "module", "object", "table",
+    ];
+    let part = |c: char| c.is_alphanumeric() || c == '_';
+    !line[to..].starts_with(part) && !line[..from].ends_with(part) && line[..from].ends_with([' ', '\t']) && line[..from].split_whitespace().next_back().is_some_and(|w| KINDS.contains(&w))
 }
 
 /// A stream's start and end, however long it runs: the pipe is always read
@@ -591,7 +673,10 @@ impl Kept {
     }
 }
 
-fn keep<R: tokio::io::AsyncRead + Unpin + Send + 'static>(mut from: R, into: Arc<std::sync::Mutex<Kept>>) -> tokio::task::JoinHandle<()> {
+/// Hears what a command prints, as it prints it.
+pub type Live = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
+fn keep<R: tokio::io::AsyncRead + Unpin + Send + 'static>(mut from: R, into: Arc<std::sync::Mutex<Kept>>, live: Option<Live>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut chunk = [0u8; 16_384];
         while let Ok(n) = from.read(&mut chunk).await {
@@ -599,13 +684,21 @@ fn keep<R: tokio::io::AsyncRead + Unpin + Send + 'static>(mut from: R, into: Arc
                 break;
             }
             into.lock().unwrap_or_else(|e| e.into_inner()).push(&chunk[..n]);
+            if let Some(live) = &live {
+                live(&chunk[..n]);
+            }
         }
     })
 }
 
 /// Runs a command to its end, or to its time limit, and says what it printed.
 /// `label` is the command as the agent wrote it.
-pub async fn run(mut command: Command, label: &str, timeout_secs: Option<u64>) -> Result<Value> {
+pub async fn run(command: Command, label: &str, timeout_secs: Option<u64>) -> Result<Value> {
+    run_live(command, label, timeout_secs, None).await
+}
+
+/// The same, and `live` hears the output meanwhile.
+pub async fn run_live(mut command: Command, label: &str, timeout_secs: Option<u64>, live: Option<Live>) -> Result<Value> {
     let timeout_secs = timeout_secs.unwrap_or(DEFAULT_EXEC_TIMEOUT_SECS).clamp(1, 1800);
     command
         .stdin(std::process::Stdio::null())
@@ -630,8 +723,8 @@ pub async fn run(mut command: Command, label: &str, timeout_secs: Option<u64>) -
 
     let (out, err) = (Arc::new(std::sync::Mutex::new(Kept::default())), Arc::new(std::sync::Mutex::new(Kept::default())));
     let readers = [
-        child.stdout.take().map(|h| keep(h, out.clone())),
-        child.stderr.take().map(|h| keep(h, err.clone())),
+        child.stdout.take().map(|h| keep(h, out.clone(), live.clone())),
+        child.stderr.take().map(|h| keep(h, err.clone(), live.clone())),
     ];
     let status = match timeout(Duration::from_secs(timeout_secs), child.wait()).await {
         Ok(result) => Some(result.context("waiting on child process")?),

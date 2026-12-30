@@ -2199,7 +2199,7 @@ async fn wait_for_provider(spec: &RunnerSpec, handle: &RunHandle, tries: u32, st
     tracing::warn!(run_id = %spec.run_id, tries, status, wait_ms = wait.as_millis() as u64, error = %error.chars().take(300).collect::<String>(), "provider not answering; waiting to try again");
     let quick = wait < std::time::Duration::from_secs(4);
     if !quick {
-        super::states::rate_wait(wait, &spec.provider).await;
+        super::states::rate_wait(wait, &spec.provider, "").await;
     }
     if tries >= 3 && tries.is_power_of_two() {
         let what = match status {

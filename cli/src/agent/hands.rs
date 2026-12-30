@@ -217,7 +217,7 @@ impl Hands {
             .filter_map(|(path, was)| {
                 let now = self.file(path);
                 let c = edit::change(path, was, &now);
-                (now != *was).then(|| Change { path: path.clone(), added: c.added, gone: c.removed, new: was.is_empty() })
+                (now != *was).then(|| Change { path: path.clone(), added: c.added, gone: c.removed, new: was.is_empty(), diff: c.diff })
             })
             .collect()
     }
@@ -237,6 +237,12 @@ impl Hands {
             Ok(Reply::No(Some(rather))) => bail!("The person said no, and this instead: {rather}"),
             Err(_) => bail!("Nobody answered."),
         }
+    }
+
+    /// Shows what a command prints while it runs.
+    pub fn live(&self) -> files::Live {
+        let (wire, run) = (self.wire.clone(), self.run);
+        Arc::new(move |b: &[u8]| wire.tell(Told::Output(redact::text(Some(run), &String::from_utf8_lossy(b)).into_owned())))
     }
 
     /// Whether a tool only looks. Such calls run side by side.
@@ -310,7 +316,7 @@ impl Hands {
         if before != after {
             let c = edit::change(&path, &before, &after);
             self.touched = true;
-            self.wire.tell(Told::Edited(Change { path: path.clone(), added: c.added, gone: c.removed, new: before.is_empty() }));
+            self.wire.tell(Told::Edited(Change { path: path.clone(), added: c.added, gone: c.removed, new: before.is_empty(), diff: redact::text(Some(self.run), &c.diff).into_owned() }));
         }
         self.before.entry(path).or_insert(before);
     }
@@ -327,12 +333,18 @@ impl Hands {
         }
         if self.wire.now_mode() == ASKS && !self.all_files_ok && !paths.iter().all(|p| self.files_ok.contains(p)) {
             let text = |k: &str| args[k].as_str().unwrap_or("");
-            let shown = match tool {
-                "edit_file" => edit::change(&paths[0], text("old_text"), text("new_text")).diff,
-                "write_file" => edit::change(&paths[0], &self.file(&paths[0]), text("contents")).diff,
-                _ => text("diff").to_owned(),
+            let whole = |t: &str| if t.ends_with('\n') { t.to_owned() } else { format!("{t}\n") };
+            let was = self.file(&paths[0]);
+            let (shown, head) = match tool {
+                // In its file, so the line numbers are true.
+                "edit_file" if !text("old_text").is_empty() && was.matches(text("old_text")).count() == 1 => (edit::change(&paths[0], &was, &was.replacen(text("old_text"), text("new_text"), 1)).diff, 2),
+                "edit_file" => (edit::change(&paths[0], &whole(text("old_text")), &whole(text("new_text"))).diff, 2),
+                "write_file" => (edit::change(&paths[0], &was, text("contents")).diff, 2),
+                // Many files: their names stay.
+                _ => (text("diff").to_owned(), 0),
             };
-            let shown = shown.lines().filter(|l| !l.starts_with("---") && !l.starts_with("+++")).map(visible).collect();
+            // Nothing else is left out: this is what the yes is for.
+            let shown = shown.lines().skip(head).map(visible).collect();
             let question = if paths.len() == 1 { format!("Change {}?", visible(&paths[0])) } else { format!("Change {} files?", paths.len()) };
             self.all_files_ok |= self.ask(question, shown, Some("any file in this chat".into())).await?;
             self.files_ok.extend(paths.iter().cloned());
@@ -399,10 +411,10 @@ impl Hands {
         let line: String = visible(&command.lines().collect::<Vec<_>>().join(" ")).chars().take(300).collect();
         self.wire.tell(Told::Running(line.clone()));
         let started = std::time::Instant::now();
-        let out = files::run(cmd, &command, args["timeout_secs"].as_u64()).await;
+        let out = files::run_live(cmd, &command, args["timeout_secs"].as_u64(), Some(self.live())).await;
         let took = started.elapsed();
         let Ok(out) = out else {
-            self.wire.tell(Told::Ran { command: line, ok: false, note: String::new(), took });
+            self.wire.tell(Told::Ran { command: line, ok: false, note: String::new(), end: vec![], took });
             self.settle().await;
             return out;
         };
@@ -417,9 +429,16 @@ impl Hands {
             Some((p, f)) => format!("{f} of {} failed", p + f),
             None if ok => String::new(),
             None if out["timed_out"] == true => "took too long".into(),
-            None => printed.lines().rev().map(str::trim).find(|l| !l.is_empty()).map(|l| visible(l).chars().take(120).collect()).unwrap_or_default(),
+            None => out["exit_code"].as_i64().map(|c| format!("exit {c}")).unwrap_or_default(),
         };
-        self.wire.tell(Told::Ran { command: line, ok, note, took });
+        let end = if ok {
+            vec![]
+        } else {
+            let said = crate::text::printed(&redact::text(Some(self.run), &printed));
+            let all: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
+            all[all.len().saturating_sub(6)..].iter().map(|l| (*l).to_owned()).collect()
+        };
+        self.wire.tell(Told::Ran { command: line, ok, note, end, took });
         self.settle().await;
         Ok(out)
     }
@@ -532,7 +551,11 @@ pub fn written(tool: &str, v: &Value) -> String {
                 }
                 out.push_str(&format!("  {}: {}\n", h["line"], h["preview"].as_str().unwrap_or("").trim_end()));
             }
-            if out.is_empty() { "nothing found".into() } else { format!("{}{more}", out.trim_end()) }
+            match files::left_out(v) {
+                _ if out.is_empty() => "nothing found".into(),
+                Some(l) => format!("{out}{l}"),
+                None => out.trim_end().to_owned(),
+            }
         }
         "exec" => {
             let end = match (&v["exit_code"], v["timed_out"] == true) {

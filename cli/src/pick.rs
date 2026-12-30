@@ -6,7 +6,7 @@ use crate::cloud::Task;
 use crate::config::Effort;
 use crate::input::Input;
 use crate::session::Old;
-use crate::text::{self, DIM, END, WARM};
+use crate::text::{self, CODE, DIM, END};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -14,6 +14,8 @@ pub enum Kind {
     File,
     Model,
     Provider,
+    /// How a provider is reached.
+    Way,
     Chat,
 }
 
@@ -32,16 +34,20 @@ pub struct Item {
     /// It wants words of yours after it.
     pub asks: bool,
     pub at: Option<SystemTime>,
+    /// The heading it stands under.
+    pub group: &'static str,
 }
 
 pub struct Pick {
     pub kind: Kind,
-    pub title: &'static str,
+    pub title: String,
     pub all: Vec<Item>,
     pub search: Input,
     pub at: usize,
     /// What a second ctrl+x takes away.
     pub sure: Option<String>,
+    /// How many answers are still to come.
+    pub waits: usize,
 }
 
 const COMMANDS: [(&str, &str); 15] = [
@@ -84,8 +90,8 @@ fn fits(name: &str, typed: &str) -> Option<usize> {
 }
 
 impl Pick {
-    pub fn new(kind: Kind, title: &'static str, all: Vec<Item>) -> Self {
-        Pick { kind, title, all, search: Input::default(), at: 0, sure: None }
+    pub fn new(kind: Kind, title: &str, all: Vec<Item>) -> Self {
+        Pick { kind, title: title.into(), all, search: Input::default(), at: 0, sure: None, waits: 0 }
     }
 
     pub fn command(name: &str) -> bool {
@@ -105,7 +111,7 @@ impl Pick {
             .iter()
             .filter(|c| c.0.starts_with(typed) || (typed.len() > 1 && c.0.contains(typed)))
             .enumerate()
-            .map(|(i, c)| (i + if c.0.starts_with(typed) { 0 } else { 100 }, Item { id: c.0.into(), name: c.0.into(), note: c.1.into(), asks: false, at: None }))
+            .map(|(i, c)| (i + if c.0.starts_with(typed) { 0 } else { 100 }, Item { id: c.0.into(), name: c.0.into(), note: c.1.into(), asks: false, at: None, group: "" }))
             .collect();
         found.sort_by_key(|f| f.0);
         Pick::new(Kind::Command, "", found.into_iter().map(|f| f.1).collect())
@@ -114,11 +120,11 @@ impl Pick {
     pub fn files(files: &[String], typed: &str) -> Self {
         let mut found: Vec<(usize, &String)> = files.iter().filter_map(|f| Some((fits(f, typed)?, f))).collect();
         found.sort();
-        Pick::new(Kind::File, "", found.into_iter().take(60).map(|(_, f)| Item { id: f.clone(), name: f.clone(), note: String::new(), asks: false, at: None }).collect())
+        Pick::new(Kind::File, "", found.into_iter().take(60).map(|(_, f)| Item { id: f.clone(), name: f.clone(), note: String::new(), asks: false, at: None, group: "" }).collect())
     }
 
     pub fn chats(old: Vec<Old>) -> Self {
-        let all = old.into_iter().map(|o| Item { id: o.path.to_string_lossy().into_owned(), name: text::plain(&o.title), note: String::new(), asks: false, at: Some(o.at) }).collect();
+        let all = old.into_iter().map(|o| Item { id: o.path.to_string_lossy().into_owned(), name: text::plain(&o.title), note: String::new(), asks: false, at: Some(o.at), group: "" }).collect();
         Pick::new(Kind::Chat, "Chats", all)
     }
 
@@ -132,6 +138,7 @@ impl Pick {
             note: format!("cloud, {}{}", t.state, if t.repo.is_empty() { String::new() } else { format!(", {}", text::plain(&t.repo)) }),
             asks: false,
             at: Some(t.at),
+            group: "",
         }));
         self.all.sort_by_key(|i| std::cmp::Reverse(i.at));
         self.at = now.and_then(|id| self.shown().iter().position(|i| i.id == id)).filter(|_| self.at > 0).unwrap_or(0);
@@ -172,7 +179,11 @@ impl Pick {
     pub fn help(&self, effort: Effort) -> String {
         match self.kind {
             Kind::Model => format!("‹ {} ›  left and right: how long it thinks", effort.name()),
-            Kind::Provider => "enter connects   ctrl+x takes one out   or paste a key".into(),
+            Kind::Provider if self.sure.is_some() => "ctrl+x again takes it out, with its key".into(),
+            Kind::Provider if !self.search.text.is_empty() => "enter opens   esc clears the search".into(),
+            Kind::Provider => "enter opens   ctrl+x takes one out   type to search, or paste a key   esc closes".into(),
+            Kind::Way if self.sure.is_some() => "enter again takes it out, with its key".into(),
+            Kind::Way => "enter chooses   esc goes back".into(),
             Kind::Chat if self.sure.is_some() => "ctrl+x again deletes this chat".into(),
             Kind::Chat => "enter opens   ctrl+x deletes   type to search".into(),
             _ => String::new(),
@@ -182,7 +193,13 @@ impl Pick {
     pub fn rows(&self, room: usize, most: usize) -> Vec<String> {
         let shown = self.shown();
         if shown.is_empty() {
-            return vec![format!("  {DIM}{}{END}", if self.all.is_empty() { "Looking…" } else { "Nothing by that name." })];
+            let why = match self.kind {
+                Kind::Provider if crate::providers::whose(self.search.text.trim()).is_some() => "That is a key. enter tries it.",
+                _ if !self.all.is_empty() => "Nothing by that name.",
+                _ if self.waits > 0 || self.kind == Kind::Chat => "Looking…",
+                _ => "No model could be listed. /connect shows what is connected.",
+            };
+            return vec![format!("  {DIM}{why}{END}")];
         }
         let most = most.clamp(3, 10).min(shown.len());
         let from = self.at.saturating_sub(most - 1);
@@ -192,13 +209,16 @@ impl Pick {
             .enumerate()
             .skip(from)
             .take(most)
-            .map(|(n, i)| {
+            .flat_map(|(n, i)| {
+                // A search mixes the groups, so then there are no headings.
+                let head = (self.search.text.is_empty() && !i.group.is_empty() && (n == from || shown[n - 1].group != i.group)).then(|| format!("  {DIM}{}{END}", i.group));
                 let name = text::cut(&i.name, wide);
                 let when = i.at.and_then(|t| t.elapsed().ok()).map(|d| text::ago(d.as_secs())).unwrap_or_default();
                 let note = if i.note.is_empty() { when } else if when.is_empty() { i.note.clone() } else { format!("{when}, {}", i.note) };
                 let note = text::cut(&note, room.saturating_sub(wide + 2));
                 let pad = " ".repeat(wide - crate::term::width(&name) + 2);
-                if n == self.at { format!("{WARM}❯{END} {name}{pad}{DIM}{note}{END}") } else { format!("  {name}{pad}{DIM}{note}{END}") }
+                let row = if n == self.at { format!("{CODE}❯ {name}{END}{pad}{DIM}{note}{END}") } else { format!("  {name}{pad}{DIM}{note}{END}") };
+                head.into_iter().chain([row])
             })
             .collect();
         if shown.len() > from + most {

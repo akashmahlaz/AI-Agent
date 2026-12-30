@@ -10,9 +10,9 @@ use std::io::{self, Write};
 use unicode_width::UnicodeWidthChar;
 
 /// The rows the bottom takes when nothing is open there: a rule, the line, a
-/// rule, and how love is set. Only what doesn't fit above these goes into the
-/// scrollback; a list that is open merely hides rows for a while.
-const BASE: usize = 4;
+/// rule, room, and how love is set. Only what doesn't fit above these goes into
+/// the scrollback; a list that is open merely hides rows for a while.
+const BASE: usize = 5;
 /// Finished rows that are remembered for a window that changes its size.
 const REMEMBERED: usize = 400;
 
@@ -30,6 +30,19 @@ pub fn width(s: &str) -> usize {
     n
 }
 
+/// The sign of a row at the bottom that goes on from the one above.
+const ON: char = '\u{1}';
+
+/// A long address as rows for the bottom, which the terminal still knows as
+/// one line.
+pub fn whole(line: &str, cols: usize) -> Vec<String> {
+    split(line, cols).into_iter().map(|r| if r.on { format!("{ON}{}", r.text) } else { r.text }).collect()
+}
+
+/// The sign of a row on a ground of its own, from edge to edge.
+pub const BAR: char = '\u{2}';
+const GROUND: &str = "\x1b[48;5;237m\x1b[38;5;255m";
+
 /// One row of the screen.
 #[derive(Clone, Default, PartialEq)]
 struct Row {
@@ -41,6 +54,13 @@ struct Row {
 
 /// A long line as the rows it takes.
 fn split(line: &str, cols: usize) -> Vec<Row> {
+    if let Some(line) = line.strip_prefix(BAR) {
+        let mut rows = split(line, cols);
+        for r in &mut rows {
+            r.text = format!("{GROUND}{}{}{}", r.text, " ".repeat(cols.saturating_sub(width(&r.text))), crate::text::END);
+        }
+        return rows;
+    }
     if line.len() <= cols {
         return vec![Row { text: line.to_owned(), on: false }];
     }
@@ -87,8 +107,7 @@ pub struct Term {
     /// Rows have gone into the scrollback, so the chat fills the window.
     full: bool,
     screen: Vec<Row>,
-    /// How many rows the chat and the bottom took last.
-    had: usize,
+    /// How many rows the bottom took last.
     bottom: usize,
     at: (usize, usize),
     /// Nothing is known about the screen.
@@ -150,10 +169,11 @@ impl Term {
         self.screen[i] = row.clone();
     }
 
-    /// Prints what is `done`; `flow` is the chat's end that still moves, with
-    /// so many rows in it that are only `passing`: no row leaves for them.
-    /// `bottom` what stands under it, with the cursor `at` a row and column.
-    pub fn paint(&mut self, done: &mut Vec<String>, flow: &[String], passing: usize, mut bottom: Vec<String>, at: (usize, usize)) -> io::Result<()> {
+    /// Prints what is `done`; `flow` is the chat's end that still moves, and
+    /// `passing` what is only there for now, so no row leaves for it. `low`
+    /// passes too, and stands right above the `bottom`: that is what stands
+    /// under everything, with the cursor `at` a row and column.
+    pub fn paint(&mut self, done: &mut Vec<String>, flow: &[String], passing: &[String], low: &[String], mut bottom: Vec<String>, at: (usize, usize)) -> io::Result<()> {
         // The line you write in is at the end: what is too much goes on top.
         let over = bottom.len().saturating_sub(self.rows - 1);
         bottom.drain(..over);
@@ -172,9 +192,13 @@ impl Term {
             let from = if self.full { all.len().saturating_sub(self.room()) } else { 0 };
             self.body = all.into_iter().skip(from).collect();
         }
-        let flow: Vec<Row> = flow.iter().flat_map(|l| split(l, self.cols)).collect();
+        let rows = |l: &[String]| -> Vec<Row> { l.iter().flat_map(|l| split(l, self.cols)).collect() };
+        let (mut flow, passes, low) = (rows(flow), rows(passing), rows(low));
+        // One row of air above the line is always there.
+        let passing = passes.len() + low.len().saturating_sub(1);
+        flow.extend(passes);
 
-        let mut leave = (self.body.len() + flow.len()).saturating_sub(self.room() + passing).min(self.body.len());
+        let mut leave = (self.body.len() + flow.len() + low.len()).saturating_sub(self.room() + passing).min(self.body.len());
         // As Codex does it: only the part above the bottom scrolls, and what
         // leaves it at the top row goes into the scrollback. Zellij keeps
         // nothing of such a part, so there the whole window scrolls.
@@ -201,24 +225,19 @@ impl Term {
 
         let room = self.rows - bottom.len();
         let have = self.body.len() + flow.len();
-        // A chat that doesn't fill the window yet moves up as it grows.
-        if !self.full && !self.lost && have > self.had && have <= room && self.bottom == bottom.len() {
-            let n = have - self.had;
-            self.b.push_str(&format!("\x1b[1;1H\x1b[{n}M"));
-            self.pen = None;
-            self.screen.drain(..n);
-            self.screen.resize(self.rows, Row::default());
-        }
-        (self.had, self.bottom) = (have, bottom.len());
+        self.bottom = bottom.len();
 
         let mut want: Vec<Row> = Vec::with_capacity(self.rows);
-        let empty = room.saturating_sub(have);
-        if !self.full {
-            want.resize(empty, Row::default());
-        }
-        want.extend(self.body.iter().chain(&flow).skip(have.saturating_sub(room)).cloned());
-        want.resize(room, Row::default());
-        want.extend(bottom.into_iter().map(|text| Row { text, on: false }));
+        // The chat begins at the top; what is low waits above the line.
+        let chat = room.saturating_sub(low.len());
+        want.extend(self.body.iter().chain(&flow).skip(have.saturating_sub(chat)).cloned());
+        want.resize(chat, Row::default());
+        want.extend(low);
+        want.truncate(room);
+        want.extend(bottom.into_iter().map(|text| match text.strip_prefix(ON) {
+            Some(t) => Row { text: t.to_owned(), on: true },
+            None => Row { text, on: false },
+        }));
 
         let mut changed = 0;
         for (i, row) in want.iter().enumerate() {

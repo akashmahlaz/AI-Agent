@@ -226,7 +226,8 @@ pub async fn stream_chat_at(
         body["tool_choice"] = json!({ "type": "auto" });
     }
     if let Some(effort) = effort.filter(|_| reasoning_level != Some("none")) {
-        body["thinking"] = json!({ "type": "adaptive" });
+        // Without this the newer models think in silence.
+        body["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
         body["output_config"] = json!({ "effort": effort });
     }
     if let Some(budget) = thinking_budget {
@@ -309,7 +310,7 @@ async fn send_anthropic_stream_request(
                 message: "anthropic was rate limited; retried request".to_owned(),
             });
             let delay = delay.min(super::openai::LONGEST_RATE_WAIT);
-            crate::agent::states::rate_wait(delay, "anthropic").await;
+            crate::agent::states::rate_wait(delay, "anthropic", &super::openai::said_in(&text)).await;
             tokio::time::sleep(delay).await;
             crate::agent::states::rate_resumed(delay).await;
             continue;
