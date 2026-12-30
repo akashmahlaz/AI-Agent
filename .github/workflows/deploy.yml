@@ -1,0 +1,169 @@
+# Deploys lovecode to the preview VM next to AgenticOS: its own service on
+# 127.0.0.1:8090 with its own Postgres database, served on
+# https://ai-agent.<zone> through the existing AgenticOS Cloudflare Tunnel.
+# Run it from the Actions tab (Run workflow); it deploys main by default.
+# This repository owns its deployment and its secrets.
+name: Deploy lovecode
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to deploy
+        default: main
+      host:
+        description: Hostname to serve on (empty means ai-agent.<zone>)
+        default: ""
+
+concurrency:
+  group: deploy-lovecode
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  APP_REF: ${{ inputs.ref }}
+
+# Only shell steps: checkout, Node and the hand-off between jobs are done by
+# hand instead of with external actions.
+jobs:
+  vm:
+    name: Check the VM
+    runs-on: ubuntu-latest
+    outputs:
+      arch: ${{ steps.arch.outputs.arch }}
+    env:
+      VM_HOST: ${{ secrets.VM_HOST }}
+      VM_USER: ${{ secrets.VM_USER }}
+      VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+      VM_SSH_PORT: ${{ secrets.VM_SSH_PORT }}
+      VM_SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out this repository
+        run: |
+          git init -q .
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$APP_REF"
+          git checkout -q FETCH_HEAD
+      - name: Set up SSH
+        run: bash ops/ai-agent/ssh-setup.sh
+      - name: Read the VM's CPU type
+        id: arch
+        run: echo "arch=$(ssh vm uname -m)" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Build and deploy
+    needs: vm
+    # Build on the same CPU type as the VM, so the binary runs there as is.
+    runs-on: ${{ needs.vm.outputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    env:
+      VM_HOST: ${{ secrets.VM_HOST }}
+      VM_USER: ${{ secrets.VM_USER }}
+      VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+      VM_SSH_PORT: ${{ secrets.VM_SSH_PORT }}
+      VM_SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+      ROUTE_HOST: ${{ inputs.host }}
+      GH_TOKEN: ${{ github.token }}
+      # The GitHub App behind the Connect GitHub button (all five needed).
+      LOVECODE_GITHUB_APP_ID: ${{ secrets.LOVECODE_GITHUB_APP_ID }}
+      LOVECODE_GITHUB_APP_SLUG: ${{ secrets.LOVECODE_GITHUB_APP_SLUG }}
+      LOVECODE_GITHUB_APP_PRIVATE_KEY: ${{ secrets.LOVECODE_GITHUB_APP_PRIVATE_KEY }}
+      GITHUB_CLIENT_ID: ${{ secrets.LOVECODE_GITHUB_CLIENT_ID }}
+      GITHUB_CLIENT_SECRET: ${{ secrets.LOVECODE_GITHUB_CLIENT_SECRET }}
+      # Email through Resend (optional; without the key, email is only logged).
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+      RESEND_WEBHOOK_SECRET: ${{ secrets.RESEND_WEBHOOK_SECRET }}
+      # Connecting Vercel and Netlify without a key to copy.
+      VERCEL_INTEGRATION_SLUG: ${{ secrets.VERCEL_INTEGRATION_SLUG }}
+      VERCEL_CLIENT_ID: ${{ secrets.VERCEL_CLIENT_ID }}
+      VERCEL_CLIENT_SECRET: ${{ secrets.VERCEL_CLIENT_SECRET }}
+      NETLIFY_CLIENT_ID: ${{ secrets.NETLIFY_CLIENT_ID }}
+      NETLIFY_CLIENT_SECRET: ${{ secrets.NETLIFY_CLIENT_SECRET }}
+      # PayPal plans, extra hours and their webhook.
+      PAYPAL_CLIENT_ID: ${{ secrets.PAYPAL_CLIENT_ID }}
+      PAYPAL_CLIENT_SECRET: ${{ secrets.PAYPAL_CLIENT_SECRET }}
+      PAYPAL_ENV: ${{ secrets.PAYPAL_ENV }}
+      PAYPAL_WEBHOOK_ID: ${{ secrets.PAYPAL_WEBHOOK_ID }}
+      # Comma-separated accounts that always get the console.
+      LOVECODE_ADMIN_EMAILS: ${{ secrets.LOVECODE_ADMIN_EMAILS }}
+    steps:
+      - name: Check out this repository
+        run: |
+          git init -q .
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$APP_REF"
+          git checkout -q FETCH_HEAD
+          git log --oneline -1
+      - name: Use Node 22 from the runner's tool cache
+        run: |
+          dir=$(ls -d /opt/hostedtoolcache/node/22.*/*/ 2>/dev/null | sort -V | tail -1)
+          if [ -n "$dir" ]; then echo "${dir}bin" >> "$GITHUB_PATH"; fi
+      - name: Build the web app
+        working-directory: web
+        env:
+          # Same origin as the API, so the app calls relative paths.
+          VITE_API_URL: ""
+        run: |
+          node --version
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Build the server
+        working-directory: server
+        run: |
+          cargo --version
+          cargo build --release --locked
+      - name: Package
+        run: |
+          mkdir -p pkg
+          cp server/target/release/server pkg/server
+          cp -r web/dist/client pkg/web
+          tar -czf lovecode.tgz -C pkg .
+          ls -la lovecode.tgz
+      - name: Set up SSH
+        run: bash ops/ai-agent/ssh-setup.sh
+      - name: Route the hostname through the tunnel
+        id: route
+        run: echo "host=$(bash ops/ai-agent/cloudflare-route.sh)" >> "$GITHUB_OUTPUT"
+      - name: Pass the GitHub App credentials to the VM
+        if: env.LOVECODE_GITHUB_APP_ID != '' && env.LOVECODE_GITHUB_APP_PRIVATE_KEY != '' && env.GITHUB_CLIENT_SECRET != ''
+        run: |
+          # The private key is single-line base64, as the server expects it.
+          printf 'LOVECODE_GITHUB_APP_ID=%s\nLOVECODE_GITHUB_APP_SLUG=%s\nLOVECODE_GITHUB_APP_PRIVATE_KEY=%s\nGITHUB_CLIENT_ID=%s\nGITHUB_CLIENT_SECRET=%s\n' \
+            "$LOVECODE_GITHUB_APP_ID" "$LOVECODE_GITHUB_APP_SLUG" "$LOVECODE_GITHUB_APP_PRIVATE_KEY" "$GITHUB_CLIENT_ID" "$GITHUB_CLIENT_SECRET" \
+            | ssh vm "$SUDO install -d -m 0755 /etc/lovecode && $SUDO tee /etc/lovecode/github.env >/dev/null && $SUDO chmod 0640 /etc/lovecode/github.env && ($SUDO chgrp lovecode /etc/lovecode/github.env 2>/dev/null || true)"
+      - name: Pass the email settings to the VM
+        if: env.RESEND_API_KEY != '' && env.EMAIL_FROM != ''
+        run: |
+          printf 'RESEND_API_KEY=%s\nEMAIL_FROM=%s\nRESEND_WEBHOOK_SECRET=%s\n' "$RESEND_API_KEY" "$EMAIL_FROM" "$RESEND_WEBHOOK_SECRET" \
+            | ssh vm "$SUDO install -d -m 0755 /etc/lovecode && $SUDO tee /etc/lovecode/email.env >/dev/null && $SUDO chmod 0640 /etc/lovecode/email.env && ($SUDO chgrp lovecode /etc/lovecode/email.env 2>/dev/null || true)"
+      - name: Pass the integration settings to the VM
+        if: env.VERCEL_CLIENT_ID != '' || env.NETLIFY_CLIENT_ID != '' || env.PAYPAL_CLIENT_ID != ''
+        run: |
+          printf 'VERCEL_INTEGRATION_SLUG=%s\nVERCEL_CLIENT_ID=%s\nVERCEL_CLIENT_SECRET=%s\nNETLIFY_CLIENT_ID=%s\nNETLIFY_CLIENT_SECRET=%s\nPAYPAL_CLIENT_ID=%s\nPAYPAL_CLIENT_SECRET=%s\nPAYPAL_ENV=%s\nPAYPAL_WEBHOOK_ID=%s\nLOVECODE_ADMIN_EMAILS=%s\n' \
+            "$VERCEL_INTEGRATION_SLUG" "$VERCEL_CLIENT_ID" "$VERCEL_CLIENT_SECRET" "$NETLIFY_CLIENT_ID" "$NETLIFY_CLIENT_SECRET" \
+            "$PAYPAL_CLIENT_ID" "$PAYPAL_CLIENT_SECRET" "$PAYPAL_ENV" "$PAYPAL_WEBHOOK_ID" "$LOVECODE_ADMIN_EMAILS" \
+            | ssh vm "$SUDO install -d -m 0755 /etc/lovecode && $SUDO tee /etc/lovecode/integrations.env >/dev/null && $SUDO chmod 0640 /etc/lovecode/integrations.env && ($SUDO chgrp lovecode /etc/lovecode/integrations.env 2>/dev/null || true)"
+      - name: Install or update on the VM
+        run: |
+          scp -q lovecode.tgz vm:/tmp/lovecode.tgz
+          ssh vm "$SUDO bash -s -- /tmp/lovecode.tgz https://${{ steps.route.outputs.host }}" < ops/ai-agent/vm-install.sh
+      - name: Measure size, memory and speed on the VM
+        continue-on-error: true
+        run: ssh vm "$SUDO bash -s" < ops/ai-agent/measure.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check it answers
+        run: |
+          URL="https://${{ steps.route.outputs.host }}"
+          for i in $(seq 1 20); do
+            if curl -fsS "$URL/healthz"; then
+              echo
+              echo "lovecode preview: $URL"
+              echo "lovecode preview: $URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 6
+          done
+          echo "::warning::$URL did not answer yet. DNS can take a few minutes."
