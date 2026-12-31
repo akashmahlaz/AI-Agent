@@ -436,7 +436,7 @@ pub(crate) async fn start_run(
 
 /// Refuses a lovecode model the plan doesn't have, or has used up.
 async fn ours_open(state: &AppState, ws: Uuid, slug: &str) -> AppResult<()> {
-    match ours::refuses(&state.db, Some(ws), slug, false).await {
+    match ours::refuses(&state.db, Some(ws), slug, ours::Room::New).await {
         Ok(None) => Ok(()),
         Ok(Some(why)) => Err(AppError::Detail(axum::http::StatusCode::PAYMENT_REQUIRED, "model_limit", why, json!({}))),
         Err(e) => Err(AppError::Internal(format!("{e:#}"))),

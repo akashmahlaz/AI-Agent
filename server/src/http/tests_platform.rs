@@ -304,6 +304,9 @@ async fn a_lovecode_model_hides_its_key_and_counts_its_cost() {
     let pid = Uuid::now_v7();
     sqlx::query("insert into platform_providers (id, name, base_url, api_key_ciphertext) values ($1, 'Upstream', $2, $3)").bind(pid).bind(&url).bind(super::settings::seal_key("sk-secret-upstream").unwrap()).execute(&st.db).await.unwrap();
     let name = format!("Swift {}", Uuid::now_v7().simple());
+    // Free of charge only when that is meant: nothing would limit it.
+    let (s, v) = ask(&st, &boss.token, "POST", "/platform/models", json!({ "providerId": pid, "model": "vendor/real-model", "name": name, "minPlan": "pro", "priceIn": 0, "priceOut": 0 })).await;
+    assert!(s == StatusCode::BAD_REQUEST && v.to_string().contains("allowance"), "{v}");
     // For Pro: other tests, whose people are on Free, never start on it by themselves.
     let (s, m) = ask(&st, &boss.token, "POST", "/platform/models", json!({ "providerId": pid, "model": "vendor/real-model", "name": name, "minPlan": "pro", "priceIn": 2.0, "priceOut": 10.0 })).await;
     assert_eq!(s, StatusCode::OK, "{m}");
@@ -323,7 +326,7 @@ async fn a_lovecode_model_hides_its_key_and_counts_its_cost() {
     // With Pro, the request goes out with the real name and key.
     sqlx::query("update workspaces set plan = 'pro' where id = $1").bind(p.ws).execute(&st.db).await.unwrap();
     let client = reqwest::Client::new();
-    let caller = gateway::Caller { db: &st.db, gov: None, workspace: Some(p.ws), user: p.id, run: None };
+    let caller = gateway::Caller { db: &st.db, gov: None, workspace: Some(p.ws), user: p.id, run: None, room: ours::Room::New };
     let target = gateway::Target { provider: "lovecode", model: &slug, key: "", base_url: "", client: &client, anthropic_style: false, auth_header: None };
     let mut s = gateway::open(&caller, &target, &[], &[], None).await.unwrap();
     while s.next().await.is_some() {}
@@ -335,8 +338,8 @@ async fn a_lovecode_model_hides_its_key_and_counts_its_cost() {
     for _ in 0..4 {
         gateway::record(&caller, &target, 200, std::time::Duration::ZERO, Some((1_000_000, 100_000)), None).await;
     }
-    assert!(ours::refuses(&st.db, Some(p.ws), &slug, false).await.unwrap().unwrap().contains("1st"));
-    assert!(ours::refuses(&st.db, Some(p.ws), &slug, true).await.unwrap().is_none());
+    assert!(ours::refuses(&st.db, Some(p.ws), &slug, ours::Room::New).await.unwrap().unwrap().contains("1st"));
+    assert!(ours::refuses(&st.db, Some(p.ws), &slug, ours::Room::Task).await.unwrap().is_none());
     // The console tries it for real.
     let id = m["id"].as_str().unwrap();
     let (_, v) = ask(&st, &boss.token, "POST", &format!("/platform/models/{id}/try"), Value::Null).await;
@@ -412,6 +415,43 @@ async fn love_uses_lovecode_models_with_its_token() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     assert_eq!(cost, Some(3_000_000));
+    // The terminal hears the plan and what is left of it: $3 of $15.
+    let account = |b: &str| serde_json::from_str::<Value>(b).unwrap()["account"].clone();
+    ours::forget(p.ws);
+    let a = account(&call(start.clone(), "GET", "/v1/models", Value::Null).await.1);
+    assert_eq!((a["planName"].as_str(), a["usedPercent"].as_f64()), (Some("Pro"), Some(20.0)), "{a}");
+    assert!(a["resetsOn"].as_str().is_some_and(|d| d.ends_with("-01")), "{a}");
+    // Used up: nothing new begins, but work that has begun goes on, up to half more.
+    let spend = |ws: Uuid, micros: i64| {
+        let (db, user) = (st.db.clone(), p.id);
+        async move {
+            sqlx::query("insert into provider_requests (id, workspace_id, provider, status, latency_ms, cost_micros, user_id) values ($1, $2, 'lovecode', 200, 1, $3, $4)").bind(Uuid::now_v7()).bind(ws).bind(micros).bind(user).execute(&db).await.unwrap();
+            ours::forget(ws);
+        }
+    };
+    spend(p.ws, 13_000_000).await;
+    let mut midway = say.clone();
+    midway["messages"] = json!([{ "role": "user", "content": "go" }, { "role": "assistant", "content": null, "tool_calls": [{ "id": "c1", "type": "function", "function": { "name": "say", "arguments": "{}" } }] }, { "role": "tool", "tool_call_id": "c1", "content": "ok" }]);
+    assert_eq!(call(start.clone(), "POST", "/v1/chat/completions", say.clone()).await.0, StatusCode::PAYMENT_REQUIRED);
+    assert_eq!(call(start.clone(), "POST", "/v1/chat/completions", midway.clone()).await.0, StatusCode::OK);
+    spend(p.ws, 13_000_000).await;
+    assert_eq!(call(start.clone(), "POST", "/v1/chat/completions", midway).await.0, StatusCode::PAYMENT_REQUIRED);
+    // What is given for nothing is given once: a second trial, or a second
+    // free workspace, of the same person brings no more of it.
+    let team = |plan: &'static str| {
+        let (db, user) = (st.db.clone(), p.id);
+        async move {
+            let ws = Uuid::now_v7();
+            sqlx::query("insert into workspaces (id, kind, name, slug, plan, trial_ends_at, created_by) values ($1, 'team', 'T', $2, $3, case when $3 = 'trial' then now() + interval '14 days' end, $4)").bind(ws).bind(format!("t-{}", ws.simple())).bind(plan).bind(user).execute(&db).await.unwrap();
+            ws
+        }
+    };
+    use super::plans::Plan;
+    let (t1, t2, f1, f2) = (team("trial").await, team("trial").await, team("free").await, team("free").await);
+    spend(t1, 2_000_000).await;
+    spend(f1, 700_000).await;
+    assert_eq!(ours::spent(&st.db, t2, Plan::Trial).await.unwrap(), 2_000_000);
+    assert_eq!(ours::spent(&st.db, f2, Plan::Free).await.unwrap(), 700_000);
     ask(&st, &boss.token, "DELETE", &format!("/platform/providers/{pid}"), Value::Null).await;
 }
 

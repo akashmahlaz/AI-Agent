@@ -1,7 +1,8 @@
 //! lovecode's own models for `love` in the terminal (and anything else that
 //! speaks OpenAI's chat completions), with a person's API token:
 //!
-//! - `GET /v1/models`: the models the token's workspace may use;
+//! - `GET /v1/models`: the models the token's workspace may use, and under
+//!   `account` its plan and how much of the allowance is left;
 //! - `POST /v1/chat/completions`: one streamed reply.
 //!
 //! Every call goes through the gateway like a task's own, so the plan, its
@@ -23,6 +24,7 @@ use axum::{
     },
     routing::{get, post},
 };
+use dashmap::DashMap;
 use futures::{Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -75,7 +77,17 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Js
         .iter()
         .map(|m| json!({ "id": format!("{}/{}", ours::NAME, m.slug), "object": "model", "owned_by": ours::NAME, "display_name": m.name, "description": m.description, "context_length": m.context, "default": m.is_default }))
         .collect();
-    Ok(Json(json!({ "object": "list", "data": mine })))
+    let bad = |e: anyhow::Error| AppError::Internal(format!("{e:#}"));
+    let (limit, used) = (ours::limit(&state.db, g.workspace_id, plan).await.map_err(bad)?, ours::spent(&state.db, g.workspace_id, plan).await.map_err(bad)?);
+    let workspace: Option<String> = sqlx::query_scalar("select name from workspaces where id = $1").bind(g.workspace_id).fetch_optional(&state.db).await?;
+    // A trial's use doesn't begin again.
+    let resets: Option<chrono::NaiveDate> = if plan == super::plans::Plan::Trial { None } else { Some(sqlx::query_scalar("select (date_trunc('month', now()) + interval '1 month')::date").fetch_one(&state.db).await?) };
+    let locked: Vec<Value> = all.iter().filter(|m| !m.allows(plan)).map(|m| json!({ "name": m.name, "plan": m.min_plan })).collect();
+    let account = json!({
+        "workspace": workspace, "plan": plan.key(), "planName": plan.name(), "resetsOn": resets, "locked": locked,
+        "usedPercent": if limit > 0 { (used as f64 / limit as f64 * 100.0).min(100.0).floor() } else { 100.0 },
+    });
+    Ok(Json(json!({ "object": "list", "data": mine, "account": account })))
 }
 
 #[derive(Deserialize)]
@@ -129,6 +141,32 @@ fn read(messages: Vec<Value>) -> Result<Vec<ChatMessage>, serde_json::Error> {
         .collect()
 }
 
+/// Replies being written, per person. What a reply costs is known when it
+/// ends, so many at once could run far past an allowance.
+static AT_ONCE: LazyLock<DashMap<Uuid, usize>> = LazyLock::new(DashMap::new);
+const MOST_AT_ONCE: usize = 8;
+
+struct Turn(Uuid);
+
+impl Turn {
+    fn take(user: Uuid) -> Option<Turn> {
+        let mut n = AT_ONCE.entry(user).or_insert(0);
+        (*n < MOST_AT_ONCE).then(|| {
+            *n += 1;
+            Turn(user)
+        })
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if let Some(mut n) = AT_ONCE.get_mut(&self.0) {
+            *n = n.saturating_sub(1);
+        }
+        AT_ONCE.remove_if(&self.0, |_, n| *n == 0);
+    }
+}
+
 /// Records the call when it is over, also when the caller hung up half way.
 struct Bill {
     db: sqlx::PgPool,
@@ -158,7 +196,7 @@ impl Drop for Bill {
         let (took, first, failed) = (self.started.elapsed(), self.first, self.failed.take());
         let (p, c, cached) = self.usage.unwrap_or(if failed.is_some() && self.out == 0 { (0, 0, 0) } else { (self.sent, self.out.div_ceil(4), 0) });
         rt.spawn(async move {
-            let call = gateway::Caller { db: &db, gov: None, workspace: Some(ws), user, run: None };
+            let call = gateway::Caller { db: &db, gov: None, workspace: Some(ws), user, run: None, room: ours::Room::New };
             let target = gateway::Target { provider: ours::NAME, model: &slug, key: "", base_url: "", client: &HTTP, anthropic_style: false, auth_header: None };
             let status = failed.as_deref().map_or(200, |e| Some(status_of(e)).filter(|s| *s != 0).unwrap_or(500));
             gateway::record_timed(&call, &target, status, took, Some((p, c)), failed.as_deref(), Timing { cached_tokens: cached, first_token: first }).await;
@@ -175,9 +213,12 @@ async fn complete(State(state): State<AppState>, headers: HeaderMap, Json(b): Js
     }
     let slug = b.model.strip_prefix("lovecode/").unwrap_or(&b.model).to_owned();
     let Ok(messages) = read(b.messages) else { return Ok(no(400, "invalid_request", "messages must be chat messages.")) };
+    let Some(turn) = Turn::take(g.user_id) else { return Ok(no(429, "rate_limited", "Too many replies at once. Wait for one to end.")) };
+    // The answer to a tool call: the work has begun.
+    let room = if messages.last().is_some_and(|m| m.role == "tool") { ours::Room::Terminal } else { ours::Room::New };
     let effort = b.reasoning_effort.filter(|e| matches!(e.as_str(), "low" | "medium" | "high"));
     let mut bill = Bill { db: state.db.clone(), workspace: g.workspace_id, user: g.user_id, slug: slug.clone(), started: Instant::now(), first: None, usage: None, sent: context::estimate(&messages, &b.tools) as u64, out: 0, failed: None };
-    let call = gateway::Caller { db: &state.db, gov: None, workspace: Some(g.workspace_id), user: g.user_id, run: None };
+    let call = gateway::Caller { db: &state.db, gov: None, workspace: Some(g.workspace_id), user: g.user_id, run: None, room };
     let target = gateway::Target { provider: ours::NAME, model: &slug, key: "", base_url: "", client: &HTTP, anthropic_style: false, auth_header: None };
     let stream = match gateway::open(&call, &target, &messages, &b.tools, effort.as_deref()).await {
         Ok(s) => s,
@@ -189,14 +230,15 @@ async fn complete(State(state): State<AppState>, headers: HeaderMap, Json(b): Js
         }
     };
     bill.started = Instant::now();
-    Ok(Sse::new(chunks(stream, bill, format!("lovecode/{slug}"))).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response())
+    Ok(Sse::new(chunks(stream, bill, turn, format!("lovecode/{slug}"))).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response())
 }
 
 /// The gateway's events as OpenAI's chunks.
-fn chunks(mut stream: gateway::ModelStream, mut bill: Bill, model: String) -> impl Stream<Item = Result<Event, Infallible>> {
+fn chunks(mut stream: gateway::ModelStream, mut bill: Bill, turn: Turn, model: String) -> impl Stream<Item = Result<Event, Infallible>> {
     let id = format!("chatcmpl-{}", Uuid::now_v7().simple());
     let chunk = move |delta: Value, finish: Option<&str>| Event::default().data(json!({ "id": id, "object": "chat.completion.chunk", "model": model, "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }] }).to_string());
     async_stream::stream! {
+        let _turn = turn;
         // Per call: its place, and how many letters of its arguments went out.
         let mut calls: HashMap<String, (usize, usize)> = HashMap::new();
         while let Some(event) = stream.next().await {

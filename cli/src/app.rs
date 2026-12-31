@@ -13,6 +13,7 @@ use crate::clip;
 use crate::config::{Config, Effort};
 use crate::connect::{Place, Prompt, Trying};
 use crate::input::Input;
+use crate::providers::Account;
 use crate::pick::{Item, Kind, Pick};
 use crate::providers::{Model, Pass};
 use crate::scout::Scout;
@@ -120,6 +121,14 @@ pub struct App {
     pub welcome: Option<Instant>,
     /// love was only opened to sign in.
     pub only_login: bool,
+    /// It was opened with work to do, so nothing is asked first.
+    pub begins: bool,
+    /// The lovecode plan, as last heard.
+    pub account: Option<Account>,
+    /// How much was used when it was last said that it runs out.
+    pub warned: u8,
+    /// /usage waits for the plan.
+    pub asks_usage: bool,
     leaving: Option<Instant>,
     /// A word on what was just pressed, where the settings stand.
     hint: Option<(Instant, &'static str)>,
@@ -171,6 +180,10 @@ impl App {
             last: String::new(),
             welcome: None,
             only_login: false,
+            begins: false,
+            account: None,
+            warned: 0,
+            asks_usage: false,
             leaving: None,
             hint: None,
             over: false,
@@ -594,6 +607,10 @@ impl App {
         let mut said = format!("  {colour}{mode}{END}");
         // What doesn't fit is left out, the least first.
         let who = self.config.first().map_or_else(|| "no model yet, /connect".to_owned(), |c| text::plain(&format!("{} · {}", c.name, self.effort.name())));
+        // The plan counts only while its models think.
+        let used = self.account.as_ref().filter(|_| self.config.first().is_some_and(|c| c.provider == crate::providers::CLOUD));
+        let warm = used.is_some_and(|a| a.used() >= 80);
+        let used = used.map(|a| format!(" · {} {}% used", text::plain(&a.plan_name), a.used())).unwrap_or_default();
         let full = if self.context > 0 { format!(" · {}% context", self.context.min(100)) } else { String::new() };
         let mut add = |s: &str, keep: usize| {
             let w = crate::term::width(s);
@@ -606,7 +623,9 @@ impl App {
         if self.working.is_some() && add(" · esc to interrupt", 0) {
             said.push_str(&format!("{DIM} · esc to interrupt{END}"));
         }
-        let right = if add(&format!("{who}{full}"), 2) {
+        let right = if !used.is_empty() && add(&format!("{who}{used}{full}"), 2) {
+            format!("{DIM}{who}{END}{}{used}{END}{}{full}{END}", if warm { WARM } else { DIM }, if self.context >= 80 { WARM } else { DIM })
+        } else if add(&format!("{who}{full}"), 2) {
             format!("{DIM}{who}{END}{}{full}{END}", if self.context >= 80 { WARM } else { DIM })
         } else if add(&who, 2) {
             format!("{DIM}{who}{END}")
@@ -756,8 +775,13 @@ impl App {
                 self.flush();
                 self.space();
                 self.wrong(&what);
-                self.say(&format!("{help}\n{}", text::cut(&whole, 600)));
+                if whole.is_empty() {
+                    // Said just now by lovecode itself.
+                    self.warned = 100;
+                }
+                self.say(if whole.is_empty() { help } else { format!("{help}\n{}", text::cut(&whole, 600)) }.as_str());
                 self.rest_now();
+                self.used();
             }
             Told::Done { files } => {
                 self.flush();
@@ -779,6 +803,7 @@ impl App {
                     self.row(format!("{HEART}♥{END} {DIM}{said}{END}"));
                 }
                 self.rest_now();
+                self.used();
             }
             Told::Stopped => {
                 self.flush();
@@ -808,6 +833,7 @@ impl App {
                     self.fill_models();
                 }
             }
+            Told::Account(r) => self.accounted(r),
             Told::Cloud(tasks) => {
                 if let Some(p) = self.pick.as_mut().filter(|p| p.kind == Kind::Chat) {
                     p.cloud(tasks);
@@ -1242,6 +1268,7 @@ impl App {
             Kind::Welcome => match item.id.as_str() {
                 "browser" => self.pick_provider(crate::providers::CLOUD),
                 "code" => self.login_by(true),
+                "stay" => self.stay(),
                 _ => self.connect(),
             },
             Kind::Chat => {
@@ -1280,7 +1307,7 @@ impl App {
 
     pub fn command(&mut self, name: &str, rest: &str) {
         let busy = self.working.is_some();
-        if busy && !matches!(name, "model" | "connect" | "help" | "copy" | "exit") {
+        if busy && !matches!(name, "model" | "connect" | "usage" | "help" | "copy" | "exit") {
             return self.hint("I'm in the middle of something. esc stops me.");
         }
         match name {
@@ -1311,11 +1338,20 @@ impl App {
                     self.say("Copied the last answer.");
                 }
             }
+            "usage" if !self.config.signed_in() => {
+                self.space();
+                self.say("You aren't signed in to lovecode. /login brings your plan's models.");
+            }
+            "usage" => {
+                self.asks_usage = true;
+                self.ask_account();
+            }
             "login" => self.login(),
             "logout" => {
                 let said = match crate::config::signed(None) {
                     Ok(c) => {
                         self.config = c;
+                        self.account = None;
                         self.models.retain(|m| m.provider != crate::providers::CLOUD);
                         self.think();
                         "Signed out of lovecode on this computer."
@@ -1390,9 +1426,11 @@ impl App {
         }
     }
 
-    /// Who comes for the first time is asked how to begin.
+    /// Who isn't signed in is asked how to begin, until they say that their
+    /// own key is how.
     pub fn hello(&mut self) {
-        if self.config.first().is_none() && !self.only_login {
+        let asks = self.config.first().is_none() || !(self.config.signed_in() || self.config.own || self.begins);
+        if asks && !self.only_login {
             self.welcome = Some(Instant::now());
             return self.greet();
         }
@@ -1407,13 +1445,17 @@ impl App {
         } else {
             item("browser", "Sign in with lovecode", "Opens your browser. Your plan's models, with no key to bring.".into())
         };
+        let own = match self.config.first() {
+            Some(c) => item("stay", &format!("Go on with {}", text::plain(&c.name)), "With what you connected yourself. love won't ask again.".into()),
+            None => item("own", "Bring your own key, or a local model", "Claude, GPT, OpenRouter, Ollama and more. No account needed.".into()),
+        };
         let mut pick = Pick::new(
             Kind::Welcome,
             "",
             vec![
                 first,
                 item("code", "Sign in from another device", "For a server or SSH: open a link anywhere, paste the code here.".into()),
-                item("own", "Bring your own key, or a local model", "Claude, GPT, OpenRouter, Ollama and more. No account needed.".into()),
+                own,
             ],
         );
         // Over SSH no browser opens here.

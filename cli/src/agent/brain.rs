@@ -150,6 +150,15 @@ fn in_words(e: &str) -> (&'static str, &'static str) {
     }
 }
 
+/// lovecode's own words for a plan that doesn't have a model, or is used up.
+fn plan_says(e: &str) -> Option<String> {
+    (relay::status_of(e) == 402).then_some(())?;
+    let v: serde_json::Value = serde_json::from_str(&e[e.find('{')?..=e.rfind('}')?]).ok()?;
+    let said = v.pointer("/error/message")?.as_str()?;
+    // The key goes in here, not in the web's settings.
+    Some(visible(said.split(", or add your own").next()?.split("; until then").next()?.trim_end_matches('.')) + ".")
+}
+
 /// What a call is going to do, from as much of it as is written: its verb,
 /// what it is about, and the lines so far.
 fn about(tool: &str, args: &str) -> Option<(&'static str, String, usize)> {
@@ -365,6 +374,13 @@ impl Brain {
                 tracing::warn!(error = %said, "the work ended with an error");
                 let (what, help) = in_words(&said);
                 let whole = redact::text(Some(self.hands.run), &said).into_owned();
+                // lovecode says itself what the plan has and what helps.
+                let cloud = self.wire.mind().flatten().is_some_and(|m| m.choice.provider == crate::providers::CLOUD);
+                if let Some(why) = plan_says(&said).filter(|_| cloud) {
+                    self.wire.tell(Told::Fault { what: why, help: "/usage shows your plan, /model picks another, and /connect adds a key of your own.".into(), whole: String::new() });
+                    self.wire.stop(false);
+                    return;
+                }
                 self.wire.tell(Told::Fault { what: what.into(), help: help.into(), whole });
             }
         }

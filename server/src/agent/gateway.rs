@@ -39,6 +39,8 @@ pub struct Caller<'a> {
     pub workspace: Option<Uuid>,
     pub user: Uuid,
     pub run: Option<Uuid>,
+    /// How far past the plan's allowance this may go.
+    pub room: ours::Room,
 }
 
 /// Where the call goes.
@@ -100,7 +102,7 @@ pub async fn open(c: &Caller<'_>, t: &Target<'_>, messages: &[ChatMessage], tool
     }
     // One of lovecode's own models: the real one goes in here, and nowhere else.
     let ours = if t.provider == ours::NAME {
-        let why = match ours::refuses(c.db, c.workspace, t.model, c.run.is_some()).await {
+        let why = match ours::refuses(c.db, c.workspace, t.model, c.room).await {
             Ok(None) => None,
             Ok(Some(why)) => Some((402, why)),
             Err(e) => Some((503, format!("the plan couldn't be checked: {e:#}"))),

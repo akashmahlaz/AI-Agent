@@ -184,12 +184,12 @@ export function ModelsPage() {
 }
 
 function Allowance({ now, save }: { now: Models['allowance']; save: (v: Models['allowance']) => Promise<void> }) {
-  const [v, setV] = useState({ free: String(now.free / 100), pro: String(now.pro / 100), team: String(now.team / 100) })
+  const [v, setV] = useState({ free: String(now.free / 100), pro: String(now.pro / 100), team: String(now.team / 100), trial: String(now.trial / 100) })
   const [busy, setBusy] = useState(false)
   const cents = (s: string) => Math.round(Number(s) * 100)
-  const next = { free: cents(v.free), pro: cents(v.pro), team: cents(v.team) }
+  const next = { free: cents(v.free), pro: cents(v.pro), team: cents(v.team), trial: cents(v.trial) }
   const ok = Object.values(next).every((c) => Number.isFinite(c) && c >= 0)
-  const same = next.free === now.free && next.pro === now.pro && next.team === now.team
+  const same = next.free === now.free && next.pro === now.pro && next.team === now.team && next.trial === now.trial
   return (
     <section className="blk">
       <h2>
@@ -203,8 +203,8 @@ function Allowance({ now, save }: { now: Models['allowance']; save: (v: Models['
           void save(next).finally(() => setBusy(false))
         }}
       >
-        <div className="row grid3">
-          {([['free', 'Free, dollars'], ['pro', 'Pro, dollars'], ['team', 'Team, dollars per member']] as const).map(([k, l]) => (
+        <div className="row grid2">
+          {([['free', 'Free, dollars'], ['pro', 'Pro, dollars'], ['team', 'Team, dollars per member'], ['trial', 'Team trial, dollars for all of it']] as const).map(([k, l]) => (
             <div key={k} className="fld">
               <label htmlFor={`al-${k}`}>{l}</label>
               <input id={`al-${k}`} className="inp" type="number" min={0} max={10000} step="0.01" required value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
@@ -212,7 +212,7 @@ function Allowance({ now, save }: { now: Models['allowance']; save: (v: Models['
           ))}
         </div>
         <div className="cfoot">
-          <small>When it is used up, people can wait for the next month, use their own key or move to a bigger plan.</small>
+          <small>Free and the trial count once per person, however many workspaces they make. When it is used up, people can wait for the next month, use their own key or move to a bigger plan.</small>
           <button className="btn sm pri" disabled={!ok || same || busy}>
             Save
           </button>
@@ -313,6 +313,7 @@ function ModelDialog({ m, providers, first, onClose, onSaved, onRemove }: { m: M
   const [f, setF] = useState({
     providerId: m?.providerId ?? providers[0]!.id, model: m?.model ?? '', name: m?.name ?? '', description: m?.description ?? '', minPlan: m?.minPlan ?? ('free' as Model['minPlan']),
     priceIn: m ? String(m.priceIn) : '', priceOut: m ? String(m.priceOut) : '', priceCached: m?.priceCached != null ? String(m.priceCached) : '', contextTokens: m?.contextTokens ? String(m.contextTokens) : '', isDefault: m?.isDefault ?? first,
+    unmetered: !!m && !m.priceIn && !m.priceOut,
   })
   const set = (v: Partial<typeof f>) => setF((o) => ({ ...o, ...v }))
   const [busy, setBusy] = useState(false)
@@ -329,10 +330,11 @@ function ModelDialog({ m, providers, first, onClose, onSaved, onRemove }: { m: M
       ...(x.priceIn != null ? { priceIn: String(x.priceIn) } : {}), ...(x.priceOut != null ? { priceOut: String(x.priceOut) } : {}), ...(x.priceCached != null ? { priceCached: String(x.priceCached) } : {}), ...(x.context ? { contextTokens: String(x.context) } : {}),
     })
   }
+  const free = !!f.priceIn.trim() && !!f.priceOut.trim() && !Number(f.priceIn) && !Number(f.priceOut)
   const save = async () => {
     setBusy(true)
     setErr('')
-    const body = { ...f, priceIn: Number(f.priceIn), priceOut: Number(f.priceOut), priceCached: num(f.priceCached), contextTokens: num(f.contextTokens) }
+    const body = { ...f, unmetered: free && f.unmetered, priceIn: Number(f.priceIn), priceOut: Number(f.priceOut), priceCached: num(f.priceCached), contextTokens: num(f.contextTokens) }
     try {
       if (m) await put(`/platform/models/${m.id}`, body)
       else await post('/platform/models', body)
@@ -415,6 +417,15 @@ function ModelDialog({ m, providers, first, onClose, onSaved, onRemove }: { m: M
           </div>
         ))}
       </div>
+      {free && (
+        <label className="radio">
+          <input type="checkbox" checked={f.unmetered} onChange={(e) => set({ unmetered: e.target.checked })} />
+          <span>
+            <b>No limit on this model</b>
+            <small>At $0 nothing counts against a plan’s allowance, so people can use it without end.</small>
+          </span>
+        </label>
+      )}
       <div className="grid2">
         <div className="fld">
           <label htmlFor="md-ctx">Context, tokens</label>

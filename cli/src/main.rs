@@ -47,7 +47,7 @@ const HELP: &str = "\
 love                open it in this folder, or choose a project when you are at home
 love \"what to do\"   open it and begin
 love -c             go on with the last chat here
-love login          sign in to lovecode, for your cloud tasks
+love login          sign in to lovecode: your plan's models, and your cloud tasks
 love update         get the newest one now; it also does so by itself, once a day
 
 / shows every command, @ points at a file, !command runs it yourself.
@@ -72,9 +72,10 @@ fn here() -> libc::tm {
     }
 }
 
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 /// The day, as in Dec 29.
 pub fn today() -> String {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let t = here();
     format!("{} {}", MONTHS[t.tm_mon.clamp(0, 11) as usize], t.tm_mday)
 }
@@ -166,6 +167,7 @@ fn run(config: Config, start: Start) -> Result<()> {
 
     let mut app = App::new(term::Term::new(terminal::size()?), root.clone(), wire.clone(), handle.clone(), config);
     app.only_login = start.login;
+    app.begins = start.go_on || start.first.is_some();
     app.hello();
     app.draw()?;
 
@@ -182,6 +184,7 @@ fn run(config: Config, start: Start) -> Result<()> {
         app.login();
     } else {
         app.think();
+        app.ask_account();
         let brain = agent::brain::Brain::new(root.clone(), wire, session::Session::new(&root))?;
         handle.spawn(brain.live(jobs));
         let news = tell.clone();

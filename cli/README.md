@@ -19,10 +19,16 @@ From source: `cargo install --path cli --locked`.
 
 To release: raise `version` in `Cargo.toml` and push to main.
 
-The first start brings you a model: paste a key, sign in to OpenRouter in your
-browser, use a key that is already in your shell, or pick a model that runs on
-this computer with Ollama or LM Studio. `/connect` adds more later, and takes
-one out again. Esc always goes one step back, and a key that doesn't work can
+The first start asks you to sign in to lovecode, which brings the models of your
+plan with no key to paste. Over SSH, sign in from another device. Or go on
+without an account: paste a key, sign in to OpenRouter in your browser, use a
+key that is already in your shell, or pick a model that runs on this computer
+with Ollama or LM Studio. `/connect` adds more later, and takes one out again.
+
+While a lovecode model thinks, the line at the bottom shows your plan and how
+much of what it includes is used; `/usage` shows more. The terminal and the web
+count together, and your own keys don't count. A task at work when the
+allowance ends gets some room to finish. Esc always goes one step back, and a key that doesn't work can
 be put right where you wrote it. On a Mac
 keys rest in the Keychain; elsewhere in `~/.config/lovecode/config.json`,
 which only you can read.
@@ -35,13 +41,13 @@ by itself, so start it with `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`.
 | `love "what to do"` | Open it and begin |
 | `love -c` | Go on with the last chat of this folder |
 | `love update` | Get the newest version now |
-| `love login` | Sign in to lovecode, so your cloud tasks stand among your chats |
+| `love login` | Sign in to lovecode: your plan's models, and your cloud tasks among your chats |
 
 ## Your line
 
 | Type | What it does |
 | --- | --- |
-| `/` | new, sessions, model, connect, diff, undo, commit, review, cloud, init, login, logout, help, copy, exit |
+| `/` | new, sessions, model, connect, diff, undo, commit, review, cloud, init, usage, login, logout, help, copy, exit |
 | `@` | Points at a file |
 | `!command` | Runs it yourself; the agent sees what came out |
 

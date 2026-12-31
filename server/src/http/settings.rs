@@ -176,7 +176,7 @@ async fn ours_json(state: &AppState, headers: &HeaderMap) -> AppResult<serde_jso
     let ws = super::perm::current(state, &auth).await?.workspace_id;
     let plan = super::plans::of(&state.db, ws).await?;
     let bad = |e: anyhow::Error| AppError::Internal(format!("{e:#}"));
-    let (limit, used) = (ours::limit(&state.db, ws, plan).await.map_err(bad)?, ours::spent(&state.db, ws).await.map_err(bad)?);
+    let (limit, used) = (ours::limit(&state.db, ws, plan).await.map_err(bad)?, ours::spent(&state.db, ws, plan).await.map_err(bad)?);
     Ok(json!({
         "models": all.iter().map(|m| json!({
             "id": format!("{}/{}", ours::NAME, m.slug), "name": m.name, "description": m.description,

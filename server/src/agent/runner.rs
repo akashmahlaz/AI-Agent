@@ -1183,7 +1183,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         // A custom provider says which API it speaks and where its key goes.
         let (anthropic_style, auth_header) = custom_style(&spec).await;
         // Every model call leaves through the gateway.
-        let caller = super::gateway::Caller { db: &spec.db, gov: spec.gov.as_deref(), workspace: spec.workspace_id, user: spec.user_id, run: Some(spec.run_id) };
+        let caller = super::gateway::Caller { db: &spec.db, gov: spec.gov.as_deref(), workspace: spec.workspace_id, user: spec.user_id, run: Some(spec.run_id), room: super::ours::Room::Task };
         let target = super::gateway::Target {
             provider: &spec.provider,
             model: &spec.model,
@@ -1468,7 +1468,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         } // end 'retry_step loop
         {
             let client = llm_client(spec.custom_endpoint).clone();
-            let caller = super::gateway::Caller { db: &spec.db, gov: spec.gov.as_deref(), workspace: spec.workspace_id, user: spec.user_id, run: Some(spec.run_id) };
+            let caller = super::gateway::Caller { db: &spec.db, gov: spec.gov.as_deref(), workspace: spec.workspace_id, user: spec.user_id, run: Some(spec.run_id), room: super::ours::Room::Task };
             let target = super::gateway::Target { provider: &spec.provider, model: &spec.model, key: "", base_url: &spec.base_url, client: &client, anthropic_style: false, auth_header: None };
             let status = if stream_failed.is_some() { stream_failed.as_deref().map(super::relay::status_of).filter(|s| *s != 0).unwrap_or(500) } else { 200 };
             let timing = super::relay::Timing { cached_tokens, first_token: first_event };
@@ -2228,7 +2228,7 @@ async fn hand_over(spec: &RunnerSpec, messages: &[ChatMessage], tools: &[Value])
     let started = std::time::Instant::now();
     let client = llm_client(spec.custom_endpoint).clone();
     let (anthropic_style, auth_header) = custom_style(spec).await;
-    let caller = super::gateway::Caller { db: &spec.db, gov: spec.gov.as_deref(), workspace: spec.workspace_id, user: spec.user_id, run: Some(spec.run_id) };
+    let caller = super::gateway::Caller { db: &spec.db, gov: spec.gov.as_deref(), workspace: spec.workspace_id, user: spec.user_id, run: Some(spec.run_id), room: super::ours::Room::Task };
     let target = super::gateway::Target { provider: &spec.provider, model: &spec.model, key: &spec.openai_api_key, base_url: &spec.base_url, client: &client, anthropic_style, auth_header: auth_header.as_deref() };
     let (mut text, mut usage) = (String::new(), None);
     let work = async {

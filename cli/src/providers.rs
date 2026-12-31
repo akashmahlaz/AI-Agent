@@ -284,6 +284,49 @@ pub async fn attempt(p: &'static Provider, key: &str, base: &str, anthropic: boo
     if all.is_empty() { Err(Fault::Quiet(none.into())) } else { Ok(all) }
 }
 
+/// The person's lovecode plan, and how much of what it includes is used.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Account {
+    pub workspace: String,
+    /// `free`, `pro`, `team`, `trial` or `enterprise`.
+    pub plan: String,
+    pub plan_name: String,
+    pub used_percent: f64,
+    /// The day it begins anew. None: it doesn't.
+    pub resets_on: Option<String>,
+    /// Models that come with a bigger plan.
+    pub locked: Vec<Locked>,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct Locked {
+    pub name: String,
+    pub plan: String,
+}
+
+impl Account {
+    pub fn used(&self) -> u8 {
+        self.used_percent.clamp(0.0, 100.0) as u8
+    }
+
+    /// `2027-01-01` as Jan 1.
+    pub fn again(&self) -> Option<String> {
+        let mut d = self.resets_on.as_deref()?.split('-').skip(1).map(|n| n.parse::<usize>().ok());
+        let (month, day) = (d.next()??, d.next()??);
+        Some(format!("{} {day}", crate::MONTHS.get(month.checked_sub(1)?)?))
+    }
+}
+
+/// lovecode's models for this person, and their plan. A server from before
+/// says nothing of the plan.
+pub async fn account(key: &str, base: &str) -> Result<(Vec<Model>, Option<Account>), Fault> {
+    let v = ask(client().get(format!("{base}/models")).bearer_auth(key)).await?;
+    let account = serde_json::from_value(v["account"].clone()).ok().filter(|a: &Account| !a.plan.is_empty());
+    Ok((listed(CLOUD, &v), account))
+}
+
 /// The models of a server on this computer. None: it isn't running.
 pub async fn here(p: &'static Provider) -> Option<Vec<Model>> {
     let http = client();

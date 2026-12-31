@@ -38,7 +38,7 @@ export interface Model {
   priceIn: number; priceOut: number; priceCached: number | null; contextTokens: number | null; enabled: boolean; isDefault: boolean; sort: number
   requests: number; costMicros: number
 }
-export interface Models { providers: Provider[]; models: Model[]; allowance: { free: number; pro: number; team: number } }
+export interface Models { providers: Provider[]; models: Model[]; allowance: { free: number; pro: number; team: number; trial: number } }
 export interface Listed { id: string; name: string | null; context: number | null; priceIn: number | null; priceOut: number | null; priceCached: number | null }
 export interface Change { id: string; what: string; at: string; target: string | null; after: Record<string, unknown> | null; who: string | null }
 

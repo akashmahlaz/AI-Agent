@@ -593,6 +593,9 @@ pub struct ModelBody {
     price_out: f64,
     #[serde(default)]
     price_cached: Option<f64>,
+    /// Meant to cost nothing: then no allowance limits it.
+    #[serde(default)]
+    unmetered: bool,
     #[serde(default)]
     context_tokens: Option<i32>,
     #[serde(default)]
@@ -625,6 +628,9 @@ async fn save_model(state: &AppState, headers: &HeaderMap, id: Option<Uuid>, b: 
     }
     let price = |v: f64| if v.is_finite() && (0.0..=10_000.0).contains(&v) { Ok((v * 1e6).round() as i64) } else { Err(AppError::BadRequest("Prices are dollars per million tokens, from 0 to 10,000.".into())) };
     let (pi, po, pc) = (price(b.price_in)?, price(b.price_out)?, b.price_cached.map(price).transpose()?);
+    if pi == 0 && po == 0 && !b.unmetered {
+        return Err(AppError::BadRequest("At $0 nothing counts against a plan's allowance, so people could use it without end. Enter the prices, or say that this is meant.".into()));
+    }
     let min = b.min_plan.clone().unwrap_or_else(|| "free".into());
     if !matches!(min.as_str(), "free" | "pro" | "team") {
         return Err(AppError::BadRequest("minPlan must be free, pro or team".into()));
@@ -712,7 +718,7 @@ async fn try_model(State(state): State<AppState>, headers: HeaderMap, Path(id): 
         return Err(AppError::BadRequest("Turn on the model and its provider first.".into()));
     }
     let client = crate::agent::net_guard::client().clone();
-    let caller = gateway::Caller { db: &state.db, gov: None, workspace: None, user: me, run: None };
+    let caller = gateway::Caller { db: &state.db, gov: None, workspace: None, user: me, run: None, room: ours::Room::New };
     let target = gateway::Target { provider: ours::NAME, model: &slug, key: "", base_url: "", client: &client, anthropic_style: false, auth_header: None };
     // A tool in the request: a model that can't take one can't do a task.
     let tools = [json!({ "type": "function", "function": { "name": "say", "description": "Says one word.", "parameters": { "type": "object", "properties": { "word": { "type": "string" } }, "required": ["word"] } } })];
@@ -746,11 +752,11 @@ async fn try_model(State(state): State<AppState>, headers: HeaderMap, Path(id): 
     }))
 }
 
-/// PUT /platform/allowance {free, pro, team}: cents of lovecode models a
-/// month includes (team: per member).
+/// PUT /platform/allowance {free, pro, team, trial}: cents of lovecode models
+/// a month includes (team: per member; trial: once, for the whole of it).
 async fn set_allowance(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<ours::Allowance>) -> AppResult<Json<Value>> {
     let me = admin(&state, &headers).await?;
-    if [b.free, b.pro, b.team].iter().any(|c| !(0..=1_000_000).contains(c)) {
+    if [b.free, b.pro, b.team, b.trial].iter().any(|c| !(0..=1_000_000).contains(c)) {
         return Err(AppError::BadRequest("Choose between $0 and $10,000 a month.".into()));
     }
     sqlx::query("insert into platform_settings (key, value, updated_by) values ('allowance', $1, $2) on conflict (key) do update set value = excluded.value, updated_by = excluded.updated_by, updated_at = now()").bind(json!(b)).bind(me).execute(&state.db).await?;

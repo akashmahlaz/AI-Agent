@@ -9,7 +9,8 @@ use crate::cloud;
 use crate::config::{self, Choice, Config};
 use crate::input::Input;
 use crate::pick::{Item, Kind, Pick};
-use crate::providers::{self, Fault, How, Model, PROVIDERS, Pass, Provider};
+use crate::providers::{self, Account, Fault, How, Model, PROVIDERS, Pass, Provider};
+use crate::text::{self, BOLD, DIM, END, WARM};
 use crate::told::Told;
 
 /// Something only you can write.
@@ -361,6 +362,14 @@ impl App {
             if matches!(from, Place::OwnKey) {
                 app.trying.base = base;
             }
+            // Signed in, but with nothing to think with: what did so before goes on.
+            if p.how == How::Cloud && matches!(from, Place::Chat) && app.welcome.is_none() {
+                let on = app.config.first().map(|c| format!(" {} goes on.", text::plain(&c.name))).unwrap_or_default();
+                app.say(&format!("{}{on}", why.trim_end_matches(" Connect one of your own here.")));
+                app.space();
+                app.over |= app.only_login;
+                return;
+            }
             app.open(from);
             app.fault = Some(why);
         };
@@ -377,6 +386,7 @@ impl App {
         };
         let choice = Choice { provider: p.id.into(), model: best.id.clone(), name: best.name.clone(), context: best.context };
         let base = if t.base == p.base() || p.how == How::Cloud { "" } else { &t.base };
+        let others = self.config.have.keys().any(|k| k != providers::CLOUD);
         match config::connected(p, &t.key, t.shell, base, t.anthropic, all.len(), &choice) {
             Ok(c) => self.config = c,
             Err(e) => return again(self, format!("I couldn't save it: {e:#}")),
@@ -386,8 +396,14 @@ impl App {
         self.think();
         self.greeted();
         self.space();
-        self.say(&format!("{} is connected, with {}. /model picks another.", p.name, choice.name));
+        if p.how == How::Cloud {
+            self.say(&format!("{} thinks now, on your lovecode plan. /model picks another{}.", choice.name, if others { ", yours too" } else { "" }));
+            self.ask_account();
+        } else {
+            self.say(&format!("{} is connected, with {}. /model picks another.", p.name, choice.name));
+        }
         self.space();
+        self.over |= self.only_login;
     }
 
     pub fn forget_provider(&mut self, id: &str) {
@@ -526,18 +542,12 @@ impl App {
             Ok(c) => {
                 self.config = c;
                 self.greeted();
-                let c = self.config.clone();
-                self.space_say(&format!("Signed in to lovecode as {}. Your cloud tasks are in /sessions.", c.cloud_user));
-                self.config = c;
-                // Nobody thinks yet: lovecode's own models may, with no key to bring.
-                if !self.only_login {
-                    if self.config.first().is_none() {
-                        if let Some(p) = providers::get(providers::CLOUD) {
-                            self.pick_provider(p.id);
-                        }
-                    } else if !self.config.have.contains_key(providers::CLOUD) {
-                        self.say("Your plan's lovecode models are in /connect.");
-                    }
+                self.space_say(&format!("Signed in to lovecode as {}. Your cloud tasks are in /sessions.", self.config.cloud_user));
+                // Who signs in wants what the plan has, with no key to bring.
+                if let Some(p) = providers::get(providers::CLOUD) {
+                    let from = if self.only_login || self.config.first().is_some() { Place::Chat } else { Place::Providers };
+                    self.attempt(p, String::new(), String::new(), false, None, from);
+                    return;
                 }
             }
             Err(e) if self.welcome.is_some() => {
@@ -549,6 +559,100 @@ impl App {
         }
         self.space();
         self.over |= self.only_login;
+    }
+
+    /// Their own key is how they go on.
+    pub fn stay(&mut self) {
+        match Config::change(|c| c.own = true) {
+            Ok(c) => self.config = c,
+            Err(e) => self.wrong(&format!("I couldn't save it: {e:#}")),
+        }
+        self.greeted();
+    }
+
+    /// Asks lovecode for the plan and its models, off to the side.
+    pub fn ask_account(&self) {
+        if !self.config.signed_in() {
+            return;
+        }
+        let (config, tell) = (self.config.clone(), self.wire.tell.clone());
+        self.runtime.spawn(async move {
+            let base = format!("{}/v1", config.cloud());
+            let key = tokio::task::spawn_blocking(move || config.cloud_token()).await.ok().flatten().unwrap_or_default();
+            let _ = tell.send(Told::Account(providers::account(&key, &base).await));
+        });
+    }
+
+    /// Something was used: how much is left?
+    pub fn used(&self) {
+        if self.config.first().is_some_and(|c| c.provider == providers::CLOUD) {
+            self.ask_account();
+        }
+    }
+
+    pub fn accounted(&mut self, r: Result<(Vec<Model>, Option<Account>), Fault>) {
+        let asked = std::mem::take(&mut self.asks_usage);
+        let cloud = self.config.first().filter(|c| c.provider == providers::CLOUD);
+        let (all, account) = match r {
+            Ok(r) => r,
+            // Away for a moment: only who asked wants to know.
+            Err(Fault::Wrong) if asked || cloud.is_some() => return self.space_say("Your sign-in to lovecode has ended. /login brings it back."),
+            Err(Fault::Quiet(why)) if asked => return self.space_say(&format!("lovecode: {why}")),
+            Err(_) => return,
+        };
+        // An admin may have taken the model away, or the plan may have changed.
+        if let (Some(now), Some(best)) = (&cloud, providers::best(&all)) && self.working.is_none() && !all.iter().any(|m| m.id == now.model) {
+            let (id, said) = (format!("{}\n{}", providers::CLOUD, best.id), format!("{} isn't in your plan any more, so {} thinks now. /model picks another.", now.name, best.name));
+            let open = self.pick.take();
+            self.models.retain(|m| m.provider != providers::CLOUD);
+            self.models.extend(all.clone());
+            self.pick_model(&id);
+            self.pick = open;
+            self.space_say(&said);
+        }
+        self.models.retain(|m| m.provider != providers::CLOUD);
+        self.models.extend(all);
+        self.account = account;
+        let Some(a) = self.account.clone() else {
+            if asked {
+                self.space_say("lovecode didn't say how your plan stands.");
+            }
+            return;
+        };
+        if asked {
+            return self.show_usage(&a);
+        }
+        let step = [100, 80].into_iter().find(|s| a.used() >= *s).unwrap_or(0);
+        if step > self.warned && cloud.is_some() && self.working.is_none() {
+            let again = a.again().map(|d| format!(" It starts again on {d}.")).unwrap_or_default();
+            self.space_say(&if step == 100 {
+                format!("What your {} plan includes is used up.{again} /usage shows more, and /connect adds a key of your own.", text::plain(&a.plan_name))
+            } else {
+                format!("{}% of what your {} plan includes is used.{again}", a.used(), text::plain(&a.plan_name))
+            });
+        }
+        self.warned = step;
+    }
+
+    fn show_usage(&mut self, a: &Account) {
+        const WIDE: usize = 24;
+        let used = a.used();
+        let full = (usize::from(used) * WIDE).div_ceil(100);
+        self.space();
+        self.row(format!("  {BOLD}{}{END}{DIM} · {} · {}{END}", text::plain(&a.plan_name), text::plain(&a.workspace), text::plain(&self.config.cloud_user)));
+        let again = a.again().map(|d| format!(", starts again on {d}")).unwrap_or_default();
+        self.row(format!("  {}{}{END}{DIM}{}{END} {used}% used{DIM}{again}{END}", if used >= 80 { WARM } else { crate::text::CODE }, "█".repeat(full), "░".repeat(WIDE - full)));
+        self.say("lovecode's models count here, in the terminal and on the web together. Your own keys don't.");
+        for plan in ["pro", "team"] {
+            let names: Vec<String> = a.locked.iter().filter(|l| l.plan == plan).map(|l| text::plain(&l.name)).collect();
+            if !names.is_empty() {
+                self.say(&format!("With {}: {}", if plan == "pro" { "Pro" } else { "Team" }, names.join(", ")));
+            }
+        }
+        if a.plan != "enterprise" {
+            self.say(&format!("Plans: {}/settings?section=billing", self.config.cloud()));
+        }
+        self.space();
     }
 
     /* ---------- what comes back ---------- */

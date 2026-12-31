@@ -54,7 +54,7 @@ pub struct Pick {
     pub waits: usize,
 }
 
-const COMMANDS: [(&str, &str); 15] = [
+const COMMANDS: [(&str, &str); 16] = [
     ("new", "start a new chat"),
     ("sessions", "open a chat from before, here or in the cloud"),
     ("model", "choose the model, and how long it thinks"),
@@ -65,7 +65,8 @@ const COMMANDS: [(&str, &str); 15] = [
     ("review", "look over the changes that aren't committed"),
     ("cloud", "let the work go on in the cloud"),
     ("init", "write AGENTS.md, the notes it reads each time"),
-    ("login", "sign in to lovecode"),
+    ("usage", "your lovecode plan, and what is left of it"),
+    ("login", "sign in to lovecode, for your plan's models"),
     ("logout", "sign out of lovecode"),
     ("help", "every key and command"),
     ("copy", "copy the last answer"),
@@ -108,6 +109,7 @@ impl Pick {
             "resume" | "session" | "tasks" | "history" => "sessions",
             "provider" | "providers" | "key" => "connect",
             "clear" => "new",
+            "plan" | "limits" | "status" => "usage",
             "quit" => "exit",
             t => t,
         };

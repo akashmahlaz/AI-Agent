@@ -10,7 +10,7 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 use crate::cloud::Task;
 use crate::config::{Config, Mind};
-use crate::providers::{Fault, Model};
+use crate::providers::{Account, Fault, Model};
 
 /// A picture the person shows the agent.
 #[derive(Clone, Debug)]
@@ -85,6 +85,8 @@ pub enum Told {
     Key(u32, Option<Result<String, Fault>>),
     /// The sign-in to lovecode ended.
     Signed(u32, Result<Config, String>),
+    /// lovecode's models for this person, and their plan.
+    Account(Result<(Vec<Model>, Option<Account>), Fault>),
     Cloud(Vec<Task>),
     Picture(Shown),
     Pasted(String),

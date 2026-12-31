@@ -24,6 +24,18 @@ pub const NAME: &str = "lovecode";
 /// a dollar: one that started inside it isn't cut off half way.
 const LEEWAY: i64 = 3_000_000;
 
+/// How far past the allowance a request may go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Room {
+    /// Something new: it has to fit.
+    New,
+    /// A task of ours, already at work.
+    Task,
+    /// `love` in the middle of its work. That is the program's own word for
+    /// it, so it gets less.
+    Terminal,
+}
+
 #[derive(Clone, Debug)]
 pub struct Ours {
     pub slug: String,
@@ -73,18 +85,25 @@ fn rank(p: Plan) -> u8 {
     }
 }
 
-/// What a month includes, in cents: Team, trial and Enterprise per member.
+/// What a month includes, in cents: Team and Enterprise per member. `trial`
+/// is for a whole trial, and once per person, however many teams they try.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Allowance {
     pub free: i64,
     pub pro: i64,
     pub team: i64,
+    #[serde(default = "trial")]
+    pub trial: i64,
+}
+
+fn trial() -> i64 {
+    500
 }
 
 impl Default for Allowance {
     fn default() -> Self {
-        Allowance { free: 100, pro: 1500, team: 1500 }
+        Allowance { free: 100, pro: 1500, team: 1500, trial: trial() }
     }
 }
 
@@ -176,22 +195,39 @@ pub async fn limit(db: &PgPool, ws: Uuid, plan: Plan) -> Result<i64> {
     let cents = match plan {
         Plan::Free => a.free,
         Plan::Pro => a.pro,
-        Plan::Team | Plan::Trial | Plan::Enterprise => a.team * crate::http::billing::seats(db, ws).await.map_err(|e| anyhow::anyhow!("{e}"))?.max(1),
+        Plan::Trial => a.trial,
+        Plan::Team | Plan::Enterprise => a.team * crate::http::billing::seats(db, ws).await.map_err(|e| anyhow::anyhow!("{e}"))?.max(1),
     };
     Ok(cents * 10_000)
 }
 
-/// What the workspace has used this month, in millionths of a dollar.
-pub async fn spent(db: &PgPool, ws: Uuid) -> Result<i64> {
+/// What counts against the workspace's allowance, in millionths of a dollar:
+/// this month's use. What costs nothing is given to a person and not to a
+/// workspace, or a new workspace would be new money: so Free counts all the
+/// free workspaces of whoever made this one, and a trial all their trials.
+pub async fn spent(db: &PgPool, ws: Uuid, plan: Plan) -> Result<i64> {
     if let Some(hit) = SPENT.get(&ws).filter(|h| h.0.elapsed() < Duration::from_secs(15)) {
         return Ok(hit.1);
     }
-    let v: i64 = sqlx::query_scalar("select coalesce(sum(cost_micros), 0)::int8 from provider_requests where workspace_id = $1 and provider = 'lovecode' and created_at >= date_trunc('month', now())")
+    let own = "select $1::uuid as id";
+    let theirs = "select $1::uuid as id union select o.id from workspaces w join workspaces o on o.created_by = w.created_by where w.id = $1 and o.enterprise_id is null";
+    let (of, since) = match plan {
+        Plan::Free => (format!("{theirs} and (o.plan = 'free' or o.plan_until < now() or (o.plan = 'trial' and coalesce(o.trial_ends_at, now()) <= now()))"), "date_trunc('month', now())"),
+        Plan::Trial => (format!("{theirs} and o.plan = 'trial'"), "'-infinity'"),
+        _ => (own.to_owned(), "date_trunc('month', now())"),
+    };
+    let v: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select coalesce(sum(cost_micros), 0)::int8 from provider_requests where workspace_id in ({of}) and provider = 'lovecode' and created_at >= {since}")))
         .bind(ws)
         .fetch_one(db)
         .await?;
     SPENT.insert(ws, (Instant::now(), v));
     Ok(v)
+}
+
+/// Counts anew the next time it is asked.
+#[cfg(test)]
+pub fn forget(ws: Uuid) {
+    SPENT.remove(&ws);
 }
 
 pub fn add_spent(ws: Uuid, cost: i64) {
@@ -200,9 +236,8 @@ pub fn add_spent(ws: Uuid, cost: i64) {
     }
 }
 
-/// Why the workspace can't use this model now, if it can't. `running`: a
-/// task already at work, which gets some room to finish.
-pub async fn refuses(db: &PgPool, ws: Option<Uuid>, slug: &str, running: bool) -> Result<Option<String>> {
+/// Why the workspace can't use this model now, if it can't.
+pub async fn refuses(db: &PgPool, ws: Option<Uuid>, slug: &str, room: Room) -> Result<Option<String>> {
     let Some(m) = get(slug) else {
         return Ok(Some("This lovecode model isn't offered any more. Pick another one.".into()));
     };
@@ -212,9 +247,14 @@ pub async fn refuses(db: &PgPool, ws: Option<Uuid>, slug: &str, running: bool) -
         return Ok(Some(format!("{} comes with the {} plan. Upgrade in Settings, or pick another model.", m.name, if m.min_plan == "team" { "Team" } else { "Pro" })));
     }
     let limit = limit(db, ws, plan).await?;
-    let room = if running { LEEWAY.max(limit / 2) } else { 0 };
-    if spent(db, ws).await? >= limit + room {
+    let room = match room {
+        Room::New => 0,
+        Room::Task => LEEWAY.max(limit / 2),
+        Room::Terminal => limit / 2,
+    };
+    if spent(db, ws, plan).await? >= limit + room {
         return Ok(Some(match plan {
+            Plan::Trial => "The trial's included use of lovecode models is finished. Choose the Team plan, or add your own model key in Settings.".into(),
             Plan::Free => "This month's free use of lovecode models is finished. Upgrade to Pro, or add your own model key in Settings.".into(),
             _ => "This month's included use of lovecode models is finished. It starts again on the 1st; until then, add your own model key in Settings.".to_owned(),
         }));
