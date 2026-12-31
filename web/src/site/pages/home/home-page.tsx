@@ -3,7 +3,7 @@ import { NAME } from '@/lib/brand'
 import { Features } from './features'
 import { Hero } from './hero'
 import { STACK } from './home.data'
-import { LoveSection } from './love-section'
+import { LoveLater } from './love-later'
 import './home.css'
 
 /** The home page: the live app window, the stack row, four feature rows, the terminal and a closing band. */
@@ -20,7 +20,7 @@ export function HomePage() {
         </div>
       </section>
       <Features />
-      <LoveSection />
+      <LoveLater />
       <section className="close" id="close">
         <div className="wrap">
           <h2>Start building with {NAME}</h2>

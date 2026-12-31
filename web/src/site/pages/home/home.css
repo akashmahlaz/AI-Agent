@@ -176,7 +176,8 @@
 .site .pg-home .phone{transform:scale(.9)}
 }
 
-/* love, in the terminal */
+/* love, in the terminal. Its place is kept until it is fetched. */
+.site .pg-home .love-place{min-height:1100px}
 .site .pg-home .love{padding-top:140px}
 .site .pg-home .lh{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px 64px;align-items:end}
 .site .pg-home .lh h2{font-size:clamp(34px,4.4vw,56px);font-weight:500;letter-spacing:-.04em;line-height:1.05;max-width:11ch}
@@ -185,6 +186,7 @@
 .site .pg-home .love .paint{margin-top:48px;min-height:0}
 .site .pg-home .love .love-tv{width:100%;max-width:980px;margin:0 auto}
 @media(max-width:900px){.site .pg-home .lh{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:680px){.site .pg-home .love{padding-top:96px}
+@media(max-width:680px){.site .pg-home .love-place{min-height:900px}
+.site .pg-home .love{padding-top:96px}
 .site .pg-home .love .paint{padding:12px}
 }

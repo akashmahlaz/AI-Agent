@@ -7,14 +7,14 @@ export function Hero() {
       <div className="wrap">
         <a className="pill" href="#features">
           <b aria-hidden="true" />
-          Watch every thought, edit and test live
+          Agents now work as a team on one task
           <span className="go" aria-hidden="true">
             →
           </span>
         </a>
-        <h1>Your coding agent, in the cloud</h1>
+        <h1>Your engineering team, in the cloud</h1>
         <p className="sub">
-          Hand it work on your repositories. It plans, writes, tests and checks its own work until it’s done, so you can stay on the work that needs you.
+          Send agents to work on your repositories. They plan, write, test and review in parallel, so you can stay on the work that needs you.
         </p>
         <div className="ctas">
           <Link className="btn" to="/signup">

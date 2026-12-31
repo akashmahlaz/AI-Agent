@@ -1,6 +1,5 @@
-import { NAME } from '@/lib/brand'
 import { Check } from './icons'
-import { CODE_AFTER, CODE_BEFORE, type CodeLine, PHONE_TASKS, STEP_CARDS } from './home.data'
+import { CODE_AFTER, CODE_BEFORE, type CodeLine, PHONE_TASKS, TEAM_CARDS } from './home.data'
 
 /** The four feature rows, each with its own product mock-up on a painted card. */
 export function Features() {
@@ -11,7 +10,7 @@ export function Features() {
         <div className="rows">
           <Row
             title="Built for real engineering work"
-            text="Hand over the stubborn bug, the refactor nobody wants, or the whole feature. It reads your code, makes a plan, and runs your tests before it hands anything back."
+            text="Hand over the stubborn bug, the refactor nobody wants, or the whole feature. Agents read your code, make a plan, and run your tests before they hand anything back."
           >
             <div className="paint p1">
               <TaskCard />
@@ -19,11 +18,11 @@ export function Features() {
           </Row>
           <Row
             flip
-            title="One agent that finishes the job"
-            text="It reads your code, makes a plan, writes the change, tries to break it and reads every line again. You see each thought and command as it happens, and step in whenever you like."
+            title="A team of agents, not a single bot"
+            text="A planner splits the work, coders take a part each, a tester breaks it on purpose, and a reviewer reads every line. You follow along and step in whenever you like."
           >
             <div className="paint p2">
-              <StepCards />
+              <TeamCards />
             </div>
           </Row>
           <Row
@@ -37,7 +36,7 @@ export function Features() {
           <Row
             flip
             title="Review with confidence"
-            text="Every change arrives with a plain summary, the test results and notes on the lines worth a look. You read it like a teammate's work and merge when you're happy."
+            text="Every change arrives with a plain summary, the test results and comments from the reviewer agent. You read it like a teammate's work and merge when you're happy."
           >
             <div className="paint p4">
               <CodeReview />
@@ -97,20 +96,20 @@ function TaskCard() {
   )
 }
 
-function StepCards() {
+function TeamCards() {
   return (
     <div className="agents">
-      {STEP_CARDS.map((a, i) => (
+      {TEAM_CARDS.map((a) => (
         <div key={a.name} className="ag">
           <span className="av" style={{ background: a.color }}>
-            {i + 1}
+            {a.letter}
           </span>
           <div>
             <b>{a.name}</b>
             <p>{a.doing}</p>
           </div>
           <span className="st">
-            <i className={a.state === 'working' ? 'w' : undefined} style={a.state === 'next' ? { background: '#b1b2ba' } : undefined} />
+            <i className={a.state === 'working' ? 'w' : undefined} style={a.state === 'queued' ? { background: '#b1b2ba' } : undefined} />
             {a.state}
           </span>
         </div>
@@ -168,7 +167,7 @@ function CodeReview() {
           R
         </span>
         <div>
-          <b style={{ fontWeight: 500 }}>{NAME}</b> · Looks right. I checked that saved cards still show first for returning users outside India.
+          <b style={{ fontWeight: 500 }}>Reviewer</b> · Looks right. I checked that saved cards still show first for returning users outside India.
         </div>
       </div>
       {CODE_AFTER.map((l, i) => (

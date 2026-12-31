@@ -1,33 +1,33 @@
 import { useEffect, useState } from 'react'
-import { type Step, TRACE } from './home.data'
+import { type Agent, TEAM_SCRIPT } from './home.data'
 
-export type FeedItem = { key: number; who: Step; text?: string; time?: string }
+export type FeedItem = { key: number; who: Agent; text?: string; time?: string }
 
 const MAX_POSTS = 7
 const now = () => new Date().toTimeString().slice(0, 5)
 
 /**
- * Plays the agent's work in the hero window: a typing indicator, then the
- * line, one step after another, then a pause and the whole thing again.
+ * Plays the team conversation in the hero window: a typing indicator, then the
+ * message, one agent after another, then a pause and the whole thing again.
  */
-export function useTrace() {
+export function useTeamFeed() {
   const [items, setItems] = useState<FeedItem[]>([])
   const [progress, setProgress] = useState(0)
   const [minutes, setMinutes] = useState(12)
 
   useEffect(() => {
     let key = 0
-    const n = TRACE.length
-    const line = (k: number) => TRACE[k % n] as readonly [Step, string]
+    const n = TEAM_SCRIPT.length
+    const line = (k: number) => TEAM_SCRIPT[k % n] as readonly [Agent, string]
     const timers: number[] = []
     const later = (f: () => void, ms: number) => timers.push(window.setTimeout(f, ms))
-    const post = (who: Step, text: string) =>
+    const post = (who: Agent, text: string) =>
       setItems((cur) => [...cur.filter((x) => x.text !== undefined), { key: ++key, who, text, time: now() }].slice(-MAX_POSTS))
 
     const clock = window.setInterval(() => setMinutes((m) => m + 1), 9000)
 
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      TRACE.slice(0, 6).forEach(([who, text]) => post(who, text))
+      TEAM_SCRIPT.slice(0, 6).forEach(([who, text]) => post(who, text))
       return () => clearInterval(clock)
     }
 
