@@ -22,7 +22,7 @@ interface Props {
 export function StepGitHub({ headingRef, nextRef, access, onAccess, login, waiting, error, onInstall, onNext, onNone }: Props) {
   const connected = login !== null
   return (
-    <Step n={1} title="Connect GitHub." headingRef={headingRef} sub="Install the GitHub App where your code lives. You decide which repositories the team can see, and you can change that on GitHub at any time.">
+    <Step n={1} title="Connect GitHub." headingRef={headingRef} sub="Install the GitHub App where your code lives. You decide which repositories lovecode can see, and you can change that on GitHub at any time.">
       <div className="block">
         <div className={connected ? 'link-row ok' : waiting ? 'link-row wait' : 'link-row'}>
           <span className="lr-ic">
@@ -41,7 +41,7 @@ export function StepGitHub({ headingRef, nextRef, access, onAccess, login, waiti
       </div>
 
       <div className="block">
-        <div className="lab">Which repositories can the team see?</div>
+        <div className="lab">Which repositories can lovecode see?</div>
         <div className="opts" role="radiogroup" aria-label="Repository access">
           {ACCESS.map((o) => (
             <Radio key={o.value} name="access" value={o.value} checked={access === o.value} onChange={() => onAccess(o.value)} title={o.title} note={o.note} rec={o.rec} />

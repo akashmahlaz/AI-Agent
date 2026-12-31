@@ -14,6 +14,7 @@ mod open;
 mod pick;
 mod providers;
 mod scout;
+mod script;
 mod session;
 mod term;
 mod text;
@@ -47,6 +48,8 @@ const HELP: &str = "\
 love                open it in this folder, or choose a project when you are at home
 love \"what to do\"   open it and begin
 love -c             go on with the last chat here
+love -p \"what to do\" do it with no window and print the answer, for scripts and CI
+                    (- reads the task from a pipe, --yes allows everything)
 love login          sign in to lovecode: your plan's models, and your cloud tasks
 love update         get the newest one now; it also does so by itself, once a day
 
@@ -241,11 +244,31 @@ fn main() {
     }
 }
 
+/// `love -p`: the task from the words, or from a pipe when they are `-`.
+fn without_window(words: &[String], go_on: bool, yes: bool) -> Result<()> {
+    let mut task = words.join(" ");
+    if task == "-" {
+        task = io::read_to_string(io::stdin())?;
+    }
+    if task.trim().is_empty() {
+        bail!("Say what to do: love -p \"fix the failing test\"");
+    }
+    let root = std::env::current_dir()?.canonicalize()?;
+    let home = config::home();
+    if folders::too_wide(&root, &home.canonicalize().unwrap_or(home)) {
+        bail!("love doesn't work on your whole home. Go into a project first.");
+    }
+    std::process::exit(script::run(&Config::load(), &root, task, go_on, yes)?);
+}
+
 fn begin() -> Result<()> {
     let (mut start, mut words) = (Start { first: None, go_on: false, login: false }, Vec::new());
+    let (mut script, mut yes) = (false, false);
     for a in std::env::args().skip(1) {
         match a.as_str() {
             "-c" | "--continue" => start.go_on = true,
+            "-p" | "--print" => script = true,
+            "--yes" => yes = true,
             "--help" | "-h" => {
                 println!("{HELP}");
                 return Ok(());
@@ -257,6 +280,12 @@ fn begin() -> Result<()> {
             a if a.starts_with("--") => bail!("I don't know {a}. See love --help"),
             _ => words.push(a),
         }
+    }
+    if script {
+        return without_window(&words, start.go_on, yes);
+    }
+    if yes {
+        bail!("--yes goes with -p. In the window, shift+tab chooses how freely love works.");
     }
     match words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["login"] => start.login = true,
@@ -272,7 +301,7 @@ fn begin() -> Result<()> {
         _ => start.first = Some(words.join(" ")).filter(|w| !w.trim().is_empty()),
     }
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        bail!("love works in a terminal, and this isn't one.");
+        bail!("love works in a terminal, and this isn't one. For a script there is love -p \"what to do\".");
     }
     run(Config::load(), start)
 }

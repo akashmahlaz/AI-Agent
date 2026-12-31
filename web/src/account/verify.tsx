@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { NAME } from '@/lib/brand'
+import { firstPage, peekNext, terminalWaits } from '@/lib/next'
 import { AccountPage, AuBar } from './au-bar'
 import { CodeBoxes } from './code-boxes'
 import { useCountdown, useToast } from './toast'
@@ -30,7 +31,7 @@ export function VerifyPage() {
     }
     api<{ email: string; email_verified?: boolean }>('/auth/me').then(
       (me) => {
-        if (me.email_verified) void navigate({ to: '/onboarding', replace: true })
+        if (me.email_verified) void navigate({ href: firstPage(), replace: true })
         else setWho(me.email)
       },
       () => {},
@@ -59,8 +60,8 @@ export function VerifyPage() {
       () =>
         after(() => {
           setState('ok')
-          setMsg({ text: 'Setting up your workspace…' })
-          later(() => void navigate({ to: '/onboarding' }), reduce ? 400 : 1700)
+          setMsg({ text: terminalWaits() ? 'Going back to your terminal…' : 'Setting up your workspace…' })
+          later(() => void navigate({ href: firstPage() }), reduce ? 400 : 1700)
         }),
       (e: unknown) =>
         after(() => {
@@ -93,7 +94,7 @@ export function VerifyPage() {
       bar={
         <AuBar plain>
           <span className="alt">
-            Wrong email? <button type="button" onClick={() => void signOut('/signup')}>Change it</button>
+            Wrong email? <button type="button" onClick={() => void signOut(terminalWaits() ? '/login?next=' + encodeURIComponent(peekNext()!) : '/signup')}>Change it</button>
           </span>
         </AuBar>
       }
@@ -128,7 +129,7 @@ export function VerifyPage() {
               {left > 0 ? `Resend code in 0:${String(left).padStart(2, '0')}` : 'Resend code'}
             </button>
           </span>
-          <Link to="/onboarding">Do this later</Link>
+          <button type="button" onClick={() => void navigate({ href: firstPage() })}>Do this later</button>
         </div>
         <p className="tip">
           Tip: paste the whole code with <kbd>⌘V</kbd> or <kbd>Ctrl V</kbd>

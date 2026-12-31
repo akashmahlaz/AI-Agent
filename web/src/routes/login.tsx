@@ -1,7 +1,9 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { LoginPage } from '@/account/login'
+import { safeNext } from '@/account/util'
 import { getToken } from '@/lib/api'
 import { NAME } from '@/lib/brand'
+import { keepNext } from '@/lib/next'
 
 export const Route = createFileRoute('/login')({
   validateSearch: (s: Record<string, unknown>): { next?: string; github?: string; google?: string } => ({
@@ -9,8 +11,9 @@ export const Route = createFileRoute('/login')({
     github: typeof s.github === 'string' ? s.github : undefined,
     google: typeof s.google === 'string' ? s.google : undefined,
   }),
-  beforeLoad: () => {
-    if (getToken()) throw redirect({ to: '/chat' })
+  beforeLoad: ({ search }) => {
+    if (getToken()) throw redirect({ href: safeNext(search.next) ?? '/chat' })
+    keepNext(search.next)
   },
   head: () => ({ meta: [{ title: `Log in · ${NAME}` }] }),
   component: () => {

@@ -31,6 +31,7 @@ interface Errors {
 export function LoginPage({ next, github, google }: { next?: string; github?: string; google?: string }) {
   const navigate = useNavigate()
   const methods = useAuthMethods()
+  const terminal = !!next?.startsWith('/cli?')
   const social = !!methods && (methods.github || methods.google)
   const [email, setEmail] = useState('')
   const [pw, setPw] = useState('')
@@ -119,9 +120,11 @@ export function LoginPage({ next, github, google }: { next?: string; github?: st
         <section className="au-form" aria-labelledby="h">
           <div className="in">
             <h1 className="au-h" id="h">
-              Welcome back.
+              {terminal ? 'Log in for your terminal.' : 'Welcome back.'}
             </h1>
-            <p className="au-sub">Your tasks kept working while you were away. Log in to see what's ready.</p>
+            <p className="au-sub">
+              {terminal ? "Then love goes on by itself, with your plan's models." : "Your tasks kept working while you were away. Log in to see what's ready."}
+            </p>
             {note && (
               <p className="au-note" role="alert">
                 {note}

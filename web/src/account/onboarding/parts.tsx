@@ -1,10 +1,11 @@
 import type { ReactNode, Ref } from 'react'
+import { STEPS } from './onboarding.data'
 
 /** One step of setup: its kicker, heading and line, then its blocks. */
 export function Step({ n, title, sub, headingRef, children }: { n: number; title: string; sub: string; headingRef: Ref<HTMLHeadingElement>; children: ReactNode }) {
   return (
     <section className="step on" aria-labelledby={`s${n}`}>
-      <span className="kicker">STEP {n} OF 4</span>
+      <span className="kicker">STEP {n} OF {STEPS.length}</span>
       <h1 className="st-h" id={`s${n}`} ref={headingRef} tabIndex={-1}>
         {title}
       </h1>

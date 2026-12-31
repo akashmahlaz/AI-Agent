@@ -40,8 +40,16 @@ by itself, so start it with `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`.
 | --- | --- |
 | `love "what to do"` | Open it and begin |
 | `love -c` | Go on with the last chat of this folder |
+| `love -p "what to do"` | Do it with no window, and print the answer |
 | `love update` | Get the newest version now |
 | `love login` | Sign in to lovecode: your plan's models, and your cloud tasks among your chats |
+
+In a script or CI, `love -p` prints only the answer; its steps go to standard
+error, and it exits with 0 when the work is done and 1 when it couldn't. It
+changes files and runs commands closed in, as the window does, and says no to
+what would need your yes; `--yes` allows everything. `love -p -` reads the task
+from a pipe, `-c` goes on with the last chat, and `LOVECODE_TOKEN`, an API key
+from lovecode's settings, takes the place of `love login`.
 
 ## Your line
 

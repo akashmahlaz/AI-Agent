@@ -1,3 +1,4 @@
+import { takeNext } from './next'
 import { clearAppStorage } from './prefs'
 
 // Thin client for the Rust API. Same token storage keys as the original
@@ -127,7 +128,8 @@ export async function signOut(to = '/login') {
 
 /** Where a person lands after signing in: where they were going, else an admin on the console and everyone else on a new task. */
 export async function landing(next?: string): Promise<string> {
-  if (next) return next
+  const kept = takeNext()
+  if (next ?? kept) return (next ?? kept)!
   const me = await api<{ role?: string }>('/auth/me').catch(() => null)
   return me?.role === 'admin' ? '/console' : '/chat'
 }

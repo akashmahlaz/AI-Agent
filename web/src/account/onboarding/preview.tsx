@@ -1,24 +1,17 @@
 import { NAME } from '@/lib/brand'
-import { BranchIcon, Check, GitHubIcon, Plus, SendArrow } from '../icons'
-import { langColor } from './onboarding.data'
+import { Check, GitHubIcon, Plus, SendArrow } from '../icons'
+import { INSTALL, langColor, type Place } from './onboarding.data'
 
-export type Bump = 'me' | 'repo' | 'branch' | 'mode' | 'task'
+export type Bump = 'me' | 'repo'
 
 interface Props {
   login: string | null
   /** Repositories for the sidebar; undefined while loading. */
   repos: { name: string; language?: string | null }[] | undefined
-  repo: string | null
-  /** The tool row: reading the repo, then done. */
-  tool: { done: boolean; count?: number; defaultBranch: string; files?: number; stack?: string[] } | null
-  heading: string
-  line: string
-  branch: string
-  mode: string
-  keyLabel: string
-  task: string
-  /** Set once the first task starts: the thread replaces the empty state. */
-  run: { title: string; seconds: number } | null
+  /** The model a task starts with, by name. */
+  model: string | null
+  /** Set on the last step: the terminal is shown in place of the browser. */
+  place: Place
   bumps: Partial<Record<Bump, number>>
 }
 
@@ -26,14 +19,37 @@ const hl = (n: number | undefined, base: string) => (n ? `${base} hl` : base)
 
 /** The product, reacting on the right as you set it up. */
 export function Preview(p: Props) {
-  const sendOn = p.task.trim().length >= 8
+  if (p.place === 'terminal')
+    return (
+      <section className="right" aria-label="Preview of love in a terminal">
+        <span className="label">
+          <i />
+          love, in your terminal
+        </span>
+        <div className="tv" aria-hidden="true">
+          <p>
+            <i>$</i> {INSTALL}
+          </p>
+          <p>
+            <i>$</i> love "the cart total is wrong with a coupon"
+          </p>
+          <p className="d">Read cart.py, tests/test_cart.py</p>
+          <p>
+            Update(cart.py) <em>+3</em> <del>−1</del>
+          </p>
+          <p>Bash(python -m pytest) · 24 passed</p>
+          <p>The coupon was taken off after tax. It comes off before it now.</p>
+          {p.model && <p className="d">{p.model}</p>}
+        </div>
+      </section>
+    )
   return (
     <section className="right" aria-label="Preview of your workspace">
       <span className="label">
         <i />
         Your workspace, as you set it up
       </span>
-      <div className={p.run ? 'pv run' : 'pv'}>
+      <div className="pv">
         <aside className="sd">
           <div className="brand">
             <span className="mark" />
@@ -43,29 +59,13 @@ export function Preview(p: Props) {
             <Plus />
             New task
           </div>
-          <div className="grp">Running</div>
-          <div>
-            {p.run ? (
-              <div key={p.bumps.task} className={hl(p.bumps.task, 'tk')}>
-                <span className="spinx" />
-                <span>
-                  {p.run.title}
-                  <small>{p.repo}</small>
-                </span>
-              </div>
-            ) : (
-              <div className="empty-t">No tasks yet</div>
-            )}
-          </div>
           <div className="grp">Repositories</div>
           <div>
             {p.login === null ? (
               <div className="empty-t">Connect GitHub to see them</div>
-            ) : p.repos === undefined ? (
-              <div className="empty-t">Loading…</div>
             ) : (
-              p.repos.map((r, i) => (
-                <div key={r.name} className={r.name === p.repo ? 'tk rp sel' : 'tk rp'}>
+              p.repos?.map((r, i) => (
+                <div key={r.name} className="tk rp">
                   <i className="rdot" style={{ background: langColor(r.language, i) }} />
                   <span>{r.name}</span>
                 </div>
@@ -85,63 +85,29 @@ export function Preview(p: Props) {
         </aside>
         <div className="mn">
           <div className="tp">
-            <b>{p.run ? p.run.title : 'New task'}</b>
+            <b>New task</b>
           </div>
           <div className="stage">
             <div className="es">
-              <h3>{p.heading}</h3>
-              <p className="l">{p.line}</p>
-              <div className="ctx">
-                <span className={p.tool ? 'tool on' : 'tool'}>
-                  {p.tool &&
-                    (p.tool.done ? (
-                      <>
-                        <Check size={13} stroke={2.2} className="okc" />
-                        {p.tool.files !== undefined ? (
-                          <>
-                            Read <b>{p.tool.files.toLocaleString('en-US')} files</b>
-                            {p.tool.stack?.length ? ` · ${p.tool.stack.slice(0, 2).join(', ')}` : ''}
-                          </>
-                        ) : (
-                          <>
-                            Read <b>{p.tool.count ?? 0} branches</b> · default {p.tool.defaultBranch}
-                          </>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <span className="spinx" />
-                        Reading <b>files</b> in {p.repo}
-                      </>
-                    ))}
-                </span>
-              </div>
+              <h3>What are we building today?</h3>
+              <p className="l">{p.login ? 'Pick a repository, or start something new.' : 'Start something new, or connect GitHub for your own code.'}</p>
               <div className="cmp">
-                <div className={p.task.trim() ? 'tx has' : 'tx'}>{p.task.trim() || 'Describe a task'}</div>
+                <div className="tx">Describe a task</div>
                 <div className="crow">
-                  <span key={p.bumps.repo} className={hl(p.bumps.repo, p.repo ? 'chip' : 'chip dash')}>
-                    <GitHubIcon size={12} />
-                    {p.repo ? <b>{p.repo}</b> : <span>{p.login ? 'Pick a repository' : 'Connect GitHub'}</span>}
-                  </span>
-                  <span key={p.bumps.branch} className={hl(p.bumps.branch, p.branch ? 'chip mono' : 'chip dash mono')}>
-                    <BranchIcon />
-                    <b className={p.branch ? undefined : 'empty'}>{p.branch || 'branch'}</b>
+                  <span key={p.bumps.repo} className={hl(p.bumps.repo, 'chip dash')}>
+                    {p.login ? <Check size={12} stroke={2.2} /> : <GitHubIcon size={12} />}
+                    <span>{p.login ? 'Pick a repository' : 'New project'}</span>
                   </span>
                   <span className="sp" />
-                  <span key={p.bumps.mode} className={hl(p.bumps.mode, 'chip')}>
-                    <b>{p.mode}</b>
-                    <span>{p.keyLabel}</span>
-                  </span>
-                  <span className={sendOn ? 'snd on' : 'snd'}>
+                  {p.model && (
+                    <span className="chip">
+                      <b>{p.model}</b>
+                    </span>
+                  )}
+                  <span className="snd">
                     <SendArrow size={14} />
                   </span>
                 </div>
-              </div>
-            </div>
-            <div className="thread">
-              <div className="u">{p.task.trim()}</div>
-              <div className="turn">
-                <span className="shimmer">Thinking… {p.run?.seconds ?? 1}s</span>
               </div>
             </div>
             <p className="hint2">Nothing reaches your repository until you open the pull request.</p>
