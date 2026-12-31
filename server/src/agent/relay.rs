@@ -245,6 +245,41 @@ pub fn open_to(k: &Key, group: Option<Uuid>, pinned: bool, now: chrono::DateTime
         && k.failed_at.is_none_or(|f| now - f > COOL_OFF)
 }
 
+/// A model the workspace's own keys bring its members.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shared {
+    /// As a task names it: `anthropic`, `openai`…
+    pub provider: String,
+    pub model: String,
+    /// The admin's name for the key.
+    pub label: String,
+}
+
+/// What people may pick without a key of their own, thanks to the
+/// workspace's admin. Each key's usual model stands first.
+pub async fn shared(db: &PgPool, ws: Uuid, user: Option<Uuid>) -> anyhow::Result<Vec<Shared>> {
+    let all = keys(db, ws).await?;
+    if all.is_empty() {
+        return Ok(vec![]);
+    }
+    let group = match user {
+        Some(u) => crate::http::policy::group_of(db, ws, u).await.map_err(|e| anyhow::anyhow!("{e}"))?,
+        None => None,
+    };
+    let mut out: Vec<Shared> = Vec::new();
+    for k in all.iter().filter(|k| k.state == "active" && (k.groups.is_empty() || group.is_some_and(|g| k.groups.contains(&g)))) {
+        if let Some(u) = user && super::gateway::refuses(db, Some(ws), u, k.runner_provider()).await.is_some() {
+            continue;
+        }
+        for m in k.default_model.iter().chain(k.models.iter().filter(|m| Some(*m) != k.default_model.as_ref())) {
+            if !out.iter().any(|x| x.provider == k.runner_provider() && x.model == *m) {
+                out.push(Shared { provider: k.runner_provider().to_owned(), model: m.clone(), label: k.label.clone() });
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The first key in relay order the run may use, preferring `provider`
 /// when one of its keys is open, and skipping `not`.
 pub async fn pick(db: &PgPool, gov: &RunGov, provider: Option<&str>, current_model: &str, not: Option<Uuid>) -> anyhow::Result<Option<Switch>> {
@@ -257,8 +292,11 @@ pub async fn pick(db: &PgPool, gov: &RunGov, provider: Option<&str>, current_mod
         }
         open.push(k);
     }
+    // The key that has this very model, before another one of the provider's
+    // (a company endpoint and OpenAI go by the same name here).
+    let exact = provider.and_then(|p| open.iter().find(|k| k.runner_provider() == p && k.models.iter().any(|m| m == current_model)));
     let preferred = provider.and_then(|p| open.iter().find(|k| k.runner_provider() == p));
-    let chosen = preferred.into_iter().chain(open.iter()).find_map(|k| k.model_for(provider.unwrap_or(""), current_model).map(|m| Switch::from_key(k, m)));
+    let chosen = exact.into_iter().chain(preferred).chain(open.iter()).find_map(|k| k.model_for(provider.unwrap_or(""), current_model).map(|m| Switch::from_key(k, m)));
     Ok(chosen)
 }
 

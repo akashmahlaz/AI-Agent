@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Dialog, Switch, Tag, useToast } from '@/app/ui-kit'
 import { providersQuery } from '@/lib/queries'
 import { api, cost, drop, PLAN, post, put, say, type ApiStyle, type Listed, type Model, type Models, type Provider } from './api'
+import { ChooseModels } from './choose-models'
 import { Actions, Failed, Head, Skeleton, useRead } from './bits'
 
 /** Addresses people use most; any other one works too. */
@@ -23,11 +24,15 @@ export function ModelsPage() {
   const qc = useQueryClient()
   const [prov, setProv] = useState<Provider | 'new' | null>(null)
   const [model, setModel] = useState<Model | 'new' | null>(null)
+  const [choose, setChoose] = useState<Provider | null>(null)
   const [gone, setGone] = useState<{ path: string; name: string; text: string } | null>(null)
   const [tries, setTries] = useState<Record<string, { ok?: boolean; say: string }>>({})
   const [busy, setBusy] = useState(false)
   const [node, toast] = useToast()
   const d = q.data
+  /** What of a provider reaches people now. */
+  const live = (p: Provider) => d?.models.filter((m) => m.providerId === p.id && m.enabled).length ?? 0
+  const gets = (plan: Model['minPlan'][]) => d?.models.filter((m) => m.enabled && plan.includes(m.minPlan) && d.providers.some((p) => p.id === m.providerId && p.enabled && p.hasKey)).length ?? 0
   const fresh = async () => {
     await qc.invalidateQueries({ queryKey: ['platform', '/platform/models'] })
     void qc.invalidateQueries({ queryKey: providersQuery.queryKey })
@@ -69,10 +74,14 @@ export function ModelsPage() {
                   <div className="rl">
                     <b>{p.name}</b>
                     <small>
-                      {p.baseUrl} · {STYLE[p.apiStyle]}
+                      {p.baseUrl}, {STYLE[p.apiStyle]}
                     </small>
+                    {p.enabled && !live(p) && <small className="warn">Nobody gets a model from it yet. Choose which ones people can use.</small>}
                   </div>
                   <div className="rc">
+                    <button type="button" className={live(p) ? 'btn sm' : 'btn sm pri'} onClick={() => setChoose(p)}>
+                      Choose models
+                    </button>
                     <button type="button" className="btn sm" onClick={() => setProv(p)}>
                       Edit
                     </button>
@@ -88,7 +97,13 @@ export function ModelsPage() {
           </section>
           <section className="blk">
             <h2>
-              Models<span className="sp" />
+              Models
+              {d.models.length > 0 && (
+                <small>
+                  Free gets {gets(['free'])}, Pro {gets(['free', 'pro'])}, Team {gets(['free', 'pro', 'team'])}
+                </small>
+              )}
+              <span className="sp" />
               <button type="button" className="btn sm" disabled={!d.providers.length} onClick={() => setModel('new')}>
                 Add model
               </button>
@@ -150,10 +165,17 @@ export function ModelsPage() {
           key={prov === 'new' ? 'new' : prov.id}
           p={prov === 'new' ? null : prov}
           onClose={() => setProv(null)}
-          onSaved={async (t) => (await fresh(), toast(t))}
+          onSaved={async (t, id) => {
+            await fresh()
+            toast(t)
+            // A key alone gives nobody anything: its models come next.
+            const made = id && qc.getQueryData<Models>(['platform', '/platform/models'])?.providers.find((p) => p.id === id)
+            if (made) setChoose(made)
+          }}
           onRemove={(p) => (setProv(null), setGone({ path: `/platform/providers/${p.id}`, name: p.name, text: 'Its key and all its models are removed. Tasks using them stop with a message.' }))}
         />
       )}
+      {choose && d && <ChooseModels key={choose.id} p={choose} have={d.models} first={!d.models.length} onClose={() => setChoose(null)} onSaved={async (t) => (await fresh(), toast(t))} />}
       {model && d && (
         <ModelDialog
           key={model === 'new' ? 'new' : model.id}
@@ -222,7 +244,7 @@ function Allowance({ now, save }: { now: Models['allowance']; save: (v: Models['
   )
 }
 
-function ProviderDialog({ p, onClose, onSaved, onRemove }: { p: Provider | null; onClose: () => void; onSaved: (t: string) => Promise<void>; onRemove: (p: Provider) => void }) {
+function ProviderDialog({ p, onClose, onSaved, onRemove }: { p: Provider | null; onClose: () => void; onSaved: (t: string, id?: string) => Promise<void>; onRemove: (p: Provider) => void }) {
   const [f, setF] = useState({ name: p?.name ?? '', baseUrl: p?.baseUrl ?? '', apiStyle: p?.apiStyle ?? ('openai' as ApiStyle), authHeader: p?.authHeader ?? '', apiKey: '' })
   const set = (v: Partial<typeof f>) => setF((o) => ({ ...o, ...v }))
   const [busy, setBusy] = useState(false)
@@ -232,10 +254,9 @@ function ProviderDialog({ p, onClose, onSaved, onRemove }: { p: Provider | null;
     setErr('')
     const body = { ...f, authHeader: f.authHeader || null, apiKey: f.apiKey || null }
     try {
-      if (p) await put(`/platform/providers/${p.id}`, body)
-      else await post('/platform/providers', body)
-      await onSaved(p ? 'Provider saved' : `${f.name} added. Now add a model.`)
+      const made = p ? (await put(`/platform/providers/${p.id}`, body), undefined) : (await post<{ id: string }>('/platform/providers', body)).id
       onClose()
+      await onSaved(p ? 'Provider saved' : `${f.name} added. Now choose its models.`, made)
     } catch (e) {
       setErr(say(e))
       setBusy(false)

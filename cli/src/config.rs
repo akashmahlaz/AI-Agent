@@ -259,6 +259,18 @@ pub fn connected(p: &Provider, key: &str, shell: Option<&str>, base: &str, anthr
     })
 }
 
+/// lovecode's models came by themselves. Who thinks now goes on.
+pub fn offered(model: &Choice, models: usize) -> Result<Config> {
+    let have = Have { key: Rest::None, tail: String::new(), since: crate::today(), model: model.model.clone(), name: model.name.clone(), models, base: String::new(), anthropic: false };
+    Config::change(|c| {
+        let nobody = c.first().is_none();
+        c.have.insert(providers::CLOUD.to_owned(), have);
+        if nobody {
+            c.usual = model.clone();
+        }
+    })
+}
+
 /// Remembers who is signed in to lovecode, or forgets them.
 pub fn signed(key: Option<(&str, &str)>) -> Result<Config> {
     let safe = key.is_some_and(|(k, _)| keys::put(CLOUD_KEY, k));

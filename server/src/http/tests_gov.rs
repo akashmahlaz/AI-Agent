@@ -464,6 +464,37 @@ async fn company_keys_relay_drill_and_rules() {
 }
 
 #[tokio::test]
+async fn members_pick_the_models_their_admin_connected() {
+    let st = st!();
+    let c = crew(&st, json!({})).await;
+    for (label, models, groups, pos) in [("Ours", vec!["m1", "m2"], vec![], 0), ("Payments only", vec!["m3"], vec![c.group], 1), ("Another group's", vec!["m4"], vec![Uuid::now_v7()], 2)] {
+        sqlx::query("insert into company_provider_keys (id, workspace_id, provider, label, secret_sealed, tail, groups, position, models, default_model, added_by) values ($1, $2, 'openai', $3, $4, 'abcd', $5, $6, $7, null, $8)")
+            .bind(Uuid::now_v7()).bind(c.ws).bind(label).bind(crate::tools::encrypt_token("sk-test-0123456789abcdef").unwrap()).bind(&groups).bind(pos).bind(models).bind(c.admin.id)
+            .execute(&st.db).await.unwrap();
+    }
+    relay::forget(c.ws);
+    let of = |p: &Person| {
+        let (st, t) = (st.clone(), p.token.clone());
+        async move {
+            let Json(v) = super::settings::providers(State(st), h(&t)).await.unwrap();
+            v["workspace"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        }
+    };
+    for p in [&c.member] {
+        sqlx::query("update users set current_workspace_id = $2 where id = $1").bind(p.id).bind(c.ws).execute(&st.db).await.unwrap();
+    }
+    perm::changed();
+    // Not the key of a group they aren't in; and someone outside gets none.
+    assert_eq!(of(&c.member).await, ["openai/m1", "openai/m2", "openai/m3"]);
+    assert!(of(&person(&st, "Outsider").await).await.is_empty());
+    // A model goes to the key that has it, not to the first of its provider.
+    let conv = task(&st, c.ws, c.member.id, "kirana-labs/billing-api").await;
+    let m = perm::member(&st.db, c.ws, c.member.id).await.unwrap();
+    let got = run_gate::prepare(&st, &m, conv, None, "openai", "m3", None, None, chrono::Utc::now()).await.unwrap();
+    assert_eq!(got.model, "m3");
+}
+
+#[tokio::test]
 async fn hours_budgets_alerts_and_invoices() {
     let st = st!();
     let c = crew(&st, json!({})).await;

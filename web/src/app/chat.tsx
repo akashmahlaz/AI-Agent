@@ -123,7 +123,13 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
   const [arriving] = useState(() => !!conversationId && takeArrival())
   const { data: providers } = useQuery(providersQuery)
   const models = useMemo(
-    () => [...(providers?.lovecode?.models ?? []).filter((m) => !m.locked).map((m) => m.id), ...(providers?.profiles ?? []).flatMap((p) => p.models.map((m) => `${p.provider}/${m}`))],
+    () => [
+      ...new Set([
+        ...(providers?.lovecode?.models ?? []).filter((m) => !m.locked).map((m) => m.id),
+        ...(providers?.workspace ?? []).map((m) => m.id),
+        ...(providers?.profiles ?? []).flatMap((p) => p.models.map((m) => `${p.provider}/${m}`)),
+      ]),
+    ],
     [providers],
   )
   const [model, setModel] = useState('')
@@ -497,6 +503,7 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
         <EmptyState
           composer={composer}
           noModels={!!providers && models.length === 0}
+          needsPlan={!!providers?.lovecode?.models.length}
           error={error}
           onIdea={(text) => setSeed((s) => ({ text, n: (s?.n ?? 0) + 1 }))}
         />

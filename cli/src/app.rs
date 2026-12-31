@@ -837,7 +837,12 @@ impl App {
                     self.fill_models();
                 }
             }
-            Told::Account(r) => self.accounted(r),
+            Told::Account(r) => {
+                self.accounted(r);
+                if self.pick.as_ref().is_some_and(|p| p.kind == Kind::Model) {
+                    self.fill_models();
+                }
+            }
             Told::Cloud(tasks) => {
                 if let Some(p) = self.pick.as_mut().filter(|p| p.kind == Kind::Chat) {
                     p.cloud(tasks);

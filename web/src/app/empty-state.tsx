@@ -9,6 +9,8 @@ export function EmptyState(props: {
   composer: ReactNode
   /** No model provider is connected yet. */
   noModels: boolean
+  /** lovecode has models, but with a bigger plan than this one. */
+  needsPlan?: boolean
   error: string | null
   onIdea: (text: string) => void
 }) {
@@ -16,7 +18,11 @@ export function EmptyState(props: {
     <section className="empty" aria-label="New task">
       <h1>What are we building today?</h1>
       <p className="lead">
-        {props.noModels ? (
+        {props.noModels && props.needsPlan ? (
+          <>
+            lovecode’s models come with a bigger plan. <Link to="/settings" search={{ section: 'billing' }}>See plans</Link>, or <Link to="/settings" search={{ section: 'providers' }}>use your own key</Link>.
+          </>
+        ) : props.noModels ? (
           <>
             <Link to="/settings" search={{ section: 'providers' }}>Connect a model provider</Link> to start.
           </>

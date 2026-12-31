@@ -75,6 +75,8 @@ export interface OurModel {
 export interface ProvidersResponse {
   profiles: ProviderProfile[]
   lovecode?: { models: OurModel[]; defaultModel: string | null; usedPercent?: number }
+  /** Models the workspace's admin connected for everyone in it. */
+  workspace?: { id: string; from: string }[]
   defaultModel: string
 }
 

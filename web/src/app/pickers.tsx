@@ -260,9 +260,11 @@ export function EffortChip(props: {
   onLevel: (l: ReasoningLevel) => void
 }) {
   const thinks = !!props.chosenModel && modelSupportsReasoning(props.chosenModel)
-  const ours = useQuery(providersQuery).data?.lovecode
+  const offer = useQuery(providersQuery).data
+  const ours = offer?.lovecode
+  const team = offer?.workspace ?? []
   const short = (m: string) => ours?.models.find((o) => o.id === m)?.name ?? m.slice(m.indexOf('/') + 1)
-  const own = props.models.filter((m) => !m.startsWith('lovecode/'))
+  const own = props.models.filter((m) => !m.startsWith('lovecode/') && !team.some((t) => t.id === m))
   if (props.models.length === 0) return null
   const option = (m: string, note: string) => (
     <button key={m} type="button" className="opt" role="menuitemradio" aria-checked={props.model === m} onClick={() => props.onModel(m)}>
@@ -312,9 +314,15 @@ export function EffortChip(props: {
                     option(m.id, '')
                   ),
                 )}
-                {own.length > 0 && <div className="lab">Your own keys</div>}
               </>
             )}
+            {team.length > 0 && (
+              <>
+                <div className="lab">Your workspace</div>
+                {team.map((m) => option(m.id, m.from))}
+              </>
+            )}
+            {own.length > 0 && (!!ours?.models.length || team.length > 0) && <div className="lab">Your own keys</div>}
             {own.map((m) => option(m, m.slice(0, m.indexOf('/'))))}
           </div>
           {thinks && (

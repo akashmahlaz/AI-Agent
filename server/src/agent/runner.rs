@@ -831,7 +831,7 @@ fn llm_client_builder() -> reqwest::ClientBuilder {
         .pool_idle_timeout(std::time::Duration::from_secs(90))
 }
 
-fn llm_client(custom_endpoint: bool) -> &'static Client {
+pub(crate) fn llm_client(custom_endpoint: bool) -> &'static Client {
     static CLIENT: std::sync::LazyLock<Client> =
         std::sync::LazyLock::new(|| llm_client_builder().build().expect("building LLM HTTP client"));
     // A user's own endpoint: public addresses only, and no redirects that

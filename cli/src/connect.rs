@@ -431,6 +431,8 @@ impl App {
     /* ---------- models ---------- */
 
     pub fn choose_model(&mut self) {
+        // What an admin added or took away since love began.
+        self.ask_account();
         if self.config.have.is_empty() {
             return self.connect();
         }
@@ -610,6 +612,7 @@ impl App {
         self.models.retain(|m| m.provider != providers::CLOUD);
         self.models.extend(all);
         self.account = account;
+        self.take_in();
         let Some(a) = self.account.clone() else {
             if asked {
                 self.space_say("lovecode didn't say how your plan stands.");
@@ -629,6 +632,26 @@ impl App {
             });
         }
         self.warned = step;
+    }
+
+    /// lovecode's models may come after the sign-in: an admin adds the first
+    /// one, or a plan begins. From then on they are here like after /login.
+    fn take_in(&mut self) {
+        let all: Vec<Model> = self.models.iter().filter(|m| m.provider == providers::CLOUD).cloned().collect();
+        let Some(best) = providers::best(&all).filter(|_| !self.config.have.contains_key(providers::CLOUD)) else { return };
+        let choice = Choice { provider: providers::CLOUD.into(), model: best.id.clone(), name: best.name.clone(), context: best.context };
+        let had = self.config.first();
+        let Ok(c) = config::offered(&choice, all.len()) else { return };
+        self.config = c;
+        match had {
+            // Someone thinks already, and nobody asked for another.
+            Some(now) => self.space_say(&format!("Your lovecode plan has models now: {} thinks with no key of yours. /model picks it; {} goes on until then.", text::plain(&choice.name), text::plain(&now.name))),
+            None => {
+                self.think();
+                self.greeted();
+                self.space_say(&format!("{} thinks now, on your lovecode plan. /model picks another.", text::plain(&choice.name)));
+            }
+        }
     }
 
     fn show_usage(&mut self, a: &Account) {

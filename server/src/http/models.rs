@@ -5,13 +5,16 @@
 //!   `account` its plan and how much of the allowance is left;
 //! - `POST /v1/chat/completions`: one streamed reply.
 //!
+//! What the workspace's admin connected in Admin, Providers comes along as
+//! `workspace/<provider>/<model>`, on the company's key.
+//!
 //! Every call goes through the gateway like a task's own, so the plan, its
 //! monthly allowance and the workspace's policy hold here too, and the
 //! caller never learns the real model, its address or its key.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::{
@@ -40,7 +43,7 @@ use crate::{
         context, gateway,
         openai::{ChatMessage, OpenAiEvent},
         ours,
-        relay::{Timing, status_of},
+        relay::{self, RunGov, Timing, status_of},
     },
     state::AppState,
 };
@@ -49,6 +52,9 @@ use crate::{
 const MOST_BYTES: usize = 32 * 1024 * 1024;
 
 static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(300)).build().unwrap_or_default());
+
+/// Before the models of the workspace's own keys.
+const SHARED: &str = "workspace/";
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/v1/models", get(list)).route("/v1/chat/completions", post(complete).layer(DefaultBodyLimit::max(MOST_BYTES)))
@@ -73,11 +79,14 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Js
     let mut open: Vec<_> = all.iter().filter(|m| m.allows(plan)).collect();
     // The usual one first: that is what a client begins with.
     open.sort_by_key(|m| !m.is_default);
-    let mine: Vec<Value> = open
+    let mut mine: Vec<Value> = open
         .iter()
         .map(|m| json!({ "id": format!("{}/{}", ours::NAME, m.slug), "object": "model", "owned_by": ours::NAME, "display_name": m.name, "description": m.description, "context_length": m.context, "default": m.is_default }))
         .collect();
     let bad = |e: anyhow::Error| AppError::Internal(format!("{e:#}"));
+    for m in relay::shared(&state.db, g.workspace_id, g.account.is_none().then_some(g.user_id)).await.map_err(bad)? {
+        mine.push(json!({ "id": format!("{SHARED}{}/{}", m.provider, m.model), "object": "model", "owned_by": "workspace", "display_name": m.model, "description": format!("From {}", m.label), "default": false }));
+    }
     let (limit, used) = (ours::limit(&state.db, g.workspace_id, plan).await.map_err(bad)?, ours::spent(&state.db, g.workspace_id, plan).await.map_err(bad)?);
     let workspace: Option<String> = sqlx::query_scalar("select name from workspaces where id = $1").bind(g.workspace_id).fetch_optional(&state.db).await?;
     // A trial's use doesn't begin again.
@@ -172,6 +181,9 @@ struct Bill {
     db: sqlx::PgPool,
     workspace: Uuid,
     user: Uuid,
+    /// The company key that pays, for one of the workspace's own models.
+    gov: Option<RunGov>,
+    provider: String,
     slug: String,
     started: Instant,
     first: Option<Duration>,
@@ -193,15 +205,36 @@ impl Drop for Bill {
     fn drop(&mut self) {
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
         let (db, ws, user, slug) = (self.db.clone(), self.workspace, self.user, std::mem::take(&mut self.slug));
+        let (gov, provider) = (self.gov.take(), std::mem::take(&mut self.provider));
         let (took, first, failed) = (self.started.elapsed(), self.first, self.failed.take());
         let (p, c, cached) = self.usage.unwrap_or(if failed.is_some() && self.out == 0 { (0, 0, 0) } else { (self.sent, self.out.div_ceil(4), 0) });
         rt.spawn(async move {
-            let call = gateway::Caller { db: &db, gov: None, workspace: Some(ws), user, run: None, room: ours::Room::New };
-            let target = gateway::Target { provider: ours::NAME, model: &slug, key: "", base_url: "", client: &HTTP, anthropic_style: false, auth_header: None };
+            let call = gateway::Caller { db: &db, gov: gov.as_ref(), workspace: Some(ws), user, run: None, room: ours::Room::New };
+            let target = gateway::Target { provider: &provider, model: &slug, key: "", base_url: "", client: &HTTP, anthropic_style: false, auth_header: None };
             let status = failed.as_deref().map_or(200, |e| Some(status_of(e)).filter(|s| *s != 0).unwrap_or(500));
             gateway::record_timed(&call, &target, status, took, Some((p, c)), failed.as_deref(), Timing { cached_tokens: cached, first_token: first }).await;
         });
     }
+}
+
+/// The company key that has this model and is open to the caller, and what
+/// pays for it. None: the workspace doesn't offer it (now).
+async fn company(state: &AppState, g: &tokens::Grant, provider: &str, model: &str) -> AppResult<Option<(RunGov, relay::Switch)>> {
+    let bad = |e: anyhow::Error| AppError::Internal(format!("{e:#}"));
+    let user = g.account.is_none().then_some(g.user_id);
+    if !relay::shared(&state.db, g.workspace_id, user).await.map_err(bad)?.iter().any(|m| m.provider == provider && m.model == model) {
+        return Ok(None);
+    }
+    let group = match user {
+        Some(u) => super::policy::group_of(&state.db, g.workspace_id, u).await?,
+        None => None,
+    };
+    let gov = RunGov { workspace_id: g.workspace_id, user_id: g.user_id, conversation_id: Uuid::nil(), group, pinned: false, task_minutes: None, counting_since: Mutex::new(Instant::now()), key: Mutex::new(None), included: None, install_hosts: None };
+    let to = relay::pick(&state.db, &gov, Some(provider), model, None).await.map_err(bad)?.filter(|s| s.provider == provider && s.model == model);
+    Ok(to.map(|t| {
+        gov.set_key(t.key_id);
+        (gov, t)
+    }))
 }
 
 /// POST /v1/chat/completions
@@ -211,15 +244,27 @@ async fn complete(State(state): State<AppState>, headers: HeaderMap, Json(b): Js
     if !b.stream {
         return Ok(no(400, "invalid_request", "Only streamed replies: send \"stream\": true."));
     }
-    let slug = b.model.strip_prefix("lovecode/").unwrap_or(&b.model).to_owned();
+    // One of the workspace's own, or one of lovecode's.
+    let shared = match b.model.strip_prefix(SHARED).and_then(|m| m.split_once('/')) {
+        Some((provider, model)) => match company(&state, &g, provider, model).await? {
+            Some(s) => Some(s),
+            None => return Ok(no(404, "not_found", "Your workspace doesn't offer this model now. Pick another one, or ask an admin.")),
+        },
+        None => None,
+    };
+    let (gov, to) = shared.unzip();
+    let slug = to.as_ref().map_or_else(|| b.model.strip_prefix("lovecode/").unwrap_or(&b.model).to_owned(), |t| t.model.clone());
     let Ok(messages) = read(b.messages) else { return Ok(no(400, "invalid_request", "messages must be chat messages.")) };
     let Some(turn) = Turn::take(g.user_id) else { return Ok(no(429, "rate_limited", "Too many replies at once. Wait for one to end.")) };
     // The answer to a tool call: the work has begun.
     let room = if messages.last().is_some_and(|m| m.role == "tool") { ours::Room::Terminal } else { ours::Room::New };
     let effort = b.reasoning_effort.filter(|e| matches!(e.as_str(), "low" | "medium" | "high"));
-    let mut bill = Bill { db: state.db.clone(), workspace: g.workspace_id, user: g.user_id, slug: slug.clone(), started: Instant::now(), first: None, usage: None, sent: context::estimate(&messages, &b.tools) as u64, out: 0, failed: None };
-    let call = gateway::Caller { db: &state.db, gov: None, workspace: Some(g.workspace_id), user: g.user_id, run: None, room };
-    let target = gateway::Target { provider: ours::NAME, model: &slug, key: "", base_url: "", client: &HTTP, anthropic_style: false, auth_header: None };
+    let mut bill = Bill { db: state.db.clone(), workspace: g.workspace_id, user: g.user_id, gov, provider: to.as_ref().map_or(ours::NAME, |t| &t.provider).to_owned(), slug: slug.clone(), started: Instant::now(), first: None, usage: None, sent: context::estimate(&messages, &b.tools) as u64, out: 0, failed: None };
+    let call = gateway::Caller { db: &state.db, gov: bill.gov.as_ref(), workspace: Some(g.workspace_id), user: g.user_id, run: None, room };
+    let target = match &to {
+        Some(t) => gateway::Target { provider: &t.provider, model: &slug, key: &t.secret, base_url: &t.base_url, client: crate::agent::runner::llm_client(t.custom_endpoint), anthropic_style: false, auth_header: None },
+        None => gateway::Target { provider: ours::NAME, model: &slug, key: "", base_url: "", client: &HTTP, anthropic_style: false, auth_header: None },
+    };
     let stream = match gateway::open(&call, &target, &messages, &b.tools, effort.as_deref()).await {
         Ok(s) => s,
         Err(e) => {
@@ -230,7 +275,7 @@ async fn complete(State(state): State<AppState>, headers: HeaderMap, Json(b): Js
         }
     };
     bill.started = Instant::now();
-    Ok(Sse::new(chunks(stream, bill, turn, format!("lovecode/{slug}"))).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response())
+    Ok(Sse::new(chunks(stream, bill, turn, b.model)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response())
 }
 
 /// The gateway's events as OpenAI's chunks.

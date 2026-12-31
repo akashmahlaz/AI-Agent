@@ -132,7 +132,12 @@ pub async fn providers(
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
 
-    let ours = ours_json(&state, &headers).await?;
+    let auth = super::perm::authed(&state, &headers).await?;
+    let ws = super::perm::current(&state, &auth).await?.workspace_id;
+    let ours = ours_json(&state, ws).await?;
+    // What the workspace's admin connected for everyone in it.
+    let shared = crate::agent::relay::shared(&state.db, ws, Some(user_id)).await.map_err(|e| AppError::Internal(format!("{e:#}")))?;
+    let shared: Vec<_> = shared.iter().map(|m| json!({ "id": format!("{}/{}", m.provider, m.model), "from": m.label })).collect();
     // The person's own pick, then what lovecode offers, then their first model.
     let chosen: Option<String> = sqlx::query_scalar("select default_model from users where id = $1").bind(user_id).fetch_one(&state.db).await?;
     let chosen = chosen.filter(|m| m.strip_prefix("lovecode/").is_some_and(|s| crate::agent::ours::get(s).is_some()));
@@ -140,6 +145,7 @@ pub async fn providers(
         .iter()
         .find_map(|profile| profile.get("defaultModel").and_then(|v| v.as_str()).map(str::to_owned)))
         .or_else(|| ours["defaultModel"].as_str().map(str::to_owned))
+        .or_else(|| shared.first().and_then(|m| m["id"].as_str()).map(str::to_owned))
         .or_else(|| {
             profiles.first().and_then(|profile| {
                 let provider = profile.get("provider")?.as_str()?;
@@ -159,6 +165,7 @@ pub async fn providers(
         "providers": [],
         "profiles": profiles,
         "lovecode": ours,
+        "workspace": shared,
         "defaultModel": default_model,
         "recentProviderId": recent_provider_id
     })))
@@ -166,14 +173,12 @@ pub async fn providers(
 
 /// lovecode's own models for the person's current workspace: which their plan
 /// has, and how much of the month's use is left.
-async fn ours_json(state: &AppState, headers: &HeaderMap) -> AppResult<serde_json::Value> {
+async fn ours_json(state: &AppState, ws: Uuid) -> AppResult<serde_json::Value> {
     use crate::agent::ours;
     let all = ours::all();
     if all.is_empty() {
         return Ok(json!({ "models": [], "defaultModel": null }));
     }
-    let auth = super::perm::authed(state, headers).await?;
-    let ws = super::perm::current(state, &auth).await?.workspace_id;
     let plan = super::plans::of(&state.db, ws).await?;
     let bad = |e: anyhow::Error| AppError::Internal(format!("{e:#}"));
     let (limit, used) = (ours::limit(&state.db, ws, plan).await.map_err(bad)?, ours::spent(&state.db, ws, plan).await.map_err(bad)?);

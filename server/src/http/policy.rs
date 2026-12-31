@@ -1504,6 +1504,13 @@ pub fn task_group(pol: &Policy, who: &Who, repo: Option<&str>) -> Option<Uuid> {
         .map(|g| g.id)
 }
 
+/// The group a person's work counts for when no repository says otherwise.
+pub async fn group_of(db: &sqlx::PgPool, ws: Uuid, user: Uuid) -> AppResult<Option<Uuid>> {
+    let pol = load(db, ws).await?;
+    let who = load_who(db, &pol, ws, user).await?;
+    Ok(task_group(&pol, &who, None))
+}
+
 /// Every check a new task meets before it starts: who may start tasks,
 /// the repository, the provider and whose key pays, the branch it pushes
 /// to, and how many tasks the person and their group already run.
