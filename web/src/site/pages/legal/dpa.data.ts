@@ -212,7 +212,6 @@ export const dpa: LegalDoc = {
             'For UK transfers, the UK International Data Transfer Addendum applies. For Swiss transfers, the SCCs apply with references to the GDPR read as references to the Swiss Federal Act on Data Protection.',
           ],
         },
-        { p: ['Enterprise customers can choose the region where workspaces run and task content is stored.'] },
       ],
     },
     {

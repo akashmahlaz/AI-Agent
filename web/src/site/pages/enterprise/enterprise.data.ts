@@ -2,35 +2,23 @@
 
 import { NAME } from '@/lib/brand'
 
-export type Region = 'us' | 'eu' | 'in'
 export type History = '30' | '90' | '365'
 
-export type Policy = { region: Region; providers: boolean; approval: boolean; parallel: number; history: History; stream: boolean }
+export type Policy = { providers: boolean; approval: boolean; parallel: number; history: History; stream: boolean }
 export type PolicyKey = keyof Policy
 
-export const START_POLICY: Policy = { region: 'eu', providers: true, approval: false, parallel: 6, history: '90', stream: true }
+export const START_POLICY: Policy = { providers: true, approval: false, parallel: 6, history: '90', stream: true }
 
-export const REGION_NAME: Record<Region, string> = { us: 'United States', eu: 'European Union', in: 'India' }
-export const REGION_CODE: Record<Region, string> = { us: 'us-east', eu: 'eu-central', in: 'ap-south' }
-
-/** Where the residency diagram says the work happens, per region. */
-export const ZONE: Record<Region, [string, string]> = {
-  us: ['Inside the United States', 'Virginia'],
-  eu: ['Inside the European Union', 'Frankfurt'],
-  in: ['Inside India', 'Mumbai'],
-}
-
-export const REGIONS: readonly { r: Region; code: string; name: string; cities: string }[] = [
-  { r: 'us', code: 'US', name: 'United States', cities: 'Virginia and Oregon' },
-  { r: 'eu', code: 'EU', name: 'European Union', cities: 'Frankfurt and Dublin' },
-  { r: 'in', code: 'IN', name: 'India', cities: 'Mumbai and Hyderabad' },
+/** The regions we plan, in the order people ask for them. */
+export const REGIONS: readonly { code: string; name: string }[] = [
+  { code: 'US', name: 'United States' },
+  { code: 'EU', name: 'European Union' },
+  { code: 'IN', name: 'India' },
 ]
 
 /** What a developer would notice after each policy change. */
 export function devText(st: Policy, changed: PolicyKey | null): string {
-  switch (changed ?? 'region') {
-    case 'region':
-      return `New workspaces start in the ${REGION_NAME[st.region]}. Running tasks finish where they started.`
+  switch (changed ?? 'providers') {
     case 'providers':
       return st.providers ? 'The model menu shows only the keys and endpoints admins added.' : 'Members can add their own model keys in Settings.'
     case 'approval':
@@ -47,7 +35,6 @@ export function devText(st: Policy, changed: PolicyKey | null): string {
 /** The audit line written for each policy change. */
 export function changeLine(st: Policy, k: PolicyKey): string {
   return {
-    region: `data.region → ${REGION_CODE[st.region]}`,
     providers: `models.approved_only → ${st.providers}`,
     approval: `pull_requests.second_approval → ${st.approval}`,
     parallel: `limits.parallel_tasks_per_member → ${st.parallel}`,
@@ -156,7 +143,7 @@ export const PHASES: readonly { when: string; title: string; text: string; items
     when: 'Week 7 onward',
     title: 'Organization',
     text: 'Open it to every team, with provisioning and logging running on their own.',
-    items: ['SCIM provisioning and groups', 'Audit stream to your log platform', 'Data region and history retention'],
+    items: ['SCIM provisioning and groups', 'Audit stream to your log platform', 'History retention for every team'],
   },
 ]
 
@@ -164,5 +151,5 @@ export const NEXT_STEPS: readonly [string, string][] = [
   ['A short call', "about your teams, your repositories and what you'd want agents to take first."],
   ['A pilot plan', 'with the repositories, policies and success measures written down.'],
   ['A security walkthrough', 'with your reviewers, before anyone connects a repository.'],
-  ['An agreement', 'with annual pricing, uptime terms and your data region.'],
+  ['An agreement', 'with annual pricing and uptime terms.'],
 ]

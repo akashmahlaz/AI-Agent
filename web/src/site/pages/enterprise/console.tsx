@@ -1,4 +1,4 @@
-import { type History, type PolicyKey, REGION_CODE, type Region, devText } from './enterprise.data'
+import { type History, type PolicyKey, devText } from './enterprise.data'
 import type { PolicyState } from './use-policy'
 
 function Seg<V extends string>({ label, value, options, onPick }: { label: string; value: V; options: [V, string][]; onPick: (v: V) => void }) {
@@ -59,7 +59,6 @@ function Yaml({ policy }: { policy: PolicyState }) {
       {'\n'}
       <span className="k">data:</span>
       {'\n  '}
-      <Line k="region" v={REGION_CODE[st.region]} flash={f('region')} />
       {'\n  '}
       <Line k="history_days" v={st.history} flash={f('history')} />
       {'\n'}
@@ -114,18 +113,6 @@ export function Console({ policy }: { policy: PolicyState }) {
               Always on
             </span>
           </div>
-          <Control title="Data region" hint="Where workspaces run and task data is stored.">
-            <Seg<Region>
-              label="Data region"
-              value={st.region}
-              options={[
-                ['us', 'United States'],
-                ['eu', 'EU'],
-                ['in', 'India'],
-              ]}
-              onPick={(v) => set('region', v)}
-            />
-          </Control>
           <Control title="Approved model providers only" hint="Members can only use keys and endpoints an admin has added.">
             <Toggle label="Approved model providers only" on={st.providers} onChange={(v) => set('providers', v)} />
           </Control>

@@ -41,7 +41,7 @@ export function EnterprisePage() {
       <Layers />
       <Identity />
       <Audit />
-      <Residency region={policy.st.region} onPick={(r) => policy.set('region', r)} />
+      <Residency />
       <Scale />
       <Rollout />
       <Pack />

@@ -58,7 +58,7 @@ export const PLANS: readonly Plan[] = [
     cta: { label: 'Talk to sales', to: '/contact', ghost: true },
     teamLabel: 'The whole agent, on every plan',
     leadIn: 'Everything in Team, plus',
-    features: ['Single sign-on and SCIM', 'Audit log streaming', 'Data residency: US, EU or India', 'Up to 500 parallel workspaces', '99.9% uptime terms'],
+    features: ['Single sign-on and SCIM', 'Audit log streaming', 'Data regions, coming soon', 'Up to 500 parallel workspaces', '99.9% uptime terms'],
   },
 ]
 
@@ -79,7 +79,7 @@ export function estimate(people: number, tasksPerPerson: number, minutes: number
       cost: null,
       incl: hours,
       hours,
-      why: `With ${people} people, an annual agreement usually costs less per member and adds single sign-on, audit streaming and a data region of your choice.`,
+      why: `With ${people} people, an annual agreement usually costs less per member and adds single sign-on and audit streaming.`,
     }
   if (people === 1 && hours <= 20 && tasksPerPerson <= 3)
     return {
@@ -161,7 +161,7 @@ export const COMPARE: readonly [string, readonly [string, Cell, Cell, Cell, Cell
       ['Policies and parallel limits', false, false, true, true],
       ['Single sign-on (SAML, OIDC) and SCIM', false, false, false, true],
       ['Audit log', false, false, '30 days in app', 'Streaming and export'],
-      ['Data residency: US, EU or India', false, false, false, true],
+      ['Data regions: US, EU or India', false, false, false, 'Coming soon'],
     ],
   ],
   [

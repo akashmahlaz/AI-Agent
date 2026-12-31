@@ -13,9 +13,7 @@ import {
   PHASES,
   REGIONS,
   ROLES,
-  type Region,
   SSO_POINTS,
-  ZONE,
 } from './enterprise.data'
 
 const Check = ({ size = 16 }: { size?: number }) => (
@@ -209,63 +207,33 @@ export function Audit() {
   )
 }
 
-export function Residency({ region, onPick }: { region: Region; onPick: (r: Region) => void }) {
-  const [zoneName, city] = ZONE[region]
+/** Not built yet, and the page says so: what it will do, and who to tell. */
+export function Residency() {
   return (
     <section className="sec wrap" id="residency">
       <div className="res">
         <div className="reveal">
-          <span className="eyebrow">Data residency</span>
+          <span className="eyebrow">Data residency, coming soon</span>
           <h2 className="h2" style={{ marginTop: 14 }}>
-            Pick where the work happens
+            You’ll pick where the work happens
           </h2>
           <p className="lead" style={{ marginTop: 18 }}>
-            Workspaces run, and task data is stored, in the region you choose. The only traffic that leaves it goes to the model provider you approved, on your
-            own keys.
+            Today everything runs in one place. We’re building regions, so your workspaces and task data can stay where your rules want them. Tell us which one
+            you need, and you’ll hear from us first.
           </p>
-          <div className="regions" role="group" aria-label="Choose a region">
-            {REGIONS.map((r) => (
-              <button key={r.r} aria-pressed={r.r === region} onClick={() => onPick(r.r)}>
-                <span className="code">{r.code}</span>
-                <span>
-                  <b>{r.name}</b>
-                  <small>{r.cities}</small>
-                </span>
-                <svg className="ck" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="#178a4c" strokeWidth="2" aria-hidden="true">
-                  <path d="M3.5 8.5l3 3 6-7" />
-                </svg>
-              </button>
-            ))}
-          </div>
+          <Link className="btn" to="/contact" style={{ marginTop: 28 }}>
+            Tell us your region
+          </Link>
         </div>
-        <div className="paint p4 route reveal">
-          <div className="zone">
-            <span>{zoneName}</span>
-            <div className="hops">
-              <div className="hop">
-                <b>Your branch</b>
-                <small>copied from GitHub</small>
-              </div>
-              <i className="arrow" aria-hidden="true" />
-              <div className="hop">
-                <b>Workspace</b>
-                <small>{city}</small>
-              </div>
-              <i className="arrow" aria-hidden="true" />
-              <div className="hop">
-                <b>Task history</b>
-                <small>stored, encrypted</small>
-              </div>
-            </div>
-          </div>
-          <div className="out">
-            <span>Leaves the region only for</span>
-            <div className="hop">
-              <b>Your model provider</b>
-              <small>your keys, your endpoint</small>
-            </div>
-          </div>
-        </div>
+        <ul className="regions reveal" aria-label="Planned regions">
+          {REGIONS.map((r) => (
+            <li key={r.code}>
+              <span className="code">{r.code}</span>
+              <b>{r.name}</b>
+              <small>Coming soon</small>
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
   )
