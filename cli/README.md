@@ -5,9 +5,12 @@ work above it as it happens.
 
 ```sh
 curl -fsSL https://lovecode.in/install.sh | sh
-cd your/project
 love
 ```
+
+In a project it opens right there. In your home folder, where a new terminal
+begins, it lists your projects: choose one, or write a name and it makes the
+folder. It never works on your whole home, which holds your keys too.
 
 It runs on macOS and Linux (there it needs `bubblewrap`), and on Windows inside
 WSL. Once a day it looks for a newer version, checks it and takes it for the

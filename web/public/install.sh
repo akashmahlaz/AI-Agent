@@ -11,6 +11,29 @@ dir="${LOVE_DIR:-$HOME/.local/bin}"
 stop() { printf '%s\n' "$1" >&2; exit 1; }
 get() { curl -fsSL --retry 3 --connect-timeout 10 "$1" -o "$2"; }
 
+# Every new terminal finds love: one line in the file your shell reads, once.
+# LOVE_NO_PATH=1 leaves your files alone. Says which file it was.
+add_to_path() {
+  [ -z "${LOVE_NO_PATH:-}" ] || return 1
+  line="export PATH=\"$dir:\$PATH\""
+  case "${SHELL:-}" in
+    */zsh) rc="${ZDOTDIR:-$HOME}/.zshrc" ;;
+    */bash)
+      rc="$HOME/.bashrc"
+      if [ "$(uname -s)" = Darwin ]; then
+        rc="$HOME/.bash_profile"
+        for f in "$HOME/.profile" "$HOME/.bash_login" "$HOME/.bash_profile"; do [ ! -f "$f" ] || rc="$f"; done
+      fi
+      ;;
+    */fish) rc="$HOME/.config/fish/conf.d/love.fish" line="set -gx PATH \"$dir\" \$PATH" ;;
+    *) return 1 ;;
+  esac
+  if ! grep -qsF "$line" "$rc"; then
+    { mkdir -p "$(dirname "$rc")" && printf '\n# love\n%s\n' "$line" >> "$rc"; } 2>/dev/null || return 1
+  fi
+  printf '%s' "$rc"
+}
+
 main() {
   command -v curl >/dev/null || stop "love's installer needs curl."
   case "$(uname -s)" in
@@ -52,8 +75,15 @@ main() {
     printf '%s\n' "Install bubblewrap too (apt, dnf or pacman): love runs commands inside it."
   fi
   case ":$PATH:" in
-    *":$dir:"*) printf '\n  cd your/project\n  love\n' ;;
-    *) printf '\nAdd it to your PATH, then start love in a project:\n\n  export PATH="%s:$PATH"\n' "$dir" ;;
+    *":$dir:"*) printf '\nStart it in any folder:\n\n  love\n' ;;
+    *)
+      line="export PATH=\"$dir:\$PATH\""
+      if rc="$(add_to_path)"; then
+        printf '\nlove starts in any folder now, from the next terminal you open (added to %s).\nTo use it in this one:\n\n  %s\n  love\n' "$rc" "$line"
+      else
+        printf '\nAdd it to your PATH, then start love in any folder:\n\n  %s\n' "$line"
+      fi
+      ;;
   esac
 }
 

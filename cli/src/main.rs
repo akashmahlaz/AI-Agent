@@ -7,8 +7,10 @@ mod clip;
 mod cloud;
 mod config;
 mod connect;
+mod folders;
 mod input;
 mod keys;
+mod open;
 mod pick;
 mod providers;
 mod scout;
@@ -42,7 +44,7 @@ use config::Config;
 use told::Told;
 
 const HELP: &str = "\
-love                open it in this folder
+love                open it in this folder, or choose a project when you are at home
 love \"what to do\"   open it and begin
 love -c             go on with the last chat here
 love login          sign in to lovecode, for your cloud tasks
@@ -132,9 +134,21 @@ struct Start {
 }
 
 fn run(config: Config, start: Start) -> Result<()> {
-    let root = std::env::current_dir()?.canonicalize()?;
-    if !start.login && (root == config::home() || root.parent().is_none()) {
-        bail!("Open love inside a project: cd into its folder first.");
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |p| {
+        Stage::leave();
+        println!();
+        hook(p);
+    }));
+    let stage = Stage::enter()?;
+    let mut root = std::env::current_dir()?.canonicalize()?;
+    let home = config::home();
+    let home = home.canonicalize().unwrap_or(home);
+    if !start.login && folders::too_wide(&root, &home) {
+        match open::ask(&home)? {
+            Some(p) => root = p,
+            None => return Ok(()),
+        }
     }
     let (tell, told) = mpsc::channel();
     let (wire, jobs) = told::Wire::new(tell.clone());
@@ -150,13 +164,6 @@ fn run(config: Config, start: Start) -> Result<()> {
         runtime.shutdown_timeout(Duration::from_millis(200));
     });
 
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |p| {
-        Stage::leave();
-        println!();
-        hook(p);
-    }));
-    let stage = Stage::enter()?;
     let mut app = App::new(term::Term::new(terminal::size()?), root.clone(), wire.clone(), handle.clone(), config);
     app.only_login = start.login;
     app.hello();

@@ -114,6 +114,24 @@ fn close(all: &mut Vec<ChatMessage>) {
     }));
 }
 
+/// The folders that have chats and are still there, the last used first.
+pub fn folders() -> Vec<PathBuf> {
+    let mut all: Vec<(SystemTime, PathBuf)> = fs::read_dir(crate::config::data_dir().join("chats"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|d| {
+            let last = fs::read_dir(d.path()).ok()?.flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).max()?;
+            let mut first = String::new();
+            BufReader::new(File::open(last.1).ok()?).read_line(&mut first).ok()?;
+            let head: Head = serde_json::from_str(&first).ok()?;
+            Some((last.0, PathBuf::from(head.folder))).filter(|f| f.1.is_dir())
+        })
+        .collect();
+    all.sort_by(|a, b| b.cmp(a));
+    all.into_iter().map(|f| f.1).collect()
+}
+
 /// The chats of this folder, the last one first.
 pub fn list(root: &Path) -> Vec<Old> {
     let mut all: Vec<Old> = fs::read_dir(folder(root))

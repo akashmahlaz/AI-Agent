@@ -1237,6 +1237,8 @@ impl App {
             Kind::Model => self.pick_model(&item.id),
             Kind::Provider => self.pick_provider(&item.id),
             Kind::Way => self.pick_way(&item.id),
+            // open.rs asks for it before there is an app.
+            Kind::Folder => {}
             Kind::Welcome => match item.id.as_str() {
                 "browser" => self.pick_provider(crate::providers::CLOUD),
                 "code" => self.login_by(true),

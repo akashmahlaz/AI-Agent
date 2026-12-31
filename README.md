@@ -69,11 +69,10 @@ macOS, Linux, and Windows inside WSL:
 
 ```sh
 curl -fsSL https://lovecode.in/install.sh | sh
-cd your/project
 love
 ```
 
-It keeps itself up to date. Everything it can do is in [cli/README.md](cli/README.md).
+It opens in the folder you are in. In your home folder it asks which project you mean. It keeps itself up to date. Everything it can do is in [cli/README.md](cli/README.md).
 
 ## Run it yourself
 

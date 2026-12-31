@@ -271,6 +271,13 @@ impl Term {
         out.flush()
     }
 
+    /// Takes everything off the screen.
+    pub fn wipe(&mut self) -> io::Result<()> {
+        let mut out = io::stdout().lock();
+        out.write_all(b"\x1b[H\x1b[J")?;
+        out.flush()
+    }
+
     /// Leaves the chat where it stands, and the cursor under it.
     pub fn close(&mut self) -> io::Result<()> {
         let mut out = io::stdout().lock();

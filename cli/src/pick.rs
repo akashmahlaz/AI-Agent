@@ -17,6 +17,8 @@ pub enum Kind {
     /// How a provider is reached.
     Way,
     Chat,
+    /// The project to work in.
+    Folder,
     /// The first screen: how to begin.
     Welcome,
 }
