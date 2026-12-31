@@ -1,7 +1,6 @@
 /** Plans, the estimator's prices and the comparison table. */
 
 export type Billing = 'm' | 'y'
-export type AgentLetter = 'P' | 'C' | 'T' | 'R'
 
 export type Plan = {
   name: string
@@ -12,7 +11,6 @@ export type Plan = {
   per?: string[]
   billed: { m: string; y: string }
   cta: { label: string; to: '/signup' | '/contact' | '/workspace/new'; ghost: boolean; trial?: boolean; paid?: 'pro' }
-  team: AgentLetter[]
   teamLabel: string
   leadIn?: string
   features: string[]
@@ -21,25 +19,23 @@ export type Plan = {
 export const PLANS: readonly Plan[] = [
   {
     name: 'Free',
-    for: 'For trying the team on a side project.',
+    for: 'For trying the agent on a side project.',
     price: { m: 0, y: 0 },
     per: ['forever'],
     billed: { m: 'No card needed', y: 'No card needed' },
     cta: { label: 'Start for free', to: '/signup', ghost: true },
-    team: ['P', 'C'],
     teamLabel: 'The whole agent, on every plan',
     features: ['1 task at a time', '20 workspace hours a month', 'Some use of our own models', 'Public and private repositories', '7 days of task history'],
   },
   {
     name: 'Pro',
     hot: true,
-    for: 'For a developer who wants the full team.',
+    for: 'For a developer who ships with it every day.',
     price: { m: 24, y: 20 },
     per: ['per month'],
     billed: { m: 'Billed monthly', y: '$240 billed yearly' },
     cta: { label: 'Start with Pro', to: '/signup', ghost: false, paid: 'pro' },
-    team: ['P', 'C', 'T', 'R'],
-    teamLabel: 'Agents included: the full team',
+    teamLabel: 'The whole agent, on every plan',
     leadIn: 'Everything in Free, plus',
     features: ['3 tasks in parallel', 'Agents of your own', '150 workspace hours a month', 'More use of our own models', '30 days of task history'],
   },
@@ -50,8 +46,7 @@ export const PLANS: readonly Plan[] = [
     per: ['per member', 'per month'],
     billed: { m: 'Billed monthly', y: '$384 per member, billed yearly' },
     cta: { label: 'Start a 14-day trial', to: '/workspace/new', ghost: true, trial: true },
-    team: ['P', 'C', 'T', 'R'],
-    teamLabel: 'Agents included: the full team',
+    teamLabel: 'The whole agent, on every plan',
     leadIn: 'Everything in Pro, plus',
     features: ['6 tasks in parallel per member', '250 hours per member, pooled', 'Shared instructions and repositories', 'Roles, policies and one invoice', '90 days of task history'],
   },
@@ -61,8 +56,7 @@ export const PLANS: readonly Plan[] = [
     price: null,
     billed: { m: 'Annual agreement', y: 'Annual agreement' },
     cta: { label: 'Talk to sales', to: '/contact', ghost: true },
-    team: ['P', 'C', 'T', 'R'],
-    teamLabel: 'Agents included: the full team',
+    teamLabel: 'The whole agent, on every plan',
     leadIn: 'Everything in Team, plus',
     features: ['Single sign-on and SCIM', 'Audit log streaming', 'Data residency: US, EU or India', 'Up to 500 parallel workspaces', '99.9% uptime terms'],
   },

@@ -2,8 +2,6 @@ import { Link } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { PLANS, type Plan } from './pricing.data'
 
-const AGENT_CLASS = { P: 'a-plan', C: 'a-code', T: 'a-test', R: 'a-review' } as const
-
 /** A number that counts to its new value when it changes. */
 function CountTo({ value }: { value: number }) {
   const [shown, setShown] = useState(value)
@@ -111,13 +109,7 @@ function PlanCard({ plan, yearly }: { plan: Plan; yearly: boolean }) {
           {plan.cta.label}
         </Link>
       )}
-      <div className="team-row" aria-label={plan.teamLabel}>
-        {(['P', 'C', 'T', 'R'] as const).map((l) => (
-          <span key={l} className={plan.team.includes(l) ? `agent ${AGENT_CLASS[l]}` : 'agent off'}>
-            {l}
-          </span>
-        ))}
-      </div>
+      <p className="team-row">{plan.teamLabel}</p>
       <ul>
         {plan.leadIn && <li className="lead-in">{plan.leadIn}</li>}
         {plan.features.map((f) => (

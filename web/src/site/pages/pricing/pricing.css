@@ -31,9 +31,7 @@
 .site .pg-price .plan li{display:grid;grid-template-columns:18px 1fr;gap:10px;align-items:start}
 .site .pg-price .plan li svg{margin-top:4px}
 .site .pg-price .plan li.lead-in{display:block;color:var(--soft);font-size:13.5px}
-.site .pg-price .team-row{display:flex;gap:4px;margin-top:20px}
-.site .pg-price .team-row .agent{width:24px;height:24px;border-radius:7px;font-size:11px}
-.site .pg-price .team-row .agent.off{background:#f3f1ee;color:#c4c3ca}
+.site .pg-price .team-row{margin:20px 0 0;font-size:12.5px;color:#6b6a73}
 .site .pg-price .keys{margin:26px auto 0;max-width:1240px;padding:0 24px;display:flex;justify-content:center}
 .site .pg-price .keys p svg{flex:none}
 .site .pg-price .keys p{display:inline-flex;align-items:center;gap:10px;font-size:14.5px;color:#3a3b44;background:var(--warm);border:1px solid var(--line);border-radius:999px;padding:8px 16px;text-align:left}

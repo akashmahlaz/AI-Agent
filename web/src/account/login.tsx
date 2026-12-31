@@ -121,7 +121,7 @@ export function LoginPage({ next, github, google }: { next?: string; github?: st
             <h1 className="au-h" id="h">
               Welcome back.
             </h1>
-            <p className="au-sub">Your team kept working while you were away. Log in to see what's ready.</p>
+            <p className="au-sub">Your tasks kept working while you were away. Log in to see what's ready.</p>
             {note && (
               <p className="au-note" role="alert">
                 {note}
