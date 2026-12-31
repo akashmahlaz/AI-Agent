@@ -765,6 +765,14 @@ impl App {
                     self.row(format!("     {DIM}{}{END}", text::cut(&l, self.room().saturating_sub(5))));
                 }
             }
+            Told::Used { what, ok, end, took } => {
+                self.flush();
+                self.now = None;
+                let (server, tool) = what.split_once(" · ").unwrap_or(("", &what));
+                self.step(Some(ok), server, &text::cut(tool, self.room().saturating_sub(server.len() + 4)));
+                let time = if took >= Duration::from_millis(500) { format!(" · {}", text::took(took)) } else { String::new() };
+                self.under(if ok { format!("{DIM}Done{time}{END}") } else { format!("{RED}Failed{END}{DIM}{time} · {}{END}", text::cut(&end, self.room().saturating_sub(24))) });
+            }
             Told::Ask { question, shown, always } => {
                 self.flush();
                 self.now = None;
@@ -1342,6 +1350,7 @@ impl App {
             }
             "sessions" => self.chats(),
             "diff" => self.wire.job(Job::Diff),
+            "mcp" => self.wire.job(Job::Mcp(rest.trim().to_owned())),
             "undo" => self.wire.job(Job::Undo),
             "commit" => self.wire.job(Job::Commit(rest.to_owned())),
             "review" => self.send("/review", REVIEW),

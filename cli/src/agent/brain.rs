@@ -23,13 +23,15 @@ use super::files;
 use super::hands::{Hands, failed, open_shell, visible, written};
 use super::keep_going::{Did, Ending, Patience, Stale, Watch};
 use super::openai::{self, ChatMessage, OpenAiEvent, ToolCall};
-use super::{anthropic, counts, model_facts, redact, relay, render, snapshot, voice};
+use super::{anthropic, counts, mcp, model_facts, redact, relay, render, snapshot, voice};
 use crate::config::{Config, Effort, Mind};
 use crate::session::Session;
-use crate::told::{ASKS, Job, Look, Shown, Told, Wire};
+use crate::told::{ANYTHING, ASKS, Job, Look, Shown, Told, Wire};
 
 /// Times in a row a reply may come back empty or cut off.
 const MOST_EMPTY: u8 = 5;
+/// So long the first message waits for tools from elsewhere.
+const FIRST: Duration = Duration::from_secs(10);
 /// How often a file that is being written is counted again.
 const LIVE: Duration = Duration::from_millis(250);
 /// A connection is kept open this long without use.
@@ -52,6 +54,8 @@ pub struct Brain {
     session: Session,
     messages: Vec<ChatMessage>,
     tools: Vec<Value>,
+    /// The person knows how the servers of other tools fared.
+    met: bool,
     /// What the person asked for, all of it since the last fresh start.
     asked: Vec<String>,
     /// What happened since the last message, for the model to know with the
@@ -176,6 +180,7 @@ fn about(tool: &str, args: &str) -> Option<(&'static str, String, usize)> {
             let file = diff.lines().rev().find_map(|l| l.strip_prefix("+++ ")).map(|p| visible(p.trim_start_matches("b/").trim())).unwrap_or_default();
             ("Editing", file, diff.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++")).count())
         }
+        t if t.starts_with("mcp__") => ("Preparing", visible(&t[5..].replacen("__", " · ", 1)), 0),
         _ => return None,
     })
 }
@@ -205,7 +210,7 @@ impl Brain {
             .tcp_nodelay(true)
             .pool_idle_timeout(OPEN)
             .build()?;
-        Ok(Brain { mind: Mind::default(), root, http, hands, wire, session, messages: vec![], tools: voice::tools(), asked: vec![], aside: vec![], warm: None, limit: None, scale: 1.0, think_less: false, brought: HashMap::new() })
+        Ok(Brain { mind: Mind::default(), root, http, hands, wire, session, messages: vec![], tools: voice::tools(), met: true, asked: vec![], aside: vec![], warm: None, limit: None, scale: 1.0, think_less: false, brought: HashMap::new() })
     }
 
     /// Every message goes into the chat's file as it comes.
@@ -235,6 +240,7 @@ impl Brain {
     /// Lives as long as the window does.
     pub async fn live(mut self, mut jobs: mpsc::UnboundedReceiver<Job>) {
         // Ready before the first message is written.
+        self.meet(false);
         self.begin().await;
         loop {
             let wire = self.wire.clone();
@@ -271,10 +277,41 @@ impl Brain {
                     let d = self.hands.diff();
                     self.wire.tell(if d.is_empty() { Told::Say("Nothing changed since the last commit or undo.".into()) } else { Told::Print(d) });
                 }
+                Some(Job::Mcp(what)) => {
+                    if what == "allow" {
+                        match mcp::allow(&self.root) {
+                            Ok(()) => self.meet(true),
+                            Err(e) => self.wire.tell(Told::Say(format!("{e:#}"))),
+                        }
+                    }
+                    self.hands.mcp.ready(FIRST).await;
+                    self.wire.tell(Told::Print(self.hands.mcp.shown()));
+                }
                 Some(Job::Up(more)) => self.up(more).await,
                 Some(Job::Back(which)) => self.back(which).await,
             }
         }
+    }
+
+    /// Starts the servers whose tools the person or the project wants.
+    fn meet(&mut self, told: bool) {
+        self.hands.mcp = mcp::Mcp::start(&self.root, self.wire.now_mode() == ANYTHING && self.wire.alone());
+        self.met = told || self.hands.mcp.none();
+    }
+
+    /// The tools there are for the next step. A slow server joins in later.
+    async fn gather(&mut self) {
+        if self.hands.mcp.none() {
+            return;
+        }
+        if !std::mem::replace(&mut self.met, true) {
+            self.hands.mcp.ready(FIRST).await;
+            for n in self.hands.mcp.news() {
+                self.wire.tell(Told::Say(n));
+            }
+        }
+        self.tools = voice::tools();
+        self.tools.extend(self.hands.mcp.tools());
     }
 
     /// Opens the line to the provider while the person still writes, so the
@@ -573,6 +610,7 @@ impl Brain {
         let mut patience = Patience::default();
         let mut cuts = 0u8;
         self.change_mind().await?;
+        self.gather().await;
         self.warm = Some(Instant::now());
         loop {
             let limit = self.limit.or(self.mind.choice.context).unwrap_or_else(|| context::model_context_limit(&self.mind.choice.provider, &self.mind.choice.model));

@@ -51,6 +51,7 @@ love -c             go on with the last chat here
 love -p \"what to do\" do it with no window and print the answer, for scripts and CI
                     (- reads the task from a pipe, --yes allows everything)
 love login          sign in to lovecode, which love needs; a free account is enough
+love mcp            tools from elsewhere: love mcp add linear https://…
 love update         get the newest one now; it also does so by itself, once a day
 
 / shows every command, @ points at a file, !command runs it yourself.
@@ -259,6 +260,12 @@ fn without_window(words: &[String], go_on: bool, yes: bool) -> Result<()> {
 }
 
 fn begin() -> Result<()> {
+    // Its words are for a server, and may begin with dashes.
+    let all: Vec<String> = std::env::args().skip(1).collect();
+    if all.first().is_some_and(|w| w == "mcp") {
+        println!("{}", agent::mcp::asked(&all[1..], &std::env::current_dir()?.canonicalize()?)?);
+        return Ok(());
+    }
     let (mut start, mut words) = (Start { first: None, go_on: false, login: false }, Vec::new());
     let (mut script, mut yes) = (false, false);
     for a in std::env::args().skip(1) {

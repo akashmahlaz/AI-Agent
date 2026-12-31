@@ -43,6 +43,7 @@ by itself, so start it with `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`.
 | `love -c` | Go on with the last chat of this folder |
 | `love -p "what to do"` | Do it with no window, and print the answer |
 | `love update` | Get the newest version now |
+| `love mcp` | Tools from elsewhere: list, add and remove them |
 | `love login` | Sign in to lovecode: your plan's models, and your cloud tasks among your chats |
 
 In a script or CI, `love -p` prints only the answer; its steps go to standard
@@ -56,7 +57,7 @@ from lovecode's settings, takes the place of `love login`.
 
 | Type | What it does |
 | --- | --- |
-| `/` | new, sessions, model, connect, diff, undo, commit, review, away, back, init, usage, login, logout, help, copy, exit |
+| `/` | new, sessions, model, connect, diff, undo, commit, review, away, back, init, mcp, usage, login, logout, help, copy, exit |
 | `@` | Points at a file |
 | `!command` | Runs it yourself; the agent sees what came out |
 
@@ -103,6 +104,29 @@ Not every model shows its thoughts.
   hold for every command that begins the same. Without a sandbox (`sandbox-exec` on a Mac,
   `/usr/bin/bwrap` on Linux) every command asks.
 - **Does anything without asking:** nothing asks.
+
+## Tools from elsewhere
+
+love speaks the Model Context Protocol, so it can use the tools of GitHub,
+Linear, a database or a program of your own:
+
+```sh
+love mcp add wiki https://mcp.deepwiki.com/mcp
+love mcp add github https://api.githubcopilot.com/mcp/ --header 'Authorization: Bearer ${GITHUB_TOKEN}'
+love mcp add db --env DATABASE_URL='${DATABASE_URL}' -- npx -y some-database-server
+```
+
+Written as `'${NAME}'`, in single quotes, a secret stays in your shell and only
+its name is saved. `love mcp` lists them, `love mcp remove NAME` takes one out,
+and `/mcp` shows which tools are there now. Servers that need a sign-in through
+the browser don't work yet; a key does.
+
+With `--project` a server goes into `.mcp.json`, the file other agents read too,
+for everybody in the project. What a project brings starts only after you have
+looked at it with `/mcp` and said `/mcp allow`; if it changes, love asks again.
+
+These tools work outside your folder, where `/undo` doesn't reach. So love asks
+before each one, unless the server says that it only looks.
 
 ## Chats
 

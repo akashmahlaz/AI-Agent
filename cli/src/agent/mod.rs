@@ -28,6 +28,7 @@ pub mod sandbox;
 
 pub mod brain;
 pub mod hands;
+pub mod mcp;
 pub mod snapshot;
 pub mod voice;
 

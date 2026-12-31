@@ -1,7 +1,7 @@
 //! What the window and the agent say to each other. The window waits for one
 //! thing at a time, a key or something told; the agent works elsewhere.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -59,6 +59,8 @@ pub enum Told {
     Output(String),
     /// `end`: the last lines it printed, when it failed.
     Ran { command: String, ok: bool, note: String, end: Vec<String>, took: Duration },
+    /// A tool from elsewhere was used. `end`: what it said, when it failed.
+    Used { what: String, ok: bool, end: String, took: Duration },
     /// How much of the model's room the chat takes, in percent.
     Context(usize),
     Ask { question: String, shown: Vec<String>, always: Option<String> },
@@ -100,6 +102,8 @@ pub enum Job {
     Undo,
     Commit(String),
     Diff,
+    /// The tools from elsewhere: shown, or let in.
+    Mcp(String),
     /// To the cloud with the whole chat, and with more to do.
     Up(String),
     /// Back from it: the task's link, and `now` to stop it first.
@@ -131,6 +135,8 @@ pub struct Wire {
     pub tell: Sender<Told>,
     stop: watch::Sender<bool>,
     mode: AtomicU8,
+    /// `love -p`: there is no window, and nobody to ask.
+    alone: AtomicBool,
     /// Who thinks; the agent looks before every step. The first None: the
     /// key is still being fetched.
     mind: watch::Sender<Option<Option<Mind>>>,
@@ -148,7 +154,7 @@ fn open<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Wire {
     pub fn new(tell: Sender<Told>) -> (Self, mpsc::UnboundedReceiver<Job>) {
         let (jobs, rx) = mpsc::unbounded_channel();
-        (Wire { jobs, tell, stop: watch::channel(false).0, mode: AtomicU8::new(FOLDER), mind: watch::channel(None).0, writes: Notify::new(), said: Mutex::default(), asked: Mutex::default() }, rx)
+        (Wire { jobs, tell, stop: watch::channel(false).0, mode: AtomicU8::new(FOLDER), alone: AtomicBool::new(false), mind: watch::channel(None).0, writes: Notify::new(), said: Mutex::default(), asked: Mutex::default() }, rx)
     }
 
     pub fn tell(&self, t: Told) {
@@ -169,6 +175,14 @@ impl Wire {
 
     pub fn mode(&self, m: u8) {
         self.mode.store(m, Ordering::Relaxed);
+    }
+
+    pub fn is_alone(&self) {
+        self.alone.store(true, Ordering::Relaxed);
+    }
+
+    pub fn alone(&self) -> bool {
+        self.alone.load(Ordering::Relaxed)
     }
 
     pub fn now_mode(&self) -> u8 {

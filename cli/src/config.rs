@@ -125,8 +125,30 @@ pub fn cache_dir() -> PathBuf {
     place("XDG_CACHE_HOME", ".cache")
 }
 
+pub fn config_dir() -> PathBuf {
+    place("XDG_CONFIG_HOME", ".config")
+}
+
 fn file() -> PathBuf {
-    place("XDG_CONFIG_HOME", ".config").join("config.json")
+    config_dir().join("config.json")
+}
+
+/// Writes a file that only the person can read. It is written aside first, so
+/// a crash can't leave half of it.
+pub fn write_whole(path: &std::path::Path, what: &[u8]) -> Result<()> {
+    let dir = path.parent().context("no folder for the settings")?;
+    std::fs::create_dir_all(dir)?;
+    let new = dir.join(format!(".{}.{}.new", path.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
+    let _ = std::fs::remove_file(&new);
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?;
+    // One that is there already keeps who may read it.
+    if let Ok(m) = std::fs::metadata(path) {
+        f.set_permissions(m.permissions())?;
+    }
+    f.write_all(what)?;
+    f.sync_all()?;
+    std::fs::rename(&new, path)?;
+    Ok(())
 }
 
 pub fn var(k: &str) -> Option<String> {
@@ -164,17 +186,7 @@ impl Config {
     }
 
     fn save(&self) -> Result<()> {
-        let path = file();
-        let dir = path.parent().context("no folder for the settings")?;
-        std::fs::create_dir_all(dir)?;
-        // Written aside first, so a crash can't leave half a file.
-        let new = dir.join(format!("config.{}.new", std::process::id()));
-        let _ = std::fs::remove_file(&new);
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?;
-        f.write_all(&serde_json::to_vec_pretty(self)?)?;
-        f.sync_all()?;
-        std::fs::rename(&new, &path)?;
-        Ok(())
+        write_whole(&file(), &serde_json::to_vec_pretty(self)?)
     }
 
     /// The key of a connected provider, wherever it rests.

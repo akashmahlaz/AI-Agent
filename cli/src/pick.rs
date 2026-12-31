@@ -54,7 +54,7 @@ pub struct Pick {
     pub waits: usize,
 }
 
-const COMMANDS: [(&str, &str); 17] = [
+const COMMANDS: [(&str, &str); 18] = [
     ("new", "start a new chat"),
     ("sessions", "open a chat from before, here or in the cloud"),
     ("model", "choose the model, and how long it thinks"),
@@ -66,6 +66,7 @@ const COMMANDS: [(&str, &str); 17] = [
     ("away", "go on in the cloud with this chat, from your phone too"),
     ("back", "bring it here again, with what changed"),
     ("init", "write AGENTS.md, the notes it reads each time"),
+    ("mcp", "tools from elsewhere: GitHub, Linear, your own"),
     ("usage", "your lovecode plan, and what is left of it"),
     ("login", "sign in to lovecode, for your plan's models"),
     ("logout", "sign out of lovecode"),

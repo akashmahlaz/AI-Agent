@@ -67,6 +67,7 @@ pub fn run(config: &Config, root: &Path, task: String, go_on: bool, yes: bool) -
         wire.mode(ANYTHING);
     }
     wire.think(Some(mind));
+    wire.is_alone();
     let before = if go_on { session::list(root).first().map(|o| Session::open(root, &o.path)).transpose()? } else { None };
     if go_on && before.is_none() {
         step("No chats in this folder yet, so this is a new one.");
@@ -120,6 +121,7 @@ fn listen(told: &mpsc::Receiver<Told>, wire: &Wire) -> Result<i32> {
                     step(&format!("  failed{}{note}", if note.is_empty() { "" } else { ": " }));
                 }
             }
+            Told::Used { what, ok, end, .. } => step(&if ok { format!("Used {what}") } else { format!("Used {what}\n  failed: {end}") }),
             Told::Ask { question, .. } => {
                 step(&format!("{question} Nobody is here to say yes, so no. love -p --yes allows everything."));
                 wire.answer(Reply::No(Some("Nobody is here to say yes. Do it another way, without leaving the folder or using the internet, or say what is needed.".into())));

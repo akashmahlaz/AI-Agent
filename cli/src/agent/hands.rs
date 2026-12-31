@@ -25,6 +25,7 @@ use uuid::Uuid;
 use super::files::{self, Workspace};
 use super::keep_going::only_looks;
 use super::snapshot::{self, Snapshot};
+use super::mcp::Mcp;
 use super::{counts, edit, redact, sandbox};
 use crate::told::{ANYTHING, ASKS, Change, Look, Reply, Told, Wire};
 
@@ -35,6 +36,9 @@ const DRAWN: u64 = 1_500_000;
 
 pub struct Hands {
     pub ws: Workspace,
+    /// Tools from elsewhere.
+    pub mcp: Mcp,
+    tools_ok: HashSet<String>,
     wire: Arc<Wire>,
     pub snapshot: Option<Snapshot>,
     /// The folder being remembered, begun with the first look.
@@ -122,6 +126,8 @@ impl Hands {
         ws.set_extra(extra(ws.root()));
         Ok(Hands {
             ws,
+            mcp: Mcp::default(),
+            tools_ok: HashSet::new(),
             wire,
             snapshot: None,
             taking: None,
@@ -148,6 +154,7 @@ impl Hands {
         self.all_files_ok = false;
         self.commands_ok.clear();
         self.begins_ok.clear();
+        self.tools_ok.clear();
         self.known.clear();
     }
 
@@ -295,10 +302,45 @@ impl Hands {
         let mut out = match tool {
             "edit_file" | "write_file" | "apply_patch" => self.change(tool, args).await,
             "exec" => self.exec(args).await,
-            other => bail!("unknown tool: {other}"),
+            other => self.elsewhere(other, args).await,
         }?;
         redact::value(Some(self.run), &mut out);
         Ok(out)
+    }
+
+    /// A tool from elsewhere. It works outside of the folder, where nothing
+    /// can be undone, so only one that says it just looks is free.
+    async fn elsewhere(&mut self, tool: &str, args: &Value) -> Result<Value> {
+        let c = self.mcp.about(tool)?;
+        let what = format!("{} · {}", c.server, c.tool);
+        let free = match self.wire.now_mode() {
+            ANYTHING => true,
+            ASKS => false,
+            _ => c.looks,
+        };
+        if !free && !self.tools_ok.contains(tool) {
+            let all = serde_json::to_string_pretty(args)?;
+            if all.len() > 4 * READABLE {
+                bail!("The person has to read this before a yes, and it is too long for that. Send less at once.");
+            }
+            let shown = all.lines().filter(|l| !matches!(*l, "{" | "}" | "{}")).map(visible).collect();
+            if self.ask(format!("Let {} do {}?", c.server, c.tool), shown, Some(what.clone())).await? {
+                self.tools_ok.insert(tool.to_owned());
+            }
+        }
+        // A server on this computer may change the folder too.
+        self.remember().await;
+        self.halfway = match &self.snapshot {
+            Some(s) if !c.looks => s.tree().await.ok(),
+            _ => None,
+        };
+        self.wire.tell(Told::Running(what.clone()));
+        let started = std::time::Instant::now();
+        let out = self.mcp.call(tool, args).await;
+        let end = out.as_ref().err().map(|e| visible(redact::text(Some(self.run), &format!("{e:#}")).lines().next().unwrap_or(""))).unwrap_or_default();
+        self.wire.tell(Told::Used { what, ok: out.is_ok(), end, took: started.elapsed() });
+        self.settle().await;
+        Ok(json!({ "said": out? }))
     }
 
     /// What a stopped command had already changed is the agent's too.
@@ -590,6 +632,7 @@ pub fn written(tool: &str, v: &Value) -> String {
             if printed.is_empty() { format!("{end}, it printed nothing") } else { format!("{end}\n{printed}") }
         }
         "edit_file" | "write_file" | "apply_patch" => list("changes").iter().map(|c| format!("saved {} (+{} -{})", c["path"].as_str().unwrap_or(""), c["added"], c["removed"])).collect::<Vec<_>>().join("\n"),
+        _ if v["said"].is_string() => text("said").to_owned(),
         _ => v.to_string(),
     }
 }
