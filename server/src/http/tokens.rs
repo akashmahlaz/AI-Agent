@@ -171,7 +171,7 @@ pub fn scope_for(method: &Method, path: &str) -> Option<&'static str> {
         "/v1/models" if get => "start",
         "/v1/chat/completions" if post => "start",
         "/v1/tasks" if post => "start",
-        "/v1/tasks/{id}" | "/v1/tasks/{id}/events" if get => "read",
+        "/v1/tasks/{id}" | "/v1/tasks/{id}/events" | "/v1/tasks/{id}/work" if get => "read",
         "/v1/tasks/{id}" if method == Method::DELETE => "start",
         "/v1/tasks/{id}/messages" if post => "comment",
         "/workspaces/{id}/audit" | "/workspaces/{id}/audit/events" | "/workspaces/{id}/audit/events/{eid}" | "/workspaces/{id}/audit/histogram" | "/workspaces/{id}/audit/actors" if get => "audit",

@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use super::files::{self, Workspace};
 use super::keep_going::only_looks;
-use super::snapshot::Snapshot;
+use super::snapshot::{self, Snapshot};
 use super::{counts, edit, redact, sandbox};
 use crate::told::{ANYTHING, ASKS, Change, Look, Reply, Told, Wire};
 
@@ -308,6 +308,28 @@ impl Hands {
         }
     }
 
+    /// Puts a change from elsewhere into the folder, all of it or nothing.
+    /// It can be undone like the agent's own. False: it doesn't fit, because
+    /// the same lines changed here.
+    pub async fn take_in(&mut self, diff: Vec<u8>) -> Result<bool> {
+        self.settle().await;
+        self.remember().await;
+        let root = self.ws.root().to_path_buf();
+        let top = PathBuf::from(snapshot::said(snapshot::theirs(&root, &["rev-parse", "--show-toplevel"])).await?);
+        let apply = |how: &'static str| snapshot::theirs(&top, &["apply", "--whitespace=nowarn", how, "-"]);
+        if snapshot::output(apply("--check"), Some(diff.clone())).await.is_err() {
+            return Ok(false);
+        }
+        self.halfway = match &self.snapshot {
+            Some(s) => Some(s.tree().await?),
+            None => None,
+        };
+        let done = snapshot::output(apply("--apply"), Some(diff)).await;
+        self.settle().await;
+        self.known.clear();
+        done.map(|_| true)
+    }
+
     fn changed(&mut self, path: String, before: String) {
         if let Some(s) = &mut self.snapshot {
             s.note(&path);
@@ -449,7 +471,7 @@ impl Hands {
         let Ok(after) = s.tree().await else { return };
         let Ok(changed) = s.changed(before, &after).await else { return };
         let mut was = Vec::new();
-        for path in changed.into_iter().take(200) {
+        for path in changed.into_iter().take(1_000) {
             was.push((s.text(before, &path).await.unwrap_or_default(), path));
         }
         for (before, path) in was {

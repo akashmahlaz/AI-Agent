@@ -24,7 +24,7 @@ fn print(path: &Path) -> Print {
 }
 
 /// Runs git without a terminal to ask on, and gives what it printed.
-async fn output(mut cmd: Command, input: Option<Vec<u8>>) -> Result<Vec<u8>> {
+pub async fn output(mut cmd: Command, input: Option<Vec<u8>>) -> Result<Vec<u8>> {
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     // SAFETY: setsid is safe to call between fork and exec.
     unsafe {

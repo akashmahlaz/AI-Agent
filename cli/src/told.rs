@@ -98,7 +98,10 @@ pub enum Job {
     Undo,
     Commit(String),
     Diff,
-    Up,
+    /// To the cloud with the whole chat, and with more to do.
+    Up(String),
+    /// Back from it: the task's link, and `now` to stop it first.
+    Back(String),
     /// A command the person runs themselves.
     Own(String),
     Fresh,

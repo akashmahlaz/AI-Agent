@@ -271,7 +271,8 @@ impl Brain {
                     let d = self.hands.diff();
                     self.wire.tell(if d.is_empty() { Told::Say("Nothing changed since the last commit or undo.".into()) } else { Told::Print(d) });
                 }
-                Some(Job::Up) => self.up().await,
+                Some(Job::Up(more)) => self.up(more).await,
+                Some(Job::Back(which)) => self.back(which).await,
             }
         }
     }
@@ -753,36 +754,150 @@ impl Brain {
         self.wire.tell(Told::Say(said));
     }
 
-    /// What the cloud is told: the whole ask, and how far the work is.
-    fn brief(&self) -> String {
+    /// The chat as the cloud takes it: what was said, and in a line what was
+    /// done. What files and commands gave stays here; the files themselves
+    /// are on the branch.
+    fn told(&self) -> Vec<Value> {
+        let mut all: Vec<(&str, String)> = Vec::new();
+        let mut add = |role: &'static str, text: String| {
+            if text.trim().is_empty() {
+                return;
+            }
+            match all.last_mut() {
+                Some((r, t)) if *r == role => t.push_str(&format!("\n\n{text}")),
+                _ => all.push((role, text)),
+            }
+        };
+        let mut first = true;
+        for m in self.messages.iter().filter(|m| m.role != "system") {
+            if m.role == "user" {
+                match crate::session::asked(m) {
+                    Some(t) => add("user", t.to_owned()),
+                    // A long chat begins with what became of its first part.
+                    None if first => add("assistant", m.text_content().unwrap_or("").replace(context::NOTE, "").replace("</note>", "")),
+                    None => {}
+                }
+                first = false;
+            } else if m.role == "assistant" {
+                add("assistant", m.text_content().unwrap_or("").trim().to_owned());
+                let did: Vec<String> = m
+                    .tool_calls
+                    .iter()
+                    .flatten()
+                    .filter_map(|c| {
+                        let a = arguments(c)?;
+                        let text = |k: &str| a[k].as_str().unwrap_or("").to_owned();
+                        match c.function.name.as_str() {
+                            "edit_file" | "write_file" => Some(format!("edited {}", text("path"))),
+                            "apply_patch" => Some(format!("edited {}", super::edit::paths(&text("diff")).join(", "))),
+                            "exec" => Some(format!("ran `{}`", text("command").lines().next().unwrap_or("").chars().take(200).collect::<String>())),
+                            _ => None,
+                        }
+                    })
+                    .collect();
+                if !did.is_empty() {
+                    add("assistant", format!("[{}]", did.join("; ")));
+                }
+            }
+        }
+        let clean = |t: String| redact::text(Some(self.hands.run), &t).into_owned();
+        all.into_iter().map(|(role, text)| serde_json::json!({ "role": role, "text": clean(text) })).collect()
+    }
+
+    /// What the cloud is to do, and how far the work is.
+    fn onward(&self, more: &str) -> String {
+        let mut s = if more.is_empty() { "Go on from here and finish the work.".to_owned() } else { more.to_owned() };
         let files = self.changed();
-        let mut s = self.asked.join("\n\n");
-        s.push_str("\n\nThis work began on a person's own computer and carries on with you. This branch holds what was done so far.");
+        if self.messages.iter().any(|m| m.role == "user") {
+            s.push_str("\n\nThis chat comes from a terminal, and this branch holds the work so far.");
+        }
         if !files.is_empty() {
             s.push_str(&format!(" Changed files: {}.", files.join(", ")));
         }
         match self.hands.tests {
             Some((p, 0)) => s.push_str(&format!(" The last test run passed ({p} tests).")),
             Some((p, f)) => s.push_str(&format!(" In the last test run {f} of {} tests failed.", p + f)),
-            None => s.push_str(" No tests have run on it yet."),
+            None => {}
         }
-        let last: Vec<&str> = self.messages.iter().rev().filter(|m| m.role == "assistant").filter_map(ChatMessage::text_content).take(6).collect();
-        if !last.is_empty() {
-            s.push_str("\nThe last notes on the way, oldest first:");
-            last.iter().rev().for_each(|l| s.push_str(&format!("\n- {}", l.trim().replace('\n', " "))));
-        }
-        s.push_str("\nLook at the branch's last commit to see the change, then finish the work.");
         s
     }
 
-    async fn up(&mut self) {
+    async fn up(&mut self, more: String) {
         self.hands.settle().await;
+        if more.is_empty() && self.asked.is_empty() {
+            self.wire.tell(Told::Say("There is nothing to take along yet. /away and what to do starts it in the cloud.".into()));
+            return self.wire.tell(Told::Done { files: vec![] });
+        }
         self.wire.tell(Told::Running("the way to the cloud".into()));
-        let said = match crate::cloud::up(&self.root, &Config::load(), &self.changed(), &self.brief()).await {
-            Ok(url) => format!("It goes on in the cloud: {url}"),
+        let load = crate::cloud::Load { history: self.told(), prompt: self.onward(&more), files: self.changed() };
+        let said = match crate::cloud::up(&self.root, &Config::load(), &load).await {
+            Ok((url, away)) => {
+                self.session.mark(away);
+                format!("It goes on in the cloud, with this whole chat. Open it on your phone or anywhere:\n{url}\n/back brings it here again.")
+            }
             Err(e) => format!("{e:#}"),
         };
         self.wire.tell(Told::Say(said));
         self.wire.tell(Told::Done { files: vec![] });
+    }
+
+    /// Brings a task from the cloud into this chat and this folder.
+    async fn back(&mut self, which: String) {
+        self.hands.settle().await;
+        let (which, now) = match which.trim().strip_suffix("now") {
+            Some(w) => (w.trim().to_owned(), true),
+            None => (which.trim().to_owned(), false),
+        };
+        let task = if which.is_empty() { self.session.away.as_ref().map(|a| a.task) } else { crate::cloud::task_of(&which) };
+        self.wire.tell(Told::Running("the way back from the cloud".into()));
+        let mut files = vec![];
+        let said = match task {
+            None if which.is_empty() => "This chat isn't in the cloud. /back and the link of a task brings that one here; /sessions lists them.".into(),
+            None => "That isn't the link of a task.".into(),
+            Some(task) => match self.bring_back(task, now).await {
+                Ok((said, all)) => {
+                    files = all;
+                    said
+                }
+                Err(e) => format!("{e:#}"),
+            },
+        };
+        self.wire.tell(Told::Say(said));
+        self.wire.tell(Told::Done { files });
+    }
+
+    async fn bring_back(&mut self, task: Uuid, now: bool) -> Result<(String, Vec<crate::told::Change>)> {
+        let b = crate::cloud::back(&self.root, &Config::load(), task, self.session.away.as_ref(), now).await?;
+        // From a folder inside the project, the rest of it is out of reach.
+        let inside = snapshot::said(snapshot::theirs(&self.root, &["rev-parse", "--show-prefix"])).await?;
+        if b.files.iter().any(|f| !f.starts_with(&inside)) {
+            anyhow::bail!("The work goes beyond this folder. Open love at the top of the project and say /back {task}.");
+        }
+        let had: Vec<String> = self.changed();
+        let n = b.files.len();
+        let some = |n: usize| format!("{n} file{}", if n == 1 { "" } else { "s" });
+        let said = if n == 0 {
+            "No file changed there.".to_owned()
+        } else if self.hands.take_in(b.diff).await? {
+            format!("{} changed there, and here now. /diff shows them, /undo puts them back.", some(n))
+        } else {
+            let branch = crate::cloud::aside(&self.root, &b.away).await?;
+            format!("You changed the same places here, so your files stay as they are. The cloud's work ({}) is on the branch {branch}: commit yours, then git merge {branch}.", some(n))
+        };
+        // The chat goes on with what was said there.
+        for (role, text) in &b.said {
+            if role == "user" {
+                self.asked.push(text.clone());
+            }
+            self.push(message(role, text.clone()));
+        }
+        if let Some((_, last)) = b.said.iter().rev().find(|m| m.0 == "assistant") {
+            self.wire.tell(Told::Text(last.clone()));
+        }
+        self.brought.clear();
+        self.aside.push(format!("The work went on in the cloud and is back here. {said} Files changed there: {}. Read them again before you change them.", if n == 0 { "none".into() } else { b.files.join(", ") }));
+        self.session.mark(b.away);
+        let files = self.hands.changes().into_iter().filter(|c| b.files.iter().any(|f| f[inside.len()..] == c.path) || !had.contains(&c.path)).collect();
+        Ok((format!("Back from the cloud: {}. {said}", crate::text::plain(&b.title)), files))
     }
 }

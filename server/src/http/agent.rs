@@ -201,7 +201,7 @@ pub(crate) async fn start_run(
             )
             .bind(id)
             .bind(user_id)
-            .bind(truncate_title(prompt))
+            .bind(truncate_title(payload.earlier.iter().find(|m| m.role == "user").map_or(prompt, |m| m.text.trim())))
             .bind(channel)
             .bind(new_repo.as_deref())
             .bind(new_repo.as_ref().and(branch.as_deref()))
@@ -297,6 +297,20 @@ pub(crate) async fn start_run(
         .bind(gate.wait.as_ref().map(|_| serde_json::to_value(RunRequest { conversation_id: Some(conversation_id), ..payload.clone() }).unwrap_or_default()))
         .execute(&state.db)
         .await?;
+        // What was said elsewhere stands before the task's first run.
+        for (n, m) in payload.earlier.iter().rev().enumerate() {
+            sqlx::query("insert into messages (id, conversation_id, user_id, role, content, parts, created_at) select $1, $2, $3, $4, $5, $6, created_at - ($7 * interval '1 millisecond') from runs where id = $8")
+                .bind(Uuid::now_v7())
+                .bind(conversation_id)
+                .bind((m.role == "user").then_some(user_id))
+                .bind(&m.role)
+                .bind(&m.text)
+                .bind(json!([{ "type": "text-delta", "text": m.text }, { "type": "text-end", "text": "" }]))
+                .bind(n as f64 + 1.0)
+                .bind(run_id)
+                .execute(&state.db)
+                .await?;
+        }
         // persist the initial user message (including any attachments so
         // follow-up turns and reloads preserve images/sketches/files)
         let mut user_parts = vec![

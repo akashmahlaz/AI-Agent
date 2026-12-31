@@ -307,6 +307,45 @@ async fn task_with_checkout(st: &AppState, p: &Person) -> (Uuid, std::path::Path
     (id, root)
 }
 
+/// A task's work goes back to a terminal whole: edits, new and binary files,
+/// commits it made, and what was said since it came here.
+#[tokio::test]
+async fn a_tasks_work_can_be_taken_elsewhere() {
+    use super::v1;
+    let st = st!();
+    if !crate::agent::sandbox::available() {
+        return;
+    }
+    let p = person(&st, "Away").await;
+    let (id, root) = task_with_checkout(&st, &p).await;
+    let run = Uuid::now_v7();
+    let ws = super::perm::current_workspace(&st, p.id).await.unwrap();
+    sqlx::query("insert into runs (id, conversation_id, user_id, status, model, workspace_id) values ($1, $2, $3, 'running', 'x/y', $4)").bind(run).bind(id).bind(p.id).bind(ws).execute(&st.db).await.unwrap();
+    for (ago, role, text) in [(2, "user", "from the terminal"), (-1, "user", "go on"), (-2, "assistant", "Done, all of it.")] {
+        sqlx::query("insert into messages (id, conversation_id, role, content, created_at) values ($1, $2, $3, $4, now() - $5 * interval '1 second')").bind(Uuid::now_v7()).bind(id).bind(role).bind(text).bind(ago as f64).execute(&st.db).await.unwrap();
+    }
+    let busy = v1::work(State(st.clone()), h(&p.token), Path(id.to_string())).await;
+    assert!(matches!(busy, Err(AppError::Detail(axum::http::StatusCode::CONFLICT, ..))));
+    sqlx::query("update runs set status = 'completed' where id = $1").bind(run).execute(&st.db).await.unwrap();
+    let sh = |s: &'static str| {
+        let root = root.clone();
+        async move { String::from_utf8(crate::agent::sandbox::shell(s, &root, &root).output().await.unwrap().stdout).unwrap().trim().to_owned() }
+    };
+    let first = sh("git branch -M master; git rev-parse HEAD").await;
+    sh("git checkout -qb lc/x && echo two > a.txt && git -c user.name=t -c user.email=t@t commit -qam more && echo new > b.txt && printf '\\000\\001' > c.bin").await;
+    let before = sh("git status --porcelain").await;
+    let Json(w) = v1::work(State(st.clone()), h(&p.token), Path(id.to_string())).await.unwrap();
+    assert_eq!(w["base"], first);
+    let patch = w["patch"].as_str().unwrap();
+    assert!(patch.contains("+two") && patch.contains("b/b.txt") && patch.contains("GIT binary patch"), "{patch}");
+    assert_eq!(w["messages"], json!([{ "role": "user", "text": "go on" }, { "role": "assistant", "text": "Done, all of it." }]));
+    assert_eq!(sh("git status --porcelain; ls .git | grep work- || true").await, before, "the checkout stays as it was");
+    // Someone else can't take it.
+    let other = person(&st, "Else").await;
+    assert!(v1::work(State(st.clone()), h(&other.token), Path(id.to_string())).await.is_err());
+    std::fs::remove_dir_all(&root).ok();
+}
+
 #[tokio::test]
 async fn failed_runs_leave_a_card_with_a_checkpoint_to_retry_from() {
     let st = st!();

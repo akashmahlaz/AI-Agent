@@ -452,6 +452,18 @@ async fn love_uses_lovecode_models_with_its_token() {
     spend(f1, 700_000).await;
     assert_eq!(ours::spent(&st.db, t2, Plan::Trial).await.unwrap(), 2_000_000);
     assert_eq!(ours::spent(&st.db, f2, Plan::Free).await.unwrap(), 700_000);
+    // A chat from the terminal stands in its task in order, before what is
+    // asked there, and gives it its name.
+    sqlx::query("delete from provider_requests where workspace_id = $1").bind(p.ws).execute(&st.db).await.unwrap();
+    ours::forget(p.ws);
+    let mut run: crate::agent::types::RunRequest = serde_json::from_value(json!({ "prompt": "go on", "model": id })).unwrap();
+    run.earlier = [("user", "Fix the cart"), ("assistant", "Looking."), ("user", "And the tests")].map(|(r, t)| crate::agent::types::Earlier { role: r.into(), text: t.into() }).into();
+    let auth = super::perm::authed(&st, &axum::http::HeaderMap::from_iter([(axum::http::header::AUTHORIZATION, format!("Bearer {}", p.token).parse().unwrap())])).await.unwrap();
+    let started = super::agent::start_run(&st, &auth, run, None, None).await.unwrap();
+    let said: Vec<(String, String)> = sqlx::query_as("select role, content from messages where conversation_id = $1 and content <> '' order by created_at limit 4").bind(started.conversation_id).fetch_all(&st.db).await.unwrap();
+    assert_eq!(said.iter().map(|m| (m.0.as_str(), m.1.as_str())).collect::<Vec<_>>(), [("user", "Fix the cart"), ("assistant", "Looking."), ("user", "And the tests"), ("user", "go on")]);
+    let title: String = sqlx::query_scalar("select title from conversations where id = $1").bind(started.conversation_id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(title, "Fix the cart");
     ask(&st, &boss.token, "DELETE", &format!("/platform/providers/{pid}"), Value::Null).await;
 }
 

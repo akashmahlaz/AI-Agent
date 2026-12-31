@@ -1307,7 +1307,7 @@ impl App {
 
     pub fn command(&mut self, name: &str, rest: &str) {
         let busy = self.working.is_some();
-        if busy && !matches!(name, "model" | "connect" | "usage" | "help" | "copy" | "exit") {
+        if busy && !matches!(name, "model" | "connect" | "usage" | "away" | "help" | "copy" | "exit") {
             return self.hint("I'm in the middle of something. esc stops me.");
         }
         match name {
@@ -1324,9 +1324,21 @@ impl App {
             "commit" => self.wire.job(Job::Commit(rest.to_owned())),
             "review" => self.send("/review", REVIEW),
             "init" => self.send("/init", INIT),
-            "cloud" => {
+            "away" | "back" if !self.config.signed_in() => {
+                self.space();
+                self.say("The cloud needs your lovecode account: /login.");
+            }
+            "away" => {
+                // At work: it puts that down here and goes on there.
+                if busy {
+                    self.wire.stop(true);
+                }
+                self.working.get_or_insert_with(Instant::now);
+                self.wire.job(Job::Up(rest.to_owned()));
+            }
+            "back" => {
                 self.working = Some(Instant::now());
-                self.wire.job(Job::Up);
+                self.wire.job(Job::Back(rest.to_owned()));
             }
             "copy" => {
                 let last = self.last.trim().to_owned();

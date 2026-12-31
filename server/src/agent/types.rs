@@ -4,8 +4,20 @@ use uuid::Uuid;
 
 pub type RunId = Uuid;
 
+/// One message of a chat that began elsewhere.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Earlier {
+    /// "user" or "assistant".
+    pub role: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RunRequest {
+    /// What was said before the task came here, oldest first: a chat from the
+    /// terminal. Only the public API fills it.
+    #[serde(skip)]
+    pub earlier: Vec<Earlier>,
     /// Initial user prompt that kicks off the run.
     pub prompt: String,
     /// Provider-qualified model id. Defaults to "openai:gpt-4o-mini" if absent.

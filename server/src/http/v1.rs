@@ -5,7 +5,8 @@
 //! opens a pull request, which stays a person's step.
 //!
 //! POST /v1/tasks · GET /v1/tasks/{id} · GET /v1/tasks/{id}/events ·
-//! POST /v1/tasks/{id}/messages · DELETE /v1/tasks/{id}
+//! GET /v1/tasks/{id}/work · POST /v1/tasks/{id}/messages ·
+//! DELETE /v1/tasks/{id}
 
 use axum::{
     Json, Router,
@@ -24,6 +25,7 @@ use super::{
     perm::{self, TaskAccess},
 };
 use crate::{
+    agent::{sandbox, types::Earlier},
     http::error::{AppError, AppResult},
     state::AppState,
 };
@@ -33,6 +35,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/tasks", post(create))
         .route("/v1/tasks/{id}", get(show).delete(remove))
         .route("/v1/tasks/{id}/events", get(events))
+        .route("/v1/tasks/{id}/work", get(work))
         .route("/v1/tasks/{id}/messages", post(message))
 }
 
@@ -46,6 +49,35 @@ pub struct CreateBody {
     /// Agents' effort: "fast", "auto" or "deep".
     #[serde(default)]
     mode: Option<String>,
+    /// What was said before, oldest first, when a chat goes on here.
+    #[serde(default)]
+    history: Vec<Earlier>,
+}
+
+/// How much of an earlier chat comes along: its newest part.
+const EARLIER_MESSAGES: usize = 300;
+const EARLIER_BYTES: usize = 300_000;
+
+fn earlier(all: Vec<Earlier>) -> AppResult<Vec<Earlier>> {
+    if all.iter().any(|m| !matches!(m.role.as_str(), "user" | "assistant")) {
+        return Err(AppError::BadRequest("a message in history is from \"user\" or \"assistant\"".into()));
+    }
+    let mut room = EARLIER_BYTES;
+    let mut kept: Vec<Earlier> = all
+        .into_iter()
+        .rev()
+        .filter(|m| !m.text.trim().is_empty())
+        .take(EARLIER_MESSAGES)
+        .take_while(|m| {
+            let fits = m.text.len() <= room;
+            room = room.saturating_sub(m.text.len());
+            fits
+        })
+        // Postgres has no place for a zero byte.
+        .map(|m| Earlier { text: m.text.replace('\0', ""), ..m })
+        .collect();
+    kept.reverse();
+    Ok(kept)
 }
 
 fn effort(mode: Option<&str>) -> Option<&'static str> {
@@ -118,7 +150,7 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(b): 
     if prompt.is_empty() {
         return Err(AppError::BadRequest("Say what the task should do in prompt.".into()));
     }
-    let payload: crate::agent::types::RunRequest = serde_json::from_value(json!({
+    let mut payload: crate::agent::types::RunRequest = serde_json::from_value(json!({
         "prompt": prompt,
         "channel": "coding",
         "repo": repo,
@@ -126,6 +158,7 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(b): 
         "reasoning_level": effort(b.mode.as_deref()),
     }))
     .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    payload.earlier = earlier(b.history)?;
     let started = super::agent::start_run(&state, &auth, payload, Some(&headers), None).await.map_err(api_error)?;
     let body = task_json(&state, started.conversation_id).await?;
     Ok((StatusCode::CREATED, Json(body)).into_response())
@@ -137,6 +170,60 @@ pub async fn show(State(state): State<AppState>, headers: HeaderMap, Path(id): P
     let id = task_id(&id)?;
     perm::task(&state, &auth, id, TaskAccess::Read).await?;
     Ok(Json(task_json(&state, id).await?))
+}
+
+/// The most a task's change may weigh to be handed over whole.
+const MAX_PATCH_BYTES: usize = 20_000_000;
+
+/// GET /v1/tasks/{id}/work: what the task did, to go on with it elsewhere:
+/// `base`, the commit it stands on; `patch`, everything changed since, new
+/// and binary files too, for `git apply`; and what was said since its first
+/// run. `patch` is null once its files were cleaned up. 409 while it works.
+pub async fn work(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> AppResult<Json<Value>> {
+    let auth = perm::authed(&state, &headers).await.map_err(api_error)?;
+    let id = task_id(&id)?;
+    let task = perm::task(&state, &auth, id, TaskAccess::Read).await?;
+    let busy: bool = sqlx::query_scalar("select exists(select 1 from runs where conversation_id = $1 and status in ('queued', 'running', 'paused'))").bind(id).fetch_one(&state.db).await?;
+    if busy {
+        return Err(AppError::Detail(StatusCode::CONFLICT, "task_busy", "The agent is still working on this task.".into(), json!({})));
+    }
+    let root = super::agent::workspace_path_for(&state, &task.owner_id, &id, None)?;
+    let (mut base, mut patch) = (None, None);
+    if root.join(".git").exists() {
+        if !sandbox::available() {
+            return Err(AppError::ServiceUnavailable("changes need the sandbox".into()));
+        }
+        // In an index of its own, so the checkout stays as it is.
+        let script = "set -e; b=$(git config lovecode.base); at=$(git rev-parse -q --verify \"refs/remotes/origin/$b\" || git rev-parse \"$b\"); \
+            i=$(git rev-parse --absolute-git-dir)/work-$$.index; trap 'rm -f \"$i\"' EXIT; cp \"$(git rev-parse --git-path index)\" \"$i\"; export GIT_INDEX_FILE=\"$i\"; \
+            g='git -c core.hooksPath=/dev/null -c core.fsmonitor=false'; $g add -A; echo \"$at\"; \
+            $g diff --cached --binary --full-index --no-color --no-ext-diff --no-textconv --no-renames --src-prefix=a/ --dst-prefix=b/ \"$at\" --";
+        let mut cmd = sandbox::shell(script, &root, &root);
+        cmd.kill_on_drop(true);
+        let out = tokio::time::timeout(std::time::Duration::from_secs(60), cmd.output())
+            .await
+            .map_err(|_| AppError::ServiceUnavailable("the change took too long to gather".into()))?
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        if !out.status.success() {
+            return Err(AppError::Internal(format!("gathering the change: {}", String::from_utf8_lossy(&out.stderr).trim())));
+        }
+        if out.stdout.len() > MAX_PATCH_BYTES {
+            return Err(AppError::Detail(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "This change is too big to hand over. Push it from the task's page, and fetch its branch.".into(), json!({})));
+        }
+        // A file in another encoding would not survive as JSON text.
+        let text = String::from_utf8(out.stdout).map_err(|_| AppError::Detail(StatusCode::UNPROCESSABLE_ENTITY, "not_text", "This change holds text that isn't UTF-8. Push it from the task's page, and fetch its branch.".into(), json!({})))?;
+        let (at, diff) = text.split_once('\n').unwrap_or((&text, ""));
+        (base, patch) = (Some(at.trim().to_owned()), Some(diff.to_owned()));
+    }
+    let said = sqlx::query(
+        "select role, content from messages where conversation_id = $1 and not from_child and role in ('user', 'assistant') and content <> ''
+            and created_at >= (select min(created_at) from runs where conversation_id = $1) order by created_at",
+    )
+    .bind(id)
+    .fetch_all(&state.db)
+    .await?;
+    let said = said.iter().map(|r| Ok(json!({ "role": r.try_get::<String, _>("role")?, "text": r.try_get::<String, _>("content")? }))).collect::<Result<Vec<_>, sqlx::Error>>()?;
+    Ok(Json(json!({ "task": task_json(&state, id).await?, "base": base, "patch": patch, "messages": said })))
 }
 
 #[derive(Deserialize)]

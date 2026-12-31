@@ -35,6 +35,8 @@ What grew at the same time, and why:
   shared threads and the connect-a-host steps in the composer.
 - Server binary, 36.4 MB (30.7 MB): PayPal, projects, publishing, hosts and
   SAML.
+- Server binary, 38.6 MB: the platform console's models and plans, lovecode's
+  models for the terminal, and a chat's way to the cloud and back.
 - Idle memory, 29 MB (12 MB), and 79 KB for an open stream (30 to 38 KB).
 
 Sizes use 1 KB = 1024 bytes. Speed limits are looser than sizes, because CI

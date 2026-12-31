@@ -47,7 +47,7 @@ by itself, so start it with `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`.
 
 | Type | What it does |
 | --- | --- |
-| `/` | new, sessions, model, connect, diff, undo, commit, review, cloud, init, usage, login, logout, help, copy, exit |
+| `/` | new, sessions, model, connect, diff, undo, commit, review, away, back, init, usage, login, logout, help, copy, exit |
 | `@` | Points at a file |
 | `!command` | Runs it yourself; the agent sees what came out |
 
@@ -109,8 +109,17 @@ never your repository. `/commit` commits exactly the files the agent changed,
 with your own git, name and hooks. If you had changes of your own in one of
 those files, they are in the commit too.
 
-`/cloud` pushes the work to a branch `love/…` on GitHub and starts a lovecode
-task from it. Your own branch and files stay as they are.
+`/away` takes the chat to the cloud, also in the middle of work: the changes go
+to a branch `love/…` on GitHub, and a lovecode task goes on from there with
+everything that was said. Close the computer, and answer it from your phone.
+What files and commands printed stays on this computer. `/away fix the login`
+starts something new there right away.
+
+`/back` brings it here again: what was said, and what changed. `/undo` works on
+it too. If you changed the same places here meanwhile, your files stay as they
+are and the cloud's work is put on a branch to merge. `/back now` stops a task
+that still works, and `/back` with a task's link brings any task of this
+project. Your own branch and index are never touched.
 
 `love login` opens lovecode in your browser. A yes there gives this computer a
 key of its own, which you can take back in Settings. On a computer without a

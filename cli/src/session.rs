@@ -22,8 +22,24 @@ struct Head {
     title: String,
 }
 
+/// Where a chat went on in the cloud.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Away {
+    pub task: uuid::Uuid,
+    /// The commit both sides have: what is new since then is to come.
+    pub at: String,
+    /// How many of its messages are here already.
+    pub heard: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Mark {
+    away: Away,
+}
+
 #[derive(Debug)]
 pub struct Session {
+    pub away: Option<Away>,
     path: PathBuf,
     file: Option<File>,
     folder: String,
@@ -51,7 +67,7 @@ pub fn asked(m: &ChatMessage) -> Option<&str> {
 
 impl Session {
     pub fn new(root: &Path) -> Self {
-        Session { path: folder(root).join(format!("{}.jsonl", uuid::Uuid::now_v7())), file: None, folder: root.to_string_lossy().into_owned() }
+        Session { away: None, path: folder(root).join(format!("{}.jsonl", uuid::Uuid::now_v7())), file: None, folder: root.to_string_lossy().into_owned() }
     }
 
     /// Adds a message. A chat that can't be written goes on without its file.
@@ -61,10 +77,23 @@ impl Session {
         }
     }
 
+    /// Remembers that the chat went to the cloud, or came back.
+    pub fn mark(&mut self, away: Away) {
+        let line = serde_json::to_vec(&Mark { away: away.clone() }).map_err(Into::into);
+        if let Err(e) = line.and_then(|l| self.line("In the cloud", l)) {
+            tracing::warn!(error = %e, "the chat couldn't be saved");
+        }
+        self.away = Some(away);
+    }
+
     fn write(&mut self, m: &ChatMessage) -> Result<()> {
+        // It begins with what was asked first.
+        self.line(asked(m).unwrap_or("Untitled"), serde_json::to_vec(m)?)
+    }
+
+    fn line(&mut self, title: &str, mut line: Vec<u8>) -> Result<()> {
         if self.file.is_none() {
-            // It begins with what was asked first.
-            let title = asked(m).unwrap_or("Untitled").lines().next().unwrap_or("").chars().take(100).collect();
+            let title = title.lines().next().unwrap_or("").chars().take(100).collect();
             fs::DirBuilder::new().recursive(true).mode(0o700).create(self.path.parent().context("no folder")?)?;
             let new = !self.path.exists();
             let mut f = OpenOptions::new().append(true).create(true).mode(0o600).open(&self.path)?;
@@ -74,7 +103,6 @@ impl Session {
             self.file = Some(f);
         }
         if let Some(f) = &mut self.file {
-            let mut line = serde_json::to_vec(m)?;
             line.push(b'\n');
             f.write_all(&line)?;
         }
@@ -84,10 +112,15 @@ impl Session {
     /// Opens a chat from before.
     pub fn open(root: &Path, path: &Path) -> Result<(Self, Vec<ChatMessage>)> {
         let f = BufReader::new(File::open(path).context("That chat is gone")?);
-        let mut all: Vec<ChatMessage> = Vec::new();
+        let (mut all, mut away): (Vec<ChatMessage>, _) = (Vec::new(), None);
         for line in f.lines().skip(1) {
+            let line = line?;
+            if let Ok(m) = serde_json::from_str::<Mark>(&line) {
+                away = Some(m.away);
+                continue;
+            }
             // Half a line is where a computer stopped.
-            let Ok(m) = serde_json::from_str::<ChatMessage>(&line?) else { continue };
+            let Ok(m) = serde_json::from_str::<ChatMessage>(&line) else { continue };
             // A call that never came back gets its answer here: models refuse
             // a question left open.
             if m.role != "tool" {
@@ -96,7 +129,7 @@ impl Session {
             all.push(m);
         }
         close(&mut all);
-        Ok((Session { path: path.to_path_buf(), file: None, folder: root.to_string_lossy().into_owned() }, all))
+        Ok((Session { away, path: path.to_path_buf(), file: None, folder: root.to_string_lossy().into_owned() }, all))
     }
 }
 

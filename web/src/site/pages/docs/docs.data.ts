@@ -137,6 +137,7 @@ export const ENDPOINTS = [
   { verb: 'POST', cls: 'post', path: '/v1/tasks', what: 'Create a task' },
   { verb: 'GET', cls: 'get', path: '/v1/tasks/{id}', what: 'Get a task' },
   { verb: 'GET', cls: 'get', path: '/v1/tasks/{id}/events', what: 'Stream events' },
+  { verb: 'GET', cls: 'get', path: '/v1/tasks/{id}/work', what: 'Take its changes along' },
   { verb: 'POST', cls: 'post', path: '/v1/tasks/{id}/messages', what: 'Send a follow-up' },
   { verb: 'DELETE', cls: 'del', path: '/v1/tasks/{id}', what: 'Stop and clean up' },
 ] as const
