@@ -100,10 +100,10 @@ export function Keys() {
         <h2>Start a task with a key</h2>
         <div className={s.card}>
           <pre className="mono" style={{ margin: 0, padding: '16px 18px', fontSize: 12.5, lineHeight: 1.7, color: 'var(--soft)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-            {`curl https://api.example.dev/v1/tasks \\
+            {`curl -X POST ${location.origin}/v1/tasks \\
   -H "Authorization: Bearer $LC_API_KEY" \\
-  -d repo=${store.workspace}/kirana-app -d branch=main \\
-  -d prompt="Fix the flaky login test"`}
+  -H "Content-Type: application/json" \\
+  -d '{"repo": "owner/name", "branch": "main", "prompt": "Fix the flaky login test"}'`}
           </pre>
         </div>
         <p className={s.note}>

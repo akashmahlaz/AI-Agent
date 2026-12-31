@@ -152,8 +152,8 @@ export const ERRORS = [
 
 /* Code samples. Colour marks are explained in ./code.tsx. */
 
-export const AUTH_SH = `‹k›export‹/› API_URL=‹s›"https://…"‹/›      ‹c›# from Settings → API keys‹/›
-‹k›export‹/› API_TOKEN=‹s›"tok_live_…"‹/›  ‹c›# keep it secret‹/›`
+export const AUTH_SH = `‹k›export‹/› API_URL=‹s›"https://lovecode.in"‹/›  ‹c›# the base URL‹/›
+‹k›export‹/› API_TOKEN=‹s›"lcp_…"‹/›            ‹c›# from Settings → API keys; keep it secret‹/›`
 
 export const CREATE_CURL = `curl -X POST ‹s›"$API_URL/v1/tasks"‹/› \\
   -H ‹s›"Authorization: Bearer $API_TOKEN"‹/› \\
