@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '@/lib/api'
+import { dropPlan, peekPlan, type PlanIntent } from '@/lib/plan-intent'
 import { Dialog, Seg, Tag } from '@/app/ui-kit'
 import { cancel, checkout, errText, invoicePaid, longDay, payQuery, quote, refresh, setSeats, usd, type Pay, type Quote } from './api'
 
@@ -27,6 +28,8 @@ export function Payment({ ws, team, owner, members, toast }: { ws: string; team:
   const qc = useQueryClient()
   const q = useQuery({ ...payQuery(ws), retry: 1 })
   const [checking, setChecking] = useState(!!returned && returned.paypal !== 'cancelled')
+  // A plan picked on the pricing page: chosen here once, then forgotten.
+  const [intent] = useState(peekPlan)
   const fresh = () => Promise.all([['billing-plan', ws], ['billing', ws], ['billing-summary', ws], ['workspaces'], ['workspace', ws], ['providers']].map((queryKey) => qc.invalidateQueries({ queryKey })))
 
   const once = useRef(false)
@@ -63,6 +66,9 @@ export function Payment({ ws, team, owner, members, toast }: { ws: string; team:
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const p = q.data
+  useEffect(() => {
+    if (p && intent) dropPlan()
+  }, [p, intent])
   if (q.isError && !p)
     return (
       <div className="errbox" role="alert">
@@ -88,7 +94,7 @@ export function Payment({ ws, team, owner, members, toast }: { ws: string; team:
   return (
     <div className="pay">
       <Now p={p} ws={ws} owner={owner} members={members} toast={toast} fresh={fresh} />
-      {!paying && !settled && !giftRuns && (owner ? <Choose p={p} ws={ws} team={team} members={members} toast={toast} fresh={fresh} /> : <p className="hint">Only the workspace’s owner can change its plan.</p>)}
+      {!paying && !settled && !giftRuns && (owner ? <Choose p={p} ws={ws} team={team} members={members} toast={toast} fresh={fresh} intent={team ? null : intent} /> : <p className="hint">Only the workspace’s owner can change its plan.</p>)}
       {p.payments.length > 0 && (
         <div className="card">
           <table className="tbl">
@@ -245,10 +251,10 @@ function Now({ p, ws, owner, members, toast, fresh }: { p: Pay; ws: string; owne
 }
 
 /** Choosing a plan: how often to pay, seats for a team, a coupon, and the price. */
-function Choose({ p, ws, team, members, toast, fresh }: { p: Pay; ws: string; team: boolean; members: number; toast: Toast; fresh: () => Promise<unknown> }) {
+function Choose({ p, ws, team, members, toast, fresh, intent }: { p: Pay; ws: string; team: boolean; members: number; toast: Toast; fresh: () => Promise<unknown>; intent: PlanIntent | null }) {
   const plan = team ? 'team' : 'pro'
   const least = Math.max(1, members)
-  const [period, setPeriod] = useState<'monthly' | 'yearly'>('monthly')
+  const [period, setPeriod] = useState<'monthly' | 'yearly'>(intent?.period ?? 'monthly')
   const [seats, setSeatsText] = useState(String(least))
   const [typed, setTyped] = useState('')
   const [coupon, setCoupon] = useState('')
@@ -256,6 +262,10 @@ function Choose({ p, ws, team, members, toast, fresh }: { p: Pay; ws: string; te
   const [codeErr, setCodeErr] = useState('')
   const [err, setErr] = useState<{ text: string; verify?: boolean } | null>(null)
   const [busy, setBusy] = useState<'code' | 'buy' | null>(null)
+  // Coming from the pricing page, the choice is the first thing in view.
+  useEffect(() => {
+    if (intent) document.getElementById('choose-plan')?.scrollIntoView({ block: 'center' })
+  }, [intent])
   const count = Math.round(Number(seats))
   const seatsOk = !team || (count >= least && count <= 1000)
   const buy = { plan, period, seats: team ? count : undefined, coupon: coupon || undefined }

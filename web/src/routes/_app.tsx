@@ -1,6 +1,7 @@
-import { createFileRoute, Outlet, redirect, useLocation } from '@tanstack/react-router'
+import { createFileRoute, Outlet, redirect, useLocation, useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { getToken } from '@/lib/api'
+import { peekPlan } from '@/lib/plan-intent'
 import { conversationsQuery } from '@/lib/queries'
 import { SidebarContext, type Folded } from '@/lib/sidebar'
 import { Menu } from '@/components/icons'
@@ -45,6 +46,12 @@ function AppLayout() {
   const [folded, setFolded] = useState<Folded | null>(null)
   const { pathname } = useLocation()
   useEffect(() => setDrawer(false), [pathname])
+  // Someone who picked a paid plan on the pricing page lands on checkout
+  // after sign-up and onboarding, not on the app.
+  const navigate = useNavigate()
+  useEffect(() => {
+    if (peekPlan() && pathname !== '/settings') void navigate({ to: '/settings', search: { section: 'billing' }, replace: true })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     try {
       localStorage.setItem('lc-side-collapsed', collapsed ? '1' : '0')

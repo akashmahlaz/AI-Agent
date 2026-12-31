@@ -101,6 +101,11 @@ function PlanCard({ plan, yearly }: { plan: Plan; yearly: boolean }) {
         <Link className={plan.cta.ghost ? 'btn ghost' : 'btn'} to="/workspace/new" search={{ plan: 'trial' }}>
           {plan.cta.label}
         </Link>
+      ) : plan.cta.paid ? (
+        // A paid plan goes through sign-up and on to checkout, never straight in.
+        <Link className={plan.cta.ghost ? 'btn ghost' : 'btn'} to="/signup" search={{ plan: plan.cta.paid, period: yearly ? 'yearly' : 'monthly' }}>
+          {plan.cta.label}
+        </Link>
       ) : (
         <Link className={plan.cta.ghost ? 'btn ghost' : 'btn'} to={plan.cta.to}>
           {plan.cta.label}

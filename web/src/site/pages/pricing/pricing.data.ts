@@ -11,7 +11,7 @@ export type Plan = {
   price: { m: number; y: number } | null
   per?: string[]
   billed: { m: string; y: string }
-  cta: { label: string; to: '/signup' | '/contact' | '/workspace/new'; ghost: boolean; trial?: boolean }
+  cta: { label: string; to: '/signup' | '/contact' | '/workspace/new'; ghost: boolean; trial?: boolean; paid?: 'pro' }
   team: AgentLetter[]
   teamLabel: string
   leadIn?: string
@@ -37,7 +37,7 @@ export const PLANS: readonly Plan[] = [
     price: { m: 24, y: 20 },
     per: ['per month'],
     billed: { m: 'Billed monthly', y: '$240 billed yearly' },
-    cta: { label: 'Start with Pro', to: '/signup', ghost: false },
+    cta: { label: 'Start with Pro', to: '/signup', ghost: false, paid: 'pro' },
     team: ['P', 'C', 'T', 'R'],
     teamLabel: 'Agents included: the full team',
     leadIn: 'Everything in Free, plus',
