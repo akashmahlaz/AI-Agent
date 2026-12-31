@@ -3,8 +3,9 @@ import { useState } from 'react'
 import { NAME } from '@/lib/brand'
 import { Install } from '@/site/love/install'
 import { LoveScreen } from '@/site/love/love-screen'
-import { CHECKED, FITS, ROWS, TOOLS, WORRIES } from './compare.data'
+import { Diff } from './diff'
 import { KEYS, MODES, SESSION } from './terminal.data'
+import { Wall } from './wall'
 import './terminal.css'
 
 /** The page of love, the terminal agent. The command is the headline, and
@@ -37,7 +38,7 @@ export function TerminalPage() {
         <div className="fade" />
       </section>
       <Session />
-      <Worries />
+      <Wall />
       <Modes />
       <section className="wrap two">
         <div>
@@ -73,7 +74,7 @@ export function TerminalPage() {
           ))}
         </dl>
       </section>
-      <Compare />
+      <Diff />
       <section className="wrap last">
         <h2 className="h2">Open a project and type love</h2>
         <Install />
@@ -107,82 +108,6 @@ function Session() {
         <LoveScreen scene={now.scene} take={take} about={now.about} onEnd={() => !alone && i < SESSION.length - 1 && setNow({ i: i + 1, take, alone })} />
         <p className="note">Recorded from love 0.7.0 on a small sample shop. The program, files, tests and commands are real; the model’s replies were written for this demo.</p>
       </div>
-    </section>
-  )
-}
-
-/** What people ask themselves before they let an agent in, asked and answered
-    the way love shows a chat. */
-function Worries() {
-  return (
-    <section className="wrap worries">
-      <h2 className="h2">Go on, ask what you’re worried about</h2>
-      <dl>
-        {WORRIES.map((w) => (
-          <div key={w.q}>
-            <dt>{w.q}</dt>
-            <dd>
-              {w.a}
-              <small>{w.how}</small>
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  )
-}
-
-/** love next to the others, also where it is behind. */
-function Compare() {
-  return (
-    <section className="wrap compare">
-      <h2 className="h2">Next to the others, honestly</h2>
-      <p className="lead">They’re good tools, and in some rows they’re ahead of us. No scores here: we’ll publish those once anyone can run them again.</p>
-      <div className="table" tabIndex={0} role="region" aria-label="love, Claude Code, Codex CLI and opencode compared">
-        <table>
-          <thead>
-            <tr>
-              <td />
-              {TOOLS.map((t) => (
-                <th scope="col" key={t.name}>
-                  {t.name}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {ROWS.map((r) => (
-              <tr key={r.ask}>
-                <th scope="row">{r.ask}</th>
-                {r.is.map((x, i) => (
-                  <td key={TOOLS[i]!.name}>{x}</td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="note">
-        From each maker’s own documentation, read on {CHECKED}:{' '}
-        {TOOLS.filter((t) => t.docs).map((t, i) => (
-          <span key={t.name}>
-            {i > 0 && ', '}
-            <a href={t.docs} target="_blank" rel="noreferrer">
-              {t.name}
-            </a>
-          </span>
-        ))}
-        . Names belong to their owners. Something out of date? <Link to="/contact">Tell us</Link>.
-      </p>
-      <h3>Which one is for you?</h3>
-      <dl className="fits">
-        {FITS.map(([when, pick]) => (
-          <div key={when}>
-            <dt>{when}</dt>
-            <dd>{pick}</dd>
-          </div>
-        ))}
-      </dl>
     </section>
   )
 }
