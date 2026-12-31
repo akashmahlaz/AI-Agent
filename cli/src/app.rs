@@ -613,7 +613,7 @@ impl App {
         // The plan counts only while its models think.
         let used = self.account.as_ref().filter(|_| self.config.first().is_some_and(|c| c.provider == crate::providers::CLOUD));
         let warm = used.is_some_and(|a| a.used() >= 80);
-        let used = used.map(|a| format!(" · {} {}% used", text::plain(&a.plan_name), a.used())).unwrap_or_default();
+        let used = used.map(|a| if a.limited { format!(" · {} {}% used", text::plain(&a.plan_name), a.used()) } else { format!(" · {}", text::plain(&a.plan_name)) }).unwrap_or_default();
         let full = if self.context > 0 { format!(" · {}% context", self.context.min(100)) } else { String::new() };
         let mut add = |s: &str, keep: usize| {
             let w = crate::term::width(s);
@@ -1318,7 +1318,8 @@ impl App {
         let Some(p) = &mut self.pick else { return };
         let Some(item) = p.chosen().cloned() else { return };
         match p.kind {
-            Kind::Provider if !self.config.have.contains_key(&item.id) => {}
+            // lovecode's own go with the sign-in: /logout.
+            Kind::Provider if item.id == crate::providers::CLOUD || !self.config.have.contains_key(&item.id) => {}
             Kind::Provider if p.sure.as_deref() == Some(item.id.as_str()) => self.forget_provider(&item.id),
             Kind::Provider => p.sure = Some(item.id),
             Kind::Chat if !item.id.starts_with("http") => {

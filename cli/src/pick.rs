@@ -58,7 +58,7 @@ const COMMANDS: [(&str, &str); 18] = [
     ("new", "start a new chat"),
     ("sessions", "open a chat from before, here or in the cloud"),
     ("model", "choose the model, and how long it thinks"),
-    ("connect", "add a provider, or take one out"),
+    ("connect", "add a provider, change its API key, or remove it"),
     ("diff", "show what changed"),
     ("undo", "put every file back"),
     ("commit", "commit what changed, with a message if you write one"),
@@ -109,7 +109,7 @@ impl Pick {
         // `/resume` and the like are what others call it.
         let typed = match typed {
             "resume" | "session" | "tasks" | "history" => "sessions",
-            "provider" | "providers" | "key" => "connect",
+            "provider" | "providers" | "key" | "keys" | "apikey" | "api-key" | "disconnect" | "remove" => "connect",
             "clear" => "new",
             "plan" | "limits" | "status" => "usage",
             "cloud" | "handoff" | "phone" => "away",
@@ -189,10 +189,10 @@ impl Pick {
     pub fn help(&self, effort: Effort) -> String {
         match self.kind {
             Kind::Model => format!("‹ {} ›  left and right: how long it thinks", effort.name()),
-            Kind::Provider if self.sure.is_some() => "ctrl+x again takes it out, with its key".into(),
+            Kind::Provider if self.sure.is_some() => "ctrl+x again removes it, with its key".into(),
             Kind::Provider if !self.search.text.is_empty() => "enter opens   esc clears the search".into(),
-            Kind::Provider => "enter opens   ctrl+x takes one out   type to search, or paste a key   esc closes".into(),
-            Kind::Way if self.sure.is_some() => "enter again takes it out, with its key".into(),
+            Kind::Provider => "enter changes the key or removes it   ctrl+x removes   type to search, or paste a key".into(),
+            Kind::Way if self.sure.is_some() => "enter again removes it, with its key".into(),
             Kind::Way => "enter chooses   esc goes back".into(),
             Kind::Chat if self.sure.is_some() => "ctrl+x again deletes this chat".into(),
             // Their own key stands there only for who is signed in.

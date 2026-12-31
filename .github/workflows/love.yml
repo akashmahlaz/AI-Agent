@@ -26,9 +26,10 @@ jobs:
     strategy:
       matrix:
         include:
-          # Each Mac on its own kind: GitHub is often short of the arm64 ones,
-          # and a release waits for all four.
-          - { target: aarch64-apple-darwin, on: macos-15 }
+          # Both Macs are built on Intel: GitHub is so short of the arm64 ones
+          # that a build can wait for one until it is cancelled, and a release
+          # waits for all four. The tests run in the other three.
+          - { target: aarch64-apple-darwin, on: macos-15-intel }
           - { target: x86_64-apple-darwin, on: macos-15-intel }
           - { target: x86_64-unknown-linux-musl, on: ubuntu-24.04 }
           - { target: aarch64-unknown-linux-musl, on: ubuntu-24.04-arm }
@@ -52,12 +53,20 @@ jobs:
       - name: What Linux needs
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -qy musl-tools
-      - run: cargo test --locked
+      - name: Test
+        if: matrix.target != 'aarch64-apple-darwin'
+        run: cargo test --locked
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Does it start
         run: |
-          [ "$(target/${{ matrix.target }}/release/love --version)" = "love $(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" ]
+          if [ "${{ matrix.target }}" = aarch64-apple-darwin ]; then
+            # An Intel Mac can't run it, but a Mac only opens a signed one.
+            [ "$(lipo -archs target/${{ matrix.target }}/release/love)" = arm64 ]
+            codesign --verify target/${{ matrix.target }}/release/love
+          else
+            [ "$(target/${{ matrix.target }}/release/love --version)" = "love $(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" ]
+          fi
           mkdir out && cp target/${{ matrix.target }}/release/love out/love-${{ matrix.target }}
       - uses: actions/upload-artifact@v7
         with:

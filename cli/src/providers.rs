@@ -284,6 +284,10 @@ pub async fn attempt(p: &'static Provider, key: &str, base: &str, anthropic: boo
     if all.is_empty() { Err(Fault::Quiet(none.into())) } else { Ok(all) }
 }
 
+fn yes() -> bool {
+    true
+}
+
 /// The person's lovecode plan, and how much of what it includes is used.
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -293,6 +297,11 @@ pub struct Account {
     pub plan: String,
     pub plan_name: String,
     pub used_percent: f64,
+    /// What this month's use cost, in millionths of a dollar.
+    pub used_micros: i64,
+    /// Whether the plan stops at a limit. Servers from before always did.
+    #[serde(default = "yes")]
+    pub limited: bool,
     /// The day it begins anew. None: it doesn't.
     pub resets_on: Option<String>,
     /// Models that come with a bigger plan.
@@ -307,6 +316,14 @@ pub struct Locked {
 }
 
 impl Account {
+    /// `$0.42`, and for less than a cent that.
+    pub fn spent(&self) -> String {
+        match self.used_micros {
+            1..=9_999 => "Less than $0.01".into(),
+            m => format!("${:.2}", m as f64 / 1e6),
+        }
+    }
+
     pub fn used(&self) -> u8 {
         self.used_percent.clamp(0.0, 100.0) as u8
     }

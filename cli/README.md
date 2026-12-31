@@ -23,13 +23,12 @@ love needs a lovecode account, and a free one is enough. The first start asks
 you to sign in, which brings the models of your plan with no key to paste. Over
 SSH, sign in from another device. Once you are in, `/connect` adds a key of your
 own, OpenRouter through your browser, a key that is already in your shell, or a
-model that runs on this computer with Ollama or LM Studio, and takes one out
-again.
+model that runs on this computer with Ollama or LM Studio. Open one that is
+connected to change its key or remove it; ctrl+x in the list removes it too.
 
-While a lovecode model thinks, the line at the bottom shows your plan and how
-much of what it includes is used; `/usage` shows more. The terminal and the web
-count together, and your own keys don't count. A task at work when the
-allowance ends gets some room to finish. Esc always goes one step back, and a key that doesn't work can
+While a lovecode model thinks, the line at the bottom shows your plan, and
+`/usage` shows what you used this month, in the terminal and on the web
+together. Your own keys don't count. Esc always goes one step back, and a key that doesn't work can
 be put right where you wrote it. On a Mac
 keys rest in the Keychain; elsewhere in `~/.config/lovecode/config.json`,
 which only you can read.

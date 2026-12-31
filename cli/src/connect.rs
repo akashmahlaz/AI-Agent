@@ -106,6 +106,8 @@ impl App {
             .iter()
             .map(|p| {
                 let (group, note) = match (self.config.have.get(p.id), p.found()) {
+                    // Its models come with the plan; there is no key to speak of.
+                    (Some(_), _) if p.how == How::Cloud => ("Connected", "your plan's models, no key".into()),
                     (Some(h), _) if h.tail.is_empty() => ("Connected", h.name.clone()),
                     (Some(h), _) => ("Connected", format!("{}, key ends in {}", h.name, h.tail)),
                     (None, Some((var, _))) => ("Found in your shell", var.to_owned()),
@@ -135,17 +137,21 @@ impl App {
             all.push(("shell", format!("Use {var}"), "it is in your shell already".into()));
         }
         match p.how {
-            How::Key | How::Browser => all.push(("key", if have { "Paste another API key" } else { "Paste an API key" }.into(), format!("made at {}", p.site()))),
+            How::Key | How::Browser => all.push(("key", if have { "Change the API key" } else { "Paste an API key" }.into(), format!("made at {}", p.site()))),
             How::Local if have => all.push(("local", "Look for it again".into(), String::new())),
-            How::Own if have => all.push(("address", "Another address".into(), String::new())),
+            How::Own if have => {
+                all.push(("ownkey", "Change the API key".into(), text::plain(&self.config.base(p))));
+                all.push(("address", "Change the address".into(), "and its key".into()));
+            }
             How::Cloud if have => all.push(("cloud", "Look for new models".into(), String::new())),
             How::Local | How::Own | How::Cloud => {}
         }
         if p.how == How::Browser {
             all.push(("browser", "Sign in with your browser".into(), "makes a key for this computer".into()));
         }
-        if have {
-            all.push(("out", "Disconnect".into(), if p.how == How::Cloud { "you stay signed in" } else { "takes its key away from this computer" }.into()));
+        // lovecode's own models come with the sign-in: /logout ends that.
+        if have && p.how != How::Cloud {
+            all.push(("out", "Remove".into(), "takes it and its key off this computer".into()));
         }
         all.into_iter().map(|(id, name, note)| Item { id: format!("{}\n{id}", p.id), name, note, asks: false, at: None, group: "" }).collect()
     }
@@ -174,7 +180,14 @@ impl App {
                 }
             }
             "local" | "cloud" => self.attempt(p, String::new(), String::new(), false, None, Place::Ways(p)),
-            "address" => self.open(Place::Address),
+            "address" => {
+                self.trying.base = self.config.base(p);
+                self.open(Place::Address);
+            }
+            "ownkey" => {
+                self.trying.base = self.config.base(p);
+                self.open(Place::OwnKey);
+            }
             "browser" => self.browser(p),
             "out" => {
                 let Some(l) = &mut self.pick else { return };
@@ -390,12 +403,22 @@ impl App {
             let why = if p.how == How::Local { format!("{} has no model that can use tools. Try: ollama pull qwen3-coder", p.name) } else { "None of its models can use tools, which work on code needs.".into() };
             return again(self, why);
         };
+        // A new key for one that was here: the model they chose there stays, and
+        // so does whoever thinks now.
+        let had = self.config.have.get(p.id).map(|h| h.model.clone());
+        let best = had.as_ref().and_then(|h| all.iter().find(|m| m.id == *h && m.tools)).unwrap_or(best);
+        let goes_on = self.config.first().filter(|c| had.is_some() && p.how != How::Cloud && c.provider != p.id);
         let choice = Choice { provider: p.id.into(), model: best.id.clone(), name: best.name.clone(), context: best.context };
         let base = if t.base == p.base() || p.how == How::Cloud { "" } else { &t.base };
         let others = self.config.have.keys().any(|k| k != providers::CLOUD);
         match config::connected(p, &t.key, t.shell, base, t.anthropic, all.len(), &choice) {
             Ok(c) => self.config = c,
             Err(e) => return again(self, format!("I couldn't save it: {e:#}")),
+        }
+        if let Some(now) = &goes_on
+            && let Ok(c) = Config::change(|c| c.usual = now.clone())
+        {
+            self.config = c;
         }
         self.models.retain(|m| m.provider != p.id);
         self.models.extend(all);
@@ -405,6 +428,8 @@ impl App {
         if p.how == How::Cloud {
             self.say(&format!("{} thinks now, on your lovecode plan. /model picks another{}.", choice.name, if others { ", yours too" } else { "" }));
             self.ask_account();
+        } else if let Some(now) = goes_on {
+            self.say(&format!("{} is saved. {} goes on; /model picks another.", p.name, text::plain(&now.name)));
         } else {
             self.say(&format!("{} is connected, with {}. /model picks another.", p.name, choice.name));
         }
@@ -423,6 +448,9 @@ impl App {
             self.config = c;
             self.models.retain(|m| m.provider != id);
             self.think();
+            let name = providers::get(id).map_or("It", |p| p.name);
+            let on = self.config.first().map(|c| format!(" {} thinks now.", text::plain(&c.name))).unwrap_or_default();
+            self.space_say(&format!("{name} is removed, and its key with it.{on}"));
         }
         self.connect();
     }
@@ -469,13 +497,21 @@ impl App {
             let from = providers::get(m.provider).map_or("", |p| p.name);
             let size = m.size.map(|s| format!(", {:.0} GB", s as f64 / 1e9)).unwrap_or_default();
             let note = if m.provider == now.provider && m.id == now.model { format!("{from}, now") } else { format!("{from}{size}") };
-            Item { id: format!("{}\n{}", m.provider, m.id), name: m.name.clone(), note, asks: false, at: None, group: "" }
+            let group = providers::get(m.provider).map_or("", |p| if p.how == How::Cloud { "lovecode, no key needed" } else { p.name });
+            Item { id: format!("{}\n{}", m.provider, m.id), name: m.name.clone(), note, asks: false, at: None, group }
         };
-        let mut all: Vec<Item> = self.models.iter().filter(|m| m.tools).map(item).collect();
+        // What the plan brings comes before keys of one's own, each together.
+        let order = |m: &&Model| PROVIDERS.iter().position(|p| p.id == m.provider);
+        let mut of: Vec<&Model> = self.models.iter().filter(|m| m.tools).collect();
+        of.sort_by_key(order);
+        let mut all: Vec<Item> = of.into_iter().map(item).collect();
         let id = format!("{}\n{}", now.provider, now.model);
         match all.iter().position(|i| i.id == id) {
-            Some(i) => all[..=i].rotate_right(1),
-            None if !now.model.is_empty() => all.insert(0, Item { id, name: now.name.clone(), note: "now".into(), asks: false, at: None, group: "" }),
+            Some(i) => {
+                all[..=i].rotate_right(1);
+                all[0].group = "Now";
+            }
+            None if !now.model.is_empty() => all.insert(0, Item { id, name: now.name.clone(), note: "now".into(), asks: false, at: None, group: "Now" }),
             None => {}
         }
         if let Some(p) = &mut self.pick {
@@ -699,6 +735,13 @@ impl App {
 
     fn show_usage(&mut self, a: &Account) {
         const WIDE: usize = 24;
+        if !a.limited {
+            self.space();
+            self.row(format!("  {BOLD}{}{END}{DIM} · {} · {}{END}", text::plain(&a.plan_name), text::plain(&a.workspace), text::plain(&self.config.cloud_user)));
+            self.say(&format!("{} used this month with lovecode's models, in the terminal and on the web together. There is no limit for now.", a.spent()));
+            self.space();
+            return;
+        }
         let used = a.used();
         let full = (usize::from(used) * WIDE).div_ceil(100);
         self.space();
