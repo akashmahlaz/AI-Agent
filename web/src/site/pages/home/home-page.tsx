@@ -3,9 +3,10 @@ import { NAME } from '@/lib/brand'
 import { Features } from './features'
 import { Hero } from './hero'
 import { STACK } from './home.data'
+import { LoveSection } from './love-section'
 import './home.css'
 
-/** The home page: the live app window, the stack row, four feature rows and a closing band. */
+/** The home page: the live app window, the stack row, four feature rows, the terminal and a closing band. */
 export function HomePage() {
   return (
     <main className="pg-home">
@@ -19,10 +20,11 @@ export function HomePage() {
         </div>
       </section>
       <Features />
+      <LoveSection />
       <section className="close" id="close">
         <div className="wrap">
           <h2>Start building with {NAME}</h2>
-          <p>Connect a repository and give your first task to the team.</p>
+          <p>Connect a repository and hand over your first task.</p>
           <Link className="btn" to="/signup">
             Start building
           </Link>

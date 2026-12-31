@@ -38,6 +38,7 @@ export const PAGES: KnownPage[] = [
   page('/forgot', 'Reset password', 'forgot password reset'),
   page('/settings', 'Settings', 'settings providers keys api tokens'),
   page('/chat', 'The app', 'app tasks main window chat'),
+  page('/terminal', 'Terminal', 'terminal love cli command line install shell'),
 ]
 
 export const HOME = PAGES[0]!

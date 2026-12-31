@@ -183,6 +183,3 @@
 .site .pg-dl .term .d{color:#9a9aa6}
 .site .pg-dl .term em{font-style:normal;color:#6fd08c}
 .site .pg-dl .term del{text-decoration:none;color:#ff8b8b}
-.site .pg-dl .cmd{display:flex;align-items:center;gap:10px;margin-top:22px;padding:8px 8px 8px 16px;border:1px solid var(--line);border-radius:16px;background:#fff}
-.site .pg-dl .cmd code{flex:1;min-width:0;font:13px/1.5 var(--mono);overflow-wrap:anywhere}
-.site .pg-dl .cmd .btn{height:38px;padding:0 16px;font-size:14px}

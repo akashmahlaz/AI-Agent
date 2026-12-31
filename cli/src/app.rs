@@ -795,7 +795,11 @@ impl App {
                         let (added, gone) = files.iter().fold((0, 0), |(a, g), c| (a + c.added, g + c.gone));
                         said.push_str(&format!(" · {} file{} {}{DIM}", files.len(), if files.len() == 1 { "" } else { "s" }, counts(added, gone)));
                     }
-                    said.push_str(&format!(" · done {}", crate::now()));
+                    // On a narrow window the time of day is what can go.
+                    let done = format!(" · done {}", crate::now());
+                    if crate::term::width(&said) + crate::term::width(&done) + 4 <= self.term.cols {
+                        said.push_str(&done);
+                    }
                     if !files.is_empty() && self.room() > 80 {
                         said.push_str(" · /diff /undo /commit");
                     }

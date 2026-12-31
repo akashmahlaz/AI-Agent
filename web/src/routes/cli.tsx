@@ -13,7 +13,9 @@ export const Route = createFileRoute('/cli')({
     // The router reads a value of digits as a number.
     state: s.state === undefined ? undefined : String(s.state),
   }),
-  beforeLoad: ({ location }) => {
+  beforeLoad: ({ location, search }) => {
+    // Nobody's terminal asked: whoever typed this address looks for love itself.
+    if (!search.challenge) throw redirect({ to: '/terminal' })
     if (!getToken()) throw redirect({ to: '/login', search: { next: location.href } })
   },
   head: () => ({ meta: [{ title: `Sign in to love · ${NAME}` }] }),

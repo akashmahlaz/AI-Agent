@@ -87,6 +87,9 @@
 .site .site-footer .base{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:56px;padding-top:24px;border-top:1px solid var(--line)}
 .site .site-footer .ok{display:inline-flex;gap:8px;align-items:center}
 .site .site-footer .ok i{width:7px;height:7px;border-radius:50%;background:var(--add)}
+@media(max-width:1020px){.site .site-nav{gap:20px}
+.site:has(> main) .site-nav .menu{gap:16px}
+}
 @media(max-width:900px){.site .site-nav .menu,.site .site-nav .right .ghost{display:none}
 .site .site-nav .burger{display:grid}
 .site .mobile-menu.open{display:grid;position:fixed;inset:68px 0 auto;z-index:19;background:#fff;border-bottom:1px solid var(--line);padding:12px 24px 24px;gap:4px;box-shadow:0 30px 60px -30px #0003}

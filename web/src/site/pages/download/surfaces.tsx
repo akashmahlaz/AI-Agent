@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { NAME } from '@/lib/brand'
+import { Install } from '@/site/love/install'
 import { MAC_POINTS, PHONE_POINTS } from './download.data'
 import { Check } from './icons'
 
@@ -16,16 +17,8 @@ function Points({ items }: { items: readonly React.ReactNode[] }) {
   )
 }
 
-const INSTALL = 'curl -fsSL https://lovecode.in/install.sh | sh'
-
 /** love, the terminal agent: out today, installed with one line. */
 export function TerminalSection() {
-  const [copied, setCopied] = useState(false)
-  const copy = () =>
-    void navigator.clipboard.writeText(INSTALL).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1600)
-    })
   return (
     <section className="sec wrap" id="terminal">
       <div className="surf">
@@ -48,13 +41,18 @@ export function TerminalSection() {
             love, in your terminal
           </h3>
           <p>One small program for macOS and Linux. It works in the folder you open it in, shows every step, and keeps itself up to date.</p>
-          <div className="cmd">
-            <code>{INSTALL}</code>
-            <button type="button" className="btn" onClick={copy}>
-              {copied ? 'Copied' : 'Copy'}
-            </button>
+          <div style={{ marginTop: 22 }}>
+            <Install />
           </div>
-          <Points items={['Bring a model key, or run a model on your own computer', 'Then type love in any project', 'love login brings your cloud tasks along']} />
+          <Points
+            items={[
+              'Type love in any project',
+              'Sign in with your account: a free one is enough',
+              <Link key="more" to="/terminal" style={{ textDecoration: 'underline', textUnderlineOffset: 3 }}>
+                Watch it work
+              </Link>,
+            ]}
+          />
         </div>
       </div>
     </section>

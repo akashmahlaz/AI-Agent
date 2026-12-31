@@ -1,0 +1,62 @@
+/* The page of love. One loud thing, the command as the headline; the rest is
+   quiet. --heart is the colour of love's own prompt. */
+.site main.pg-term{--heart:#e8356d;--dark:#0e0e13}
+.site .pg-term .open{padding:136px 0 72px}
+.site .pg-term h1{display:flex;align-items:center;font:500 clamp(84px,21vw,300px)/.9 var(--mono);letter-spacing:-.05em}
+.site .pg-term h1 svg{height:.62em;width:.31em;margin-right:.22em;fill:none;stroke:var(--heart);stroke-width:2.4}
+.site .pg-term h1 span{overflow:hidden;white-space:nowrap;padding-bottom:.06em;animation:term-type .7s steps(4,jump-none) .5s both}
+.site .pg-term h1 i{width:.4em;height:.8em;margin-left:.1em;background:var(--heart);animation:term-blink 1.1s steps(1) 1.4s 5}
+@keyframes term-type{from{max-width:0}to{max-width:2.4em}}
+@keyframes term-blink{50%{opacity:0}}
+.site .pg-term .say{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px 64px;margin-top:44px;align-items:start}
+.site .pg-term .say .lead{max-width:32em;color:var(--ink)}
+.site .pg-term .needs{margin-top:12px;font-size:14px;color:#4a4b55}
+.site .pg-term .needs a,.site .pg-term .last p a{text-decoration:underline;text-underline-offset:3px}
+
+.site .pg-term .session{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,9fr);gap:36px;align-items:start}
+.site .pg-term .session ol{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.site .pg-term .session li button{display:grid;gap:3px;width:100%;padding:11px 14px;border-radius:12px;text-align:left;transition:background .15s}
+.site .pg-term .session li button:hover{background:#0b0b1008}
+.site .pg-term .session li button[aria-current=true]{background:#0b0b100d}
+.site .pg-term .session li b{font-weight:500;font-size:17px;letter-spacing:-.01em}
+.site .pg-term .session li code{font-size:13px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.site .pg-term .session li code::before{content:"❯ ";color:var(--heart)}
+.site .pg-term .session li span{display:none;font-size:14.5px;line-height:1.5;color:#3a3b44;margin-top:3px}
+.site .pg-term .session li button[aria-current=true] span{display:block}
+.site .pg-term .note{margin-top:14px;font-size:13px;color:var(--soft)}
+
+.site .pg-term .two{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:40px 72px;padding-top:140px;align-items:start}
+.site .pg-term .two .lead{margin-top:18px;max-width:30em}
+.site .pg-term .lead code{white-space:nowrap}
+.site .pg-term .key{margin-top:28px;height:52px;padding:0 22px;border-radius:12px;background:#fff;border:1px solid #0b0b1026;border-bottom-width:4px;font:500 15px var(--mono)}
+.site .pg-term .key:active{border-bottom-width:1px;transform:translateY(3px)}
+.site .pg-term .modes{list-style:none;margin:0;padding:8px;background:var(--dark);border-radius:14px;color:#ececf1}
+.site .pg-term .modes button{display:grid;gap:8px;width:100%;padding:18px 18px 20px;border-radius:9px;text-align:left;transition:background .15s}
+.site .pg-term .modes button:hover{background:#ffffff0a}
+.site .pg-term .modes [data-on] button{background:#ffffff14}
+.site .pg-term .modes code{font-size:15px}
+.site .pg-term .modes span{color:#a9a9b6;font-size:15px;line-height:1.5}
+.site .pg-term .modes [data-on] span{color:#ececf1}
+.site .pg-term .shell{margin:0;padding:26px 28px;background:var(--dark);color:#ececf1;border-radius:14px;font:14.5px/1.7 var(--mono);overflow-x:auto}
+.site .pg-term .shell b{font-weight:500;color:#ff5f87}
+.site .pg-term .shell s{text-decoration:none;color:#a3a3b0}
+.site .pg-term .keys{margin:0;display:grid}
+.site .pg-term .keys div{display:grid;grid-template-columns:116px 1fr;gap:20px;align-items:center;padding:13px 0;border-bottom:1px solid var(--line)}
+.site .pg-term .keys div:first-child{padding-top:0}
+.site .pg-term .keys dd{margin:0;font-size:17px}
+.site .pg-term .keys dt{display:flex}
+.site .pg-term kbd{display:inline-flex;align-items:center;justify-content:center;min-width:38px;height:36px;padding:0 11px;border:1px solid #0b0b1026;border-bottom-width:3px;border-radius:9px;background:#fff;font:500 14px var(--mono)}
+.site .pg-term .last{padding-top:160px;display:grid;justify-items:start;gap:28px}
+.site .pg-term .last .love-install{width:min(100%,560px)}
+.site .pg-term .last p{color:var(--soft);font-size:15px}
+@media(max-width:1000px){.site .pg-term .session{grid-template-columns:minmax(0,1fr)}
+.site .pg-term .two,.site .pg-term .say{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:680px){.site .pg-term .open{padding:112px 0 48px}
+.site .pg-term .two{padding-top:96px}
+.site .pg-term .session{gap:20px}
+.site .pg-term .session li button{padding:9px 12px}
+.site .pg-term .session li button:not([aria-current=true]) code{display:none}
+.site .pg-term .last{padding-top:112px}
+.site .pg-term .shell{padding:20px;font-size:12.5px}
+}
