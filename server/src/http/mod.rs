@@ -49,6 +49,7 @@ pub mod kms;
 mod logs;
 mod meta;
 pub(crate) mod pull_request;
+mod repo_list;
 mod repo_profile;
 pub(crate) mod paypal;
 pub(crate) mod perm;

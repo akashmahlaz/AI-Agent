@@ -7,11 +7,11 @@ import '@/components/chat.css'
 // until the server has workspaces); the tasks and the user are real.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { useMutation, useQueries, useQuery } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useInfiniteQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
 import { api, getUser, signOut } from '@/lib/api'
 import { splitDiff } from '@/lib/diff'
-import { conversationQuery, conversationsQuery, meQuery, runsQuery, type Conversation, type ConversationDetail, type RunLog } from '@/lib/queries'
+import { conversationQuery, conversationsQuery, meQuery, runsQuery, TASKS_AT_ONCE, type Conversation, type ConversationDetail, type RunLog } from '@/lib/queries'
 import { ago } from '@/lib/time'
 import { findPr, type PrInfo } from './reply'
 import { changesQuery, type Changes } from './changes'
@@ -39,7 +39,23 @@ interface Item {
 export function useTaskGroups() {
   // The server sends the list newest first; search filters it in memory,
   // so typing never hits the server.
-  const { data: list = [], isLoading } = useQuery(conversationsQuery)
+  const { data: newest, isLoading } = useQuery(conversationsQuery)
+  // Past what one answer holds, the rest comes a part at a time when asked for.
+  const [from, setFrom] = useState('')
+  const more = useInfiniteQuery({
+    queryKey: [...conversationsQuery.queryKey, 'older', from],
+    queryFn: ({ pageParam }) => api<Conversation[]>(`/agent/conversations?before=${encodeURIComponent(pageParam)}`),
+    initialPageParam: from,
+    getNextPageParam: (last) => (last.length < TASKS_AT_ONCE ? undefined : last.at(-1)?.updatedAt),
+    enabled: !!from,
+  })
+  const older = more.data?.pages
+  const list = useMemo(() => {
+    const seen = new Set<string>()
+    return [...(newest ?? []), ...(older ?? []).flat()].filter((c) => !seen.has(c._id) && seen.add(c._id))
+  }, [newest, older])
+  const end = newest && newest.length >= TASKS_AT_ONCE ? newest.at(-1)?.updatedAt : undefined
+  const showOlder = !end || (from && !more.hasNextPage && !more.isFetching) ? undefined : () => (from ? void more.fetchNextPage() : setFrom(end))
   // Which tasks have a run going. Polled only while one does.
   const { data: runs } = useQuery({
     ...runsQuery,
@@ -112,7 +128,7 @@ export function useTaskGroups() {
       { label: 'Earlier', kind: 'earlier' as const, items: g.earlier },
     ].filter((x) => x.items.length > 0)
   }, [list, latestRun, details, changes])
-  return { groups, isLoading }
+  return { groups, isLoading, showOlder, loadingOlder: more.isFetching }
 }
 
 export function Sidebar({ onClose, onCollapse }: { onClose: () => void; onCollapse?: () => void }) {
@@ -128,7 +144,7 @@ export function Sidebar({ onClose, onCollapse }: { onClose: () => void; onCollap
   // A personal workspace: its plan, as the server has it.
   const planLine = ws ? `${ws.plan ? ws.plan[0]!.toUpperCase() + ws.plan.slice(1) : 'Free'} plan` : ''
 
-  const { groups, isLoading } = useTaskGroups()
+  const { groups, isLoading, showOlder, loadingOlder } = useTaskGroups()
   const { data: me } = useQuery(meQuery)
   const admin = me?.role === 'admin'
 
@@ -217,6 +233,11 @@ export function Sidebar({ onClose, onCollapse }: { onClose: () => void; onCollap
             )}
           </div>
         ))}
+        {showOlder && (
+          <button type="button" className="tmore" disabled={loadingOlder} onClick={showOlder}>
+            {loadingOlder ? 'Loading older tasks' : 'Show older tasks'}
+          </button>
+        )}
       </nav>
       {me?.email_verified === false && (
         <Link to="/verify" className="tmore">

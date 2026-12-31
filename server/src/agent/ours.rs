@@ -235,6 +235,44 @@ static SPENT: LazyLock<DashMap<Uuid, (Instant, i64)>> = LazyLock::new(DashMap::n
 /// Providers that just failed, and until when they are asked last.
 static RESTS: LazyLock<DashMap<Uuid, Instant>> = LazyLock::new(DashMap::new);
 
+/// How fast one way answers, from the last week's real requests.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Speed {
+    /// Until the first word, in milliseconds.
+    pub first_ms: i64,
+    /// Words after that, in tokens a second.
+    pub per_second: Option<i64>,
+}
+
+static SPEEDS: LazyLock<DashMap<Uuid, Speed>> = LazyLock::new(DashMap::new);
+
+/// None: too few requests lately to say.
+pub fn speed(way: Uuid) -> Option<Speed> {
+    SPEEDS.get(&way).map(|s| *s)
+}
+
+/// The middle of the last 200 answers of each way: one slow one says little,
+/// and fewer than five say nothing.
+pub async fn load_speeds(db: &PgPool) -> Result<()> {
+    let rows: Vec<(Uuid, f64, Option<f64>)> = sqlx::query_as(
+        "select m.id, s.first, s.rate from platform_models m cross join lateral (
+            select count(*) as n, percentile_cont(0.5) within group (order by r.ttft_ms) as first,
+                   percentile_cont(0.5) within group (order by r.completion_tokens * 1000.0 / (r.latency_ms - r.ttft_ms)) filter (where r.completion_tokens >= 20 and r.latency_ms - r.ttft_ms >= 100) as rate
+              from (select ttft_ms, latency_ms, completion_tokens from provider_requests
+                     where platform_model = m.id and status = 200 and ttft_ms is not null and created_at > now() - interval '7 days'
+                     order by created_at desc limit 200) r
+         ) s where m.enabled and m.listed and s.n >= 5",
+    )
+    .fetch_all(db)
+    .await?;
+    let now: HashMap<Uuid, Speed> = rows.into_iter().map(|(id, f, r)| (id, Speed { first_ms: f.round() as i64, per_second: r.map(|r| r.round() as i64).filter(|r| *r > 0) })).collect();
+    SPEEDS.retain(|id, _| now.contains_key(id));
+    for (id, s) in now {
+        SPEEDS.insert(id, s);
+    }
+    Ok(())
+}
+
 /// Reads the models again: at startup, after a change, and every half minute
 /// (another server may have changed them).
 pub async fn load(db: &PgPool) -> Result<()> {
@@ -295,9 +333,15 @@ pub async fn load(db: &PgPool) -> Result<()> {
 
 pub fn spawn_jobs(db: PgPool) {
     tokio::spawn(async move {
-        loop {
+        for turn in 0u64.. {
             if let Err(e) = load(&db).await {
                 tracing::warn!("could not read lovecode's models: {e:#}");
+            }
+            // Every five minutes: a speed doesn't change by the second.
+            if turn % 10 == 0 {
+                if let Err(e) = load_speeds(&db).await {
+                    tracing::warn!("could not read how fast models answer: {e:#}");
+                }
             }
             tokio::time::sleep(Duration::from_secs(30)).await;
         }

@@ -114,11 +114,11 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
     let rules: Value = sqlx::query_scalar("select rules from workspaces where id = $1").bind(m.workspace_id).fetch_one(db).await?;
     let allowed = perm::allowed_repos(&state, &m).await?;
     // What the GitHub App can see but the workspace hasn't connected.
-    let (seen, gh_error) = match super::github_app::repos(&state, auth.user_id).await {
-        Ok(v) => (v["repos"].as_array().cloned().unwrap_or_default(), false),
-        Err(_) => (Vec::new(), true),
+    let (seen, gh_error) = match super::repo_list::of(&state, auth.user_id, false).await {
+        Ok((l, _)) => (l, false),
+        Err(_) => (Default::default(), true),
     };
-    let gh_of = |r: &str| seen.iter().find(|g| g["full_name"].as_str().is_some_and(|f| f.eq_ignore_ascii_case(r)));
+    let gh_of = |r: &str| seen.repos.iter().find(|g| g.full_name.eq_ignore_ascii_case(r));
     let my_groups: Vec<String> = sqlx::query_scalar("select g.name from group_members gm join groups g on g.id = gm.group_id where gm.user_id = $1 and g.workspace_id = $2 order by g.name")
         .bind(auth.user_id)
         .bind(m.workspace_id)
@@ -138,7 +138,7 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
             json!({
                 "repo": r, "name": r.rsplit('/').next().unwrap_or(r),
                 "groups": groups.iter().filter(|g| g.get::<String, _>("repo") == *r).map(|g| json!({ "id": g.get::<Uuid, _>("id"), "n": g.get::<String, _>("name"), "c": g.get::<String, _>("colour"), "lead": g.get::<Option<String>, _>("lead") })).collect::<Vec<_>>(),
-                "lang": gh_of(r).and_then(|g| g["language"].as_str()), "d": gh_of(r).and_then(|g| g["description"].as_str()),
+                "lang": gh_of(r).and_then(|g| g.language.as_deref()), "d": gh_of(r).and_then(|g| g.description.as_deref()),
                 "env": match e.map(|e| e.get::<String, _>("status")) { Some(s) if s == "ok" || s == "fail" => s, _ => "none".to_owned() },
                 "envAt": e.and_then(|e| e.get::<Option<chrono::DateTime<chrono::Utc>>, _>("at")),
                 "envHost": e.and_then(|e| e.get::<Option<String>, _>("host")),
@@ -152,10 +152,11 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
         })
         .collect();
     let not_connected: Vec<Value> = seen
+        .repos
         .iter()
-        .filter(|g| g["full_name"].as_str().is_some_and(|f| !repos.contains(&f.to_ascii_lowercase())))
+        .filter(|g| !repos.contains(&g.full_name.to_ascii_lowercase()))
         .take(100)
-        .map(|g| json!({ "repo": g["full_name"], "name": g["name"], "d": g["description"], "lang": g["language"], "archived": g["archived"].as_bool().unwrap_or(false) }))
+        .map(|g| json!({ "repo": g.full_name, "name": g.name, "d": g.description, "lang": g.language, "archived": g.archived }))
         .collect();
     let gh = super::github_app::status(&state, auth.user_id).await.unwrap_or(json!({}));
     Ok(Json(json!({

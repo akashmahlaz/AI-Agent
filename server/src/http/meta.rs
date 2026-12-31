@@ -85,7 +85,7 @@ pub async fn connect(
     if token.is_empty() {
         return Err(AppError::BadRequest("token is required".into()));
     }
-    let client = reqwest::Client::new();
+    let client = super::github_app::http();
     let me = meta_fetch(&client, token, "/me?fields=id,name").await?;
 
     tracing::info!(user_id = %user_id, meta_user = ?me.get("id"), "meta_connect_success");
@@ -125,7 +125,7 @@ pub async fn status(
     let Some(token) = resolve_meta_token(&state, user_id).await? else {
         return Ok(Json(json!({ "connected": false })));
     };
-    let client = reqwest::Client::new();
+    let client = super::github_app::http();
     let me = match meta_fetch(&client, &token, "/me?fields=id,name").await {
         Ok(value) => value,
         Err(err) => {
@@ -172,7 +172,7 @@ pub async fn campaigns(
         "/{}/campaigns?fields=id,name,objective,status,daily_budget,lifetime_budget,created_time,updated_time&limit={}",
         query.ad_account_id, limit
     );
-    let value = meta_fetch(&reqwest::Client::new(), &token, &path).await?;
+    let value = meta_fetch(super::github_app::http(), &token, &path).await?;
     Ok(Json(json!({ "campaigns": value.get("data").cloned().unwrap_or_else(|| json!([])) })))
 }
 
@@ -198,7 +198,7 @@ pub async fn insights(
         "/{}/insights?fields=impressions,clicks,spend,cpc,cpm,ctr,reach&date_preset={}",
         query.campaign_id, preset
     );
-    let value = meta_fetch(&reqwest::Client::new(), &token, &path).await?;
+    let value = meta_fetch(super::github_app::http(), &token, &path).await?;
     Ok(Json(json!({ "insights": value.get("data").cloned().unwrap_or_else(|| json!([])) })))
 }
 
@@ -224,7 +224,7 @@ pub async fn campaign_action(
         _ => return Err(AppError::BadRequest("action must be pause or resume".into())),
     };
     let url = format!("{GRAPH_API}/{}", payload.campaign_id);
-    let res = reqwest::Client::new()
+    let res = super::github_app::http()
         .post(url)
         .form(&[("status", status), ("access_token", token.as_str())])
         .send()

@@ -300,6 +300,30 @@
 .lcw :is(button, a).opt:hover:not(:where(.kit *)), .lcw .opt.kb:not(:where(.kit *)) { background: var(--hover); }
 .lcw .opt small:not(:where(.kit *)) { color: var(--faint); margin-left: auto; font-size: 12px; flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lcw .opt .ck:not(:where(.kit *)) { margin-left: auto; color: var(--ink); }
+.lcw .pop.wide:not(:where(.kit *)) { width: min(360px, calc(100vw - 40px)); display: flex; flex-direction: column; max-height: var(--room); overflow-y: auto; }
+.lcw .crow .pop:not(:where(.kit *)) { translate: var(--shift, 0); }
+.lcw .pop.wide > :not(.list):not(:where(.kit *)) { flex: none; }
+.lcw .pop.wide .list:not(:where(.kit *)) { flex: 0 1 auto; min-height: 72px; max-height: 360px; overscroll-behavior: contain; }
+.lcw .pop.below:not(:where(.kit *)) { bottom: auto; top: calc(100% + 8px); }
+.lcw .pop .lab.both:not(:where(.kit *)) { display: flex; justify-content: space-between; gap: 10px; }
+/* two lines: what it is, and the facts to choose by */
+.lcw .opt.two:not(:where(.kit *)) { padding: 6px 10px; }
+.lcw .opt .tw:not(:where(.kit *)) { flex: 1; min-width: 0; line-height: 1.35; }
+.lcw .opt .tw > span:not(:where(.kit *)) { display: block; overflow: hidden; text-overflow: ellipsis; }
+.lcw .opt .tw > span > i:not(:where(.kit *)) { font-style: normal; color: var(--faint); }
+.lcw .opt .tw > small:not(:where(.kit *)) { display: block; margin: 0; max-width: none; font-size: 11.5px; }
+.lcw .opt .tw > small > span + span:not(:where(.kit *)), .lcw .opt .tw > small > .lang ~ span:not(:where(.kit *)) { margin-left: 10px; }
+.lcw .opt .lang:not(:where(.kit *)) { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; }
+.lcw .opt em:not(:where(.kit *)) { font-style: normal; flex: none; text-align: right; font-size: 11.5px; line-height: 1.35; color: var(--soft); font-variant-numeric: tabular-nums; }
+.lcw .opt em small:not(:where(.kit *)) { display: block; max-width: none; font-size: 11.5px; }
+.lcw .opt u:not(:where(.kit *)) { text-decoration: none; margin-left: 7px; padding: 1px 6px; border-radius: 6px; font-size: 11px; background: var(--chip); color: var(--soft); }
+.lcw .pop .seen:not(:where(.kit *)) { display: flex; gap: 2px; padding: 2px 4px 4px; }
+.lcw .pop .seen button:not(:where(.kit *)) { padding: 4px 9px; border-radius: 7px; font-size: 12px; color: var(--soft); }
+.lcw .pop .seen button small:not(:where(.kit *)) { color: var(--faint); font-size: 11px; }
+.lcw .pop .seen button:hover:not(:where(.kit *)) { background: var(--hover); }
+.lcw .pop .seen button[aria-checked=true]:not(:where(.kit *)) { background: var(--sel); color: var(--ink); }
+.lcw .pop .again:not(:where(.kit *)) { color: var(--blue); }
+.lcw .opt:focus-visible:not(:where(.kit *)) { outline-offset: -2px; background: var(--hover); }
 .lcw .opt.create:not(:where(.kit *)) { color: var(--blue); }
 .lcw .opt.create b:not(:where(.kit *)) { font-weight: 500; font-size: 12.5px; }
 .lcw .opt.mono:not(:where(.kit *)) { font-size: 12.5px; }
@@ -402,7 +426,7 @@
 /* The task's name stays readable: the side buttons give up their words first. */
 @container (max-width: 860px) { .lcw .top .review .lbl:not(:where(.kit *)), .lcw .top .code .lbl:not(:where(.kit *)) { display: none; } }
 @container (max-width: 760px) { .lcw .chip.effort .ef:not(:where(.kit *)) { display: none; } }
-@container (max-width: 520px) { .lcw .top:not(:where(.kit *)) { gap: 7px; } .lcw .top .title:not(:where(.kit *)) { min-width: 84px; } .lcw .top .spare:not(:where(.kit *)) { display: none; } .lcw .chip.effort:not(:where(.kit *)) { display: none; } .lcw .review .lbl:not(:where(.kit *)), .lcw .save .lbl:not(:where(.kit *)) { display: none; } }
+@container (max-width: 520px) { .lcw .top:not(:where(.kit *)) { gap: 7px; } .lcw .top .title:not(:where(.kit *)) { min-width: 84px; } .lcw .top .spare:not(:where(.kit *)) { display: none; } .lcw .review .lbl:not(:where(.kit *)), .lcw .save .lbl:not(:where(.kit *)) { display: none; } .lcw .crow:not(:where(.kit *)) { flex-wrap: wrap; } .lcw .crow .sp:not(:where(.kit *)) { flex: 0 0 100%; height: 0; } .lcw .crow .sp + .cw:not(:where(.kit *)) { margin-right: auto; } .lcw .crow .chip.effort > span:first-child:not(:where(.kit *)) { max-width: 92px; overflow: hidden; text-overflow: ellipsis; } .lcw .crow .chip.design .dl:not(:where(.kit *)) { display: none; } }
 /* The edge that is dragged (components/grip.tsx). */
 .lcw .side:not(:where(.kit *)) { position: relative; }
 /* The handle lies over the edge, a little outside. */
@@ -441,7 +465,7 @@
   .lcw .thread:not(:where(.kit *)), .lcw .after:not(:where(.kit *)) { padding: 0 16px; }
   .lcw .dock:not(:where(.kit *)) { padding: 0 12px 12px; }
   .lcw .u:not(:where(.kit *)) { max-width: 88%; }
-  .lcw .pop:not(:where(.kit *)) { width: min(300px, calc(100vw - 40px)); }
+  .lcw .pop:not(.wide):not(:where(.kit *)) { width: min(300px, calc(100vw - 40px)); }
 }
 @media (prefers-reduced-motion: reduce) { .lcw *:not(:where(.kit *)), .lcw *:not(:where(.kit *))::before, .lcw *:not(:where(.kit *))::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
 .lcw .tmore:not(:where(.kit *)) { display: block; margin: 2px 8px 6px 32px; font-size: 12px; line-height: 1.4; color: var(--faint); }

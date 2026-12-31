@@ -25,3 +25,9 @@ export async function finishGitHub(hash: string): Promise<string> {
   const r = await post<{ back?: string; install?: string }>('/integrations/github/finish', { code: q.get('code') ?? '', state, installation: q.get('installation') ?? '' })
   return r.install ?? r.back ?? '/chat'
 }
+
+/** GitHub's page for what the app may reach. Coming back from it, the list is read again. */
+export function chooseRepos(url: string) {
+  window.open(url, '_blank', 'noopener')
+  window.addEventListener('focus', () => void import('./queries').then((q) => q.readReposAgain()), { once: true })
+}

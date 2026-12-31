@@ -661,6 +661,17 @@ async fn one_model_from_two_providers_shows_once_and_moves_on() {
     gateway::record(&caller, &t, 200, std::time::Duration::ZERO, Some((1_000_000, 0)), None).await;
     let r: (i64, Option<Uuid>) = sqlx::query_as("select cost_micros, platform_model from provider_requests where workspace_id = $1 and status = 200").bind(p.ws).fetch_one(&st.db).await.unwrap();
     assert_eq!(r, (2_000_000, Some(made[1].1.parse().unwrap())));
+    // Each shows its price, and how fast it answers once there is enough to say.
+    let way = |v: &Value, n: usize| v["providers"][n].clone();
+    assert_eq!((way(&shown[0], 0)["priceIn"].as_i64(), way(&shown[0], 1)["firstMs"].as_i64()), (Some(1_000_000), None));
+    for n in 1..=5i64 {
+        sqlx::query("insert into provider_requests (id, provider, status, latency_ms, ttft_ms, completion_tokens, platform_model) values ($1, 'lovecode', 200, $2, $3, 100, $4)")
+            .bind(Uuid::now_v7()).bind((n * 100 + 2000) as i32).bind((n * 100) as i32).bind(made[1].1.parse::<Uuid>().unwrap()).execute(&st.db).await.unwrap();
+    }
+    ours::load_speeds(&st.db).await.unwrap();
+    let fast = list().await;
+    assert_eq!((way(&fast[0], 1)["firstMs"].as_i64(), way(&fast[0], 1)["perSecond"].as_i64()), (Some(300), Some(50)));
+    assert!(way(&fast[0], 0)["firstMs"].is_null());
     // An admin puts the other one first.
     assert_eq!(ask(&st, &boss.token, "PUT", &format!("/platform/models/{}/first", made[1].1), json!({ "on": true })).await.0, StatusCode::OK);
     assert_eq!(names(&list().await[0]), ["Solid", "Cheap"]);

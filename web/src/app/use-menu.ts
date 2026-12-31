@@ -15,7 +15,18 @@ export function useMenu() {
   }, [open])
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (e.key !== 'Escape' || !open) return
+      if (!open) return
+      // Up and down go through the choices, from the search field too.
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const all = [...(ref.current?.querySelectorAll<HTMLElement>('.pop input, .pop .opt:not(:disabled)') ?? [])]
+        if (all.length === 0) return
+        e.preventDefault()
+        const at = all.indexOf(document.activeElement as HTMLElement)
+        const to = at < 0 ? 0 : (at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length
+        all[to]?.focus()
+        return
+      }
+      if (e.key !== 'Escape') return
       e.preventDefault()
       setOpen(false)
     },

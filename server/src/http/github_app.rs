@@ -254,94 +254,12 @@ pub async fn status_in(db: &PgPool, user_id: Uuid) -> AppResult<Value> {
     Ok(json!({ "connected": legacy > 0, "app": configured }))
 }
 
-/// The repositories the user can work on: the ones the app is installed on,
-/// or, for an older token, the user's own.
-pub async fn repos(state: &AppState, user_id: Uuid) -> AppResult<Value> {
-    if let (Some(cfg), Some((installation, _))) = (app_config(), linked_installation(&state.db, user_id).await?) {
-        let token = installation_token(cfg, installation).await?;
-        let mut out = Vec::new();
-        let mut selection = Value::Null;
-        for page in 1..=5 {
-            let v: Value = http()
-                .get(format!("{API}/installation/repositories?per_page=100&page={page}"))
-                .header(header::ACCEPT, "application/vnd.github+json")
-                .bearer_auth(&token)
-                .send()
-                .await
-                .and_then(|r| r.error_for_status())
-                .map_err(|e| AppError::ServiceUnavailable(format!("github repos: {e}")))?
-                .json()
-                .await
-                .map_err(|e| AppError::ServiceUnavailable(format!("github repos: {e}")))?;
-            if let Some(sel) = v.get("repository_selection") {
-                selection = sel.clone();
-            }
-            let batch = v.get("repositories").and_then(Value::as_array).cloned().unwrap_or_default();
-            let done = batch.len() < 100;
-            out.extend(batch.into_iter().map(|r| {
-                json!({
-                    "full_name": r.get("full_name"),
-                    "private": r.get("private"),
-                    "default_branch": r.get("default_branch"),
-                    "updated_at": r.get("updated_at"),
-                    "pushed_at": r.get("pushed_at"),
-                    "language": r.get("language"),
-                    "description": r.get("description"),
-                })
-            }));
-            if done {
-                break;
-            }
-        }
-        // "all" or "selected": what the person chose on GitHub's install page.
-        return Ok(json!({ "repos": out, "repositorySelection": selection }));
+/// The installation of the app the person linked, if the app is set up.
+pub(crate) async fn installation_of(db: &PgPool, user_id: Uuid) -> AppResult<Option<i64>> {
+    if app_config().is_none() {
+        return Ok(None);
     }
-    let Some(token) = token_for_user(state, user_id).await? else {
-        return Ok(json!({ "repos": [] }));
-    };
-    crate::agent::github::list_repos(http(), &token, None, 100)
-        .await
-        .map_err(|e| AppError::ServiceUnavailable(format!("github repos: {e}")))
-}
-
-/// The branches of one repository the user's installation can reach, with
-/// its default branch, for the branch picker.
-pub async fn branches(state: &AppState, user_id: Uuid, repo: &str) -> AppResult<Value> {
-    let Some(token) = token_for_user(state, user_id).await? else {
-        return Err(AppError::BadRequest("GitHub is not connected".into()));
-    };
-    let get = |url: String| {
-        let token = token.clone();
-        async move {
-            http()
-                .get(url)
-                .header(header::ACCEPT, "application/vnd.github+json")
-                .bearer_auth(&token)
-                .send()
-                .await
-                .and_then(|r| r.error_for_status())
-                .map_err(|e| AppError::ServiceUnavailable(format!("github branches: {e}")))?
-                .json::<Value>()
-                .await
-                .map_err(|e| AppError::ServiceUnavailable(format!("github branches: {e}")))
-        }
-    };
-    let info = get(format!("{API}/repos/{repo}")).await?;
-    let default = info.get("default_branch").and_then(Value::as_str).unwrap_or("main").to_owned();
-    let mut names = Vec::new();
-    for page in 1..=3 {
-        let batch = get(format!("{API}/repos/{repo}/branches?per_page=100&page={page}")).await?;
-        let batch = batch.as_array().cloned().unwrap_or_default();
-        let done = batch.len() < 100;
-        names.extend(batch.iter().filter_map(|b| b.get("name").and_then(Value::as_str).map(str::to_owned)));
-        if done {
-            break;
-        }
-    }
-    // Default branch first, then the rest as GitHub lists them.
-    names.retain(|n| n != &default);
-    names.insert(0, default.clone());
-    Ok(json!({ "default": default, "branches": names }))
+    Ok(linked_installation(db, user_id).await?.map(|(id, _)| id))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -631,6 +549,7 @@ async fn link(state: &AppState, headers: &HeaderMap, user_id: Uuid, got: &Exchan
     .await?;
     super::audit::write(&mut *tx, super::audit::Audit::person(user_id, "integration.github_connected").target_named("integration", "github").after(json!({ "installation": installation, "login": login })).req(headers)).await?;
     tx.commit().await?;
+    super::repo_list::forget(user_id);
     super::run_states::github_back(state, user_id).await;
     Ok(Some(login))
 }
@@ -646,7 +565,11 @@ pub(crate) async fn may_create(db: &PgPool, user_id: Uuid) -> bool {
 /// when it has expired: (installation, token). None: they linked before
 /// tokens were kept, or the refresh was refused; they connect again.
 pub(crate) async fn user_token_in(db: &PgPool, user_id: Uuid) -> AppResult<Option<(i64, String)>> {
+    // A refresh token works once: two at the same time would lose the link.
+    static ONE: std::sync::LazyLock<dashmap::DashMap<Uuid, std::sync::Arc<tokio::sync::Mutex<()>>>> = std::sync::LazyLock::new(Default::default);
     let Some(cfg) = app_config() else { return Ok(None) };
+    let lock = ONE.entry(user_id).or_default().clone();
+    let _one = lock.lock().await;
     let row = sqlx::query("select id, provider_account_id, access_token_ciphertext, refresh_token_ciphertext, expires_at from oauth_accounts where user_id = $1 and provider = 'github_app' order by updated_at desc limit 1")
         .bind(user_id)
         .fetch_optional(db)

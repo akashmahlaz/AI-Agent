@@ -505,6 +505,13 @@ pub fn repo_in(allowed: &Option<Vec<String>>, repo: &str) -> bool {
 
 /// The agent may open `repo` for this person in this workspace.
 pub async fn repo_allowed(state: &AppState, m: &Member, repo: &str) -> AppResult<()> {
+    if m.kind == Kind::Personal {
+        // Nobody else decides here, so it is what their GitHub account opens.
+        return match super::repo_list::may_open(state, m.user_id, repo).await? {
+            true => Ok(()),
+            false => Err(AppError::Forbidden(format!("your GitHub account can't open {repo}"))),
+        };
+    }
     if repo_in(&allowed_repos(state, m).await?, repo) {
         Ok(())
     } else {

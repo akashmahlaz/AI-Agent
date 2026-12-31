@@ -118,6 +118,9 @@ pub struct ListQuery {
     /// Search the titles and repositories.
     #[serde(default)]
     pub q: Option<String>,
+    /// The ones last changed before this: the next part of a long list.
+    #[serde(default)]
+    pub before: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize)]
@@ -165,6 +168,7 @@ pub async fn list_conversations(
              where workspace_id = $1 and user_id = $2 and ($3::text is null or channel = $3)
                and ($4::text is null or title ilike $4 or repo ilike $4
                     or exists (select 1 from messages m where m.conversation_id = conversations.id and m.content ilike $4))
+               and ($5::timestamptz is null or updated_at < $5)
              order by updated_at desc
              limit 200",
     )
@@ -172,6 +176,7 @@ pub async fn list_conversations(
     .bind(auth.user_id)
     .bind(channel)
     .bind(query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()).map(|q| format!("%{}%", q.replace(['%', '_'], ""))))
+    .bind(query.before)
     .fetch_all(&state.db)
     .await?;
     let out = rows

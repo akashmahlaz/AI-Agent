@@ -1,4 +1,5 @@
 import { api } from './api'
+import { queryClient } from './query'
 import type { Post } from '@/site/pages/blog/blog.data'
 import type { Role } from '@/site/pages/careers/careers.data'
 
@@ -52,6 +53,9 @@ export const conversationsQuery = {
   queryFn: () => api<Conversation[]>('/agent/conversations'),
 }
 
+/** How many tasks the server sends at once. */
+export const TASKS_AT_ONCE = 200
+
 export const conversationQuery = (id: string) => ({
   queryKey: ['conversation', id] as const,
   queryFn: () => api<ConversationDetail>(`/agent/conversations/${id}`),
@@ -73,7 +77,16 @@ export interface OurModel {
   minPlan: 'free' | 'pro' | 'team'
   locked: boolean
   /** Everyone who has it, the first to be asked first. */
-  providers?: { id: string; name: string }[]
+  providers?: {
+    id: string
+    name: string
+    /** Millionths of a dollar for a million tokens; null when nobody says. */
+    priceIn?: number | null
+    priceOut?: number | null
+    /** What its last requests here took: to the first word, and tokens a second after it. */
+    firstMs?: number | null
+    perSecond?: number | null
+  }[]
 }
 
 /** A model's id without the provider picked for it. */
@@ -100,14 +113,32 @@ export interface GithubRepo {
   pushed_at?: string | null
   updated_at?: string | null
   description?: string | null
+  archived?: boolean
+  /** The person's tasks on it, and when they or anyone pushing last touched it. */
+  tasks?: number
+  active_at?: string | null
 }
 
 export const githubReposQuery = {
   queryKey: ['github-repos'] as const,
   // repositorySelection: what was chosen on GitHub's install page ("all" or "selected").
-  queryFn: () => api<{ repos: GithubRepo[]; repositorySelection?: 'all' | 'selected' | null }>('/integrations/github/repos'),
+  queryFn: () => api<GithubRepos>('/integrations/github/repos'),
   staleTime: 5 * 60_000,
+  gcTime: 60 * 60_000,
 }
+interface GithubRepos {
+  repos: GithubRepo[]
+  repositorySelection?: 'all' | 'selected' | null
+  /** This is the list from before; a newer one is on its way. */
+  refreshing?: boolean
+}
+
+/** What the app may reach changed on GitHub: past the list the server keeps. */
+export const readReposAgain = () =>
+  api<GithubRepos>('/integrations/github/repos?fresh=1').then(
+    (d) => queryClient.setQueryData(githubReposQuery.queryKey, d),
+    () => undefined,
+  )
 
 export interface Me {
   id: string

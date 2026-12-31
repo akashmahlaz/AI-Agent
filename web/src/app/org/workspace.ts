@@ -26,6 +26,8 @@ export function useWorkspace() {
         qc.invalidateQueries({ queryKey: ['conversations'] }),
         qc.invalidateQueries({ queryKey: ['runs'] }),
         qc.invalidateQueries({ queryKey: ['github-repos'] }),
+        // The plan, and with it the models, are the workspace's.
+        qc.invalidateQueries({ queryKey: ['providers'] }),
         qc.invalidateQueries({ queryKey: ['enterprise'] }),
       ])
     },

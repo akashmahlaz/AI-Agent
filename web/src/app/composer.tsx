@@ -267,6 +267,7 @@ export function Composer(props: ComposerProps) {
           type="button"
           className={designOn ? 'chip design on' : 'chip design'}
           aria-pressed={designOn}
+          aria-label="Design"
           title={dm ? 'Design mode is open: messages go to the designer' : 'Design: draw screens on a canvas before any code'}
           onClick={() => {
             if (props.onDesignMode) return props.onDesignMode()
@@ -276,7 +277,7 @@ export function Composer(props: ComposerProps) {
           }}
         >
           <Ic.Palette s={14} />
-          Design
+          <span className="dl">Design</span>
         </button>
         {!dm && design.on && !!props.designs?.length && (
           <label className="chip dsel" title="Draw new options, or change a design you have">

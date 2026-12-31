@@ -1,3 +1,4 @@
+import { chooseRepos } from '@/lib/github'
 import '@/app/ui-kit/kit.css'
 import './repos.css'
 import { Link } from '@tanstack/react-router'
@@ -180,7 +181,7 @@ export function ReposFrame({ home, children }: { home?: string; children: (api: 
           <NoRepos
             onInstall={() => {
               const url = S.live?.manageUrl
-              if (url) window.open(url, '_blank', 'noopener')
+              if (url) chooseRepos(url)
               else toast(S.live ? 'The GitHub App isn’t set up on this server yet' : 'Opens GitHub to install the app')
             }}
           />

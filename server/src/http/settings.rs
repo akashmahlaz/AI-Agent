@@ -187,7 +187,16 @@ async fn ours_json(state: &AppState, ws: Uuid) -> AppResult<serde_json::Value> {
             "id": format!("{}/{}", ours::NAME, m.slug), "name": m.name, "description": m.description,
             "minPlan": m.min_plan(), "locked": !m.allows(plan),
             // Who it comes from, the one asked first in front.
-            "providers": if m.allows(plan) { m.open(plan).map(|w| json!({ "id": format!("{}/{}@{}", ours::NAME, m.slug, w.at), "name": w.from })).collect::<Vec<_>>() } else { vec![] },
+            // Prices are in millionths of a dollar for a million tokens; the
+            // speed is what its last requests here took.
+            "providers": if m.allows(plan) { m.open(plan).map(|w| {
+                let speed = ours::speed(w.id);
+                json!({
+                    "id": format!("{}/{}@{}", ours::NAME, m.slug, w.at), "name": w.from,
+                    "priceIn": w.priced.then_some(w.price_in), "priceOut": w.priced.then_some(w.price_out),
+                    "firstMs": speed.map(|s| s.first_ms), "perSecond": speed.and_then(|s| s.per_second),
+                })
+            }).collect::<Vec<_>>() } else { vec![] },
         })).collect::<Vec<_>>(),
         "defaultModel": ours::default_for(plan),
         "usedPercent": ours::percent(used, limit).round(), "usedMicros": used, "limited": ours::allowance().on,
@@ -484,7 +493,7 @@ pub async fn check_custom_endpoint(url: &str) -> AppResult<()> {
 
 pub(crate) async fn fetch_models(provider: &str, api_key: &str, base_url: Option<&str>) -> AppResult<Vec<String>> {
     // A custom endpoint is fetched through the public-only client.
-    let client = if base_url.is_some() { crate::agent::net_guard::client().clone() } else { reqwest::Client::new() };
+    let client = if base_url.is_some() { crate::agent::net_guard::client() } else { super::github_app::http() };
     let models = match provider {
         "github-code" => {
             client

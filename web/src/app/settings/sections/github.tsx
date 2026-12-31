@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react'
 import { api } from '@/lib/api'
 import { useWorkspaceId } from '@/app/org/workspace'
 import { NAME } from '@/lib/brand'
-import { connectGitHub } from '@/lib/github'
+import { chooseRepos, connectGitHub } from '@/lib/github'
 import { githubQuery, githubReposQuery } from '@/lib/queries'
 import { GH_PATH, Plus, Repo } from '../icons'
 import { GITHUB_PERMISSIONS } from '../settings.data'
@@ -79,7 +79,7 @@ export function GitHubSection() {
 
   const manage = (msg: string) => {
     if (!gh?.manageUrl) return store.toast('Connect GitHub first')
-    window.open(gh.manageUrl, '_blank', 'noopener')
+    chooseRepos(gh.manageUrl)
     store.toast(msg)
   }
   const connect = () => void connectGitHub().catch((e: unknown) => store.toast(e instanceof Error ? e.message : 'Could not start the GitHub connect'))

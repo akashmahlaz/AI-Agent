@@ -89,6 +89,13 @@ page downloaded), `PERF_OUT=file.json` (keeps the numbers).
   once. Per open connection: 176 KB → 12 KB. 2,000 SSE viewers of one run:
   723 MB → 97 MB of server memory, and they connect in about 2 s instead of 3.
   Memory after the load test: 713 MB → 142 MB.
+- **Server: the list of repositories is kept, and read all at once.** GitHub
+  gives a hundred at a time; they were asked for one after the other, every
+  time, up to 500. Now the pages after the first come together (up to 3,000
+  repositories), the list is kept for a day, and an older one shows while a
+  newer one is read. With 640 repositories and 400 ms an answer: 0.9 s the
+  first time instead of about 3 s, then 0.03 s. The web app asks for it before
+  the picker is opened and draws 40 rows at a time.
 - **Server: the public price list is no longer held in memory.** Prices for a
   provider that names none came from models.dev, whose list is 7.5 MB; it was
   read whole at every start, also with no provider saved, and idle memory went

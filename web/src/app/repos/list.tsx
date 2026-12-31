@@ -1,6 +1,7 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useState, type KeyboardEvent } from 'react'
 import { G } from '@/app/org/data'
+import { chooseRepos } from '@/lib/github'
 import { cx } from '@/app/ui-kit/cx'
 import { REVIEW, VIEW, needsAttention, type RepoInfo } from './repos.data'
 import { ReposFrame, RepoIcon, WARN16, askedFor, canManage, canStartIn, type ReposApi } from './frame'
@@ -341,7 +342,7 @@ function ListBody({ api }: { api: ReposApi }) {
               <div className="cfoot">
                 <small>Don't see a repository? The GitHub App only sees the ones it was given on GitHub.</small>
                 <button className="btn sm ghost" type="button" onClick={() =>
-                    S.live?.manageUrl ? void window.open(S.live.manageUrl, '_blank', 'noopener') : api.toast('Opens the GitHub App settings for kirana-labs on GitHub')
+                    S.live?.manageUrl ? chooseRepos(S.live.manageUrl) : api.toast('Opens the GitHub App settings for kirana-labs on GitHub')
                   }>
                   Change on GitHub
                 </button>
