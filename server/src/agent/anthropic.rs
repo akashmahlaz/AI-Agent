@@ -429,6 +429,8 @@ fn parse_anthropic_sse(
                                     completion_tokens: out,
                                     total_tokens: inp + out,
                                     cached_tokens: usage.get("cache_read_input_tokens").and_then(Value::as_u64).unwrap_or(0),
+                                    written_tokens: usage.get("cache_creation_input_tokens").and_then(Value::as_u64).unwrap_or(0),
+                                    cost_micros: None,
                                 });
                             }
                         }
@@ -505,6 +507,8 @@ fn parse_anthropic_sse(
                                     completion_tokens: out,
                                     total_tokens: inp + out,
                                     cached_tokens: usage.get("cache_read_input_tokens").and_then(Value::as_u64).unwrap_or(0),
+                                    written_tokens: usage.get("cache_creation_input_tokens").and_then(Value::as_u64).unwrap_or(0),
+                                    cost_micros: None,
                                 });
                             }
                         }

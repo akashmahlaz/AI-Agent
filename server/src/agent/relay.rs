@@ -363,6 +363,9 @@ pub fn describe(status: u16) -> &'static str {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Timing {
     pub cached_tokens: u64,
+    pub written_tokens: u64,
+    /// What the provider says it cost, in millionths of a dollar.
+    pub cost_micros: Option<i64>,
     pub first_token: Option<Duration>,
 }
 
@@ -377,7 +380,7 @@ pub async fn record(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uuid>, 
 pub async fn record_with(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uuid>, run: Option<Uuid>, user: Uuid, provider: &str, model: &str, status: u16, latency: Duration, usage: Option<(u64, u64)>, error: Option<&str>, timing: Timing) {
     let key_id = gov.and_then(|g| g.current_key());
     let ws = gov.map(|g| g.workspace_id).or(workspace);
-    let mut cost = None;
+    let (mut cost, mut plan) = (None, None);
     if let (Some(k), Some(ws), Some((p, c))) = (key_id, ws, usage) {
         if let Ok(all) = keys(db, ws).await {
             cost = all.iter().find(|x| x.id == k).and_then(|x| x.cost(p, c));
@@ -388,14 +391,17 @@ pub async fn record_with(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uu
     }
     let (p, c) = usage.unwrap_or((0, 0));
     if provider == super::ours::NAME {
-        cost = super::ours::get(model).map(|m| m.cost(p, c, timing.cached_tokens));
+        cost = super::ours::get(model).and_then(|m| m.cost(p, c, &timing));
+        if let Some(ws) = ws {
+            plan = crate::http::plans::of(db, ws).await.ok().map(|p| p.key());
+        }
         if let (Some(ws), Some(cost)) = (ws, cost) {
             super::ours::add_spent(ws, cost);
         }
     }
     let r = sqlx::query(
-        "insert into provider_requests (id, workspace_id, key_id, run_id, provider, status, latency_ms, prompt_tokens, completion_tokens, cost_micros, model, user_id, error, cached_tokens, ttft_ms)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+        "insert into provider_requests (id, workspace_id, key_id, run_id, provider, status, latency_ms, prompt_tokens, completion_tokens, cost_micros, model, user_id, error, cached_tokens, ttft_ms, plan)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
     )
     .bind(Uuid::now_v7())
     .bind(ws)
@@ -412,6 +418,7 @@ pub async fn record_with(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uu
     .bind(error)
     .bind(timing.cached_tokens as i64)
     .bind(timing.first_token.map(|d| d.as_millis().min(i32::MAX as u128) as i32))
+    .bind(plan)
     .execute(db)
     .await;
     if let Err(e) = r {

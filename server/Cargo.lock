@@ -3086,6 +3086,7 @@ dependencies = [
  "chrono",
  "dashmap",
  "dotenvy",
+ "flate2",
  "futures",
  "hmac",
  "html-escape",

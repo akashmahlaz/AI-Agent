@@ -306,9 +306,9 @@ async fn a_lovecode_model_hides_its_key_and_counts_its_cost() {
     let pid = Uuid::now_v7();
     sqlx::query("insert into platform_providers (id, name, base_url, api_key_ciphertext) values ($1, 'Upstream', $2, $3)").bind(pid).bind(&url).bind(super::settings::seal_key("sk-secret-upstream").unwrap()).execute(&st.db).await.unwrap();
     let name = format!("Swift {}", Uuid::now_v7().simple());
-    // Free of charge only when that is meant: nothing would limit it.
-    let (s, v) = ask(&st, &boss.token, "POST", "/platform/models", json!({ "providerId": pid, "model": "vendor/real-model", "name": name, "minPlan": "pro", "priceIn": 0, "priceOut": 0 })).await;
-    assert!(s == StatusCode::BAD_REQUEST && v.to_string().contains("allowance"), "{v}");
+    // One price without the other says nothing.
+    let (s, v) = ask(&st, &boss.token, "POST", "/platform/models", json!({ "providerId": pid, "model": "vendor/real-model", "name": name, "minPlan": "pro", "priceIn": 2.0 })).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
     // For Pro: other tests, whose people are on Free, never start on it by themselves.
     let (s, m) = ask(&st, &boss.token, "POST", "/platform/models", json!({ "providerId": pid, "model": "vendor/real-model", "name": name, "minPlan": "pro", "priceIn": 2.0, "priceOut": 10.0 })).await;
     assert_eq!(s, StatusCode::OK, "{m}");
@@ -334,14 +334,17 @@ async fn a_lovecode_model_hides_its_key_and_counts_its_cost() {
     while s.next().await.is_some() {}
     assert_eq!(seen.lock().unwrap()[0], ("vendor/real-model".into(), "Bearer sk-secret-upstream".into()));
     gateway::record(&caller, &target, 200, std::time::Duration::ZERO, Some((1_000_000, 100_000)), None).await;
-    let r: (String, i64) = sqlx::query_as("select model, cost_micros from provider_requests where workspace_id = $1").bind(p.ws).fetch_one(&st.db).await.unwrap();
-    assert_eq!(r, (slug.clone(), 3_000_000), "$2 in and $1 out");
-    // Past the month's $15, a new task is refused and a running one has room.
+    let r: (String, i64, String) = sqlx::query_as("select model, cost_micros, plan from provider_requests where workspace_id = $1").bind(p.ws).fetch_one(&st.db).await.unwrap();
+    assert_eq!(r, (slug.clone(), 3_000_000, "pro".into()), "$2 in and $1 out, on Pro");
+    // Past the month's $15: nothing is refused while the limits are off. Once
+    // they are on, a new task is, and a running one has room.
     for _ in 0..4 {
         gateway::record(&caller, &target, 200, std::time::Duration::ZERO, Some((1_000_000, 100_000)), None).await;
     }
-    assert!(ours::refuses(&st.db, Some(p.ws), &slug, ours::Room::New).await.unwrap().unwrap().contains("1st"));
-    assert!(ours::refuses(&st.db, Some(p.ws), &slug, ours::Room::Task).await.unwrap().is_none());
+    assert!(ours::refuses(&st.db, Some(p.ws), &slug, ours::Room::New).await.unwrap().is_none());
+    let pro = super::plans::Plan::Pro;
+    assert!(ours::used_up(&st.db, p.ws, pro, ours::Room::New).await.unwrap().unwrap().contains("1st"));
+    assert!(ours::used_up(&st.db, p.ws, pro, ours::Room::Task).await.unwrap().is_none());
     // The console tries it for real.
     let id = m["id"].as_str().unwrap();
     let (_, v) = ask(&st, &boss.token, "POST", &format!("/platform/models/{id}/try"), Value::Null).await;
@@ -417,13 +420,15 @@ async fn love_uses_lovecode_models_with_its_token() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     assert_eq!(cost, Some(3_000_000));
-    // The terminal hears the plan and what is left of it: $3 of $15.
+    // The terminal hears the plan and what was used of it: $3, with no limit.
     let account = |b: &str| serde_json::from_str::<Value>(b).unwrap()["account"].clone();
     ours::forget(p.ws);
     let a = account(&call(start.clone(), "GET", "/v1/models", Value::Null).await.1);
-    assert_eq!((a["planName"].as_str(), a["usedPercent"].as_f64()), (Some("Pro"), Some(20.0)), "{a}");
+    assert_eq!((a["planName"].as_str(), a["usedPercent"].as_f64(), a["usedMicros"].as_i64(), a["limited"].as_bool()), (Some("Pro"), Some(0.0), Some(3_000_000), Some(false)), "{a}");
     assert!(a["resetsOn"].as_str().is_some_and(|d| d.ends_with("-01")), "{a}");
-    // Used up: nothing new begins, but work that has begun goes on, up to half more.
+    use super::plans::Plan;
+    // Used up, once limits are on: nothing new begins, but work that has begun
+    // goes on, up to half more. Until then nobody is stopped.
     let spend = |ws: Uuid, micros: i64| {
         let (db, user) = (st.db.clone(), p.id);
         async move {
@@ -432,12 +437,11 @@ async fn love_uses_lovecode_models_with_its_token() {
         }
     };
     spend(p.ws, 13_000_000).await;
-    let mut midway = say.clone();
-    midway["messages"] = json!([{ "role": "user", "content": "go" }, { "role": "assistant", "content": null, "tool_calls": [{ "id": "c1", "type": "function", "function": { "name": "say", "arguments": "{}" } }] }, { "role": "tool", "tool_call_id": "c1", "content": "ok" }]);
-    assert_eq!(call(start.clone(), "POST", "/v1/chat/completions", say.clone()).await.0, StatusCode::PAYMENT_REQUIRED);
-    assert_eq!(call(start.clone(), "POST", "/v1/chat/completions", midway.clone()).await.0, StatusCode::OK);
+    assert_eq!(call(start.clone(), "POST", "/v1/chat/completions", say.clone()).await.0, StatusCode::OK);
+    let up = |room| ours::used_up(&st.db, p.ws, Plan::Pro, room);
+    assert!(up(ours::Room::New).await.unwrap().is_some() && up(ours::Room::Terminal).await.unwrap().is_none());
     spend(p.ws, 13_000_000).await;
-    assert_eq!(call(start.clone(), "POST", "/v1/chat/completions", midway).await.0, StatusCode::PAYMENT_REQUIRED);
+    assert!(up(ours::Room::Terminal).await.unwrap().is_some());
     // What is given for nothing is given once: a second trial, or a second
     // free workspace, of the same person brings no more of it.
     let team = |plan: &'static str| {
@@ -448,7 +452,6 @@ async fn love_uses_lovecode_models_with_its_token() {
             ws
         }
     };
-    use super::plans::Plan;
     let (t1, t2, f1, f2) = (team("trial").await, team("trial").await, team("free").await, team("free").await);
     spend(t1, 2_000_000).await;
     spend(f1, 700_000).await;
@@ -574,4 +577,30 @@ async fn a_job_opens_and_its_applications_are_answered() {
     assert_eq!(ask(&st, &b.token, "PUT", &at, job(false)).await.0, StatusCode::OK);
     assert_eq!(ask(&st, &b.token, "DELETE", &at, Value::Null).await.0, StatusCode::OK);
     assert!(find("answered").await.is_some(), "the application stays");
+}
+
+/// A provider brings all its models, and an admin's own choices outlive the
+/// next reading of its list.
+#[tokio::test]
+async fn a_provider_brings_every_model_it_has() {
+    use crate::agent::catalog::{self, Found, Price};
+    let st = st!();
+    let (pid, tag) = (Uuid::now_v7(), Uuid::now_v7().simple().to_string());
+    // Off, so that people of other tests don't start on what it brings.
+    sqlx::query("insert into platform_providers (id, name, base_url, enabled) values ($1, 'Whole', 'https://example.com/v1', false)").bind(pid).execute(&st.db).await.unwrap();
+    let price = |i: i64| Some(Price { input: i, output: i * 5, cached: None, written: None });
+    let found = |id: &str, p: Option<Price>| Found { id: format!("{tag}/{id}"), name: format!("{id} {tag}"), maker: "Maker".into(), context: Some(200_000), price: p, sort: 7 };
+    catalog::keep(&st.db, pid, &[found("fast", price(1_000_000)), found("big", price(3_000_000)), found("odd", None)]).await.unwrap();
+    let rows = || sqlx::query_as::<_, (String, String, Option<i64>, bool, bool)>("select model, min_plan, price_in, enabled, listed from platform_models where provider_id = $1 order by model").bind(pid).fetch_all(&st.db);
+    let row = |id: &str, p: Option<i64>, on: bool, listed: bool| (format!("{tag}/{id}"), "free".to_owned(), p, on, listed);
+    assert_eq!(rows().await.unwrap(), [row("big", Some(3_000_000), true, true), row("fast", Some(1_000_000), true, true), row("odd", None, true, true)]);
+    // One is switched off, one gets a price of our own; then the list changes.
+    sqlx::query("update platform_models set enabled = false where model = $1").bind(format!("{tag}/fast")).execute(&st.db).await.unwrap();
+    sqlx::query("update platform_models set own_price = true, price_in = 9 where model = $1").bind(format!("{tag}/big")).execute(&st.db).await.unwrap();
+    catalog::keep(&st.db, pid, &[found("fast", price(2_000_000)), found("big", price(4_000_000)), found("new", price(1))]).await.unwrap();
+    assert_eq!(rows().await.unwrap(), [row("big", Some(9), true, true), row("fast", Some(2_000_000), false, true), row("new", Some(1), true, true), row("odd", None, true, false)]);
+    // Back again, and without a price this time: the last one known stays.
+    catalog::keep(&st.db, pid, &[found("odd", price(5)), found("fast", None)]).await.unwrap();
+    assert_eq!(rows().await.unwrap(), [row("big", Some(9), true, false), row("fast", Some(2_000_000), false, true), row("new", Some(1), true, false), row("odd", Some(5), true, true)]);
+    sqlx::query("delete from platform_providers where id = $1").bind(pid).execute(&st.db).await.unwrap();
 }

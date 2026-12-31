@@ -1090,7 +1090,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         // Prompt tokens read from the provider's cache, and when the
         // stream's first event came (time to first token).
         #[allow(unused_assignments)]
-        let mut cached_tokens: u64 = 0;
+        let (mut cached_tokens, mut written, mut said_cost): (u64, u64, Option<i64>) = (0, 0, None);
         #[allow(unused_assignments)]
         let mut first_event: Option<std::time::Duration> = None;
         'retry_step: loop {
@@ -1105,7 +1105,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         final_tool_calls.clear();
         finish_reason.clear();
         usage = None;
-        cached_tokens = 0;
+        (cached_tokens, written, said_cost) = (0, 0, None);
         first_event = None;
         provider_notices.clear();
         provider_request_id = None;
@@ -1346,7 +1346,10 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                     completion_tokens,
                     total_tokens,
                     cached_tokens: cached,
+                    written_tokens,
+                    cost_micros,
                 } => {
+                    (written, said_cost) = (written_tokens, cost_micros);
                     usage = Some((prompt_tokens, completion_tokens, total_tokens));
                     if prompt_tokens > 0 && estimated > 0 {
                         token_scale = (prompt_tokens as f64 / estimated as f64).clamp(0.7, 2.5);
@@ -1471,7 +1474,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             let caller = super::gateway::Caller { db: &spec.db, gov: spec.gov.as_deref(), workspace: spec.workspace_id, user: spec.user_id, run: Some(spec.run_id), room: super::ours::Room::Task };
             let target = super::gateway::Target { provider: &spec.provider, model: &spec.model, key: "", base_url: &spec.base_url, client: &client, anthropic_style: false, auth_header: None };
             let status = if stream_failed.is_some() { stream_failed.as_deref().map(super::relay::status_of).filter(|s| *s != 0).unwrap_or(500) } else { 200 };
-            let timing = super::relay::Timing { cached_tokens, first_token: first_event };
+            let timing = super::relay::Timing { cached_tokens, written_tokens: written, cost_micros: said_cost, first_token: first_event };
             super::gateway::record_timed(&caller, &target, status, request_started.elapsed(), usage.map(|(p, c, _)| (p, c)), stream_failed.as_deref(), timing).await;
         }
 

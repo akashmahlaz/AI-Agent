@@ -121,6 +121,10 @@ pub enum OpenAiEvent {
         total_tokens: u64,
         /// Prompt tokens the provider read from its prompt cache.
         cached_tokens: u64,
+        /// Prompt tokens it wrote to that cache, where writing costs more.
+        written_tokens: u64,
+        /// What the provider itself says the request cost, in millionths of a dollar.
+        cost_micros: Option<i64>,
     },
     /// Provider request was rate limited and retried before streaming began.
     ProviderRetry {
@@ -270,7 +274,17 @@ fn provider_max_output_tokens(base_url: &str, model: &str, long: bool) -> Option
     Some(tokens)
 }
 
-fn openrouter(base_url: &str) -> bool {
+/// OpenRouter names a request's price in its answer, in dollars. With a key of
+/// one's own at the provider behind it, that provider's part stands apart.
+fn said_cost(usage: &Value) -> Option<i64> {
+    let mut cost = usage.get("cost")?.as_f64()?;
+    if usage["is_byok"] == true {
+        cost += usage.pointer("/cost_details/upstream_inference_cost").and_then(Value::as_f64).unwrap_or(0.0);
+    }
+    (cost.is_finite() && cost >= 0.0).then(|| (cost * 1e6).round() as i64)
+}
+
+pub fn openrouter(base_url: &str) -> bool {
     base_url.contains("openrouter.ai")
 }
 
@@ -812,8 +826,9 @@ fn parse_sse(
                         let completion_tokens = usage.get("completion_tokens").and_then(Value::as_u64).unwrap_or(0);
                         let total_tokens = usage.get("total_tokens").and_then(Value::as_u64).unwrap_or(prompt_tokens + completion_tokens);
                         let cached_tokens = usage.pointer("/prompt_tokens_details/cached_tokens").and_then(Value::as_u64).unwrap_or(0);
+                        let written_tokens = usage.pointer("/prompt_tokens_details/cache_write_tokens").and_then(Value::as_u64).unwrap_or(0);
                         if total_tokens > 0 {
-                            yield OpenAiEvent::Usage { prompt_tokens, completion_tokens, total_tokens, cached_tokens };
+                            yield OpenAiEvent::Usage { prompt_tokens, completion_tokens, total_tokens, cached_tokens, written_tokens, cost_micros: said_cost(usage) };
                         }
                     }
 
@@ -1064,7 +1079,7 @@ fn parse_responses_sse(
                                 let total_tokens = usage.get("total_tokens").and_then(Value::as_u64).unwrap_or(prompt_tokens + completion_tokens);
                                 let cached_tokens = usage.pointer("/input_tokens_details/cached_tokens").and_then(Value::as_u64).unwrap_or(0);
                                 if total_tokens > 0 {
-                                    yield OpenAiEvent::Usage { prompt_tokens, completion_tokens, total_tokens, cached_tokens };
+                                    yield OpenAiEvent::Usage { prompt_tokens, completion_tokens, total_tokens, cached_tokens, written_tokens: 0, cost_micros: None };
                                 }
                             }
                             let mut tool_calls: Vec<(usize, ToolCall)> = tool_call_indices.drain().collect();

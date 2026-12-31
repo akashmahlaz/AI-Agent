@@ -14,6 +14,9 @@ export const REPO_RE = /^[\w.-]+\/[\w.-]+$/
 const BRANCH_RE = /^(?!-)(?!.*\.\.)[\w./-]+$/
 export const EFFORT: Record<ReasoningLevel, string> = { none: 'Fast', auto: 'Medium effort', high: 'High effort' }
 
+/** How many models show before a search. */
+const MANY = 30
+
 const check = <Ic.Check className="ck" />
 
 /** A chip that opens a popover above it. */
@@ -261,11 +264,21 @@ export function EffortChip(props: {
 }) {
   const thinks = !!props.chosenModel && modelSupportsReasoning(props.chosenModel)
   const offer = useQuery(providersQuery).data
+  const [find, setFind] = useState('')
+  const words = find.trim().toLowerCase().split(/\s+/)
+  const fits = (m: string) => words.every((w) => m.toLowerCase().includes(w))
   const ours = offer?.lovecode
   const team = offer?.workspace ?? []
   const short = (m: string) => ours?.models.find((o) => o.id === m)?.name ?? m.slice(m.indexOf('/') + 1)
   const own = props.models.filter((m) => !m.startsWith('lovecode/') && !team.some((t) => t.id === m))
   if (props.models.length === 0) return null
+  // A provider can bring hundreds: the chosen one and the first ones show, the rest by search.
+  const all = (ours?.models ?? []).filter((m) => fits(`${m.name} ${m.id} ${m.description}`))
+  const some = all.slice(0, MANY)
+  const now = all.find((m) => m.id === props.model)
+  if (now && !some.includes(now)) some.unshift(now)
+  const mine = own.filter(fits)
+  const teams = team.filter((m) => fits(`${m.id} ${m.from}`))
   const option = (m: string, note: string) => (
     <button key={m} type="button" className="opt" role="menuitemradio" aria-checked={props.model === m} onClick={() => props.onModel(m)}>
       <span>{short(m)}</span>
@@ -295,35 +308,39 @@ export function EffortChip(props: {
     >
       {() => (
         <>
-          <div className="lab">Model</div>
+          {props.models.length > 12 ? <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a model" aria-label="Find a model" autoFocus /> : <div className="lab">Model</div>}
           <div className="list">
-            <button type="button" className="opt" role="menuitemradio" aria-checked={!props.model} onClick={() => props.onModel('')}>
-              <span>Auto</span>
-              {!props.model ? check : <small>your default</small>}
-            </button>
-            {!!ours?.models.length && (
+            {!find.trim() && (
+              <button type="button" className="opt" role="menuitemradio" aria-checked={!props.model} onClick={() => props.onModel('')}>
+                <span>Auto</span>
+                {!props.model ? check : <small>your default</small>}
+              </button>
+            )}
+            {some.length > 0 && (
               <>
-                <div className="lab">lovecode{ours.usedPercent ? ` · ${ours.usedPercent}% used this month` : ''}</div>
-                {ours.models.map((m) =>
+                <div className="lab">lovecode{ours?.usedPercent ? ` · ${ours.usedPercent}% used this month` : ''}</div>
+                {some.map((m) =>
                   m.locked ? (
                     <Link key={m.id} to="/settings" search={{ section: 'billing' }} className="opt">
                       <span style={{ opacity: 0.55 }}>{m.name}</span>
                       <small>needs {m.minPlan === 'team' ? 'Team' : 'Pro'}</small>
                     </Link>
                   ) : (
-                    option(m.id, '')
+                    option(m.id, m.description)
                   ),
                 )}
+                {all.length > some.length && <div className="lab">{all.length - some.length} more. Type a name to find one.</div>}
               </>
             )}
-            {team.length > 0 && (
+            {teams.length > 0 && (
               <>
                 <div className="lab">Your workspace</div>
-                {team.map((m) => option(m.id, m.from))}
+                {teams.map((m) => option(m.id, m.from))}
               </>
             )}
-            {own.length > 0 && (!!ours?.models.length || team.length > 0) && <div className="lab">Your own keys</div>}
-            {own.map((m) => option(m, m.slice(0, m.indexOf('/'))))}
+            {mine.length > 0 && (!!ours?.models.length || team.length > 0) && <div className="lab">Your own keys</div>}
+            {mine.slice(0, MANY).map((m) => option(m, m.slice(0, m.indexOf('/'))))}
+            {!some.length && !teams.length && !mine.length && <div className="lab">No model has that in its name.</div>}
           </div>
           {thinks && (
             <>

@@ -127,6 +127,7 @@ pub fn spawn_jobs(state: &AppState) {
     billing::spawn_jobs(state.clone());
     checkout::spawn_jobs(state.clone());
     crate::agent::ours::spawn_jobs(state.db.clone());
+    crate::agent::catalog::spawn_jobs(state.db.clone());
     compliance::spawn_jobs(state.clone());
     runners::spawn_jobs(state.clone());
     run_gate::spawn_jobs(state.clone());

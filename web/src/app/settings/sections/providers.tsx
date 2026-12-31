@@ -12,6 +12,9 @@ import s from '../settings.module.css'
 import { cx, Sec, useStore } from '../store'
 import { ProviderMark, RoutingMap } from './routing-map'
 
+/** How many of lovecode's models show before a search. */
+const MANY = 8
+
 export interface Profile {
   profileId: string
   provider: string
@@ -67,13 +70,16 @@ export function Providers() {
     return [...list.filter((r) => r.profile), ...list.filter((r) => !r.profile)]
   }, [state])
   const connected = rows.filter((r) => r.profile)
+  const defaultModel = state?.defaultModel ?? ''
   const ours = state?.lovecode?.models ?? []
+  const [seek, setSeek] = useState('')
+  const sought = seek.trim().toLowerCase()
+  const fits = ours.filter((m) => `${m.name} ${m.id} ${m.description}`.toLowerCase().includes(sought)).sort((a, b) => Number(b.id === defaultModel) - Number(a.id === defaultModel))
   const open = ours.filter((m) => !m.locked).map((m) => m.id.slice('lovecode/'.length))
   // lovecode's own models are one more place to think with.
   const routes: Row[] = open.length
     ? [{ id: 'lovecode', name: 'lovecode models', desc: '', profile: { profileId: 'lovecode', provider: 'lovecode', models: open, defaultModel: state?.lovecode?.defaultModel ?? null, updatedAt: '' } }, ...connected]
     : connected
-  const defaultModel = state?.defaultModel ?? ''
   const defaultProvider = defaultModel.split('/')[0] ?? ''
 
   const setCache = (fn: (old: ProviderState) => ProviderState) =>
@@ -132,9 +138,13 @@ export function Providers() {
     <Sec id="providers" desc="Use the models lovecode includes, or bring your own keys. With your own key you pay the provider directly, with no markup from us.">
       {ours.length > 0 && (
         <div className={s.blk}>
-          <h2>lovecode models</h2>
+          <h2>
+            lovecode models<span className={s.sp} />
+            {ours.length > MANY && <input className={cx(s.inp, s.findp)} type="search" placeholder={`Find one of ${ours.length}`} aria-label="Find a lovecode model" style={{ height: 34 }} value={seek} onChange={(e) => setSeek(e.target.value)} />}
+          </h2>
           <div className={s.card}>
-            {ours.map((m) => (
+            {!fits.length && <div className={s.empty}>No model has that in its name.</div>}
+            {fits.slice(0, MANY).map((m) => (
               <div key={m.id} className={s.row}>
                 <div className={s.rl}>
                   <b>{m.name}</b>
@@ -159,7 +169,10 @@ export function Providers() {
               </div>
             ))}
             <div className={s.cfoot}>
-              <small>Included in your plan, no key needed. {state?.lovecode?.usedPercent ?? 0}% of this month’s use is gone.</small>
+              <small>
+                No key needed. {state?.lovecode?.limited ? `${state.lovecode.usedPercent ?? 0}% of this month’s use is gone.` : `You used $${((state?.lovecode?.usedMicros ?? 0) / 1e6).toFixed(2)} this month, and there is no limit for now.`}
+                {fits.length > MANY && ` ${fits.length - MANY} more models: type a name to find one.`}
+              </small>
             </div>
           </div>
         </div>

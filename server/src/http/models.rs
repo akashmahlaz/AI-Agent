@@ -78,10 +78,12 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Js
     let all = ours::all();
     let mut open: Vec<_> = all.iter().filter(|m| m.allows(plan)).collect();
     // The usual one first: that is what a client begins with.
-    open.sort_by_key(|m| !m.is_default);
+    let usual = ours::default_for(plan);
+    let usual = |m: &ours::Ours| usual.as_deref().and_then(|u| u.split_once('/')).is_some_and(|u| u.1 == m.slug);
+    open.sort_by_key(|m| !usual(m));
     let mut mine: Vec<Value> = open
         .iter()
-        .map(|m| json!({ "id": format!("{}/{}", ours::NAME, m.slug), "object": "model", "owned_by": ours::NAME, "display_name": m.name, "description": m.description, "context_length": m.context, "default": m.is_default }))
+        .map(|m| json!({ "id": format!("{}/{}", ours::NAME, m.slug), "object": "model", "owned_by": ours::NAME, "display_name": m.name, "description": m.description, "context_length": m.context, "default": usual(m) }))
         .collect();
     let bad = |e: anyhow::Error| AppError::Internal(format!("{e:#}"));
     for m in relay::shared(&state.db, g.workspace_id, g.account.is_none().then_some(g.user_id)).await.map_err(bad)? {
@@ -94,7 +96,7 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Js
     let locked: Vec<Value> = all.iter().filter(|m| !m.allows(plan)).map(|m| json!({ "name": m.name, "plan": m.min_plan })).collect();
     let account = json!({
         "workspace": workspace, "plan": plan.key(), "planName": plan.name(), "resetsOn": resets, "locked": locked,
-        "usedPercent": if limit > 0 { (used as f64 / limit as f64 * 100.0).min(100.0).floor() } else { 100.0 },
+        "usedPercent": ours::percent(used, limit).floor(), "usedMicros": used, "limited": ours::allowance().on,
     });
     Ok(Json(json!({ "object": "list", "data": mine, "account": account })))
 }
@@ -187,7 +189,8 @@ struct Bill {
     slug: String,
     started: Instant,
     first: Option<Duration>,
-    usage: Option<(u64, u64, u64)>,
+    /// In and out, and what it cost.
+    usage: Option<(u64, u64, Timing)>,
     /// Our own reading of what went in, and the letters that came out: what
     /// counts when the provider never says.
     sent: u64,
@@ -207,12 +210,12 @@ impl Drop for Bill {
         let (db, ws, user, slug) = (self.db.clone(), self.workspace, self.user, std::mem::take(&mut self.slug));
         let (gov, provider) = (self.gov.take(), std::mem::take(&mut self.provider));
         let (took, first, failed) = (self.started.elapsed(), self.first, self.failed.take());
-        let (p, c, cached) = self.usage.unwrap_or(if failed.is_some() && self.out == 0 { (0, 0, 0) } else { (self.sent, self.out.div_ceil(4), 0) });
+        let (p, c, timing) = self.usage.unwrap_or(if failed.is_some() && self.out == 0 { (0, 0, Timing::default()) } else { (self.sent, self.out.div_ceil(4), Timing::default()) });
         rt.spawn(async move {
             let call = gateway::Caller { db: &db, gov: gov.as_ref(), workspace: Some(ws), user, run: None, room: ours::Room::New };
             let target = gateway::Target { provider: &provider, model: &slug, key: "", base_url: "", client: &HTTP, anthropic_style: false, auth_header: None };
             let status = failed.as_deref().map_or(200, |e| Some(status_of(e)).filter(|s| *s != 0).unwrap_or(500));
-            gateway::record_timed(&call, &target, status, took, Some((p, c)), failed.as_deref(), Timing { cached_tokens: cached, first_token: first }).await;
+            gateway::record_timed(&call, &target, status, took, Some((p, c)), failed.as_deref(), Timing { first_token: first, ..timing }).await;
         });
     }
 }
@@ -318,8 +321,8 @@ fn chunks(mut stream: gateway::ModelStream, mut bill: Bill, turn: Turn, model: S
                     }
                     continue;
                 }
-                Ok(OpenAiEvent::Usage { prompt_tokens, completion_tokens, cached_tokens, .. }) => {
-                    bill.usage = Some((prompt_tokens, completion_tokens, cached_tokens));
+                Ok(OpenAiEvent::Usage { prompt_tokens, completion_tokens, cached_tokens, written_tokens, cost_micros, .. }) => {
+                    bill.usage = Some((prompt_tokens, completion_tokens, Timing { cached_tokens, written_tokens, cost_micros, first_token: None }));
                     yield Ok(Event::default().data(json!({ "choices": [], "usage": { "prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "total_tokens": prompt_tokens + completion_tokens, "prompt_tokens_details": { "cached_tokens": cached_tokens } } }).to_string()));
                     continue;
                 }

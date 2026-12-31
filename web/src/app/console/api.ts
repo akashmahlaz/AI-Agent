@@ -13,7 +13,7 @@ export interface Overview {
 export interface Person {
   id: string; email: string; name: string | null; role: 'user' | 'admin'; joinedAt: string; activeAt: string | null; verified: boolean
   suspendedAt: string | null; suspendedReason: string | null; workspaceId: string | null; plan: string | null; planUntil: string | null
-  tasks: number; costMicros: number; teams: number
+  tasks: number; costMicros: number; paidCostMicros: number; teams: number
 }
 export interface Team {
   id: string; name: string; slug: string | null; plan: string; planUntil: string | null; trialEndsAt: string | null; createdAt: string
@@ -34,14 +34,19 @@ export interface Subscription {
 export type ApiStyle = 'openai' | 'responses' | 'anthropic'
 export interface Provider {
   id: string; name: string; baseUrl: string; apiStyle: ApiStyle; authHeader: string | null; hasKey: boolean; enabled: boolean
+  /** When its models were last read, and why not if that failed. */
+  syncedAt: string | null; syncError: string | null
 }
 export interface Model {
   id: string; providerId: string; slug: string; model: string; name: string; description: string; minPlan: 'free' | 'pro' | 'team'
-  priceIn: number; priceOut: number; priceCached: number | null; contextTokens: number | null; enabled: boolean; isDefault: boolean; sort: number
+  priceIn: number | null; priceOut: number | null; priceCached: number | null; ownPrice: boolean; byHand: boolean; listed: boolean; contextTokens: number | null; enabled: boolean; isDefault: boolean; sort: number
   requests: number; costMicros: number
 }
-export interface Models { providers: Provider[]; models: Model[]; allowance: { free: number; pro: number; team: number; trial: number } }
-export interface Listed { id: string; name: string | null; context: number | null; priceIn: number | null; priceOut: number | null; priceCached: number | null }
+/** What people used this month on one plan. `unpriced`: requests nobody named a price for. */
+export interface Used { plan: string; people: number; requests: number; tokens: number; costMicros: number; unpriced: number }
+export interface Models { providers: Provider[]; models: Model[]; default: string | null; usage: Used[] }
+/** What saving a provider brought. */
+export interface Brought { id: string; models?: number; why?: string }
 export interface Change { id: string; what: string; at: string; target: string | null; after: Record<string, unknown> | null; who: string | null }
 
 export interface OwnPost extends Post { id: string; words: number; mail: boolean; mailedAt: string | null; updatedAt: string }

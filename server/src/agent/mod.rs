@@ -1,4 +1,5 @@
 pub mod anthropic;
+pub mod catalog;
 pub mod checks;
 pub mod cloud;
 pub mod gateway;

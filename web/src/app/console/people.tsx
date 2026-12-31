@@ -54,7 +54,10 @@ export function PeoplePage() {
                       <td className="less">{day(u.joinedAt)}</td>
                       <td>{u.activeAt ? day(u.activeAt) : 'Never'}</td>
                       <td className="num less">{u.tasks}</td>
-                      <td className="num">{cost(u.costMicros)}</td>
+                      <td className="num">
+                        {cost(u.costMicros)}
+                        {u.paidCostMicros > 0 && u.paidCostMicros < u.costMicros && <small>{cost(u.paidCostMicros)} of it on a paid plan</small>}
+                      </td>
                       <td className="end">
                         {u.workspaceId && (
                           <button type="button" className="btn sm" onClick={() => setPlan(u)}>

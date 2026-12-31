@@ -23,7 +23,7 @@ use super::{
     error::{AppError, AppResult},
     paypal, perm,
 };
-use crate::{agent::ours, state::AppState};
+use crate::{agent::{catalog, ours}, state::AppState};
 
 const PAGE: i64 = 50;
 
@@ -88,7 +88,7 @@ async fn overview(State(state): State<AppState>, headers: HeaderMap) -> AppResul
             } },
             { "name": "PayPal webhook", "ok": pay.as_ref().is_some_and(paypal::PayPal::has_webhook), "say": format!("Send events to {}/webhooks/paypal and set PAYPAL_WEBHOOK_ID. Without it, plans are checked once a day.", state.config.web_origin) },
             { "name": "Email", "ok": has("RESEND_API_KEY"), "say": "Sign-up codes and receipts need RESEND_API_KEY." },
-            { "name": "lovecode models", "ok": !ours::all().is_empty(), "say": "Add a provider and a model so people can start without a key of their own." },
+            { "name": "lovecode models", "ok": !ours::all().is_empty(), "say": "Add a provider with its key. All its models reach everyone at once." },
             { "name": "GitHub", "ok": has("LOVECODE_GITHUB_APP_ID"), "say": "People connect repositories through the GitHub App (LOVECODE_GITHUB_APP_ID)." },
             { "name": "Sandbox", "ok": crate::agent::sandbox::available(), "say": "Agents need it to run commands safely." },
         ],
@@ -128,6 +128,7 @@ async fn users(State(state): State<AppState>, headers: HeaderMap, Query(f): Quer
                 w.id as ws, w.plan, w.plan_until, count(*) over () as total,
                 (select count(*) from runs r where r.user_id = u.id and r.parent_run_id is null) as tasks,
                 (select coalesce(sum(cost_micros), 0)::int8 from provider_requests p where p.user_id = u.id and p.provider = 'lovecode' and p.created_at >= date_trunc('month', now())) as cost,
+                (select coalesce(sum(cost_micros), 0)::int8 from provider_requests p where p.user_id = u.id and p.provider = 'lovecode' and p.plan in ('pro', 'team', 'enterprise') and p.created_at >= date_trunc('month', now())) as paid_cost,
                 (select count(*) from workspace_members m join workspaces t on t.id = m.workspace_id where m.user_id = u.id and m.status = 'active' and t.kind = 'team') as teams
            from users u left join workspaces w on w.created_by = u.id and w.kind = 'personal'
           where not u.is_service and (u.email ilike $1 or u.display_name ilike $1)
@@ -149,7 +150,7 @@ async fn users(State(state): State<AppState>, headers: HeaderMap, Query(f): Quer
                 "role": r.try_get::<String, _>("role")?, "joinedAt": r.try_get::<DateTime<Utc>, _>("created_at")?, "activeAt": r.try_get::<Option<DateTime<Utc>>, _>("last_active_at")?,
                 "verified": r.try_get::<bool, _>("verified")?, "suspendedAt": r.try_get::<Option<DateTime<Utc>>, _>("suspended_at")?, "suspendedReason": r.try_get::<Option<String>, _>("suspended_reason")?,
                 "workspaceId": r.try_get::<Option<Uuid>, _>("ws")?, "plan": r.try_get::<Option<String>, _>("plan")?, "planUntil": r.try_get::<Option<DateTime<Utc>>, _>("plan_until")?,
-                "tasks": r.try_get::<i64, _>("tasks")?, "costMicros": r.try_get::<i64, _>("cost")?, "teams": r.try_get::<i64, _>("teams")?,
+                "tasks": r.try_get::<i64, _>("tasks")?, "costMicros": r.try_get::<i64, _>("cost")?, "paidCostMicros": r.try_get::<i64, _>("paid_cost")?, "teams": r.try_get::<i64, _>("teams")?,
             }))
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
@@ -410,10 +411,10 @@ async fn payments(State(state): State<AppState>, headers: HeaderMap, Query(f): Q
 // lovecode's own models
 // ---------------------------------------------------------------------------
 
-/// GET /platform/models: the providers, their models and the allowance.
+/// GET /platform/models: the providers, their models, and what the month cost.
 async fn models(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<Value>> {
     admin(&state, &headers).await?;
-    let provs = sqlx::query("select id, name, base_url, api_style, auth_header, coalesce(api_key_ciphertext, '') <> '' as has_key, enabled from platform_providers order by created_at").fetch_all(&state.db).await?;
+    let provs = sqlx::query("select id, name, base_url, api_style, auth_header, coalesce(api_key_ciphertext, '') <> '' as has_key, enabled, synced_at, sync_error from platform_providers order by created_at").fetch_all(&state.db).await?;
     let rows = sqlx::query(
         "select m.*, coalesce(u.requests, 0) as requests, coalesce(u.cost, 0) as cost
            from platform_models m left join (select model, count(*) as requests, sum(cost_micros)::int8 as cost from provider_requests where provider = 'lovecode' and created_at >= date_trunc('month', now()) group by 1) u on u.model = m.slug
@@ -421,19 +422,31 @@ async fn models(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
     )
     .fetch_all(&state.db)
     .await?;
+    let by_plan = sqlx::query(
+        "select coalesce(plan, 'free') as plan, count(distinct user_id) as people, count(*) as requests, coalesce(sum(cost_micros), 0)::int8 as cost,
+                coalesce(sum(prompt_tokens + completion_tokens), 0)::int8 as tokens, count(*) filter (where cost_micros is null) as unpriced
+           from provider_requests where provider = 'lovecode' and status = 200 and created_at >= date_trunc('month', now()) group by 1 order by 4 desc",
+    )
+    .fetch_all(&state.db)
+    .await?;
     Ok(Json(json!({
+        "default": ours::default_for(super::plans::Plan::Free).and_then(|d| d.split_once('/').map(|d| d.1.to_owned())),
+        "usage": by_plan.iter().map(|r| Ok(json!({
+            "plan": r.try_get::<String, _>("plan")?, "people": r.try_get::<i64, _>("people")?, "requests": r.try_get::<i64, _>("requests")?, "costMicros": r.try_get::<i64, _>("cost")?,
+            "tokens": r.try_get::<i64, _>("tokens")?, "unpriced": r.try_get::<i64, _>("unpriced")?,
+        }))).collect::<Result<Vec<_>, sqlx::Error>>()?,
         "providers": provs.iter().map(|r| Ok(json!({
             "id": r.try_get::<Uuid, _>("id")?, "name": r.try_get::<String, _>("name")?, "baseUrl": r.try_get::<String, _>("base_url")?, "apiStyle": r.try_get::<String, _>("api_style")?,
             "authHeader": r.try_get::<Option<String>, _>("auth_header")?, "hasKey": r.try_get::<bool, _>("has_key")?, "enabled": r.try_get::<bool, _>("enabled")?,
+            "syncedAt": r.try_get::<Option<DateTime<Utc>>, _>("synced_at")?, "syncError": r.try_get::<Option<String>, _>("sync_error")?,
         }))).collect::<Result<Vec<_>, sqlx::Error>>()?,
         "models": rows.iter().map(|r| Ok(json!({
             "id": r.try_get::<Uuid, _>("id")?, "providerId": r.try_get::<Uuid, _>("provider_id")?, "slug": r.try_get::<String, _>("slug")?, "model": r.try_get::<String, _>("model")?,
             "name": r.try_get::<String, _>("name")?, "description": r.try_get::<String, _>("description")?, "minPlan": r.try_get::<String, _>("min_plan")?,
-            "priceIn": r.try_get::<i64, _>("price_in")? as f64 / 1e6, "priceOut": r.try_get::<i64, _>("price_out")? as f64 / 1e6, "priceCached": r.try_get::<Option<i64>, _>("price_cached")?.map(|p| p as f64 / 1e6),
+            "priceIn": r.try_get::<Option<i64>, _>("price_in")?.map(|p| p as f64 / 1e6), "priceOut": r.try_get::<Option<i64>, _>("price_out")?.map(|p| p as f64 / 1e6), "ownPrice": r.try_get::<bool, _>("own_price")?, "byHand": r.try_get::<bool, _>("by_hand")?, "listed": r.try_get::<bool, _>("listed")?, "priceCached": r.try_get::<Option<i64>, _>("price_cached")?.map(|p| p as f64 / 1e6),
             "contextTokens": r.try_get::<Option<i32>, _>("context_tokens")?, "enabled": r.try_get::<bool, _>("enabled")?, "isDefault": r.try_get::<bool, _>("is_default")?, "sort": r.try_get::<i32, _>("sort")?,
             "requests": r.try_get::<i64, _>("requests")?, "costMicros": r.try_get::<i64, _>("cost")?,
         }))).collect::<Result<Vec<_>, sqlx::Error>>()?,
-        "allowance": ours::allowance(),
     })))
 }
 
@@ -488,11 +501,39 @@ async fn check_provider(b: &ProviderBody) -> AppResult<Checked> {
     Ok(Checked { name: name.into(), base_url, style, header, sealed })
 }
 
-/// POST /platform/providers
+/// What a provider has, before its key is saved: a key it doesn't take is
+/// refused. Any other trouble is remembered, and it is asked again later.
+async fn look(c: &Checked, key: &str) -> AppResult<Result<Vec<catalog::Found>, catalog::Fault>> {
+    match catalog::ask(&catalog::At { base_url: &c.base_url, api_style: &c.style, auth_header: c.header.as_deref(), key }).await {
+        Err(catalog::Fault::Key) => Err(AppError::BadRequest(format!("{} doesn't take this key. Check that it is whole, and for this address.", c.name))),
+        r => Ok(r),
+    }
+}
+
+/// Offers what was found. How many, and what went wrong if it did.
+async fn offer(state: &AppState, id: Uuid, found: Result<Vec<catalog::Found>, catalog::Fault>) -> AppResult<Value> {
+    let bad = |e: anyhow::Error| AppError::Internal(format!("{e:#}"));
+    let said = match found {
+        Ok(all) => {
+            catalog::keep(&state.db, id, &all).await.map_err(bad)?;
+            json!({ "id": id, "models": all.len() })
+        }
+        Err(f) => {
+            catalog::failed(&state.db, id, &f).await.map_err(bad)?;
+            json!({ "id": id, "models": 0, "why": f.say() })
+        }
+    };
+    reload(state).await?;
+    Ok(said)
+}
+
+/// POST /platform/providers: with every model it has, at once.
 async fn add_provider(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<ProviderBody>) -> AppResult<Json<Value>> {
     let me = admin(&state, &headers).await?;
     let c = check_provider(&b).await?;
-    let Some(sealed) = c.sealed else { return Err(AppError::BadRequest("Paste the provider's API key.".into())) };
+    let key = b.api_key.as_deref().map(str::trim).unwrap_or_default();
+    let Some(sealed) = &c.sealed else { return Err(AppError::BadRequest("Paste the provider's API key.".into())) };
+    let found = look(&c, key).await?;
     let id = Uuid::now_v7();
     sqlx::query("insert into platform_providers (id, name, base_url, api_style, auth_header, api_key_ciphertext, created_by) values ($1, $2, $3, $4, $5, $6, $7)")
         .bind(id)
@@ -505,7 +546,7 @@ async fn add_provider(State(state): State<AppState>, headers: HeaderMap, Json(b)
         .execute(&state.db)
         .await?;
     audit::write(&state.db, Audit::person(me, "platform.provider_added").target("provider", id, Some(&c.name)).after(json!({ "baseUrl": c.base_url })).req(&headers)).await?;
-    Ok(Json(json!({ "id": id })))
+    Ok(Json(offer(&state, id, found).await?))
 }
 
 /// PUT /platform/providers/{id}
@@ -519,6 +560,10 @@ async fn set_provider(State(state): State<AppState>, headers: HeaderMap, Path(id
         Some(false) if c.sealed.is_none() => return Err(AppError::BadRequest("The address changed, so paste the key again.".into())),
         _ => {}
     }
+    let found = match b.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        Some(key) => Some(look(&c, key).await?),
+        None => None,
+    };
     sqlx::query("update platform_providers set name = $2, base_url = $3, api_style = $4, auth_header = $5, api_key_ciphertext = coalesce($6, api_key_ciphertext), enabled = coalesce($7, enabled), updated_at = now() where id = $1")
         .bind(id)
         .bind(&c.name)
@@ -531,7 +576,10 @@ async fn set_provider(State(state): State<AppState>, headers: HeaderMap, Path(id
         .await?;
     reload(&state).await?;
     audit::write(&state.db, Audit::person(me, "platform.provider_changed").target("provider", id, Some(&c.name)).after(json!({ "baseUrl": c.base_url, "newKey": c.sealed.is_some(), "enabled": b.enabled })).req(&headers)).await?;
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(match found {
+        Some(f) => offer(&state, id, f).await?,
+        None => json!({ "id": id }),
+    }))
 }
 
 /// DELETE /platform/providers/{id}: with its models.
@@ -544,38 +592,20 @@ async fn drop_provider(State(state): State<AppState>, headers: HeaderMap, Path(i
     Ok(Json(json!({ "ok": true })))
 }
 
-/// GET /platform/providers/{id}/list: the models the provider itself names.
-async fn list_provider(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+/// POST /platform/providers/{id}/sync: reads its models again now.
+async fn sync_provider(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     admin(&state, &headers).await?;
-    let r = sqlx::query("select base_url, api_style, auth_header, api_key_ciphertext from platform_providers where id = $1").bind(id).fetch_optional(&state.db).await?;
-    let Some(r) = r else { return Err(AppError::NotFound("no such provider".into())) };
-    let key = super::settings::open_key(&r.try_get::<Option<String>, _>("api_key_ciphertext")?.unwrap_or_default())?;
-    let anthropic = r.try_get::<String, _>("api_style")? == "anthropic";
-    let header: Option<String> = r.try_get("auth_header")?;
-    let mut req = crate::agent::net_guard::client().get(format!("{}/models", r.try_get::<String, _>("base_url")?)).timeout(std::time::Duration::from_secs(15));
-    req = match header.as_deref().or(anthropic.then_some("x-api-key")) {
-        Some(h) if !h.eq_ignore_ascii_case("authorization") => req.header(h, &key),
-        _ => req.bearer_auth(&key),
-    };
-    if anthropic {
-        req = req.header("anthropic-version", "2023-06-01");
+    let there: bool = sqlx::query_scalar("select exists (select 1 from platform_providers where id = $1)").bind(id).fetch_one(&state.db).await?;
+    if !there {
+        return Err(AppError::NotFound("no such provider".into()));
     }
-    let bad = |m: String| AppError::BadRequest(m);
-    let res = req.send().await.map_err(|e| bad(format!("The provider can't be reached: {}", e.without_url())))?;
-    if !res.status().is_success() {
-        return Err(bad(format!("The provider answered {}. Check the address and the key.", res.status())));
-    }
-    let v: Value = res.json().await.map_err(|_| bad("The provider's list of models can't be read.".into()))?;
-    // OpenRouter and some others give prices and sizes too.
-    let price = |m: &Value, k: &str| m.pointer(&format!("/pricing/{k}")).and_then(Value::as_str).and_then(|p| p.parse::<f64>().ok()).map(|p| (p * 1e12).round() / 1e6);
-    let mut list: Vec<Value> = v["data"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|m| Some(json!({ "id": m["id"].as_str()?, "name": m["name"].as_str().or(m["display_name"].as_str()), "context": m["context_length"], "priceIn": price(m, "prompt"), "priceOut": price(m, "completion"), "priceCached": price(m, "input_cache_read") })))
-        .collect();
-    list.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-    Ok(Json(json!({ "models": list })))
+    // On its own, so it ends also when nobody waits for it any more.
+    let db = state.db.clone();
+    let r = tokio::spawn(async move { catalog::refresh(&db, id).await }).await.map_err(|e| AppError::Internal(e.to_string()))?;
+    reload(&state).await?;
+    r.map_err(|e| AppError::BadRequest(format!("{e:#}")))?;
+    let n: i64 = sqlx::query_scalar("select count(*) from platform_models where provider_id = $1 and listed").bind(id).fetch_one(&state.db).await?;
+    Ok(Json(json!({ "id": id, "models": n })))
 }
 
 #[derive(Deserialize)]
@@ -588,14 +618,13 @@ pub struct ModelBody {
     description: String,
     #[serde(default)]
     min_plan: Option<String>,
-    /// Dollars per million tokens.
-    price_in: f64,
-    price_out: f64,
+    /// Dollars per million tokens. Left out: the provider's own.
+    #[serde(default)]
+    price_in: Option<f64>,
+    #[serde(default)]
+    price_out: Option<f64>,
     #[serde(default)]
     price_cached: Option<f64>,
-    /// Meant to cost nothing: then no allowance limits it.
-    #[serde(default)]
-    unmetered: bool,
     #[serde(default)]
     context_tokens: Option<i32>,
     #[serde(default)]
@@ -606,20 +635,6 @@ pub struct ModelBody {
     sort: Option<i32>,
 }
 
-/// "Sonnet 5.6 (fast)" as `sonnet-5.6-fast`.
-fn slug_of(name: &str) -> String {
-    let mut out = String::new();
-    for c in name.to_lowercase().chars() {
-        if c.is_ascii_alphanumeric() || (c == '.' && !out.is_empty()) {
-            out.push(c);
-        } else if !out.is_empty() && !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    out.truncate(50);
-    out.trim_end_matches(['-', '.']).to_owned()
-}
-
 async fn save_model(state: &AppState, headers: &HeaderMap, id: Option<Uuid>, b: ModelBody) -> AppResult<Json<Value>> {
     let me = admin(state, headers).await?;
     let (name, model) = (b.name.trim(), b.model.trim());
@@ -627,9 +642,9 @@ async fn save_model(state: &AppState, headers: &HeaderMap, id: Option<Uuid>, b: 
         return Err(AppError::BadRequest("A model needs the provider's name for it and the name people see.".into()));
     }
     let price = |v: f64| if v.is_finite() && (0.0..=10_000.0).contains(&v) { Ok((v * 1e6).round() as i64) } else { Err(AppError::BadRequest("Prices are dollars per million tokens, from 0 to 10,000.".into())) };
-    let (pi, po, pc) = (price(b.price_in)?, price(b.price_out)?, b.price_cached.map(price).transpose()?);
-    if pi == 0 && po == 0 && !b.unmetered {
-        return Err(AppError::BadRequest("At $0 nothing counts against a plan's allowance, so people could use it without end. Enter the prices, or say that this is meant.".into()));
+    let (pi, po, pc) = (b.price_in.map(price).transpose()?, b.price_out.map(price).transpose()?, b.price_cached.map(price).transpose()?);
+    if pi.is_some() != po.is_some() {
+        return Err(AppError::BadRequest("Give both prices, or neither to use the provider's own.".into()));
     }
     let min = b.min_plan.clone().unwrap_or_else(|| "free".into());
     if !matches!(min.as_str(), "free" | "pro" | "team") {
@@ -645,22 +660,22 @@ async fn save_model(state: &AppState, headers: &HeaderMap, id: Option<Uuid>, b: 
     let new = id.is_none();
     let id = id.unwrap_or_else(Uuid::now_v7);
     if new {
-        let base = Some(slug_of(name)).filter(|s| !s.is_empty()).ok_or_else(|| AppError::BadRequest("The name needs a letter or a number.".into()))?;
+        let base = Some(catalog::slug_of(name)).filter(|s| !s.is_empty()).ok_or_else(|| AppError::BadRequest("The name needs a letter or a number.".into()))?;
         let taken: Vec<String> = sqlx::query_scalar("select slug from platform_models").fetch_all(&mut *tx).await?;
         let slug = std::iter::once(base.clone()).chain((2..).map(|n| format!("{base}-{n}"))).find(|s| !taken.contains(s)).unwrap_or(base);
-        sqlx::query("insert into platform_models (id, provider_id, slug, model, name, price_in, price_out) select $1, p.id, $3, $4, $5, $6, $7 from platform_providers p where p.id = $2")
+        sqlx::query("insert into platform_models (id, provider_id, slug, model, name, by_hand) select $1, p.id, $3, $4, $5, true from platform_providers p where p.id = $2")
             .bind(id)
             .bind(b.provider_id)
             .bind(slug)
             .bind(model)
             .bind(name)
-            .bind(pi)
-            .bind(po)
             .execute(&mut *tx)
             .await?;
     }
     let slug: Option<String> = sqlx::query_scalar(
-        "update platform_models set provider_id = $2, model = $3, name = $4, description = $5, min_plan = $6, price_in = $7, price_out = $8, price_cached = $9, context_tokens = $10,
+        "update platform_models set own_price = $7::int8 is not null and (own_price or (price_in, price_out, price_cached) is distinct from ($7::int8, $8::int8, $9::int8)),
+                price_in = coalesce($7, price_in), price_out = coalesce($8, price_out), price_cached = case when $7::int8 is null then price_cached else $9 end,
+                provider_id = $2, model = $3, name = $4, description = $5, min_plan = $6, context_tokens = $10,
                 enabled = coalesce($11, enabled), is_default = coalesce($12, is_default), sort = coalesce($13, sort), updated_at = now()
           where id = $1 and exists (select 1 from platform_providers where id = $2) returning slug",
     )
@@ -699,6 +714,11 @@ async fn set_model(State(state): State<AppState>, headers: HeaderMap, Path(id): 
 /// DELETE /platform/models/{id}
 async fn drop_model(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     let me = admin(&state, &headers).await?;
+    // One from the provider's list would be back within the hour.
+    let listed: Option<bool> = sqlx::query_scalar("select not by_hand from platform_models where id = $1").bind(id).fetch_optional(&state.db).await?;
+    if listed == Some(true) {
+        return Err(AppError::BadRequest("This one comes with the provider. Switch it off instead.".into()));
+    }
     let name: Option<String> = sqlx::query_scalar("delete from platform_models where id = $1 returning name").bind(id).fetch_optional(&state.db).await?;
     let Some(name) = name else { return Err(AppError::NotFound("no such model".into())) };
     reload(&state).await?;
@@ -802,7 +822,7 @@ pub fn routes() -> Router<AppState> {
         .route("/platform/models/{id}/try", post(try_model))
         .route("/platform/providers", post(add_provider))
         .route("/platform/providers/{id}", put(set_provider).delete(drop_provider))
-        .route("/platform/providers/{id}/list", get(list_provider))
+        .route("/platform/providers/{id}/sync", post(sync_provider))
         .route("/platform/allowance", put(set_allowance))
         .route("/platform/activity", get(activity))
 }

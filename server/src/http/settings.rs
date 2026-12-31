@@ -188,7 +188,7 @@ async fn ours_json(state: &AppState, ws: Uuid) -> AppResult<serde_json::Value> {
             "minPlan": m.min_plan, "locked": !m.allows(plan),
         })).collect::<Vec<_>>(),
         "defaultModel": ours::default_for(plan),
-        "usedPercent": if limit > 0 { (used as f64 / limit as f64 * 100.0).min(100.0).round() } else { 100.0 },
+        "usedPercent": ours::percent(used, limit).round(), "usedMicros": used, "limited": ours::allowance().on,
     }))
 }
 
