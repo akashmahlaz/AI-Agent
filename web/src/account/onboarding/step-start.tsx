@@ -55,11 +55,11 @@ export function StepStart(p: Props) {
         <div className="lab">Models</div>
         {none ? (
           <p className="hint">
-            Your plan has no models yet. Add a key of your own in{' '}
+            Your models are on their way and appear by themselves. If you have a key of your own, you can{' '}
             <Link to="/settings" search={{ section: 'providers' }}>
-              Settings
-            </Link>{' '}
-            to begin.
+              use it meanwhile
+            </Link>
+            .
           </p>
         ) : (
           <p className="hint">

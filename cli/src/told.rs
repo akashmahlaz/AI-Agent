@@ -85,6 +85,8 @@ pub enum Told {
     Key(u32, Option<Result<String, Fault>>),
     /// The sign-in to lovecode ended.
     Signed(u32, Result<Config, String>),
+    /// Time to look again whether the plan has a model.
+    LookAgain,
     /// lovecode's models for this person, and their plan.
     Account(Result<(Vec<Model>, Option<Account>), Fault>),
     Cloud(Vec<Task>),

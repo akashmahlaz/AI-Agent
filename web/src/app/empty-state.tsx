@@ -7,8 +7,10 @@ const IDEAS = ['Fix the flaky login test', 'Add Hindi to the menu', 'Write tests
 
 export function EmptyState(props: {
   composer: ReactNode
-  /** No model provider is connected yet. */
+  /** There is no model this person can use yet. */
   noModels: boolean
+  /** They run lovecode, so choosing the models is theirs to do. */
+  admin?: boolean
   /** lovecode has models, but with a bigger plan than this one. */
   needsPlan?: boolean
   error: string | null
@@ -22,9 +24,13 @@ export function EmptyState(props: {
           <>
             lovecode’s models come with a bigger plan. <Link to="/settings" search={{ section: 'billing' }}>See plans</Link>, or <Link to="/settings" search={{ section: 'providers' }}>use your own key</Link>.
           </>
+        ) : props.noModels && props.admin ? (
+          <>
+            Nobody has a model yet, you included. <Link to="/console/models">Choose the ones people get</Link>, and everyone can start.
+          </>
         ) : props.noModels ? (
           <>
-            <Link to="/settings" search={{ section: 'providers' }}>Connect a model provider</Link> to start.
+            Your models are on their way and appear here by themselves. In a hurry? <Link to="/settings" search={{ section: 'providers' }}>Use a key of your own</Link>.
           </>
         ) : (
           'Describe the work. lovecode writes it, tests it, and brings it back for your review.'

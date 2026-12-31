@@ -13,6 +13,9 @@ use crate::providers::{self, Account, Fault, How, Model, PROVIDERS, Pass, Provid
 use crate::text::{self, BOLD, DIM, END, WARM};
 use crate::told::Told;
 
+/// What the first screen adds, and nobody else needs.
+pub const NO_MODELS_HINT: &str = " love opens by itself when the first one is here.";
+
 /// Something only you can write.
 pub struct Prompt {
     /// Where you are: `Connect › OpenRouter`.
@@ -365,13 +368,16 @@ impl App {
             // Signed in, but with nothing to think with: what did so before goes on.
             if p.how == How::Cloud && matches!(from, Place::Chat) && app.welcome.is_none() {
                 let on = app.config.first().map(|c| format!(" {} goes on.", text::plain(&c.name))).unwrap_or_default();
-                app.say(&format!("{}{on}", why.trim_end_matches(" Connect one of your own here.")));
+                app.say(&format!("{}{on}", why.trim_end_matches(NO_MODELS_HINT)));
                 app.space();
                 app.over |= app.only_login;
                 return;
             }
             app.open(from);
             app.fault = Some(why);
+            if p.how == How::Cloud && app.welcome.is_some() {
+                app.look_again();
+            }
         };
         let all = match r {
             Ok(all) => all,
@@ -543,11 +549,16 @@ impl App {
         match r {
             Ok(c) => {
                 self.config = c;
+                // Nobody thinks yet: the first screen stays until the plan's
+                // models are here, and never asks a new person for a key.
+                if self.welcome.is_some() && self.config.first().is_none() {
+                    return self.enter_lovecode();
+                }
                 self.greeted();
                 self.space_say(&format!("Signed in to lovecode as {}. Your cloud tasks are in /sessions.", self.config.cloud_user));
                 // Who signs in wants what the plan has, with no key to bring.
                 if let Some(p) = providers::get(providers::CLOUD) {
-                    let from = if self.only_login || self.config.first().is_some() { Place::Chat } else { Place::Providers };
+                    let from = Place::Chat;
                     self.attempt(p, String::new(), String::new(), false, None, from);
                     return;
                 }
@@ -574,6 +585,38 @@ impl App {
             let key = tokio::task::spawn_blocking(move || config.cloud_token()).await.ok().flatten().unwrap_or_default();
             let _ = tell.send(Told::Account(providers::account(&key, &base).await));
         });
+    }
+
+    /// The first screen's way in: the browser, or for who is signed in the
+    /// models of their plan.
+    pub fn enter_lovecode(&mut self) {
+        match providers::get(providers::CLOUD).filter(|_| self.config.signed_in()) {
+            Some(p) => self.attempt(p, String::new(), String::new(), false, None, Place::Chat),
+            None => self.login(),
+        }
+    }
+
+    /// Asks once more in a moment, while the first screen waits for a model.
+    fn look_again(&mut self) {
+        if std::mem::replace(&mut self.looks_again, true) {
+            return;
+        }
+        let tell = self.wire.tell.clone();
+        self.runtime.spawn(async move {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            let _ = tell.send(Told::LookAgain);
+        });
+    }
+
+    pub fn looked_again(&mut self) {
+        self.looks_again = false;
+        if self.welcome.is_some() && self.config.signed_in() && self.config.first().is_none() {
+            // Not while they are busy with something else here.
+            if self.trying.what.is_empty() {
+                self.ask_account();
+            }
+            self.look_again();
+        }
     }
 
     /// Something was used: how much is left?

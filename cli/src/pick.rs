@@ -194,8 +194,8 @@ impl Pick {
             Kind::Way if self.sure.is_some() => "enter again takes it out, with its key".into(),
             Kind::Way => "enter chooses   esc goes back".into(),
             Kind::Chat if self.sure.is_some() => "ctrl+x again deletes this chat".into(),
-            // The third way stands there only for who is signed in.
-            Kind::Welcome if self.all.len() > 2 => "enter chooses   or paste an API key right here   esc looks around first".into(),
+            // Their own key stands there only for who is signed in.
+            Kind::Welcome if self.all.iter().any(|i| i.id == "own") => "enter chooses   or paste an API key right here   esc looks around first".into(),
             Kind::Welcome => "enter chooses   ctrl+c leaves".into(),
             Kind::Chat => "enter opens   ctrl+x deletes   type to search".into(),
             _ => String::new(),

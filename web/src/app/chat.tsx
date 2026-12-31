@@ -8,7 +8,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useThrottler } from '@tanstack/react-pacer'
 import { preloadMarkdown } from '@/components/markdown'
 import { queryClient } from '@/lib/query'
-import { conversationsQuery, githubQuery, githubReposQuery, providersQuery, type ConversationDetail, type MessagePart } from '@/lib/queries'
+import { conversationsQuery, githubQuery, githubReposQuery, meQuery, providersQuery, type ProvidersResponse, type ConversationDetail, type MessagePart } from '@/lib/queries'
 import { agentRef, applyParts, contextLines, cancelRun, createRun, emptyStream, followRun, respondRun, uploadFile, type StreamState } from '@/lib/stream'
 import { api, post } from '@/lib/api'
 import { reasoningFor, type ReasoningLevel } from '@/lib/reasoning'
@@ -77,6 +77,8 @@ interface TeamView {
   question: { id: string; runId: string; agent: string | null; question: string; options: string[]; context: unknown } | null
 }
 
+const hasModel = (p: ProvidersResponse) => !!(p.lovecode?.models.some((m) => !m.locked) || p.workspace?.length || p.profiles.some((x) => x.models.length))
+
 const loadLevel = (): ReasoningLevel => {
   try {
     const saved = localStorage.getItem('lc-effort')
@@ -121,7 +123,9 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
   const lastSent = useRef<{ prompt: string; design?: DesignRun } | null>(null)
   // Coming from the New task page with Design on: the column slides in.
   const [arriving] = useState(() => !!conversationId && takeArrival())
-  const { data: providers } = useQuery(providersQuery)
+  // Until there is a model, it asks again: an admin may be adding the first one.
+  const { data: providers } = useQuery({ ...providersQuery, refetchInterval: (q) => (q.state.data && !hasModel(q.state.data) ? 15_000 : false) })
+  const { data: me } = useQuery(meQuery)
   const models = useMemo(
     () => [
       ...new Set([
@@ -503,6 +507,7 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
         <EmptyState
           composer={composer}
           noModels={!!providers && models.length === 0}
+          admin={me?.role === 'admin'}
           needsPlan={!!providers?.lovecode?.models.length}
           error={error}
           onIdea={(text) => setSeed((s) => ({ text, n: (s?.n ?? 0) + 1 }))}

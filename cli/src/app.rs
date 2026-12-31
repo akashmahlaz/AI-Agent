@@ -119,6 +119,8 @@ pub struct App {
     last: String,
     /// The first screen stands, since then: nobody thinks yet.
     pub welcome: Option<Instant>,
+    /// It will soon look again whether the plan has a model.
+    pub looks_again: bool,
     /// love was only opened to sign in.
     pub only_login: bool,
     /// Asked to go on with the last chat: done once they are signed in.
@@ -179,6 +181,7 @@ impl App {
             trying: Trying::default(),
             last: String::new(),
             welcome: None,
+            looks_again: false,
             only_login: false,
             goes_on: false,
             account: None,
@@ -837,6 +840,7 @@ impl App {
                     self.fill_models();
                 }
             }
+            Told::LookAgain => self.looked_again(),
             Told::Account(r) => {
                 self.accounted(r);
                 if self.pick.as_ref().is_some_and(|p| p.kind == Kind::Model) {
@@ -938,7 +942,7 @@ impl App {
         if !one && self.pick.as_ref().is_some_and(|p| p.kind == Kind::Welcome) {
             match crate::providers::whose(t.trim()) {
                 Some(who) => self.attempt(who, t.trim().to_owned(), String::new(), false, None, Place::Chat),
-                None => self.fault = Some("I don't know whose key that is. Choose 3 and pick the provider.".into()),
+                None => self.fault = Some("I don't know whose key that is. Choose 2 and pick the provider.".into()),
             }
             return;
         }
@@ -1285,7 +1289,7 @@ impl App {
             // open.rs asks for it before there is an app.
             Kind::Folder => {}
             Kind::Welcome => match item.id.as_str() {
-                "browser" => self.pick_provider(crate::providers::CLOUD),
+                "browser" => self.enter_lovecode(),
                 "code" => self.login_by(true),
                 _ => self.connect(),
             },
@@ -1462,6 +1466,7 @@ impl App {
     pub fn hello(&mut self) {
         if (self.config.first().is_none() || !self.config.signed_in()) && !self.only_login {
             self.welcome = Some(Instant::now());
+            self.looked_again();
             return self.greet();
         }
         self.head();
@@ -1484,16 +1489,19 @@ impl App {
     /// The choices of the first screen.
     pub fn greet(&mut self) {
         let item = |id: &str, name: &str, note: String| Item { id: id.into(), name: name.into(), note, asks: false, at: None, group: "" };
-        let first = if self.config.signed_in() {
-            item("browser", "Go on with your lovecode account", format!("Signed in as {}.", text::plain(&self.config.cloud_user)))
+        let ways = if self.config.signed_in() {
+            // On a plan that has no model yet. That is lovecode's to put
+            // right, not theirs: it looks again by itself.
+            vec![
+                item("browser", "Look again", format!("Signed in as {}.", text::plain(&self.config.cloud_user))),
+                item("own", "Use a key of your own meanwhile", "Only if you have one: Claude, GPT, OpenRouter, or Ollama on this computer.".into()),
+            ]
         } else {
-            item("browser", "Sign in with lovecode", "Opens your browser. New here? Make a free account there.".into())
+            vec![
+                item("browser", "Sign in with lovecode", "Opens your browser. New here? Make a free account there.".into()),
+                item("code", "Sign in from another device", "For a server or SSH: open a link anywhere, paste the code here.".into()),
+            ]
         };
-        let mut ways = vec![first, item("code", "Sign in from another device", "For a server or SSH: open a link anywhere, paste the code here.".into())];
-        // Signed in, on a plan that has no model yet.
-        if self.config.signed_in() {
-            ways.push(item("own", "Bring your own key, or a local model", "Claude, GPT, OpenRouter, Ollama and more, with your account.".into()));
-        }
         let mut pick = Pick::new(Kind::Welcome, "", ways);
         // Over SSH no browser opens here.
         pick.at = usize::from(!self.config.signed_in() && !crate::providers::has_browser());
