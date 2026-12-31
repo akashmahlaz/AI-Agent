@@ -237,8 +237,7 @@ export function EnvironmentsPage() {
           <h1>Environments</h1>
           <p>
             Every task starts in a fresh sandbox built from its repository's
-            recipe. Setup may reach the addresses you allow. Then the network
-            closes, and the agents work offline.
+            recipe. Setup may reach the addresses you allow. Then the agents start, with the public internet to install packages and read docs.
           </p>
         </div>
         {eq.isError ? (
@@ -306,8 +305,7 @@ export function EnvironmentsPage() {
         <h1>Environments</h1>
         <p>
           Every task starts in a fresh sandbox built from its repository's
-          recipe. Setup may reach the addresses you allow. Then the network
-          closes, and the agents work offline.
+          recipe. Setup may reach the addresses you allow. Then the agents start, with the public internet to install packages and read docs.
         </p>
       </div>
 

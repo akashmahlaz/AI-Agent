@@ -178,7 +178,7 @@ pub async fn case_file(state: &AppState, ws: Uuid, task: Uuid) -> AppResult<(Vec
         let started: Option<DateTime<Utc>> = r.try_get("started_at")?;
         let ended: Option<DateTime<Utc>> = r.try_get("completed_at")?;
         let mins = started.map(|s| (ended.unwrap_or_else(Utc::now) - s).num_minutes()).unwrap_or(0);
-        items.push(json!({ "key": "sandbox", "label": "Sandbox", "value": format!("{} · no network · {mins} min · {}", &run_id.simple().to_string()[..8], r.try_get::<String, _>("status")?) }));
+        items.push(json!({ "key": "sandbox", "label": "Sandbox", "value": format!("{} · sealed off · {mins} min · {}", &run_id.simple().to_string()[..8], r.try_get::<String, _>("status")?) }));
         let team: Value = c.try_get("team_state")?;
         let step: Option<String> = c.try_get("current_step")?;
         items.push(json!({ "key": "agents", "label": "Agent timeline", "value": step.unwrap_or_else(|| c.try_get::<String, _>("task_state").unwrap_or_default()), "agents": team }));
@@ -223,7 +223,7 @@ pub async fn repo_case_file(state: &AppState, ws: Uuid, repo: &str) -> AppResult
     let net = super::policy::strs(pol.ws.get("network"));
     Ok(vec![
         json!({ "key": "repo", "label": "Repository", "value": format!("{repo} · {week} tasks this week") }),
-        json!({ "key": "env", "label": "Environment", "value": if net.is_empty() { "No network while installing".to_owned() } else { format!("Installs from {}", net.join(", ")) } }),
+        json!({ "key": "env", "label": "Environment", "value": if net.is_empty() { "No internet for agents".to_owned() } else { format!("Hosts allowed: {}", net.join(", ")) } }),
         json!({ "key": "recent", "label": "Recent tasks", "value": recent.join(" · ") }),
         json!({ "key": "policy", "label": "Policy for this repository", "value": format!("Review: {review}") }),
     ])

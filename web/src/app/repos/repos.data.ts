@@ -127,7 +127,7 @@ export function gatesFor(n: string, r: RepoInfo): Gate[] {
   return [
     { t: 'Agent branch', p: 'Agents write only to their own `lc/` branches, never to yours.', s: ['ok', 'Always on'], more: ['Each task gets a fresh branch named after it.', 'Branches are deleted a week after the pull request closes.'] },
     {
-      t: 'Sealed sandbox', p: `Tests run in ${r.stack}, with no network beyond the allowlist.`,
+      t: 'Sealed sandbox', p: `Tests run in ${r.stack}, cut off from our servers and other tasks.`,
       s: r.env === 'ok' ? ['ok', 'Healthy · built ' + r.envWhen] : r.env === 'fail' ? ['r', 'Setup failing ' + r.envWhen] : ['w', 'Not set up · default image'],
       more:
         r.env === 'fail'

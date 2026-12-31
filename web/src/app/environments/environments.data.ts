@@ -490,7 +490,7 @@ export function steps(name: string, r: Env): Step[] {
         "c",
         `→ Closing the network. ${r.hosts.length} address${r.hosts.length === 1 ? "" : "es"} allowed during setup${r.blocked.length ? `, ${r.blocked.length} refused` : ""}.`,
       ],
-      ["k", "Sandbox offline. Starting work"],
+      ["k", "Setup is done. Starting work"],
     ],
   });
   return S;

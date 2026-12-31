@@ -112,7 +112,7 @@ export function OverviewPage() {
       const msg: Tick | null =
         st === 'ready_for_review' ? [{ b: t ?? 'A task' }, ' is ready for review.']
         : st === 'pr_open' ? ['A pull request opened for ', { b: t ?? 'a task' }, '. Its sandbox is wiped.']
-        : st === 'running' && !t ? ['A new task started. A fresh sandbox spun up for it with no network.']
+        : st === 'running' && !t ? ['A new task started. A fresh sandbox spun up for it.']
         : null
       if (msg && !pausedRef.current) say(msg)
       if (!pausedRef.current) void qc.invalidateQueries({ queryKey: ['workspace', wsId, 'overview'] })

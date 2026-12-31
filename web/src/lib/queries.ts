@@ -72,7 +72,12 @@ export interface OurModel {
   description: string
   minPlan: 'free' | 'pro' | 'team'
   locked: boolean
+  /** Everyone who has it, the first to be asked first. */
+  providers?: { id: string; name: string }[]
 }
+
+/** A model's id without the provider picked for it. */
+export const baseModel = (id: string) => (id.startsWith('lovecode/') ? id.split('@')[0]! : id)
 
 export interface ProvidersResponse {
   profiles: ProviderProfile[]

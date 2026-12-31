@@ -134,7 +134,7 @@ export function Effects({ pol, person, groups, E, changed, flash, open, onToggle
       t: kinds.length === 1 ? (kinds[0] === 'none' ? 'No person signs off first' : `Needs ${R.review.labels![kinds[0]!]}`) : `Review differs across ${rv.length} repositories`,
       s: kinds.includes('none') ? `${skip.map((x) => x[0]).join(', ')} skip${skip.length > 1 ? '' : 's'} it` : groups.some((g) => pol.GP[g]?.review) ? `Set by ${groups.filter((g) => pol.GP[g]?.review).join(' and ')}` : 'Set per repository',
     },
-    { id: 'network', ic: net.length ? 'm' : 'n', t: net.length ? <>Installs from <Mono>{net.join(', ')}</Mono></> : 'No network while installing', s: from(pol, E, 'network') },
+    { id: 'network', ic: net.length ? 'm' : 'n', t: net.length ? <>Hosts allowed: <Mono>{net.join(', ')}</Mono></> : 'No internet for agents', s: from(pol, E, 'network') },
     { id: 'retention', ic: 'm', t: `Transcripts kept ${R.retention.labels![E.retention!.fin as string]} · shared ${R.share.labels![E.share!.fin as string]}`, s: from(pol, E, 'retention') },
   ]
   const ic = { y: ICON.yes, n: ICON.no, m: ICON.mid }

@@ -138,6 +138,7 @@ const LEAN_PROMPT: &str = r#"You are lovecode, a coding agent working in a cloud
 - Make only the changes the task needs: no extra features, refactors, comments or abstractions. A fault that adds to what the person describes is part of the task, whichever function or file it is in, even when they name another. Any other fault you notice, leave and mention in your answer.
 - Call independent tools together in one step: reads and searches run at the same time. Run one exec at a time.
 - If the same call fails twice, stop and try another way.
+- Libraries change. When you aren't sure of an API or a version, read the official docs with web_fetch (find them with web_search) before you write against it.
 - More tools (GitHub and its Actions, memory, HTTP requests, scraping) load through tool_search.
 </work>
 
@@ -179,7 +180,7 @@ pub fn build_system_message(workspace: &Workspace, channel: &str, baseline: bool
         // after what never does, so the cached prefix is as long as it can be.
         // Told once, or it goes looking for a shell and drafts checks it can't run.
         let shell = if super::tools::shell_available() { "" } else { " This server can't run commands: there is no exec tool and none to find. Check your work by reading it, and say in your answer that nothing was run." };
-        let shell = if super::sandbox::available() { if super::sandbox::network() { " Commands can reach the internet: install what the project needs. Scratch files go in $TMPDIR; /tmp is closed." } else { " Commands have no internet: use what is installed." } } else { shell };
+        let shell = if super::sandbox::available() { if super::sandbox::network() { " Commands can reach the internet: install what the project needs. Scratch files go in $TMPDIR; /tmp is closed." } else if !crate::env::agents_online() || !cfg!(target_os = "linux") { " Commands have no internet: use what is installed." } else { " Commands in a sandbox: what goes online does it through a proxy that is already set (HTTPS_PROXY), so npm, pip, cargo, go, git over https, curl and fetch just work, unless the workspace's rules leave some hosts out. Install what the project needs. Mail, ssh and private addresses are closed." } } else { shell };
         return format!("{LEAN_PROMPT}\n\nWorkspace root: {} (use paths relative to it). OS: {}.{shell}", workspace.root().display(), std::env::consts::OS);
     }
     let channel_block = if channel == "coding" {

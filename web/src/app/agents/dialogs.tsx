@@ -84,7 +84,7 @@ export function NewAgentDialog({
       wide
       noValidate
       title="New agent"
-      sub="A specialist with its own instructions. It works in the same offline sandbox and follows the repository's rules."
+      sub="A specialist with its own instructions. It works in the same sandbox and follows the repository's rules."
       onClose={onClose}
       onSubmit={(v) => (v === 'add' ? submit() : undefined)}
       actions={

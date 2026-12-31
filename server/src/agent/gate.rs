@@ -1,5 +1,5 @@
 //! The integrations gate (integrations.html, "Every request passes one
-//! gate"). Agents work offline; when one wants something from a connected
+//! gate"). Agents never hold its key; when one wants something from a connected
 //! tool (read a file on GitHub, push its branch), the server asks here
 //! first. The answer follows the tool's fixed "never" rules, then the
 //! permissions and scope the workspace saved for it. Every request and its

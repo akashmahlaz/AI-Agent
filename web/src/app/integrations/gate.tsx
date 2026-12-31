@@ -8,7 +8,7 @@ import { CLOCK0, GATE_IDLE, GATE_TOOLS, INT, REQ, SEED_LOG, type LogLine } from 
 import { CHECK, CROSS13, Gl } from './glyphs'
 
 // The page's special moment: every request an agent makes travels from the
-// offline sandbox to the gate, which allows it on to the tool or sends it
+// sandbox to the gate, which allows it on to the tool or sends it
 // back, and the gate's log fills in below. Slowed down so you can follow it.
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, reducedMotion() ? 0 : ms))
@@ -165,7 +165,7 @@ export function Gate({ script, seed, on }: { script?: GateReq[]; seed?: LogLine[
             </svg>
             Task sandbox
           </b>
-          <small>{real ? 'Offline. Every task runs in its own' : 'Offline. “Add UPI payments at checkout” · kirana-app'}</small>
+          <small>{real ? 'Sealed off. Every task runs in its own' : 'Sealed off. “Add UPI payments at checkout” · kirana-app'}</small>
           <span className="ags">
             <Logo size={20} />
           </span>

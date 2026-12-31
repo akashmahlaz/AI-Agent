@@ -19,6 +19,7 @@ COPY server/migrations ./migrations
 COPY server/bench ./bench
 COPY server/aws ./aws
 COPY server/src ./src
+COPY server/templates ./templates
 RUN cargo build --release --locked
 
 # What agents need to work with: git, the sandbox, and the usual languages.

@@ -42,7 +42,7 @@ export function NoReposState({ onMenu }: StateProps) {
             ))}
             <div className={s.sandbox}>
               <Icon n="lock" />
-              Private sandbox, no network
+              Private sandbox of its own
             </div>
           </div>
           <h1>{installed ? '6 repositories connected' : 'Connect a repository to begin'}</h1>

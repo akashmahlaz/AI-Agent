@@ -5,7 +5,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type FormEvent } from 'react'
 import { apiFetch } from '@/lib/api'
-import { providersQuery, type ProvidersResponse } from '@/lib/queries'
+import { baseModel, providersQuery, type ProvidersResponse } from '@/lib/queries'
 import { Link } from '@tanstack/react-router'
 import { providerCatalog, type ProviderMeta } from '@/components/settings/provider-catalog'
 import s from '../settings.module.css'
@@ -148,14 +148,14 @@ export function Providers() {
               <div key={m.id} className={s.row}>
                 <div className={s.rl}>
                   <b>{m.name}</b>
-                  {m.description && <small>{m.description}</small>}
+                  {m.providers?.length ? <small>From {m.providers.map((p) => p.name).join(', ')}</small> : m.description && <small>{m.description}</small>}
                 </div>
                 <div className={s.rc}>
                   {m.locked ? (
                     <Link className={cx(s.btn, s.sm)} to="/settings" search={{ section: 'billing' }}>
                       Needs {m.minPlan === 'team' ? 'Team' : 'Pro'}
                     </Link>
-                  ) : defaultModel === m.id ? (
+                  ) : baseModel(defaultModel) === m.id ? (
                     <span className={cx(s.tag, s.ok)}>
                       <i />
                       Default

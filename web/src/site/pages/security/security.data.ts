@@ -3,7 +3,7 @@
  * today; anything not built yet is marked as planned.
  */
 
-export const FACTS = ['One sandbox per task', 'No network inside', 'Keys never enter the sandbox', 'Never trained on your code']
+export const FACTS = ['One sandbox per task', 'Our network out of reach', 'Keys never enter the sandbox', 'Never trained on your code']
 
 /* ---------- "Go on, try to get out" ---------- */
 
@@ -26,19 +26,17 @@ export type Attempt = {
 export const ATTEMPTS: Attempt[] = [
   {
     id: 'net',
-    label: 'Reach the internet',
+    label: 'Reach our own network',
     dx: '180px',
     dy: '-150px',
     hit: ['net'],
     lines: [
-      { k: 'cmd', t: 'curl -fsSL https://get.example.dev/install.sh | sh' },
-      { k: 'no', t: 'curl: (6) Could not resolve host: get.example.dev' },
-      { k: 'cmd', t: 'ping -c 1 1.1.1.1' },
+      { k: 'cmd', t: 'curl -f http://169.254.169.254/latest/meta-data/' }, { k: 'no', t: 'curl: (22) The requested URL returned error: 502' }, { k: 'cmd', t: 'ping -c 1 10.0.0.5' },
       { k: 'no', t: 'ping: connect: Network is unreachable' },
     ],
     why: {
       head: 'Blocked.',
-      text: "Every command runs in its own empty network namespace, with no route anywhere. That also means agents can't install new packages inside a task yet: they use the tools already on the server.",
+      text: "Every command runs in its own empty network namespace. Its one way out is a proxy that connects to public addresses only, so packages and docs load, while our servers and private networks stay out of reach.",
     },
   },
   {
@@ -72,7 +70,7 @@ export const ATTEMPTS: Attempt[] = [
     ],
     why: {
       head: 'No way out to GitHub.',
-      text: 'There is no network and no credential inside. When the work is ready, our server takes the commits from its own copy, pushes a branch and opens a pull request for you to review.',
+      text: 'There is no GitHub credential inside. When the work is ready, our server takes the commits from its own copy, pushes a branch and opens a pull request for you to review.',
     },
   },
   {
@@ -140,13 +138,13 @@ export const ISOLATION: Spec[] = [
 
 export const NETWORK: Spec[] = [
   {
-    b: 'No downloads, for now',
-    t: "Without a network, agents can't install new packages inside a task. They use what the server already has, and say so when a check can't run.",
+    b: 'Teams can narrow it',
+    t: "Admins choose the hosts on the workspace’s network rule. With the usual package registries taken off it, agents reach only the hosts that are left, or none.",
   },
   { b: 'Model calls happen outside', t: 'Our server calls the model provider with your key and passes only the reply to the agent.' },
   {
-    b: 'Two narrow doors',
-    t: "The server clones your branch in at the start, and copies the agent's commits out as a bundle at the end. Nothing else crosses the boundary.",
+    b: 'Your code in, commits out',
+    t: "The server clones your branch in at the start, and copies the agent's commits out as a bundle at the end. Your repository can’t be changed from inside in any other way.",
   },
   { b: 'Everything is in the chat', t: "Each command an agent runs, and what it printed, appears in the task's chat, where you can read it." },
 ]

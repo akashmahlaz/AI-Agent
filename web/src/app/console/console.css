@@ -5,6 +5,10 @@
 .cs .scrollx { overflow-x: auto; }
 .cs .tbl td { white-space: nowrap; }
 .cs .tbl td.wide { white-space: normal; min-width: 200px; }
+.cs .tbl td.model { white-space: normal; min-width: 210px; }
+.cs .tbl td.model small.mono { overflow-wrap: anywhere; }
+.cs .tbl td .first { font-size: 12.5px; color: var(--blue); padding: 2px 0; }
+.cs .tbl td .first:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cs .tbl td small { display: block; color: var(--faint); font-size: 12.5px; }
 .cs .tbl td .btn + .btn { margin-left: 6px; }
 .cs .tbl th.num { font: inherit; }

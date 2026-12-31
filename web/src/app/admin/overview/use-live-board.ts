@@ -126,7 +126,7 @@ export function useLiveBoard() {
           )
         }),
       )
-      say([{ b: first(by) }, ' started ', { b: t }, '. A fresh sandbox spun up for it with no network.'])
+      say([{ b: first(by) }, ' started ', { b: t }, '. A fresh sandbox spun up for it.'])
     }
   }
   const beatRef = useRef(beat)

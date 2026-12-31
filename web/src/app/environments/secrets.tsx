@@ -463,9 +463,7 @@ export function SecretDialog({
                     <path d="M8 6.5v3M8 11.6v.1" />
                   </svg>
                   <span>
-                    Use test or read-only keys here. Agents can't send it
-                    anywhere, since they have no network, but it can appear in
-                    logs they write.
+                    Use test or read-only keys here. Commands agents run can read it and can reach the internet, so a misled agent could send it out. It can also appear in logs they write.
                   </span>
                 </div>
               )}

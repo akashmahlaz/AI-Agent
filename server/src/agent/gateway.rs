@@ -14,7 +14,8 @@
 //! - records the request in `provider_requests` (provider, model, who,
 //!   status, latency, tokens, cost), the company key relay included.
 //!
-//! The task's sandbox never reaches the internet; only this does.
+//! A task's own commands reach the internet by another way (env/proxy.rs),
+//! which carries no key of ours.
 
 use std::pin::Pin;
 use std::sync::LazyLock;
@@ -55,6 +56,15 @@ pub struct Target<'a> {
     pub anthropic_style: bool,
     /// The header a custom provider's key goes in.
     pub auth_header: Option<&'a str>,
+    /// For a lovecode model, the way the request went (`ours::Ours::id`).
+    pub via: Via,
+}
+
+pub type Via = std::sync::OnceLock<Uuid>;
+
+/// The way a call went, for a record made later.
+pub fn went(id: Option<Uuid>) -> Via {
+    id.map(Via::from).unwrap_or_default()
 }
 
 /// Allowed providers per (workspace, person), briefly.
@@ -100,27 +110,58 @@ pub async fn open(c: &Caller<'_>, t: &Target<'_>, messages: &[ChatMessage], tool
             return Err(anyhow!("{} error 423 Locked: {why}", t.provider));
         }
     }
-    // One of lovecode's own models: the real one goes in here, and nowhere else.
-    let ours = if t.provider == ours::NAME {
-        let why = match ours::refuses(c.db, c.workspace, t.model, c.room).await {
-            Ok(None) => None,
-            Ok(Some(why)) => Some((402, why)),
-            Err(e) => Some((503, format!("the plan couldn't be checked: {e:#}"))),
-        };
-        if let Some((status, why)) = why {
+    if t.provider != ours::NAME {
+        return send(c, t, None, messages, tools, reasoning).await;
+    }
+    // One of lovecode's own models: the first provider that has it, and the
+    // next one when that fails before it said a word.
+    let ways = match ours::ways(c.db, c.workspace, t.model, c.room).await {
+        Ok(Ok(ways)) => Ok(ways),
+        Ok(Err(why)) => Err((402, why)),
+        Err(e) => Err((503, format!("the plan couldn't be checked: {e:#}"))),
+    };
+    let ways = match ways {
+        Ok(w) => w,
+        Err((status, why)) => {
             record(c, t, status, Duration::ZERO, None, Some(&why)).await;
             return Err(anyhow!("{} error {status}: {why}", t.provider));
         }
-        Some(ours::get(t.model).ok_or_else(|| anyhow!("lovecode error 404: this model isn't offered any more"))?)
-    } else {
-        None
     };
-    let ours_key = ours.as_ref().map(ours::Ours::key).transpose()?;
-    let real = match (&ours, &ours_key) {
-        (Some(o), Some(k)) => Target { provider: t.provider, model: &o.model, key: k, base_url: &o.base_url, client: t.client, anthropic_style: o.api_style == "anthropic", auth_header: o.auth_header.as_deref() },
-        _ => Target { ..*t },
+    let last = ways.len().saturating_sub(1);
+    for (n, way) in ways.iter().enumerate() {
+        let one = Target { via: went(Some(way.id)), ..*t };
+        // With another way left, a busy provider isn't waited for.
+        let sent = openai::ELSEWHERE.scope(n < last, send(c, &one, Some(way), messages, tools, reasoning)).await;
+        match sent {
+            Ok(s) => {
+                _ = t.via.set(way.id);
+                return Ok(s);
+            }
+            Err(e) => {
+                let status = super::relay::status_of(&format!("{e:#}"));
+                if !super::relay::worth_moving(status) {
+                    return Err(e);
+                }
+                ours::rest(way.provider, status);
+                if n == last {
+                    return Err(e);
+                }
+                tracing::warn!(provider = %way.from, model = %way.model, status, "a provider failed; the next one gets the request");
+            }
+        }
+    }
+    Err(anyhow!("lovecode error 404: this model isn't offered any more"))
+}
+
+/// Sends one request one way. The real model, address and key of a lovecode
+/// model go in here, and nowhere else.
+async fn send(c: &Caller<'_>, t: &Target<'_>, ours: Option<&ours::Ours>, messages: &[ChatMessage], tools: &[Value], reasoning: Option<&str>) -> Result<ModelStream> {
+    let ours_key = ours.map(ours::Ours::key).transpose()?;
+    let real = match (ours, &ours_key) {
+        (Some(o), Some(k)) => Target { provider: t.provider, model: &o.model, key: k, base_url: &o.base_url, client: t.client, anthropic_style: o.api_style == "anthropic", auth_header: o.auth_header.as_deref(), via: t.via.clone() },
+        _ => Target { via: t.via.clone(), ..*t },
     };
-    let responses = match &ours {
+    let responses = match ours {
         Some(o) => o.api_style == "responses",
         None => t.provider == "openai" && openai::requires_responses_api(t.model),
     };
@@ -183,5 +224,5 @@ pub async fn record(c: &Caller<'_>, t: &Target<'_>, status: u16, latency: Durati
 #[allow(clippy::too_many_arguments)]
 pub async fn record_timed(c: &Caller<'_>, t: &Target<'_>, status: u16, latency: Duration, usage: Option<(u64, u64)>, error: Option<&str>, timing: super::relay::Timing) {
     let error = error.map(|e| redact(c.run, e).chars().take(300).collect::<String>());
-    super::relay::record_with(c.db, c.gov, c.workspace, c.run, c.user, t.provider, t.model, status, latency, usage, error.as_deref(), timing).await;
+    super::relay::record_with(c.db, c.gov, c.workspace, c.run, c.user, t.provider, t.model, t.via.get().copied(), status, latency, usage, error.as_deref(), timing).await;
 }

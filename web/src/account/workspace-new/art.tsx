@@ -175,7 +175,7 @@ export function Art(p: ArtProps) {
         </div>
         <div className="promise">
           {[
-            'Every task runs in its own private sandbox with no network.',
+            'Every task runs in its own private sandbox.',
             'Nothing reaches a repository until a person opens the pull request.',
             'Every choice here can be changed later by an owner or admin.',
           ].map((t) => (

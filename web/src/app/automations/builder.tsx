@@ -46,7 +46,7 @@ function stepList(st: Draft): Step[] {
   const repo = st.repo === ANY ? 'dukaan-web' : st.repo
   return [
     ['Matched', `${TRIG[st.trig].short(st.p, NAME)} · ${st.repo === ANY ? 'in ' + repo : repo}`, '0s', 'step'],
-    ['Sandbox ready', `From the ${repo} environment, then the network closed`, '1m 34s', 'step'],
+    ['Sandbox ready', `From the ${repo} environment`, '1m 34s', 'step'],
     [planOnly ? 'Writing the plan' : 'Making the change', '', planOnly ? '6m' : '14m', 'step'],
     planOnly
       ? ['Plan posted', 'On the item, for a person to pick up', '7m', 'step']

@@ -271,10 +271,10 @@ async fn send_anthropic_stream_request(
     auth_header: Option<&str>,
     body: &Value,
 ) -> Result<(Response, Vec<AnthropicRetryInfo>)> {
-    const MAX_ATTEMPTS: usize = 4;
+    let most = super::openai::attempts(4);
     let mut retries = Vec::new();
 
-    for attempt in 1..=MAX_ATTEMPTS {
+    for attempt in 1..=most {
         let req = match auth_header.map(str::trim).filter(|h| !h.is_empty()) {
             Some(h) if h.eq_ignore_ascii_case("authorization") => client.post(url).bearer_auth(api_key),
             Some(h) => client.post(url).header(h, api_key),
@@ -295,17 +295,17 @@ async fn send_anthropic_stream_request(
 
         let retry_after = retry_after_delay(&response);
         let text = response.text().await.unwrap_or_default();
-        if status.as_u16() == 429 && attempt < MAX_ATTEMPTS {
+        if status.as_u16() == 429 && attempt < most {
             let delay = retry_after.unwrap_or_else(|| Duration::from_millis(750 * attempt as u64));
             tracing::warn!(
                 attempt,
-                max_attempts = MAX_ATTEMPTS,
+                max_attempts = most,
                 retry_after_ms = delay.as_millis() as u64,
                 "anthropic rate limited; retrying"
             );
             retries.push(AnthropicRetryInfo {
                 attempt,
-                max_attempts: MAX_ATTEMPTS,
+                max_attempts: most,
                 delay_ms: delay.as_millis() as u64,
                 message: "anthropic was rate limited; retried request".to_owned(),
             });

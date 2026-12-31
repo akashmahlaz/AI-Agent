@@ -561,6 +561,17 @@ pub fn with_key(req: reqwest::RequestBuilder, api_key: &str, auth_header: Option
     }
 }
 
+tokio::task_local! {
+    /// The request can go somewhere else, so a busy provider's answer is
+    /// handed back at once and not waited out.
+    pub static ELSEWHERE: bool;
+}
+
+/// How often a request is sent before a busy provider's answer counts.
+pub fn attempts(most: usize) -> usize {
+    if ELSEWHERE.try_with(|e| *e).unwrap_or(false) { 1 } else { most }
+}
+
 async fn send_openai_stream_request(
     client: &Client,
     api_key: &str,
@@ -569,10 +580,10 @@ async fn send_openai_stream_request(
     body: &Value,
     label: &str,
 ) -> Result<(Response, Vec<ProviderRetryInfo>)> {
-    const MAX_ATTEMPTS: usize = 4;
+    let most = attempts(4);
     let mut retries = Vec::new();
 
-    for attempt in 1..=MAX_ATTEMPTS {
+    for attempt in 1..=most {
         // A Bedrock key signs the request (SigV4) rather than riding in it.
         let bytes = serde_json::to_vec(body)?;
         let req = if auth_header == Some(crate::agent::cloud::SIGV4) {
@@ -594,19 +605,19 @@ async fn send_openai_stream_request(
 
         let retry_after = retry_after_delay(&response);
         let text = response.text().await.unwrap_or_default();
-        if (status.as_u16() == 429 || crate::agent::keep_going::budget_in_use(&text)) && attempt < MAX_ATTEMPTS {
+        if (status.as_u16() == 429 || crate::agent::keep_going::budget_in_use(&text)) && attempt < most {
             let delay = retry_after
                 .or_else(|| retry_delay_from_body(&text))
                 .unwrap_or_else(|| Duration::from_millis(750 * attempt as u64));
             tracing::warn!(
                 attempt,
-                max_attempts = MAX_ATTEMPTS,
+                max_attempts = most,
                 retry_after_ms = delay.as_millis() as u64,
                 "{label} rate limited; retrying"
             );
             retries.push(ProviderRetryInfo {
                 attempt,
-                max_attempts: MAX_ATTEMPTS,
+                max_attempts: most,
                 delay_ms: delay.as_millis() as u64,
                 message: format!("{label} was rate limited; retried request"),
             });

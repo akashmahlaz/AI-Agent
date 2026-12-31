@@ -82,7 +82,7 @@ export const acceptableUse: LegalDoc = {
         {
           ul: [
             [
-              "try to escape a workspace, reach the network from inside one, or access another task's or customer's data, except under our responsible disclosure policy",
+              "try to escape a workspace, use one to attack, scan or send unwanted traffic to other systems, or access another task's or customer's data, except under our responsible disclosure policy",
             ],
             ['interfere with or overload the service, including by deliberately running workloads designed to exhaust shared resources'],
             ['get around usage limits, plan restrictions or security controls, or create accounts to avoid them'],

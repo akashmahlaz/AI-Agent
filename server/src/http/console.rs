@@ -417,7 +417,9 @@ async fn models(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
     let provs = sqlx::query("select id, name, base_url, api_style, auth_header, coalesce(api_key_ciphertext, '') <> '' as has_key, enabled, synced_at, sync_error from platform_providers order by created_at").fetch_all(&state.db).await?;
     let rows = sqlx::query(
         "select m.*, coalesce(u.requests, 0) as requests, coalesce(u.cost, 0) as cost
-           from platform_models m left join (select model, count(*) as requests, sum(cost_micros)::int8 as cost from provider_requests where provider = 'lovecode' and created_at >= date_trunc('month', now()) group by 1) u on u.model = m.slug
+           from platform_models m left join (select coalesce(r.platform_model, o.id) as way, count(*) as requests, sum(r.cost_micros)::int8 as cost
+                                              from provider_requests r left join platform_models o on r.platform_model is null and o.slug = r.model
+                                             where r.provider = 'lovecode' and r.created_at >= date_trunc('month', now()) group by 1) u on u.way = m.id
           order by m.sort, m.name",
     )
     .fetch_all(&state.db)
@@ -429,6 +431,9 @@ async fn models(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
     )
     .fetch_all(&state.db)
     .await?;
+    // Which rows are one model to people, and which of them is asked first.
+    let offers = ours::all();
+    let place = |id: Uuid| offers.iter().find_map(|o| Some((o, o.ways.iter().position(|w| w.id == id)?)));
     Ok(Json(json!({
         "default": ours::default_for(super::plans::Plan::Free).and_then(|d| d.split_once('/').map(|d| d.1.to_owned())),
         "usage": by_plan.iter().map(|r| Ok(json!({
@@ -445,7 +450,8 @@ async fn models(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
             "name": r.try_get::<String, _>("name")?, "description": r.try_get::<String, _>("description")?, "minPlan": r.try_get::<String, _>("min_plan")?,
             "priceIn": r.try_get::<Option<i64>, _>("price_in")?.map(|p| p as f64 / 1e6), "priceOut": r.try_get::<Option<i64>, _>("price_out")?.map(|p| p as f64 / 1e6), "ownPrice": r.try_get::<bool, _>("own_price")?, "byHand": r.try_get::<bool, _>("by_hand")?, "listed": r.try_get::<bool, _>("listed")?, "priceCached": r.try_get::<Option<i64>, _>("price_cached")?.map(|p| p as f64 / 1e6),
             "contextTokens": r.try_get::<Option<i32>, _>("context_tokens")?, "enabled": r.try_get::<bool, _>("enabled")?, "isDefault": r.try_get::<bool, _>("is_default")?, "sort": r.try_get::<i32, _>("sort")?,
-            "requests": r.try_get::<i64, _>("requests")?, "costMicros": r.try_get::<i64, _>("cost")?,
+            "requests": r.try_get::<i64, _>("requests")?, "costMicros": r.try_get::<i64, _>("cost")?, "preferred": r.try_get::<bool, _>("preferred")?,
+            "group": place(r.try_get("id")?).map(|p| json!({ "slug": p.0.slug, "name": p.0.name, "place": p.1 })),
         }))).collect::<Result<Vec<_>, sqlx::Error>>()?,
     })))
 }
@@ -726,6 +732,27 @@ async fn drop_model(State(state): State<AppState>, headers: HeaderMap, Path(id):
     Ok(Json(json!({ "ok": true })))
 }
 
+#[derive(Deserialize)]
+struct First {
+    on: bool,
+}
+
+/// PUT /platform/models/{id}/first {on}: of the providers that have the same
+/// model, this one is asked first. Off: the cheapest is again.
+async fn first_way(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Json(b): Json<First>) -> AppResult<Json<Value>> {
+    let me = admin(&state, &headers).await?;
+    reload(&state).await?;
+    let all = ours::all();
+    let Some((o, w)) = all.iter().find_map(|o| Some((o, o.ways.iter().find(|w| w.id == id)?))) else {
+        return Err(AppError::BadRequest("Turn on the model and its provider first.".into()));
+    };
+    let ids: Vec<Uuid> = o.ways.iter().map(|w| w.id).collect();
+    sqlx::query("update platform_models set preferred = (id = $1 and $3), updated_at = now() where id = any($2)").bind(id).bind(&ids).bind(b.on).execute(&state.db).await?;
+    reload(&state).await?;
+    audit::write(&state.db, Audit::person(me, "platform.model_first").target("model", id, Some(&o.name)).after(json!({ "provider": w.from, "first": b.on })).req(&headers)).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
 /// POST /platform/models/{id}/try: asks it one small thing, the way a task does.
 async fn try_model(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     use crate::agent::{gateway, openai::{ChatMessage, OpenAiEvent}};
@@ -734,12 +761,14 @@ async fn try_model(State(state): State<AppState>, headers: HeaderMap, Path(id): 
     let slug: Option<String> = sqlx::query_scalar("select slug from platform_models where id = $1").bind(id).fetch_optional(&state.db).await?;
     let Some(slug) = slug else { return Err(AppError::NotFound("no such model".into())) };
     reload(&state).await?;
-    if ours::get(&slug).is_none() {
+    // Only this provider, also when another has the model too.
+    let Some(way) = ours::way(id) else {
         return Err(AppError::BadRequest("Turn on the model and its provider first.".into()));
-    }
+    };
+    let slug = format!("{slug}@{}", way.at);
     let client = crate::agent::net_guard::client().clone();
     let caller = gateway::Caller { db: &state.db, gov: None, workspace: None, user: me, run: None, room: ours::Room::New };
-    let target = gateway::Target { provider: ours::NAME, model: &slug, key: "", base_url: "", client: &client, anthropic_style: false, auth_header: None };
+    let target = gateway::Target { provider: ours::NAME, model: &slug, key: "", base_url: "", client: &client, anthropic_style: false, auth_header: None, via: Default::default() };
     // A tool in the request: a model that can't take one can't do a task.
     let tools = [json!({ "type": "function", "function": { "name": "say", "description": "Says one word.", "parameters": { "type": "object", "properties": { "word": { "type": "string" } }, "required": ["word"] } } })];
     let ask = [ChatMessage { role: "user".into(), content: Some(json!("Call the say tool with the word ok.")), name: None, tool_call_id: None, tool_calls: None, reasoning: None }];
@@ -819,6 +848,7 @@ pub fn routes() -> Router<AppState> {
         .route("/platform/payments", get(payments))
         .route("/platform/models", get(models).post(add_model))
         .route("/platform/models/{id}", put(set_model).delete(drop_model))
+        .route("/platform/models/{id}/first", put(first_way))
         .route("/platform/models/{id}/try", post(try_model))
         .route("/platform/providers", post(add_provider))
         .route("/platform/providers/{id}", put(set_provider).delete(drop_provider))

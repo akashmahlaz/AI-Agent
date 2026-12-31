@@ -78,7 +78,7 @@ export const CASES: Record<'gst' | 'upi' | 'login' | 'react', CaseFile> = {
     items: [
       { i: 'task', b: 'Task', s: 'ta_8f21c · Retry the failed GST migration', x: 'started by ci-bot, 10:22' },
       { i: 'repo', b: 'billing-api', s: 'branch lc/gst-migration-retry · base main@4e1a9c2', x: '' },
-      { i: 'box', b: 'Sandbox', s: 'sb_19ad · no network except the allowlist', x: '18 min' },
+      { i: 'box', b: 'Sandbox', s: 'sb_19ad · sealed off', x: '18 min' },
       { i: 'agents', b: 'Timeline', s: 'Planned · stuck at “installing”', x: 'agents' },
       { i: 'log', b: 'Last 40 lines of output', s: 'setup.log · 2 secrets sealed', x: 'show' },
     ],
@@ -97,7 +97,7 @@ export const CASES: Record<'gst' | 'upi' | 'login' | 'react', CaseFile> = {
     items: [
       { i: 'task', b: 'Task', s: 'ta_7c03e · Add UPI payments at checkout', x: 'Meera Iyer, 10:28' },
       { i: 'repo', b: 'kirana-app', s: 'branch lc/upi-checkout · base main@a90b11f', x: '' },
-      { i: 'box', b: 'Sandbox', s: 'sb_2a7f · no network', x: '12 min' },
+      { i: 'box', b: 'Sandbox', s: 'sb_2a7f · sealed off', x: '12 min' },
       { i: 'agents', b: 'Timeline', s: 'Planned · writing', x: 'agents' },
       { i: 'log', b: 'Last 40 lines of output', s: 'agent.log · nothing sealed', x: 'show' },
     ],
@@ -108,7 +108,7 @@ export const CASES: Record<'gst' | 'upi' | 'login' | 'react', CaseFile> = {
     items: [
       { i: 'task', b: 'Task', s: 'ta_6b9d1 · Fix the flaky login test', x: 'Rahul Verma, 10:36' },
       { i: 'repo', b: 'kirana-app', s: 'branch lc/flaky-login · base main@a90b11f', x: '' },
-      { i: 'box', b: 'Sandbox', s: 'sb_3c10 · no network', x: '4 min' },
+      { i: 'box', b: 'Sandbox', s: 'sb_3c10 · sealed off', x: '4 min' },
       { i: 'agents', b: 'Timeline', s: 'Rerunning LoginTest 20 times', x: 'agents' },
       { i: 'log', b: 'Last 40 lines of output', s: 'test.log · nothing sealed', x: 'show' },
     ],
@@ -119,7 +119,7 @@ export const CASES: Record<'gst' | 'upi' | 'login' | 'react', CaseFile> = {
     items: [
       { i: 'task', b: 'Task', s: 'ta_5e47a · Upgrade to React 19', x: 'Daniel Okafor, 10:19' },
       { i: 'repo', b: 'dukaan-web', s: 'branch lc/react-19 · base main@77c2d08', x: '' },
-      { i: 'box', b: 'Sandbox', s: 'sb_4d88 · no network', x: '21 min' },
+      { i: 'box', b: 'Sandbox', s: 'sb_4d88 · sealed off', x: '21 min' },
       { i: 'agents', b: 'Timeline', s: 'Fixing 14 type errors', x: 'agents' },
       { i: 'log', b: 'Last 40 lines of output', s: 'build.log · 1 secret sealed', x: 'show' },
     ],

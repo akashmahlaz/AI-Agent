@@ -1,7 +1,7 @@
 //! The setup phase: a fresh sandbox runs the repository's setup commands
 //! with the network open to its allowlist only (through the proxy), the
 //! dependency cache restored by lockfile, and the setup-time secrets. Then
-//! the network closes and the agents start offline. Every step and line is
+//! that network closes and the agents start, with a way out of their own. Every step and line is
 //! streamed live (`subscribe`) and stored on the setup run for the replay.
 
 use std::path::{Path, PathBuf};
@@ -379,7 +379,7 @@ pub async fn run(db: &PgPool, input: Input, progress: Option<mpsc::UnboundedSend
                     if r > 0 { format!(", {r} refused") } else { String::new() }
                 ),
             );
-            rec.line("k", "Sandbox offline. The agent is starting");
+            rec.line("k", "Setup is done. The agent is starting");
             rec.end(false, true);
             Outcome { ok: true, total_secs: rec.at(), failed_step: None, failed_host: None, cache }
         }
@@ -640,7 +640,7 @@ pub async fn before_agents(
         if !o.ok {
             anyhow::bail!(o.failure_text());
         }
-        handle.emit(&events::progress_done(&format!("Sandbox sealed. Agents started with no network. Setup took {}.", fmt_secs(o.total_secs)))).await?;
+        handle.emit(&events::progress_done(&format!("The environment is ready. Setup took {}.", fmt_secs(o.total_secs)))).await?;
     }
     let extra = agent_extra(db, workspace_id, &recipe.repo, recipe.cache_enabled, Some(&recipe.machine_size)).await?;
     uses::note(db, given, &extra.env).await?;

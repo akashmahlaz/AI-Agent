@@ -129,6 +129,11 @@ async fn pass(site: &Site, p: Arc<Preview>, mut req: Request) -> Response {
     if parts.headers.contains_key(header::ORIGIN) {
         parts.headers.insert(header::ORIGIN, HeaderValue::from_static("http://localhost"));
     }
+    // Who is looking is nobody's business in there, and a dev server that
+    // answers only this machine would refuse them.
+    for name in ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port", "x-real-ip", "cf-connecting-ip", "true-client-ip"] {
+        parts.headers.remove(name);
+    }
     hop_by_hop(&mut parts.headers, live);
     let Ok(mut res) = to.send_request(Request::from_parts(parts, body)).await else {
         return note(StatusCode::BAD_GATEWAY, "The app isn’t answering", "It may be starting again. Reload in a moment.");

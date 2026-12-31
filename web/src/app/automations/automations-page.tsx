@@ -284,7 +284,7 @@ export function AutomationsPage() {
         <div>
           <h1>Automations</h1>
           <p>
-            Tasks that start on their own when something happens in your tools. They work in the same offline sandbox as any task, and each one still
+            Tasks that start on their own when something happens in your tools. They work in the same kind of sandbox as any task, and each one still
             stops at a pull request that a person opens.
           </p>
         </div>

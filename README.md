@@ -109,7 +109,7 @@ The agent is written once. `cli/` includes the server's agent files, so a better
 
 ## Safe by default
 
-- Commands run in a sandbox: only the task's folder is writable, and the network is closed unless it is opened.
+- Commands run in a sandbox: only the task's folder is writable, and the way out leads to the public internet only, never to the server's own network.
 - Keys are sealed with AES-256-GCM and never shown to a model. Secrets are cut out of what the agent reads.
 - Nothing reaches your repository until you push it or open a pull request.
 

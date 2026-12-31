@@ -298,7 +298,7 @@
 .lcw .opt:not(:where(.kit *)) { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 8px; font-size: 13.5px; text-align: left; }
 .lcw .opt > span:first-child:not(:where(.kit *)) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lcw :is(button, a).opt:hover:not(:where(.kit *)), .lcw .opt.kb:not(:where(.kit *)) { background: var(--hover); }
-.lcw .opt small:not(:where(.kit *)) { color: var(--faint); margin-left: auto; font-size: 12px; flex: none; }
+.lcw .opt small:not(:where(.kit *)) { color: var(--faint); margin-left: auto; font-size: 12px; flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lcw .opt .ck:not(:where(.kit *)) { margin-left: auto; color: var(--ink); }
 .lcw .opt.create:not(:where(.kit *)) { color: var(--blue); }
 .lcw .opt.create b:not(:where(.kit *)) { font-weight: 500; font-size: 12.5px; }

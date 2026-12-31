@@ -126,7 +126,7 @@ export function EscapeLab() {
               )}
             </i>
             <div>
-              <b>The internet</b>
+              <b>Our own network</b>
               <small>Not reachable from a task</small>
             </div>
           </div>
@@ -154,7 +154,7 @@ export function EscapeLab() {
               <b>Sandbox · T-48213</b>
               <span className="seal">
                 <i />
-                sealed · no network
+                sealed off
               </span>
             </div>
             <div className="inner">

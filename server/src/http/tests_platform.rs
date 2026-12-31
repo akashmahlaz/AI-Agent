@@ -329,7 +329,7 @@ async fn a_lovecode_model_hides_its_key_and_counts_its_cost() {
     sqlx::query("update workspaces set plan = 'pro' where id = $1").bind(p.ws).execute(&st.db).await.unwrap();
     let client = reqwest::Client::new();
     let caller = gateway::Caller { db: &st.db, gov: None, workspace: Some(p.ws), user: p.id, run: None, room: ours::Room::New };
-    let target = gateway::Target { provider: "lovecode", model: &slug, key: "", base_url: "", client: &client, anthropic_style: false, auth_header: None };
+    let target = gateway::Target { provider: "lovecode", model: &slug, key: "", base_url: "", client: &client, anthropic_style: false, auth_header: None, via: Default::default() };
     let mut s = gateway::open(&caller, &target, &[], &[], None).await.unwrap();
     while s.next().await.is_some() {}
     assert_eq!(seen.lock().unwrap()[0], ("vendor/real-model".into(), "Bearer sk-secret-upstream".into()));
@@ -603,4 +603,68 @@ async fn a_provider_brings_every_model_it_has() {
     catalog::keep(&st.db, pid, &[found("odd", price(5)), found("fast", None)]).await.unwrap();
     assert_eq!(rows().await.unwrap(), [row("big", Some(9), true, false), row("fast", Some(2_000_000), false, true), row("new", Some(1), true, false), row("odd", Some(5), true, true)]);
     sqlx::query("delete from platform_providers where id = $1").bind(pid).execute(&st.db).await.unwrap();
+}
+
+/// Two providers with the same model: people see it once, both names with
+/// it, and a task goes on with the second when the first one fails.
+#[tokio::test]
+async fn one_model_from_two_providers_shows_once_and_moves_on() {
+    use crate::agent::gateway;
+    use futures::StreamExt as _;
+    let st = st!();
+    let (seen, good) = provider().await;
+    let refused = Arc::new(Mutex::new(0));
+    let bad = {
+        let n = refused.clone();
+        let app = Router::new().route("/chat/completions", post(move || {
+            *n.lock().unwrap() += 1;
+            async { (StatusCode::UNAUTHORIZED, Json(json!({ "error": { "message": "bad key" } }))) }
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        url
+    };
+    let (boss, p) = (boss(&st).await, person(&st, "twice").await);
+    sqlx::query("update workspaces set plan = 'pro' where id = $1").bind(p.ws).execute(&st.db).await.unwrap();
+    let tag = Uuid::now_v7().simple().to_string();
+    let mut made = Vec::new();
+    // The one that fails is cheaper, so it is asked first.
+    for (who, url, price) in [("Cheap", &bad, 1.0), ("Solid", &good, 2.0)] {
+        let pid = Uuid::now_v7();
+        sqlx::query("insert into platform_providers (id, name, base_url, api_key_ciphertext) values ($1, $2, $3, $4)").bind(pid).bind(format!("{who} {tag}")).bind(url).bind(super::settings::seal_key("sk-two").unwrap()).execute(&st.db).await.unwrap();
+        let (s, m) = ask(&st, &boss.token, "POST", "/platform/models", json!({ "providerId": pid, "model": format!("{who}/twin-{tag}"), "name": format!("Twin {tag}"), "minPlan": "pro", "priceIn": price, "priceOut": price })).await;
+        assert_eq!(s, StatusCode::OK, "{m}");
+        made.push((pid, m["id"].as_str().unwrap().to_owned()));
+    }
+    let list = || async {
+        let (_, v) = ask(&st, &p.token, "GET", "/providers", Value::Null).await;
+        v["lovecode"]["models"].as_array().unwrap().iter().filter(|m| m["name"] == format!("Twin {tag}")).cloned().collect::<Vec<_>>()
+    };
+    let shown = list().await;
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    let names = |m: &Value| m["providers"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().split(' ').next().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(names(&shown[0]), ["Cheap", "Solid"]);
+    let id = shown[0]["id"].as_str().unwrap().strip_prefix("lovecode/").unwrap().to_owned();
+    let pins: Vec<String> = shown[0]["providers"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().strip_prefix("lovecode/").unwrap().to_owned()).collect();
+    let client = reqwest::Client::new();
+    let caller = gateway::Caller { db: &st.db, gov: None, workspace: Some(p.ws), user: p.id, run: None, room: ours::Room::New };
+    let target = |model| gateway::Target { provider: "lovecode", model, key: "", base_url: "", client: &client, anthropic_style: false, auth_header: None, via: Default::default() };
+    // Only the one that was picked, also when it fails.
+    assert!(gateway::open(&caller, &target(&pins[0]), &[], &[], None).await.is_err());
+    assert_eq!((*refused.lock().unwrap(), seen.lock().unwrap().len()), (1, 0));
+    // Left to lovecode, the other one answers, and its price is what counts.
+    let t = target(&id);
+    let mut s = gateway::open(&caller, &t, &[], &[], None).await.unwrap();
+    while s.next().await.is_some() {}
+    assert_eq!(seen.lock().unwrap()[0].0, format!("Solid/twin-{tag}"));
+    gateway::record(&caller, &t, 200, std::time::Duration::ZERO, Some((1_000_000, 0)), None).await;
+    let r: (i64, Option<Uuid>) = sqlx::query_as("select cost_micros, platform_model from provider_requests where workspace_id = $1 and status = 200").bind(p.ws).fetch_one(&st.db).await.unwrap();
+    assert_eq!(r, (2_000_000, Some(made[1].1.parse().unwrap())));
+    // An admin puts the other one first.
+    assert_eq!(ask(&st, &boss.token, "PUT", &format!("/platform/models/{}/first", made[1].1), json!({ "on": true })).await.0, StatusCode::OK);
+    assert_eq!(names(&list().await[0]), ["Solid", "Cheap"]);
+    for (pid, _) in made {
+        ask(&st, &boss.token, "DELETE", &format!("/platform/providers/{pid}"), Value::Null).await;
+    }
 }

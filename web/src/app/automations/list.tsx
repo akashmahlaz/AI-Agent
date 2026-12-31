@@ -185,7 +185,7 @@ export function AutoCard({
                   <path d="M5.5 7V5a2.5 2.5 0 015 0v2" />
                 </svg>
                 <span>
-                  Works offline in the{' '}
+                  Works in the{' '}
                   <Link className="lnk" to="/environments">
                     {a.repo === ANY ? "repository's" : a.repo} environment
                   </Link>

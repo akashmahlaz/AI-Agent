@@ -196,7 +196,7 @@ export function evaluate(pol: Policy, X: Exception[], person: string, groupsOver
       why =
         act === 'prov'
           ? { b: ['Allowed.'], s: [`Calls go through the audited gateway${E.keys!.fin === 'ws' ? ' with a workspace key' : ''}.`] }
-          : { b: ['Allowed while installing.'], s: ['Once agents run code, the sandbox is offline again.'] }
+          : { b: ['Allowed.'], s: ['Setup and the agents’ own commands can reach it.'] }
   }
   if (act === 'par') {
     const n = +obj

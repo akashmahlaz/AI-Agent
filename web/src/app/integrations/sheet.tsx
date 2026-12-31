@@ -7,7 +7,7 @@ import type { Integration } from './integrations.data'
 import { Gl } from './glyphs'
 
 // The manage sheet: a panel from the right with what crosses over between
-// the offline agents and the tool (each permission a line you can cut),
+// the agents and the tool (each permission a line you can cut),
 // what is never allowed, the scope, a preview of what the team sees in
 // Slack, and the last week's numbers.
 
@@ -152,7 +152,7 @@ export function Sheet({
               </span>
               <div className="cross">
                 <div className="ends">
-                  <span>Agents, offline</span>
+                  <span>Agents, without the key</span>
                   <span>{x.n}</span>
                 </div>
                 {x.perms.map((p, i) => (

@@ -115,7 +115,6 @@ static RE_SCRIPT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<script[^
 static RE_STYLE:  LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<style[^>]*>.*?</style>").unwrap());
 static RE_TAGS:   LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").unwrap());
 static RE_SPACE:  LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
-static RE_DDG:    LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"class="result__a"[^>]*href="([^"]+)"[^>]*>([^<]+)"#).unwrap());
 
 /// Per-run context handed to every tool dispatch. Carries the workspace,
 /// credentials, and database pool so integration tools can resolve API keys
@@ -231,7 +230,7 @@ impl AgentContext {
 /// finds one, which saves their tokens on every step of every task.
 const CORE_TOOLS: &[&str] = &[
     "read_file", "edit_file", "write_file", "apply_patch", "list_dir", "search", "tool_search", "exec",
-    "publish_changes", "spawn_subagent", "try_in_parallel", "web_search", "web_fetch", "spawn_background_task", "show_preview", "deploy_app",
+    "publish_changes", "spawn_subagent", "try_in_parallel", "web_search", "web_fetch", "spawn_background_task", "show_preview", "deploy_app", "start_app",
 ];
 
 /// Tools that go with one just used: a background task brings the tools
@@ -273,6 +272,7 @@ pub fn tool_definitions(_channel: &str) -> Vec<Value> {
     if super::sandbox::available() {
         defs.push(super::preview::tool_definition());
         defs.push(super::hosts::tool_definition());
+        defs.push(super::template::tool_definition());
         defs.push(super::hosts::domains::tool_definition());
     }
     if !shell_available() {
@@ -562,7 +562,7 @@ fn all_tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "web_search",
-            "Search the web for current information. Returns top results with titles, URLs, and snippets.",
+            "Search the web: current versions, a library's docs, an error message. Returns titles, addresses and a few lines of each; read the page itself with web_fetch.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -575,14 +575,15 @@ fn all_tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "web_fetch",
-            "Fetch a URL and extract its readable text/markdown content. Use for reading web pages, docs, articles.",
+            "Read a page as Markdown: docs, articles, a README, an API's answer. Many docs sites also have their pages as `.md` and a list of them at `/llms.txt`.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["url"],
                 "properties": {
                     "url": { "type": "string", "description": "URL to fetch." },
-                    "max_chars": { "type": "integer", "minimum": 100, "maximum": 100000, "default": 20000 }
+                    "max_chars": { "type": "integer", "minimum": 100, "maximum": 100000, "default": 20000 },
+                    "start": { "type": "integer", "minimum": 0, "description": "Where to go on in a long page: the number the last answer named." }
                 }
             }),
         ),
@@ -774,6 +775,7 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         "kill_background_task" => kill_background_task(ctx, input).await,
         "show_preview" => super::preview::tool(ctx, input).await,
         "deploy_app" => super::hosts::tool(ctx, input).await,
+        "start_app" => super::template::tool(ws, input).await,
         "site_domain" => super::hosts::domains::tool(ctx, input).await,
         // Networking tools
         "http_request" => http_request(ctx, input).await,
@@ -1236,50 +1238,8 @@ async fn web_search(ctx: &AgentContext, input: &Value) -> Result<Value> {
         count: Option<u32>,
     }
     let args: Args = serde_json::from_value(input.clone())?;
-    let count = args.count.unwrap_or(5).clamp(1, 10);
-
-    // Use DuckDuckGo HTML search (no API key needed)
-    let url = format!(
-        "https://html.duckduckgo.com/html/?q={}&kl=us-en",
-        urlencoding::encode(&args.query)
-    );
-    let resp = ctx.http
-        .get(&url)
-        .header("User-Agent", "Mozilla/5.0 (compatible; Lovecode/1.0)")
-        .send()
-        .await
-        .context("web_search request failed")?;
-    let body = resp.text().await.context("reading search response")?;
-
-    // Parse results from DDG HTML (simple regex extraction)
-    let mut results: Vec<Value> = Vec::new();
-    for cap in RE_DDG.captures_iter(&body)
-    {
-        if results.len() >= count as usize {
-            break;
-        }
-        let href = cap.get(1).map(|m| m.as_str()).unwrap_or("");
-        let title = cap.get(2).map(|m| m.as_str()).unwrap_or("");
-        // DDG wraps URLs in a redirect; extract the actual URL
-        let actual_url = if href.contains("uddg=") {
-            href.split("uddg=")
-                .nth(1)
-                .and_then(|s| urlencoding::decode(s.split('&').next().unwrap_or(s)).ok())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| href.to_string())
-        } else {
-            href.to_string()
-        };
-        results.push(json!({
-            "title": html_escape::decode_html_entities(title).to_string(),
-            "url": actual_url,
-        }));
-    }
-
-    Ok(json!({
-        "query": args.query,
-        "results": results,
-    }))
+    let who = super::web::For { workspace: ctx.workspace_id, run: ctx.run_id, user: ctx.user_id };
+    super::web::search(&ctx.db, who, args.query.trim(), args.count.unwrap_or(5).clamp(1, 10) as usize).await
 }
 
 async fn web_fetch(_ctx: &AgentContext, input: &Value) -> Result<Value> {
@@ -1288,77 +1248,42 @@ async fn web_fetch(_ctx: &AgentContext, input: &Value) -> Result<Value> {
         url: String,
         #[serde(default)]
         max_chars: Option<usize>,
+        #[serde(default)]
+        start: Option<usize>,
     }
     let args: Args = serde_json::from_value(input.clone())?;
     let max_chars = args.max_chars.unwrap_or(20000).clamp(100, 100000);
 
-    let url = net_guard::check_url(&args.url)?;
-    let resp = net_guard::client()
-        .get(url)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .context("web_fetch request failed")?;
+    let resp = super::web::asked(net_guard::check_url(&args.url)?).send().await.context("web_fetch request failed")?;
+    let (status, at) = (resp.status().as_u16(), resp.url().clone());
+    let content_type = resp.headers().get("content-type").and_then(|h| h.to_str().ok()).unwrap_or("").to_ascii_lowercase();
 
-    let status = resp.status().as_u16();
-    let content_type = resp
-        .headers()
-        .get("content-type")
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("")
-        .to_string();
-
-    // Refuse to return binary file data as text — it would be garbled garbage
-    // that confuses the model and wastes tokens. Return a clear error instead.
-    let is_binary_mime = content_type.contains("pdf")
-        || content_type.contains("msword")
-        || content_type.contains("officedocument")
-        || content_type.contains("zip")
-        || content_type.contains("octet-stream")
-        || (content_type.starts_with("application/") && !content_type.contains("json") && !content_type.contains("xml") && !content_type.contains("javascript") && !content_type.contains("text"));
+    // Refuse to return binary file data as text: it would only confuse the
+    // model and waste tokens. Say so instead.
+    let is_binary_mime = ["image/", "video/", "audio/", "font/"].iter().any(|p| content_type.starts_with(p))
+        || ["pdf", "msword", "officedocument", "zip", "octet-stream"].iter().any(|p| content_type.contains(p))
+        || (content_type.starts_with("application/") && !["json", "xml", "javascript", "text", "yaml", "toml"].iter().any(|p| content_type.contains(p)));
     if is_binary_mime {
         return Ok(json!({
             "url": args.url,
             "status": status,
             "content_type": content_type,
-            "error": format!(
-                "Binary file detected ({content_type}) — cannot extract text. \
-                 If this is a user-uploaded file, ask the user to provide the \
-                 text content directly instead of uploading a binary document."
-            ),
+            "error": format!("This is a file ({content_type}), not a page with text. If the project needs it, download it into the workspace with exec and curl."),
         }));
     }
 
     let body = read_text_capped(resp, MAX_FETCH_BYTES).await?;
-
-    // Strip HTML tags for a readable extraction (simple approach)
-    let text = if content_type.contains("html") {
-        // Remove script/style blocks, then strip tags
-        let no_scripts = RE_SCRIPT.replace_all(&body, "");
-        let no_scripts = RE_STYLE.replace_all(&no_scripts, "");
-        let no_tags = RE_TAGS.replace_all(&no_scripts, "");
-        let decoded = html_escape::decode_html_entities(&no_tags).to_string();
-        // Collapse whitespace
-        RE_SPACE.replace_all(&decoded, " ")
-            .trim()
-            .to_string()
-    } else {
-        body.clone()
-    };
-
-    let truncated = if text.len() > max_chars {
-        let cut = floor_char_boundary(&text, max_chars);
-        format!("{}\n\n[...truncated at {} chars]", &text[..cut], max_chars)
-    } else {
-        text
-    };
-
-    Ok(json!({
-        "url": args.url,
-        "status": status,
-        "content_type": content_type,
-        "content": truncated,
-    }))
+    let text = if content_type.contains("html") { super::web::markdown(&body, &at) } else { body };
+    let from = floor_char_boundary(&text, args.start.unwrap_or(0).min(text.len()));
+    let end = floor_char_boundary(&text, (from + max_chars).min(text.len()));
+    let mut content = text[from..end].to_owned();
+    if end < text.len() {
+        content.push_str(&format!("\n\n[{} of {} characters; go on with start {end}]", end - from, text.len()));
+    }
+    if status >= 400 {
+        content = format!("The site answered {status}.\n\n{content}");
+    }
+    Ok(json!({ "url": at.as_str(), "status": status, "content_type": content_type, "content": content }))
 }
 
 async fn create_file(ws: &Workspace, input: &Value) -> Result<Value> {

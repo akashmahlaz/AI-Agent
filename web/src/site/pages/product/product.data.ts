@@ -111,8 +111,8 @@ export const STEPS: readonly StepProfile[] = [
 export const WORKSPACE_LOG: readonly { text: string; blocked?: boolean }[] = [
   { text: '$ pnpm test checkout' },
   { text: '212 passed · 36.2s' },
-  { text: '$ curl https://example.com/upload' },
-  { text: 'blocked: this workspace has no network', blocked: true },
+  { text: '$ curl http://10.0.0.5/admin' },
+  { text: 'blocked: private networks can’t be reached', blocked: true },
   { text: '$ cat ../other-task/.env' },
   { text: 'blocked: other workspaces are not visible', blocked: true },
 ]
@@ -120,7 +120,7 @@ export const WORKSPACE_LOG: readonly { text: string; blocked?: boolean }[] = [
 export const WORKSPACE_FACTS: readonly [string, string][] = [
   ['It keeps going when you close the laptop', 'The workspace lives in the cloud, not on your machine. Shut the lid, catch a train, come back to finished work.'],
   ['It survives restarts', 'Progress is saved as it works. If a workspace has to restart, the task picks up from the last step instead of starting over.'],
-  ["It can't leak what it can't reach", 'With no network, nothing in the workspace can send your code anywhere. The only way out is the pull request you open.'],
+  ["It has the internet, and nothing of ours", 'Agents install packages and read the latest docs as they work. Our servers, our keys and your other tasks are out of reach.'],
   ["It's thrown away when you're done", 'Close or merge the task and its workspace is deleted. The next task starts clean.'],
 ]
 

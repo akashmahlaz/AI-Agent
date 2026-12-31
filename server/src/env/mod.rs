@@ -2,8 +2,8 @@
 //! services, dependency cache, image, pinned versions, machine size), the
 //! hosts setup may reach, and the workspace's write-only secrets. A task's
 //! sandbox is set up from the recipe with the network open to the
-//! allowlist only (`proxy`), then the network closes and the agents start
-//! (`setup`).
+//! allowlist only (`proxy`), then that closes and the agents start
+//! (`setup`), whose commands reach the internet by a way of their own.
 
 pub mod proxy;
 pub mod setup;
@@ -20,6 +20,11 @@ static DATA_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
 /// Where caches and setup scratch space live (next to the workspaces).
 pub fn init(workspace_root: PathBuf) {
+    // What runs of an earlier process had downloaded.
+    let old = workspace_root.join(format!(".downloads-{}", Uuid::now_v7().simple()));
+    if std::fs::rename(workspace_root.join(".downloads"), &old).is_ok() {
+        drop(Downloads(old));
+    }
     let _ = DATA_ROOT.set(workspace_root);
 }
 
@@ -30,6 +35,86 @@ fn data_root() -> PathBuf {
 /// A repository's dependency cache directory on the host.
 pub fn cache_dir(workspace_id: Uuid, repo: &str) -> PathBuf {
     data_root().join(".env-cache").join(workspace_id.simple().to_string()).join(repo.replace('/', "__"))
+}
+
+/// The hosts agents' commands may reach: all of them, or what is left when a
+/// company took some of the usual package registries off its list. Empty: none.
+pub fn reach(policy: Option<&[String]>) -> Vec<String> {
+    match policy {
+        Some(list) if !crate::http::policy::HOSTS.iter().all(|h| list.iter().any(|l| l == h)) => list.to_vec(),
+        _ => vec![proxy::ANY.into()],
+    }
+}
+
+/// Whether agents get a way out at all (LOVECODE_AGENT_NET=off shuts it).
+pub fn agents_online() -> bool {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| !matches!(std::env::var("LOVECODE_AGENT_NET").as_deref(), Ok("off" | "0" | "false")));
+    *ON
+}
+
+/// A folder for what package managers download, for one run: written into the
+/// workspace it would end up in the person's code. Gone when it is dropped.
+pub struct Downloads(PathBuf);
+
+impl Downloads {
+    /// `from`: the repository's own cache. Crates and Go modules come along,
+    /// which a build needs again and again.
+    pub async fn new(from: Option<&std::path::Path>) -> std::io::Result<Downloads> {
+        let me = Downloads(downloads_root().join(Uuid::now_v7().simple().to_string()));
+        tokio::fs::create_dir_all(&me.0).await?;
+        for part in ["cargo/registry", "cargo/git", "go/mod"] {
+            let Some(old) = from.map(|f| f.join(part)).filter(|p| p.is_dir()) else { continue };
+            let new = me.0.join(part);
+            tokio::fs::create_dir_all(&new).await?;
+            let copied = tokio::process::Command::new("cp").arg("-a").arg(old.join(".")).arg(&new).kill_on_drop(true).output();
+            if !matches!(tokio::time::timeout(std::time::Duration::from_secs(60), copied).await, Ok(Ok(_))) {
+                tracing::warn!("a dependency cache took too long to copy; its packages are downloaded again");
+            }
+        }
+        Ok(me)
+    }
+
+    pub fn dir(&self) -> PathBuf {
+        self.0.clone()
+    }
+}
+
+impl Drop for Downloads {
+    fn drop(&mut self) {
+        let dir = std::mem::take(&mut self.0);
+        std::thread::spawn(move || {
+            // Go makes its modules read-only, folders too.
+            let _ = std::process::Command::new("chmod").args(["-R", "u+w"]).arg(&dir).output();
+            let _ = std::fs::remove_dir_all(dir);
+        });
+    }
+}
+
+fn downloads_root() -> PathBuf {
+    data_root().join(".downloads")
+}
+
+/// What an agent's run holds on to while its commands may go out.
+pub struct Online {
+    _proxy: proxy::Proxy,
+    _downloads: Downloads,
+}
+
+/// Opens the internet for the commands of a run, until the result is dropped.
+/// Only where a sandbox has a network of its own to open (Linux).
+pub async fn go_online(ws: &crate::agent::tools::Workspace, run: Uuid, policy: Option<&[String]>) -> Result<Option<Online>> {
+    let hosts = reach(policy);
+    if !cfg!(target_os = "linux") || !agents_online() || !crate::agent::sandbox::available() || hosts.is_empty() {
+        return Ok(None);
+    }
+    let mut extra = (*ws.extra()).clone();
+    let downloads = Downloads::new(extra.cache.as_deref()).await?;
+    let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+    let proxy = proxy::Proxy::start(proxy::socket_path(&socket_dir(), run), hosts, tx)?;
+    (extra.cache, extra.cache_writable) = (Some(downloads.dir()), true);
+    extra.proxy_socket = Some(proxy.socket.clone());
+    ws.set_extra(extra);
+    Ok(Some(Online { _proxy: proxy, _downloads: downloads }))
 }
 
 /// Short paths for proxy sockets (sun_path is 108 bytes).

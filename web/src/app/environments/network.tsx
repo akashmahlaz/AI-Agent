@@ -4,7 +4,7 @@ import { plural, type Env } from "./environments.data";
 import { Lock } from "./icons";
 
 // Network during setup: the two lanes (setup reaches only what you allow,
-// agents are always offline), what the last setup was refused, and the
+// agents reach the public internet), what the last setup was refused, and the
 // allowlist with its add form.
 
 /** Checks a host typed into the allowlist; returns the error, or '' when it's fine. */
@@ -84,10 +84,9 @@ export function Network({
             <Lock size={16} width={1.7} />
           </span>
           <div>
-            <b>Agents work offline, always</b>
+            <b>Agents reach the public internet</b>
             <small>
-              The network closes before the first agent starts. This can't be
-              changed, by anyone, in any plan.
+              They can install packages and read docs while they work. Our servers, private addresses and other tasks stay closed. A team that takes the usual registries off its network rule limits agents to the hosts left on it.
             </small>
           </div>
         </div>
@@ -159,7 +158,7 @@ export function Network({
             ))
           ) : (
             <div className="empty">
-              Nothing allowed yet. Setup runs fully offline, which is fine if
+              Nothing allowed yet. Setup runs without the internet, which is fine if
               everything comes from the cache or the image.
             </div>
           )}

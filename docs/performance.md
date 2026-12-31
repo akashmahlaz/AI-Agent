@@ -37,6 +37,8 @@ What grew at the same time, and why:
   SAML.
 - Server binary, 38.6 MB: the platform console's models and plans, lovecode's
   models for the terminal, and a chat's way to the cloud and back.
+- The template new apps start from (`server/templates/`, 100 KB) is inside the
+  server binary.
 - Idle memory, 29 MB (12 MB), and 79 KB for an open stream (30 to 38 KB).
 
 Sizes use 1 KB = 1024 bytes. Speed limits are looser than sizes, because CI
@@ -87,6 +89,12 @@ page downloaded), `PERF_OUT=file.json` (keeps the numbers).
   once. Per open connection: 176 KB → 12 KB. 2,000 SSE viewers of one run:
   723 MB → 97 MB of server memory, and they connect in about 2 s instead of 3.
   Memory after the load test: 713 MB → 142 MB.
+- **Server: the public price list is no longer held in memory.** Prices for a
+  provider that names none came from models.dev, whose list is 7.5 MB; it was
+  read whole at every start, also with no provider saved, and idle memory went
+  from 31 MB to 111 MB. Now nothing is read until such a provider exists, the
+  list is read as it arrives and only that provider's part is kept, and the
+  memory goes back to the system.
 - **Web: the blog's posts no longer load on every page.** The blog list's
   `?topic=` check and the post page's loader pulled every post's metadata into
   the main script. The topics now live in `blog/topics.ts`, and the post

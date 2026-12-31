@@ -93,6 +93,7 @@ fn tool_messages(name: &str, args: &Value) -> (String, String) {
         "github_get_workflow_failures" => ("Reading why the run failed".to_owned(), "Read why the run failed".to_owned()),
         "github_rerun_workflow" => ("Running the failed jobs again".to_owned(), "Started the failed jobs again".to_owned()),
         "github_run_workflow" => ("Starting the workflow".to_owned(), "Started the workflow".to_owned()),
+        "start_app" => ("Setting up the app".to_owned(), "Set up the app".to_owned()),
         "show_preview" => ("Opening the preview".to_owned(), "Checked the preview".to_owned()),
         "list_dir" => (
             format!("Listing{}", target_md),
@@ -708,6 +709,7 @@ fn system_message(spec: &RunnerSpec) -> String {
         if spec.plan_only {
             text.push_str(team::PLAN_ONLY);
         } else if spec.design.is_none() && !spec.baseline && spec.channel == "coding" && super::sandbox::available() {
+            text.push_str("\n\nFor a new website or web app, begin with `start_app` unless the person names another framework or the workspace already has an app. Give it a look of its own, made for what it is about.");
             text.push_str("\n\nWhen you build or change something with a web page, open it with `show_preview` before you finish: the person sees it running beside the chat. Fix what it reports. A browser that is already here can check more; don't download one only for that, it takes minutes.");
             text.push_str(" When they ask to put it live, use `deploy_app`. Look for tools to connect their own domain, to make a GitHub repository, or to read and run GitHub Actions and its runners when they ask for that.");
         }
@@ -730,7 +732,7 @@ fn system_message(spec: &RunnerSpec) -> String {
             ));
         } else {
             let shell = if tools::shell_available() {
-                "Run builds and tests with `exec`. Commands run in a sandbox with no network access, so they can't download packages; use what the repo already has and say so if a check could not run."
+                "Run builds and tests with `exec`. If a check could not run, say so."
             } else {
                 "Shell commands are not available on this server, so you can't run the code; read it carefully instead."
             };
@@ -909,7 +911,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             super::git::ensure_checkout(spec.workspace.root(), repo, spec.branch.as_deref(), token).await?;
             handle.emit(&events::progress_done(&format!("Cloned {repo}"))).await?;
         }
-        // The repository's environment (setup on the allowlist, then offline).
+        // The repository's environment (setup on its allowlist).
         if let (true, Some(ws)) = (spec.is_lead(), spec.workspace_id) {
             let policy_hosts = spec.gov.as_ref().and_then(|g| g.install_hosts.as_deref());
             crate::env::setup::before_agents(&spec.db, &handle, &spec.workspace, ws, repo, spec.conversation_id, spec.user_id, fresh, policy_hosts).await?;
@@ -920,6 +922,14 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         uses::note(&spec.db, Use { workspace: ws, kind: uses::Kind::Task, task: Some(spec.conversation_id), deploy: None, user: Some(spec.user_id), repo: None }, &extra.env).await?;
         spec.workspace.set_extra(extra);
     }
+    // Its commands reach the internet while the run lasts. A sub-agent has
+    // the same workspace, and with it the same way out.
+    let _online = if spec.is_lead() {
+        let policy = spec.gov.as_ref().and_then(|g| g.install_hosts.clone());
+        crate::env::go_online(&spec.workspace, spec.run_id, policy.as_deref()).await?
+    } else {
+        None
+    };
     // What the environment holds never shows in the trace or reaches the model.
     let env = spec.workspace.extra();
     super::redact::add(spec.run_id, env.env.iter().map(|(_, v)| v.clone()));
@@ -1087,6 +1097,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
 
         #[allow(unused_assignments)]
         let mut request_started = std::time::Instant::now();
+        // Which provider a lovecode model's request went to.
+        #[allow(unused_assignments)]
+        let mut went = None;
         // Prompt tokens read from the provider's cache, and when the
         // stream's first event came (time to first token).
         #[allow(unused_assignments)]
@@ -1192,6 +1205,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
             client: &client,
             anthropic_style,
             auth_header: auth_header.as_deref(),
+            via: Default::default(),
         };
         if !replay_reasoning {
             messages.iter_mut().for_each(|m| m.reasoning = None);
@@ -1239,6 +1253,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 return Err(err);
             }
         };
+        went = target.via.get().copied();
         tokio::pin!(stream);
         // The design canvas draws artboards while the model writes them.
         let mut design_drafts = super::design::Drafts::default();
@@ -1472,7 +1487,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         {
             let client = llm_client(spec.custom_endpoint).clone();
             let caller = super::gateway::Caller { db: &spec.db, gov: spec.gov.as_deref(), workspace: spec.workspace_id, user: spec.user_id, run: Some(spec.run_id), room: super::ours::Room::Task };
-            let target = super::gateway::Target { provider: &spec.provider, model: &spec.model, key: "", base_url: &spec.base_url, client: &client, anthropic_style: false, auth_header: None };
+            let target = super::gateway::Target { provider: &spec.provider, model: &spec.model, key: "", base_url: &spec.base_url, client: &client, anthropic_style: false, auth_header: None, via: super::gateway::went(went) };
             let status = if stream_failed.is_some() { stream_failed.as_deref().map(super::relay::status_of).filter(|s| *s != 0).unwrap_or(500) } else { 200 };
             let timing = super::relay::Timing { cached_tokens, written_tokens: written, cost_micros: said_cost, first_token: first_event };
             super::gateway::record_timed(&caller, &target, status, request_started.elapsed(), usage.map(|(p, c, _)| (p, c)), stream_failed.as_deref(), timing).await;
@@ -2232,7 +2247,7 @@ async fn hand_over(spec: &RunnerSpec, messages: &[ChatMessage], tools: &[Value])
     let client = llm_client(spec.custom_endpoint).clone();
     let (anthropic_style, auth_header) = custom_style(spec).await;
     let caller = super::gateway::Caller { db: &spec.db, gov: spec.gov.as_deref(), workspace: spec.workspace_id, user: spec.user_id, run: Some(spec.run_id), room: super::ours::Room::Task };
-    let target = super::gateway::Target { provider: &spec.provider, model: &spec.model, key: &spec.openai_api_key, base_url: &spec.base_url, client: &client, anthropic_style, auth_header: auth_header.as_deref() };
+    let target = super::gateway::Target { provider: &spec.provider, model: &spec.model, key: &spec.openai_api_key, base_url: &spec.base_url, client: &client, anthropic_style, auth_header: auth_header.as_deref(), via: Default::default() };
     let (mut text, mut usage) = (String::new(), None);
     let work = async {
         let stream = super::gateway::open(&caller, &target, &ask, tools, Some("low")).await?;

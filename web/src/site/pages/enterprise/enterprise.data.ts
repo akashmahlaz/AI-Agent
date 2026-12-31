@@ -50,7 +50,7 @@ export const LAYERS: readonly { n: string; title: string; text: string; ring: st
     n: '01',
     title: 'Sealed workspace',
     ring: 'Sealed workspace',
-    text: "Every task gets a fresh workspace with no network and no view of other tasks, other customers or the host. It's deleted when the task closes.",
+    text: "Every task gets a fresh workspace with no view of our network, other tasks, other customers or the host. It's deleted when the task closes.",
   },
   {
     n: '02',

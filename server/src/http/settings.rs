@@ -140,7 +140,7 @@ pub async fn providers(
     let shared: Vec<_> = shared.iter().map(|m| json!({ "id": format!("{}/{}", m.provider, m.model), "from": m.label })).collect();
     // The person's own pick, then what lovecode offers, then their first model.
     let chosen: Option<String> = sqlx::query_scalar("select default_model from users where id = $1").bind(user_id).fetch_one(&state.db).await?;
-    let chosen = chosen.filter(|m| m.strip_prefix("lovecode/").is_some_and(|s| crate::agent::ours::get(s).is_some()));
+    let chosen = chosen.and_then(|m| crate::agent::ours::now(m.strip_prefix("lovecode/")?)).map(|m| format!("lovecode/{m}"));
     let default_model = chosen.or_else(|| profiles
         .iter()
         .find_map(|profile| profile.get("defaultModel").and_then(|v| v.as_str()).map(str::to_owned)))
@@ -185,7 +185,9 @@ async fn ours_json(state: &AppState, ws: Uuid) -> AppResult<serde_json::Value> {
     Ok(json!({
         "models": all.iter().map(|m| json!({
             "id": format!("{}/{}", ours::NAME, m.slug), "name": m.name, "description": m.description,
-            "minPlan": m.min_plan, "locked": !m.allows(plan),
+            "minPlan": m.min_plan(), "locked": !m.allows(plan),
+            // Who it comes from, the one asked first in front.
+            "providers": if m.allows(plan) { m.open(plan).map(|w| json!({ "id": format!("{}/{}@{}", ours::NAME, m.slug, w.at), "name": w.from })).collect::<Vec<_>>() } else { vec![] },
         })).collect::<Vec<_>>(),
         "defaultModel": ours::default_for(plan),
         "usedPercent": ours::percent(used, limit).round(), "usedMicros": used, "limited": ours::allowance().on,

@@ -8,7 +8,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useThrottler } from '@tanstack/react-pacer'
 import { preloadMarkdown } from '@/components/markdown'
 import { queryClient } from '@/lib/query'
-import { conversationsQuery, githubQuery, githubReposQuery, meQuery, providersQuery, type ProvidersResponse, type ConversationDetail, type MessagePart } from '@/lib/queries'
+import { baseModel, conversationsQuery, githubQuery, githubReposQuery, meQuery, providersQuery, type ProvidersResponse, type ConversationDetail, type MessagePart } from '@/lib/queries'
 import { agentRef, applyParts, contextLines, cancelRun, createRun, emptyStream, followRun, respondRun, uploadFile, type StreamState } from '@/lib/stream'
 import { api, post } from '@/lib/api'
 import { reasoningFor, type ReasoningLevel } from '@/lib/reasoning'
@@ -143,7 +143,7 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
   const [base, setBase] = useState('')
   const [workBranch, setWorkBranch] = useState('')
   // Prefer the saved default, but only if its provider is connected.
-  const fallback = providers?.defaultModel && models.includes(providers.defaultModel) ? providers.defaultModel : models[0]
+  const fallback = providers?.defaultModel && models.includes(baseModel(providers.defaultModel)) ? providers.defaultModel : models[0]
   const chosenModel = model || fallback || ''
   // The task's shared thread: only its owner runs the agent from the
   // composer; teammates write to it through the thread.

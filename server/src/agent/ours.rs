@@ -1,12 +1,18 @@
 //! lovecode's own models: the providers and models a platform admin sets up
 //! in /console, which people pick as `lovecode/<slug>`.
 //!
+//! The same model from several providers is one model here, and each provider
+//! a way to it. `lovecode/<slug>` goes the admin's first way, or the cheapest
+//! one, and on to the next when a provider fails. `lovecode/<slug>@<provider>`
+//! goes only that way.
+//!
 //! A run only ever carries the slug. The real model, its address and its key
 //! are put in by the gateway as the request leaves, so none of them is in a
 //! task's row, its events or its workspace. Every request is
 //! counted at what the provider charges for it. A plan's monthly allowance can
 //! stop new ones, once an admin turns it on; it is off for now.
 
+use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -37,8 +43,16 @@ pub enum Room {
     Terminal,
 }
 
+/// One way to a model: a provider, its name for the model and its prices.
 #[derive(Clone, Debug)]
 pub struct Ours {
+    pub id: Uuid,
+    /// The provider: its id, the name people see, and that name in a model's id.
+    pub provider: Uuid,
+    pub from: String,
+    pub at: String,
+    /// The admin wants this way tried first.
+    pub preferred: bool,
     pub slug: String,
     pub model: String,
     pub name: String,
@@ -91,6 +105,88 @@ impl Ours {
     }
 }
 
+/// A model as people see it, with every way to it, the first to try first.
+#[derive(Clone, Debug)]
+pub struct Offer {
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    pub is_default: bool,
+    pub ways: Vec<Ours>,
+}
+
+impl Offer {
+    pub fn allows(&self, plan: Plan) -> bool {
+        self.ways.iter().any(|w| w.allows(plan))
+    }
+
+    /// The ways a plan has.
+    pub fn open(&self, plan: Plan) -> impl Iterator<Item = &Ours> {
+        self.ways.iter().filter(move |w| w.allows(plan))
+    }
+
+    /// The lowest plan that has it.
+    pub fn min_plan(&self) -> &str {
+        ["free", "pro"].into_iter().find(|p| self.ways.iter().any(|w| w.min_plan == *p)).unwrap_or("team")
+    }
+}
+
+/// A model's name with only its letters and numbers: `Claude Sonnet 5.6` and
+/// `claude-sonnet-5-6` are the same one.
+fn plain(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+fn tail(model: &str) -> String {
+    plain(model.rsplit('/').next().unwrap_or(model))
+}
+
+/// Puts the ways to one model together. `rows` are in the order people see
+/// them; the flag says whether the way can be used now. Slugs of ways that
+/// can't still lead to the model, for tasks that began with them.
+fn gather(rows: Vec<(Ours, bool)>, age: &HashMap<Uuid, usize>) -> (Vec<Offer>, HashMap<String, usize>) {
+    let mut all: Vec<Offer> = Vec::new();
+    let (mut ids, mut names): (HashMap<String, Vec<usize>>, HashMap<String, Vec<usize>>) = Default::default();
+    let mut slugs = HashMap::new();
+    let (on, off): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| r.1);
+    for (way, _) in on {
+        let (id, name) = (tail(&way.model), plain(&way.name));
+        // The one with the same id before one with the same name, and never
+        // two of one provider: those are two models.
+        let near = || ids.get(&id).into_iter().flatten().chain(names.get(&name).into_iter().flatten()).copied();
+        let n = near().find(|n| all[*n].ways.iter().all(|w| w.provider != way.provider)).unwrap_or_else(|| {
+            let mut title = way.name.clone();
+            if all.iter().any(|o| o.name.eq_ignore_ascii_case(&title)) {
+                title = format!("{title} ({})", way.model.rsplit('/').next().unwrap_or(&way.model));
+            }
+            all.push(Offer { slug: String::new(), name: title, description: way.description.clone(), is_default: false, ways: vec![] });
+            all.len() - 1
+        });
+        for (map, key) in [(&mut ids, id), (&mut names, name)] {
+            let at = map.entry(key).or_default();
+            if !at.contains(&n) {
+                at.push(n);
+            }
+        }
+        slugs.insert(way.slug.clone(), n);
+        all[n].is_default |= way.is_default;
+        all[n].ways.push(way);
+    }
+    for (way, _) in off {
+        if let Some(n) = ids.get(&tail(&way.model)).or_else(|| names.get(&plain(&way.name))).and_then(|n| n.first()) {
+            slugs.insert(way.slug, *n);
+        }
+    }
+    let old = |w: &Ours| age.get(&w.provider).copied().unwrap_or(usize::MAX);
+    for o in &mut all {
+        // The name of the oldest way: it stays when prices change.
+        o.slug = o.ways.iter().min_by_key(|w| old(w)).map(|w| w.slug.clone()).unwrap_or_default();
+        // An agent reads far more than it writes.
+        o.ways.sort_by_key(|w| (!w.preferred, !w.priced, w.price_in.saturating_mul(4).saturating_add(w.price_out), old(w)));
+    }
+    (all, slugs)
+}
+
 fn rank(p: Plan) -> u8 {
     match p {
         Plan::Free => 0,
@@ -127,33 +223,48 @@ impl Default for Allowance {
 #[derive(Default)]
 struct Known {
     /// What people choose from.
-    models: Arc<Vec<Ours>>,
-    /// The same model from a second provider: it isn't shown twice, and who
-    /// has it already keeps it.
-    twice: Arc<Vec<Ours>>,
+    models: Arc<Vec<Offer>>,
+    /// Every way's slug, and which model it leads to.
+    slugs: HashMap<String, usize>,
     allowance: Allowance,
 }
 
 static KNOWN: LazyLock<RwLock<Known>> = LazyLock::new(Default::default);
 /// Spent this month per workspace, briefly.
 static SPENT: LazyLock<DashMap<Uuid, (Instant, i64)>> = LazyLock::new(DashMap::new);
+/// Providers that just failed, and until when they are asked last.
+static RESTS: LazyLock<DashMap<Uuid, Instant>> = LazyLock::new(DashMap::new);
 
 /// Reads the models again: at startup, after a change, and every half minute
 /// (another server may have changed them).
 pub async fn load(db: &PgPool) -> Result<()> {
     let rows = sqlx::query(
-        "select m.slug, m.model, m.name, m.description, m.min_plan, m.price_in, m.price_out, m.price_cached, m.price_write, m.context_tokens, m.is_default,
-                p.base_url, p.api_style, p.auth_header, p.api_key_ciphertext
+        "select m.id, m.provider_id, m.preferred, p.name as from_name, m.enabled and m.listed and p.enabled and coalesce(p.api_key_ciphertext, '') <> '' as live, m.slug, m.model, m.name, m.description, m.min_plan, m.price_in, m.price_out, m.price_cached, m.price_write, m.context_tokens, m.is_default,
+                p.base_url, p.api_style, p.auth_header, coalesce(p.api_key_ciphertext, '') as sealed
            from platform_models m join platform_providers p on p.id = m.provider_id
-          where m.enabled and m.listed and p.enabled and coalesce(p.api_key_ciphertext, '') <> ''
           order by m.is_default desc, m.by_hand desc, m.sort, p.created_at, m.name",
     )
     .fetch_all(db)
     .await?;
-    let models = rows
+    // Each provider's name in a model's id, the oldest one's first.
+    let provs: Vec<(Uuid, String)> = sqlx::query_as("select id, name from platform_providers order by created_at, id").fetch_all(db).await?;
+    let mut ats: HashMap<Uuid, String> = HashMap::new();
+    let age = provs.iter().enumerate().map(|(n, p)| (p.0, n)).collect();
+    for (id, name) in provs {
+        let base = Some(super::catalog::slug_of(&name)).filter(|s| !s.is_empty()).unwrap_or_else(|| "provider".into());
+        let at = std::iter::once(base.clone()).chain((2..).map(|n| format!("{base}-{n}"))).find(|a| !ats.values().any(|x| x == a)).unwrap_or(base);
+        ats.insert(id, at);
+    }
+    let rows = rows
         .iter()
         .map(|r| {
-            Ok(Ours {
+            let provider: Uuid = r.try_get("provider_id")?;
+            Ok((Ours {
+                id: r.try_get("id")?,
+                provider,
+                from: r.try_get("from_name")?,
+                at: ats.get(&provider).cloned().unwrap_or_default(),
+                preferred: r.try_get("preferred")?,
                 slug: r.try_get("slug")?,
                 model: r.try_get("model")?,
                 name: r.try_get("name")?,
@@ -162,7 +273,7 @@ pub async fn load(db: &PgPool) -> Result<()> {
                 base_url: r.try_get("base_url")?,
                 api_style: r.try_get("api_style")?,
                 auth_header: r.try_get("auth_header")?,
-                sealed: r.try_get("api_key_ciphertext")?,
+                sealed: r.try_get("sealed")?,
                 priced: r.try_get::<Option<i64>, _>("price_in")?.is_some() && r.try_get::<Option<i64>, _>("price_out")?.is_some(),
                 price_in: r.try_get::<Option<i64>, _>("price_in")?.unwrap_or(0),
                 price_out: r.try_get::<Option<i64>, _>("price_out")?.unwrap_or(0),
@@ -170,15 +281,14 @@ pub async fn load(db: &PgPool) -> Result<()> {
                 price_cached: r.try_get("price_cached")?,
                 context: r.try_get::<Option<i32>, _>("context_tokens")?.map(|c| c as usize),
                 is_default: r.try_get("is_default")?,
-            })
+            }, r.try_get("live")?))
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
     let allowance: Option<serde_json::Value> = sqlx::query_scalar("select value from platform_settings where key = 'allowance'").fetch_optional(db).await?;
     let allowance = allowance.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
-    let mut names = std::collections::HashSet::new();
-    let (models, twice): (Vec<_>, Vec<_>) = models.into_iter().partition(|m| names.insert(m.name.to_lowercase()));
+    let (models, slugs) = gather(rows, &age);
     if let Ok(mut k) = KNOWN.write() {
-        *k = Known { models: Arc::new(models), twice: Arc::new(twice), allowance };
+        *k = Known { models: Arc::new(models), slugs, allowance };
     }
     Ok(())
 }
@@ -194,13 +304,57 @@ pub fn spawn_jobs(db: PgPool) {
     });
 }
 
-pub fn all() -> Arc<Vec<Ours>> {
+pub fn all() -> Arc<Vec<Offer>> {
     KNOWN.read().map(|k| k.models.clone()).unwrap_or_default()
 }
 
-pub fn get(slug: &str) -> Option<Ours> {
+/// `slug@provider` as the slug and the provider.
+pub fn split(picked: &str) -> (&str, Option<&str>) {
+    picked.split_once('@').map_or((picked, None), |(s, p)| (s, Some(p)))
+}
+
+/// The model someone picked, with the ways that pick leaves: only the
+/// provider they named, while it has the model.
+pub fn offer(picked: &str) -> Option<Offer> {
+    let (slug, at) = split(picked);
     let k = KNOWN.read().ok()?;
-    k.models.iter().chain(k.twice.iter()).find(|m| m.slug == slug).cloned()
+    let mut o = k.models.get(*k.slugs.get(slug)?)?.clone();
+    if o.ways.iter().any(|w| Some(w.at.as_str()) == at) {
+        o.ways.retain(|w| Some(w.at.as_str()) == at);
+    }
+    Some(o)
+}
+
+/// The way a request for it goes first.
+pub fn get(picked: &str) -> Option<Ours> {
+    offer(picked)?.ways.into_iter().next()
+}
+
+/// One way by its row, also when it isn't the first.
+pub fn way(id: Uuid) -> Option<Ours> {
+    let k = KNOWN.read().ok()?;
+    k.models.iter().flat_map(|o| &o.ways).find(|w| w.id == id).cloned()
+}
+
+/// What someone picked, as the lists name it now: a slug from before may be
+/// another provider's for the same model.
+pub fn now(picked: &str) -> Option<String> {
+    let o = offer(picked)?;
+    Some(match split(picked).1.filter(|at| o.ways.len() == 1 && o.ways[0].at == *at) {
+        Some(at) => format!("{}@{at}", o.slug),
+        None => o.slug,
+    })
+}
+
+/// The provider failed: for a while the others go first. A refused key or an
+/// empty account lasts longer than a busy minute.
+pub fn rest(provider: Uuid, status: u16) {
+    let long = if matches!(status, 401..=403) { 600 } else { 60 };
+    RESTS.insert(provider, Instant::now() + Duration::from_secs(long));
+}
+
+fn resting(provider: Uuid) -> bool {
+    RESTS.get(&provider).is_some_and(|t| *t > Instant::now())
 }
 
 pub fn allowance() -> Allowance {
@@ -216,7 +370,8 @@ const USUAL: [&str; 6] = ["claude-sonnet", "gpt-6", "gemini-3", "deepseek", "kim
 pub fn default_for(plan: Plan) -> Option<String> {
     let all = all();
     let open = || all.iter().filter(|m| m.allows(plan));
-    open().find(|m| m.is_default).or_else(|| USUAL.iter().find_map(|u| open().find(|m| m.model.contains(u) && !m.model.contains("mini") && !m.model.contains("nano")))).or_else(|| open().next()).map(|m| format!("{NAME}/{}", m.slug))
+    let is = |o: &Offer, u: &str| o.ways.iter().any(|m| m.model.contains(u) && !m.model.contains("mini") && !m.model.contains("nano"));
+    open().find(|m| m.is_default).or_else(|| USUAL.iter().find_map(|u| open().find(|m| is(m, u)))).or_else(|| open().next()).map(|m| format!("{NAME}/{}", m.slug))
 }
 
 /// How much of the allowance is used. Without one there is nothing to use up.
@@ -276,19 +431,29 @@ pub fn add_spent(ws: Uuid, cost: i64) {
 }
 
 /// Why the workspace can't use this model now, if it can't.
-pub async fn refuses(db: &PgPool, ws: Option<Uuid>, slug: &str, room: Room) -> Result<Option<String>> {
-    let Some(m) = get(slug) else {
-        return Ok(Some("This lovecode model isn't offered any more. Pick another one.".into()));
+pub async fn refuses(db: &PgPool, ws: Option<Uuid>, picked: &str, room: Room) -> Result<Option<String>> {
+    Ok(ways(db, ws, picked, room).await?.err())
+}
+
+/// The ways a request may go, in their order, or why it may not go at all.
+pub async fn ways(db: &PgPool, ws: Option<Uuid>, picked: &str, room: Room) -> Result<Result<Vec<Ours>, String>> {
+    let Some(mut o) = offer(picked) else {
+        return Ok(Err("This lovecode model isn't offered any more. Pick another one.".into()));
     };
-    let Some(ws) = ws else { return Ok(None) };
-    let plan = crate::http::plans::of(db, ws).await.map_err(|e| anyhow::anyhow!("{e}"))?;
-    if !m.allows(plan) {
-        return Ok(Some(format!("{} comes with the {} plan. Upgrade in Settings, or pick another model.", m.name, if m.min_plan == "team" { "Team" } else { "Pro" })));
+    if let Some(ws) = ws {
+        let plan = crate::http::plans::of(db, ws).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        if !o.allows(plan) {
+            return Ok(Err(format!("{} comes with the {} plan. Upgrade in Settings, or pick another model.", o.name, if o.min_plan() == "team" { "Team" } else { "Pro" })));
+        }
+        o.ways.retain(|w| w.allows(plan));
+        if allowance().on
+            && let Some(why) = used_up(db, ws, plan, room).await?
+        {
+            return Ok(Err(why));
+        }
     }
-    if !allowance().on {
-        return Ok(None);
-    }
-    used_up(db, ws, plan, room).await
+    o.ways.sort_by_key(|w| resting(w.provider));
+    Ok(Ok(o.ways))
 }
 
 /// Whether the plan's allowance is finished, and how that is said.
@@ -315,7 +480,7 @@ mod tests {
     use crate::agent::relay::Timing;
 
     fn model() -> Ours {
-        Ours { slug: "a".into(), model: "x/a".into(), name: "A".into(), description: String::new(), min_plan: "pro".into(), base_url: String::new(), api_style: "openai".into(), auth_header: None, sealed: String::new(), priced: true, price_in: 3_000_000, price_out: 15_000_000, price_cached: Some(300_000), price_write: Some(3_750_000), context: None, is_default: false }
+        Ours { id: Uuid::now_v7(), provider: Uuid::nil(), from: "P".into(), at: "p".into(), preferred: false, slug: "a".into(), model: "x/a".into(), name: "A".into(), description: String::new(), min_plan: "pro".into(), base_url: String::new(), api_style: "openai".into(), auth_header: None, sealed: String::new(), priced: true, price_in: 3_000_000, price_out: 15_000_000, price_cached: Some(300_000), price_write: Some(3_750_000), context: None, is_default: false }
     }
 
     #[test]
@@ -334,6 +499,43 @@ mod tests {
         let router = Ours { base_url: "https://openrouter.ai/api/v1".into(), priced: false, ..model() };
         assert_eq!((router.cost(1_000_000, 0, &said), router.cost(1_000_000, 0, &Timing::default())), (Some(42), None));
     }
+
+    #[test]
+    fn the_same_model_from_two_providers_is_one() {
+        let (router, maker) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let way = |provider, slug: &str, theirs: &str, name: &str, price: i64| Ours { provider, slug: slug.into(), model: theirs.into(), name: name.into(), price_in: price, price_out: price, ..model() };
+        let rows = vec![
+            (way(router, "claude-sonnet-5.6", "anthropic/claude-sonnet-5.6", "Claude Sonnet 5.6", 3), true),
+            (way(maker, "claude-sonnet-5-6", "claude-sonnet-5-6", "Sonnet", 2), true),
+            // Its own name differs, its id too: the name says it is the same.
+            (way(maker, "haiku-x", "claude-haiku-5-5-20261001", "Claude Haiku 5.5", 1), true),
+            (way(router, "claude-haiku-5.5", "anthropic/claude-haiku-5.5", "Claude Haiku 5.5", 1), true),
+            // One provider's two of a name are two.
+            (way(router, "odd", "x/odd", "Odd", 1), true),
+            (way(router, "odd-2", "y/odd-two", "Odd", 1), true),
+            (way(maker, "odd-old", "odd", "Odd", 1), false),
+            (way(maker, "gone", "gone", "Gone", 1), false),
+        ];
+        let age = HashMap::from([(router, 0), (maker, 1)]);
+        let (all, slugs) = gather(rows, &age);
+        assert_eq!(all.iter().map(|o| (o.slug.as_str(), o.name.as_str(), o.ways.len())).collect::<Vec<_>>(), [("claude-sonnet-5.6", "Claude Sonnet 5.6", 2), ("claude-haiku-5.5", "Claude Haiku 5.5", 2), ("odd", "Odd", 1), ("odd-2", "Odd (odd-two)", 1)]);
+        assert_eq!(all[0].ways[0].provider, maker, "the cheaper way first");
+        assert_eq!(all[1].ways[0].provider, router, "at one price, the older provider");
+        assert_eq!((slugs["claude-sonnet-5-6"], slugs["odd-old"], slugs.contains_key("gone")), (0, 2, false));
+    }
+
+    #[test]
+    fn a_way_is_first_when_the_admin_says_so_and_last_without_a_price() {
+        let (a, b, c) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let rows = vec![
+            (Ours { provider: a, priced: false, price_in: 0, price_out: 0, ..model() }, true),
+            (Ours { provider: b, price_in: 1, ..model() }, true),
+            (Ours { provider: c, price_in: 9, preferred: true, ..model() }, true),
+        ];
+        let (all, _) = gather(rows, &HashMap::from([(a, 0), (b, 1), (c, 2)]));
+        assert_eq!(all[0].ways.iter().map(|w| w.provider).collect::<Vec<_>>(), [c, b, a]);
+    }
+
 
     #[test]
     fn a_model_opens_with_its_plan() {

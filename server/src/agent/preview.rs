@@ -332,9 +332,13 @@ pub struct Start {
     pub hosts: Vec<String>,
 }
 
-/// The hosts packages may come from: the repository's own list, or npm for a
-/// task without one, within the workspace's rules.
+/// The hosts an app and its packages may reach: what the agent itself may.
+/// Where agents have no way out, the repository's own list, or npm for a task
+/// without one, within the workspace's rules.
 pub async fn install_hosts(db: &sqlx::PgPool, workspace: Uuid, repo: Option<&str>, policy: Option<&[String]>) -> Result<Vec<String>> {
+    if crate::env::agents_online() {
+        return Ok(crate::env::reach(policy));
+    }
     let recipe = match repo {
         Some(repo) => crate::env::recipe(db, workspace, repo).await?,
         None => Some(crate::env::Recipe { hosts: vec!["registry.npmjs.org".into()], ..Default::default() }),
@@ -474,25 +478,28 @@ fn spawn(p: &Arc<Preview>, command: &str, extra: &Extra) -> Result<(tokio::proce
 /// The whole life of one: Ok when it was stopped, Err with why it failed.
 async fn run(p: &Arc<Preview>, s: Start, serve: Serve) -> Result<(), String> {
     let cwd = s.root.join(&s.launch.dir);
+    // Its own way out, for as long as it runs.
+    let mut proxy = None;
+    if !sandbox::network() && !s.hosts.is_empty() {
+        let (tx, mut refused) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let at = crate::env::proxy::socket_path(&crate::env::socket_dir(), p.seal);
+        proxy = Some(crate::env::proxy::Proxy::start(at, s.hosts.clone(), tx).map_err(|e| e.to_string())?);
+        let me = p.clone();
+        tokio::spawn(async move {
+            while let Some(h) = refused.recv().await {
+                me.say(&format!("Refused {h} (not on the allowlist)"));
+            }
+        });
+    }
+    let way_out = proxy.as_ref().map(|p| p.socket.clone());
+    // Running, it has one where the sandbox's network is its own: on a Mac
+    // two apps would ask for the relay's one port.
     if let Some(cmd) = install(&cwd) {
         p.set(State::Installing);
         p.say(&format!("$ {}", cmd.split(" || ").next().unwrap_or(cmd)));
         // Packages run their own scripts while installing: no secrets here.
-        let mut extra = Extra { machine: s.extra.machine.clone(), cache: s.extra.cache.clone(), ..Extra::default() };
-        let mut proxy = None;
-        if !sandbox::network() && !s.hosts.is_empty() {
-            let (tx, mut refused) = tokio::sync::mpsc::unbounded_channel::<String>();
-            let at = crate::env::proxy::socket_path(&crate::env::socket_dir(), p.seal);
-            let px = crate::env::proxy::Proxy::start(at, s.hosts.clone(), tx).map_err(|e| e.to_string())?;
-            extra.proxy_socket = Some(px.socket.clone());
-            proxy = Some(px);
-            let me = p.clone();
-            tokio::spawn(async move {
-                while let Some(h) = refused.recv().await {
-                    me.say(&format!("Refused {h} (not on the allowlist)"));
-                }
-            });
-        }
+        let downloads = crate::env::Downloads::new(None).await.map_err(|e| e.to_string())?;
+        let extra = Extra { machine: s.extra.machine.clone(), cache: Some(downloads.dir()), cache_writable: true, proxy_socket: way_out.clone(), ..Extra::default() };
         let (mut child, group) = spawn(p, cmd, &extra)?;
         let _tie = child.stdin.take();
         let done = tokio::select! {
@@ -500,7 +507,7 @@ async fn run(p: &Arc<Preview>, s: Start, serve: Serve) -> Result<(), String> {
             _ = p.stop.notified() => return Ok(()),
             _ = tokio::time::sleep(INSTALL_LIMIT) => return Err("Installing its packages took too long.".into()),
         };
-        drop((group, proxy));
+        drop(group);
         if !done {
             return Err("Its packages couldn't be installed.".into());
         }
@@ -510,7 +517,12 @@ async fn run(p: &Arc<Preview>, s: Start, serve: Serve) -> Result<(), String> {
     }
     p.set(State::Starting);
     let port = serve.port;
+    // An agent's own way out and downloads end with its run.
     let mut extra = s.extra;
+    extra.proxy_socket = way_out.filter(|_| cfg!(target_os = "linux"));
+    if extra.cache_writable {
+        (extra.cache, extra.cache_writable) = (None, false);
+    }
     for (k, v) in [("PORT", port.to_string()), ("HOST", "127.0.0.1".into()), ("BROWSER", "none".into()), ("NO_COLOR", "1".into())] {
         extra.env.retain(|(n, _)| n != k);
         extra.env.push((k.into(), v));

@@ -172,7 +172,7 @@ export function Wall({ empty, loading }: { empty: boolean; loading: boolean }) {
             </span>
             <span>
               <b>Sandbox on runner mum-07</b>
-              <small>pool mumbai-prod · no network while code runs</small>
+              <small>pool mumbai-prod · a sandbox for each task</small>
             </span>
             <span className="ag">
               <span className="p1">P</span>

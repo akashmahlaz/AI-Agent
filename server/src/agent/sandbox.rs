@@ -1,10 +1,11 @@
 //! Runs agent shell commands inside a bubblewrap sandbox.
 //!
-//! Each command gets new user, PID, IPC, UTS, cgroup and network namespaces
-//! (no network at all), a read-only view of /usr, a private /tmp, and only
-//! its own workspace mounted writable. It can't see the server's files,
-//! environment, other users' workspaces or other processes, and it can't
-//! reach the server, the database or anything else on the network. Repo
+//! Each command gets new user, PID, IPC, UTS, cgroup and network namespaces,
+//! a read-only view of /usr, a private /tmp, and only its own workspace
+//! mounted writable. It can't see the server's files, environment, other
+//! users' workspaces or other processes, and it can't reach the server, the
+//! database or anything else on their network. The only way out is a proxy
+//! to the public internet (env/proxy.rs), for commands that are given one. Repo
 //! clone and push happen in the server, outside the sandbox, so the GitHub
 //! token never enters it.
 //!
@@ -98,7 +99,7 @@ pub struct Extra {
     pub cache: Option<std::path::PathBuf>,
     /// Mount the cache read-only (agents) or writable (setup).
     pub cache_writable: bool,
-    /// Setup only: the proxy socket on the host. The command then runs
+    /// The way out: the proxy socket on the host. The command then runs
     /// under the relay, which serves it on 127.0.0.1:3128 inside.
     pub proxy_socket: Option<std::path::PathBuf>,
     /// The environment's machine size (`s`, `m`, `l`): the task's CPU and
@@ -183,38 +184,30 @@ fn bwrap_in(command: &str, root: &Path, cwd: &Path, extra: &Extra) -> Command {
     // never the server: raise this process tree's OOM score first.
     let script = "echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec /bin/sh -c \"$0\"";
     let mut handed = None;
-    match (&extra.proxy_socket, relay_exe()) {
-        (Some(sock), Ok(exe)) => {
+    // The relays inside, each starting the next: the way out, the way in to
+    // an app, and then the command itself.
+    let mut relays: Vec<String> = Vec::new();
+    if let Ok(exe) = relay_exe() {
+        if let Some(sock) = &extra.proxy_socket {
             let proxy = format!("http://{RELAY_ADDR}");
             for k in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY"] {
                 cmd.args(["--setenv", k, &proxy]);
             }
-            cmd.args(["--setenv", "NO_PROXY", "localhost,127.0.0.1"])
-                .arg("--ro-bind")
-                .arg(exe)
-                .arg(RELAY_BIN)
-                .arg("--bind")
-                .arg(sock)
-                .arg(RELAY_SOCK)
-                .args(["--", RELAY_BIN, crate::env::proxy::RELAY_ARG, RELAY_SOCK, "/bin/sh", "-c", script])
-                .arg(command);
+            cmd.args(["--setenv", "NO_PROXY", "localhost,127.0.0.1,::1"]).args(["--setenv", "no_proxy", "localhost,127.0.0.1,::1"]);
+            // Node's own fetch reads the proxy only when told to.
+            cmd.args(["--setenv", "NODE_USE_ENV_PROXY", "1"]).arg("--bind").arg(sock).arg(RELAY_SOCK);
+            relays.extend([RELAY_BIN, crate::env::proxy::RELAY_ARG, RELAY_SOCK].map(str::to_owned));
         }
-        _ => match (extra.serve.as_ref().and_then(|s| Some((s.port, s.listener.clone()?))), relay_exe()) {
-            (Some((port, listener)), Ok(exe)) => {
-                use std::os::fd::AsRawFd;
-                let fd = listener.as_raw_fd();
-                cmd.arg("--ro-bind")
-                    .arg(exe)
-                    .arg(RELAY_BIN)
-                    .args(["--", RELAY_BIN, crate::env::proxy::SERVE_ARG, &fd.to_string(), &port.to_string(), "/bin/sh", "-c", script])
-                    .arg(command);
-                handed = Some(listener);
-            }
-            _ => {
-                cmd.args(["--", "/bin/sh", "-c", script]).arg(command);
-            }
-        },
+        if let Some((port, listener)) = extra.serve.as_ref().and_then(|s| Some((s.port, s.listener.clone()?))) {
+            use std::os::fd::AsRawFd;
+            relays.extend([RELAY_BIN.into(), crate::env::proxy::SERVE_ARG.into(), listener.as_raw_fd().to_string(), port.to_string()]);
+            handed = Some(listener);
+        }
+        if !relays.is_empty() {
+            cmd.arg("--ro-bind").arg(exe).arg(RELAY_BIN);
+        }
     }
+    cmd.arg("--").args(relays).args(["/bin/sh", "-c", script]).arg(command);
     // The task's CPU, memory and process caps: a host shell joins the
     // task's cgroup, then becomes the sandbox, so everything inside is
     // counted there.
@@ -618,6 +611,53 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// An app that runs has both ways: people reach it, and it reaches the
+    /// internet, never this machine. Its downloads stay out of the person's
+    /// files.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_app_has_a_way_in_and_a_way_out() {
+        use std::io::{Read as _, Write as _};
+        if !available() || built_server().is_none() || !std::path::Path::new("/usr/bin/curl").exists() {
+            eprintln!("bwrap, curl or the server binary missing; skipping");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("sbx-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let inside = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let own = inside.local_addr().unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let px = crate::env::proxy::Proxy::start(crate::env::proxy::socket_path(&std::env::temp_dir(), uuid::Uuid::now_v7()), vec![crate::env::proxy::ANY.into()], tx).unwrap();
+        let downloads = crate::env::Downloads::new(None).await.unwrap();
+        let at = std::env::temp_dir().join(format!("sv-{}.sock", uuid::Uuid::now_v7().simple()));
+        let listener = std::os::unix::net::UnixListener::bind(&at).unwrap();
+        let extra = Extra { proxy_socket: Some(px.socket.clone()), cache: Some(downloads.dir()), cache_writable: true, serve: Some(Serve { port: 4173, listener: Some(std::sync::Arc::new(listener)) }), ..Extra::default() };
+        let script = format!("curl -s --noproxy '*' -m 5 http://{own}/ ; echo direct=$?; curl -s -m 5 -o /dev/null -w 'proxy=%{{http_code}}\n' --noproxy '' http://{own}/; echo x > $npm_config_cache-x && echo $NODE_USE_ENV_PROXY; echo hello > index.html; exec python3 -m http.server 4173 --bind 127.0.0.1");
+        let mut child = shell_in(&script, &dir, &dir, &extra).stdout(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+        drop(extra);
+        let page = tokio::task::spawn_blocking(move || {
+            for _ in 0..60 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                let Ok(mut c) = std::os::unix::net::UnixStream::connect(&at) else { continue };
+                let _ = c.write_all(b"GET /index.html HTTP/1.0\r\n\r\n");
+                let mut out = String::new();
+                if c.read_to_string(&mut out).is_ok() && out.contains("hello") {
+                    return out;
+                }
+            }
+            String::new()
+        })
+        .await
+        .unwrap();
+        child.kill().await.unwrap();
+        let mut text = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut child.stdout.take().unwrap(), &mut text).await.unwrap();
+        assert!(page.contains("200"), "{page} {text}");
+        assert!(text.contains("direct=7") && text.contains("proxy=502") && text.contains("\n1\n"), "{text}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "only the page is in the person's files");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn sandbox_isolates_files_env_and_network() {
@@ -628,7 +668,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sbx-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
         // Writes land in the workspace; the server's env and files are hidden;
-        // there is no network to reach.
+        // it has no way out unless it is given one.
         let script = "echo ok > made.txt; \
             test -z \"$DATABASE_URL\" && echo noenv; \
             test ! -e /etc/passwd && echo nofiles; \

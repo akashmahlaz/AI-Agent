@@ -285,7 +285,7 @@ export function RunStateCard({ conversationId, busy, wait, onRun }: { conversati
           ok={!!card.resolved}
           badge={card.resolved ? <Badge tone="ok" icon={<Icon n="check" />} /> : <Badge tone="red" icon={<Icon n="alert" />} />}
           title={card.resolved ? 'Setup works again' : 'Setup stopped before the agents started'}
-          cause={card.resolved ? 'The sandbox was built and sealed; the agents started offline.' : card.detail}
+          cause={card.resolved ? 'The sandbox was built, and the agents started in it.' : card.detail}
           foot={
             !card.resolved && (
               <>

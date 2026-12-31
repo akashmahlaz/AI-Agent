@@ -1,19 +1,21 @@
-//! The setup network: an HTTPS-only CONNECT proxy that lets a setup command
-//! reach the hosts on its repository's allowlist and nothing else, and the
-//! tiny relay that carries it into the sandbox.
+//! The sandbox's way out: a proxy that lets a command reach the hosts it may
+//! and nothing else, and the tiny relay that carries it into the sandbox.
+//! Setup reaches its repository's allowlist. Agents reach the whole internet
+//! (`ANY`), or what their company's list leaves; never this server's own
+//! network.
 //!
 //! The sandbox has its own network namespace with only a loopback device,
-//! so nothing inside can reach the host's network. For setup, the server
+//! so nothing inside can reach the host's network. The server
 //! listens on a Unix socket that is mounted into the sandbox; the relay
 //! (this same binary, started as `__setup-relay` inside the sandbox) listens
 //! on 127.0.0.1:3128 and pipes each connection to that socket. Package
-//! managers find it through HTTPS_PROXY. When setup ends the socket closes,
-//! and agents run in sandboxes that never have it: the network is shut.
+//! managers find it through HTTPS_PROXY. Setup's socket closes when setup
+//! ends, an agent's when its run does.
 //!
-//! Only `CONNECT host:443` is accepted, so traffic stays end-to-end TLS and
-//! certificates are checked by the tool itself. The host must be on the
-//! allowlist and resolve to a public address (never the server's own
-//! network). Everything else is refused and logged with its host.
+//! With a list, only `CONNECT host:443` is accepted, so traffic stays
+//! end-to-end TLS and certificates are checked by the tool itself. With
+//! `ANY`, other ports and plain HTTP go too. The host must always resolve to
+//! a public address. Everything else is refused and logged with its host.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -26,6 +28,11 @@ use tokio::sync::mpsc;
 
 /// The hidden first argument that starts the relay instead of the server.
 pub const RELAY_ARG: &str = "__setup-relay";
+
+/// On a list, it stands for every public host.
+pub const ANY: &str = "*";
+/// Connections one proxy carries at once.
+const MOST: usize = 256;
 
 /// Hosts a setup asked for, with how many connections each.
 #[derive(Debug, Default, Clone)]
@@ -51,10 +58,13 @@ impl Proxy {
         let traffic = Arc::new(Mutex::new(Traffic::default()));
         let list = Arc::new(allowlist);
         let t = traffic.clone();
+        let room = Arc::new(tokio::sync::Semaphore::new(MOST));
         let task = tokio::spawn(async move {
             while let Ok((conn, _)) = listener.accept().await {
+                let Ok(place) = room.clone().acquire_owned().await else { break };
                 let (list, t, refusals) = (list.clone(), t.clone(), refusals.clone());
                 tokio::spawn(async move {
+                    let _place = place;
                     let _ = serve(conn, &list, &t, &refusals).await;
                 });
             }
@@ -78,7 +88,7 @@ impl Drop for Proxy {
 /// `*.example.com` entry (subdomains only).
 pub fn allowed(list: &[String], host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
-    list.iter().any(|e| match e.strip_prefix("*.") {
+    list.iter().any(|e| e == ANY || match e.strip_prefix("*.") {
         Some(base) => host.len() > base.len() + 1 && host.ends_with(base) && host.as_bytes()[host.len() - base.len() - 1] == b'.',
         None => *e == host,
     })
@@ -114,27 +124,25 @@ async fn serve(mut conn: UnixStream, list: &[String], t: &Mutex<Traffic>, refusa
     let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
     let mut first = head.lines().next().unwrap_or("").split_whitespace();
     let (method, target) = (first.next().unwrap_or(""), first.next().unwrap_or(""));
-    let (host, port) = match method {
-        "CONNECT" => match target.rsplit_once(':') {
-            Some((h, p)) => (h.trim_matches(['[', ']']).to_ascii_lowercase(), p.parse::<u16>().unwrap_or(0)),
-            None => (target.to_ascii_lowercase(), 0),
-        },
-        // Plain HTTP through the proxy: refused, but its host is logged.
-        _ => {
-            let host = url::Url::parse(target).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
-            if !host.is_empty() {
-                note(t, &host, false, refusals);
-            }
-            return conn.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\nOnly HTTPS is allowed during setup").await;
-        }
+    let any = list.iter().any(|e| e == ANY);
+    // Plain HTTP goes on only where every host may be reached.
+    let plain = (method != "CONNECT").then(|| url::Url::parse(target).ok().filter(|u| u.scheme() == "http")).flatten();
+    let (host, port) = match (&plain, target.rsplit_once(':')) {
+        (Some(u), _) => (u.host_str().unwrap_or_default().trim_matches(['[', ']']).to_ascii_lowercase(), u.port_or_known_default().unwrap_or(80)),
+        (None, Some((h, p))) if method == "CONNECT" => (h.trim_matches(['[', ']']).to_ascii_lowercase(), p.parse::<u16>().unwrap_or(0)),
+        _ => (String::new(), 0),
     };
-    if port != 443 || host.is_empty() || !allowed(list, &host) {
-        note(t, &host, false, refusals);
-        return conn.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n").await;
+    // Mail straight from here would only ever be spam.
+    let port_ok = if any { !matches!(port, 0 | 25) } else { port == 443 && plain.is_none() };
+    if host.is_empty() || !port_ok || !allowed(list, &host) {
+        if !host.is_empty() {
+            note(t, &host, false, refusals);
+        }
+        return conn.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
     }
     // Resolve here, and only ever connect to a public address.
-    let addr = match tokio::time::timeout(Duration::from_secs(10), tokio::net::lookup_host((host.as_str(), 443))).await {
-        Ok(Ok(addrs)) => addrs.into_iter().find(|a| crate::agent::net_guard::is_public_ip(a.ip())),
+    let addr = match tokio::time::timeout(Duration::from_secs(10), tokio::net::lookup_host((host.as_str(), port))).await {
+        Ok(Ok(addrs)) => addrs.into_iter().find(|a| crate::agent::net_guard::is_public_ip(a.ip()) && (matches!(port, 80 | 443) || !own(a.ip()))),
         _ => None,
     };
     let Some(addr) = addr else {
@@ -147,11 +155,37 @@ async fn serve(mut conn: UnixStream, list: &[String], t: &Mutex<Traffic>, refusa
     };
     let _ = up.set_nodelay(true);
     note(t, &host, true, refusals);
-    conn.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
+    match &plain {
+        Some(u) => up.write_all(onward(&head, u).as_bytes()).await?,
+        None => conn.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?,
+    }
     if buf.len() > head_end {
         up.write_all(&buf[head_end..]).await?;
     }
     tokio::io::copy_bidirectional(&mut conn, &mut up).await.map(|_| ())
+}
+
+/// A plain request's head as the site itself reads it. One request a
+/// connection: the next may be for another host.
+fn onward(head: &str, url: &url::Url) -> String {
+    let mut lines = head.trim_end().lines();
+    let method = lines.next().and_then(|l| l.split_whitespace().next()).unwrap_or("GET");
+    let query = url.query().map(|q| format!("?{q}")).unwrap_or_default();
+    let mut out = format!("{method} {}{query} HTTP/1.1\r\n", url.path());
+    for l in lines {
+        let name = l.split(':').next().unwrap_or("").to_ascii_lowercase();
+        if !matches!(name.as_str(), "connection" | "proxy-connection" | "proxy-authorization" | "keep-alive") {
+            out.push_str(l);
+            out.push_str("\r\n");
+        }
+    }
+    out + "Connection: close\r\n\r\n"
+}
+
+/// This machine's own address. From here it is reached past the firewall in
+/// front of it, so only what it shows everyone may be asked.
+fn own(ip: std::net::IpAddr) -> bool {
+    std::net::UdpSocket::bind((ip, 0)).is_ok()
 }
 
 /// The relay, inside the sandbox: `__setup-relay <socket> <program> <args…>`.
@@ -316,6 +350,33 @@ mod tests {
         assert!(!allowed(&list, "example.com"));
         assert!(!allowed(&list, "badexample.com"));
         assert!(!allowed(&list, "npmjs.org"));
+        assert!(allowed(&[ANY.to_owned()], "npmjs.org"));
+    }
+
+    #[test]
+    fn a_plain_request_goes_on_as_the_site_reads_it() {
+        let u = url::Url::parse("http://a.example:8080/x?y=1").unwrap();
+        let head = "GET http://a.example:8080/x?y=1 HTTP/1.1\r\nHost: a.example:8080\r\nProxy-Connection: Keep-Alive\r\nAccept: */*\r\n\r\n";
+        assert_eq!(onward(head, &u), "GET /x?y=1 HTTP/1.1\r\nHost: a.example:8080\r\nAccept: */*\r\nConnection: close\r\n\r\n");
+    }
+
+    /// Every host is every public one: the server's own network stays shut.
+    #[tokio::test]
+    async fn the_whole_internet_has_no_way_in_here() {
+        let inside = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = inside.local_addr().unwrap().port();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let p = Proxy::start(socket_path(&std::env::temp_dir(), uuid::Uuid::now_v7()), vec![ANY.into()], tx).unwrap();
+        let own = [format!("127.0.0.1:{port}"), format!("localhost:{port}"), format!("[::1]:{port}"), "169.254.169.254:80".into(), "10.0.0.1:443".into(), "mail.example.com:25".into()];
+        let asks = own.iter().map(|h| format!("CONNECT {h} HTTP/1.1\r\n\r\n")).chain([format!("GET http://127.0.0.1:{port}/ HTTP/1.1\r\n\r\n"), "GET http://169.254.169.254/latest/meta-data/ HTTP/1.1\r\n\r\n".into()]);
+        for ask in asks {
+            let mut c = UnixStream::connect(&p.socket).await.unwrap();
+            c.write_all(ask.as_bytes()).await.unwrap();
+            let mut out = String::new();
+            c.read_to_string(&mut out).await.unwrap();
+            assert!(out.starts_with("HTTP/1.1 502") || out.starts_with("HTTP/1.1 403"), "{ask}: {out}");
+        }
+        assert!(p.traffic().allowed.is_empty());
     }
 
     #[tokio::test]

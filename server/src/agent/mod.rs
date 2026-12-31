@@ -35,7 +35,9 @@ pub mod task_files;
 pub mod team;
 pub mod skills;
 pub mod tools;
+pub mod template;
 pub mod tries;
 pub mod types;
+pub mod web;
 
 pub use registry::AgentRegistry;

@@ -2,7 +2,7 @@
 //!
 //! The server talks to GitHub; the agent never does. A conversation's repo
 //! is cloned into its workspace before the agent starts, the agent edits
-//! and tests it inside the sandbox with no network, and `publish` turns its
+//! and tests it inside the sandbox, and `publish` turns its
 //! work into commits on the task's own branch on GitHub. Which branch that
 //! may be is decided in `publish.rs`; the pull request is opened only when
 //! the person asks for it.

@@ -655,7 +655,7 @@ pub fn evaluate(pol: &Policy, xs: &[Exception], who: &Who, act: &str, obj: &str)
                 why = if act == "prov" {
                     json!({ "b": ["Allowed."], "s": [format!("Calls go through the audited gateway{}.", if ws_keys { " with a workspace key" } else { "" })] })
                 } else {
-                    json!({ "b": ["Allowed while installing."], "s": ["Once agents run code, the sandbox is offline again."] })
+                    json!({ "b": ["Allowed."], "s": ["Setup and the agents’ own commands can reach it."] })
                 };
             }
         }

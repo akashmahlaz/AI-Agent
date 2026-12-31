@@ -50,7 +50,7 @@ pub const COMPONENTS: [(&str, &str, &str, &str); 8] = [
     ("database", "Product", "Database", "Tasks, threads and settings"),
     ("agents", "Agents", "Agent runtime", "The agent that works your tasks"),
     ("models", "Agents", "Model provider gateway", "Reaching your providers"),
-    ("sandbox", "Workspaces", "Workspace sandbox", "Commands with no network"),
+    ("sandbox", "Workspaces", "Workspace sandbox", "Commands in a sandbox of their own"),
     ("storage", "Workspaces", "Uploads and storage", "Files, screenshots and logs"),
     ("github", "Integrations", "GitHub App and webhooks", "Repositories, branches, pull requests"),
     ("email", "Integrations", "Email", "Invites, codes and alerts"),

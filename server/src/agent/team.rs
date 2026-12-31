@@ -218,7 +218,7 @@ pub fn allowed(role: &str, tool: &str) -> bool {
             matches!(tool, "update_plan" | "web_search" | "web_fetch" | "memory_recall" | "memory_store")
                 || (tool.starts_with("github_") && !matches!(tool, "github_create_repo" | "github_rerun_workflow" | "github_run_workflow"))
         }
-        "code" => matches!(tool, "write_file" | "edit_file" | "apply_patch" | "exec" | "create_file" | "web_search" | "web_fetch" | "design_canvas"),
+        "code" => matches!(tool, "write_file" | "edit_file" | "apply_patch" | "exec" | "create_file" | "start_app" | "web_search" | "web_fetch" | "design_canvas"),
         "test" => matches!(
             tool,
             "exec" | "write_file" | "edit_file" | "apply_patch" | "report_checks" | "record_break_attempt" | "spawn_background_task" | "list_background_tasks" | "get_background_task_output" | "kill_background_task"

@@ -319,11 +319,11 @@ function WorkspacesSection() {
     <section id="workspaces" className="doc" aria-labelledby="t-ws">
       <h2 id="t-ws">Workspaces</h2>
       <p className="intro">
-        Each task runs in its own private cloud workspace: a fresh machine with your branch checked out, your toolchain installed, and no network access. It cannot reach the internet, your other repositories, or any other task.
+        Each task runs in its own private cloud workspace: a fresh machine with your branch checked out, and your toolchain installed. It can reach the public internet, and not your other repositories, any other task, or our own network.
       </p>
       <div className="note warm">
         <span aria-hidden="true">⚑</span>
-        <p>Because there is no network, dependencies are installed when the workspace is prepared, before the work starts. If a task needs a package that is not in your lockfile, it asks you first.</p>
+        <p>Agents install packages and read documentation as they work. Commands can also send data out, so give a workspace test keys, never production ones. On a team, an admin can limit the hosts with the network rule.</p>
       </div>
       <h3 id="lifecycle">Lifecycle and restarts</h3>
       <p>Work is saved continuously. If a machine restarts, the workspace comes back where it was and the agents carry on. Closing your laptop changes nothing.</p>

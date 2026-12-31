@@ -42,8 +42,7 @@ export function Workspace() {
         <span className="eyebrow">The private workspace</span>
         <h2 className="h2">Every task gets its own sealed room</h2>
         <p className="lead">
-          Each task runs in a fresh cloud workspace with a copy of your branch, your tools and your tests. It has no network and no way to reach anything else,
-          including your other tasks.
+          Each task runs in a fresh cloud workspace with a copy of your branch, your tools and your tests. It can reach the public internet for packages and docs, and nothing else: not our servers, and not your other tasks.
         </p>
       </div>
       <div className="ws">
@@ -76,7 +75,7 @@ export function Workspace() {
             </div>
           </div>
           <div className="outside" aria-label="What the workspace cannot reach">
-            {['The internet', 'Your other tasks', 'Your repository, directly'].map((t) => (
+            {['Our servers and keys', 'Your other tasks', 'Your repository, directly'].map((t) => (
               <span key={t}>
                 <Cross />
                 <s>{t}</s>

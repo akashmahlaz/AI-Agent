@@ -222,7 +222,9 @@ pub async fn site(root: &Path, app: &App, live: &[(String, String)], hosts: &[St
     }
     let env = live.iter().filter(|(k, _)| goes_in_the_page(k)).cloned().collect();
     let log = run("npm run build", &at, &cwd, env, hosts, seal).await.map_err(|log| Fail { log, ..Fail::from("The build failed.") })?;
-    let Some(out) = built(&cwd) else { return Err(Fail { log, ..Fail::from(SERVER) }) };
+    // TanStack Start writes its pages as files too, but what it asks its
+    // server for would have nobody to answer.
+    let Some(out) = built(&cwd).filter(|_| !asks_a_server(&pkg, &cwd)) else { return Err(Fail { log, ..Fail::from(SERVER) }) };
     let rel = out.strip_prefix(&at).map_err(Fail::from)?.to_string_lossy().into_owned();
     tokio::task::spawn_blocking(move || {
         let _keep = scratch;
@@ -231,6 +233,16 @@ pub async fn site(root: &Path, app: &App, live: &[(String, String)], hosts: &[St
     .await
     .map_err(Fail::from)?
     .map_err(Fail::from)
+}
+
+/// Whether a TanStack Start app has server functions or an API of its own.
+fn asks_a_server(pkg: &Value, cwd: &Path) -> bool {
+    let start = ["@tanstack/react-start", "@tanstack/solid-start"].iter().any(|p| pkg["dependencies"][p].is_string());
+    start
+        && ignore::Walk::new(cwd.join("src")).flatten().filter(|e| e.path().extension().is_some_and(|x| x == "ts" || x == "tsx")).any(|e| {
+            let text = std::fs::read_to_string(e.path()).unwrap_or_default();
+            text.contains("createServerFn(") || (text.contains("createFileRoute(") && text.contains("handlers:"))
+        })
 }
 
 /// Where a build left its page.

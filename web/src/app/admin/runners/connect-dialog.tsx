@@ -344,7 +344,7 @@ export function ConnectDialog({
               {flow.ok && (
                 <div className="okbox">
                   {CHECK}
-                  <span>It reached GitHub, your model providers and our control host. It answered a test sandbox with no network, as it should. Choose which repositories use it below.</span>
+                  <span>It reached GitHub, your model providers and our control host. It answered from a test sandbox, as it should. Choose which repositories use it below.</span>
                 </div>
               )}
             </>

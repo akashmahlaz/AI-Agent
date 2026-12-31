@@ -129,7 +129,7 @@ export function AccessMap({ state, lit, view = SAMPLE_VIEW.access }: { state: Ma
       <div className="promise">
         <div>
           <Yes />
-          Every task runs in its own private sandbox with no network.
+          Every task runs in its own private sandbox.
         </div>
         <div>
           <Yes />

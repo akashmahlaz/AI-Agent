@@ -183,7 +183,7 @@ export const privacy: LegalDoc = {
       blocks: [
         {
           p: [
-            'Each task runs in its own isolated workspace with no network access, and tokens and keys never enter it. Data is encrypted in transit and at rest, and our team cannot read your code or task threads unless you share a task with support. Read more on our ',
+            'Each task runs in its own isolated workspace. It can reach the public internet, for example to install packages, but not our internal network or other workspaces, and your GitHub token and model keys never enter it. Data is encrypted in transit and at rest, and our team cannot read your code or task threads unless you share a task with support. Read more on our ',
             { to: '/security', t: ['security page'] },
             '.',
           ],

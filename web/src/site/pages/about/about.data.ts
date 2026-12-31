@@ -47,12 +47,12 @@ export const STEPS: Step[] = [
     label: 'Write',
     title: 'It writes the change',
     body: 'It works through the plan inside the sandbox, running your build as it goes.',
-    why: "It can't reach the internet or your other repositories. It can only work on this task.",
+    why: "It can't reach your other repositories or tasks. It can only work on this one.",
     peek: [
       { who: 'agent', text: ['Moved 14 components off ', { code: 'defaultProps' }, '. Build passes.'] },
       { who: 'agent', text: ['Updated the test renderer and 3 config files.'] },
     ],
-    ft: ['sandbox', 'no network'],
+    ft: ['sandbox', 'this task only'],
   },
   {
     lane: 'a',
@@ -119,7 +119,7 @@ export const BELIEFS: Belief[] = [
   },
   {
     title: 'Safe by construction, not by promise.',
-    text: "Each task runs in its own sandbox with no network and no keys inside. We'd rather make a mistake impossible than ask you to trust that it won't happen.",
+    text: "Each task runs in its own sandbox with none of our keys inside and no way to our servers or other tasks. We'd rather make a mistake impossible than ask you to trust that it won't happen.",
     more: 'Read how it works on the',
     link: { to: '/security', label: 'security page' },
   },

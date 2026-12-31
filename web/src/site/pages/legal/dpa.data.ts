@@ -281,8 +281,8 @@ export const dpa: LegalDoc = {
               ': each task runs in its own virtual machine with its own kernel, filesystem and process space, created for that task and destroyed afterwards.',
             ],
             [
-              { b: ['No network in workspaces'] },
-              ': workspaces cannot reach the internet, internal services or other workspaces. Dependencies are prepared in advance and mounted read-only.',
+              { b: ['Restricted network in workspaces'] },
+              ': workspaces can reach the public internet, through a proxy we operate, to install dependencies and read documentation. They cannot reach internal services, private networks or other workspaces. Team administrators can limit the hosts.',
             ],
             [
               { b: ['Credential separation'] },

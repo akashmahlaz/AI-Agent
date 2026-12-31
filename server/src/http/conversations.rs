@@ -882,7 +882,7 @@ where
 
     // Through the gateway, like every model call.
     let caller = gateway::Caller { db, gov: None, workspace: None, user: user_id, run: None, room: crate::agent::ours::Room::New };
-    let target = gateway::Target { provider, model, key: api_key, base_url, client, anthropic_style: false, auth_header: None };
+    let target = gateway::Target { provider, model, key: api_key, base_url, client, anthropic_style: false, auth_header: None, via: Default::default() };
     let started = std::time::Instant::now();
     let stream = gateway::open(&caller, &target, messages, &[], None).await?;
     tokio::pin!(stream);

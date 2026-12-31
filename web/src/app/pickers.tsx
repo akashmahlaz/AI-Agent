@@ -5,7 +5,7 @@ import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import * as Ic from '@/components/icons'
-import { githubBranchesQuery, githubReposQuery, providersQuery } from '@/lib/queries'
+import { baseModel, githubBranchesQuery, githubReposQuery, providersQuery } from '@/lib/queries'
 import { connectGitHub } from '@/lib/github'
 import { modelSupportsReasoning, type ReasoningLevel } from '@/lib/reasoning'
 import { useMenu } from './use-menu'
@@ -269,20 +269,24 @@ export function EffortChip(props: {
   const fits = (m: string) => words.every((w) => m.toLowerCase().includes(w))
   const ours = offer?.lovecode
   const team = offer?.workspace ?? []
-  const short = (m: string) => ours?.models.find((o) => o.id === m)?.name ?? m.slice(m.indexOf('/') + 1)
+  // One model may come from several providers: `lovecode/x@provider` is one of them.
+  const plain = baseModel(props.model)
+  const picked = ours?.models.find((o) => o.id === baseModel(props.chosenModel))
+  const via = ours?.models.find((o) => o.id === plain)?.providers?.find((p) => p.id === props.model)?.name
+  const short = (m: string) => ours?.models.find((o) => o.id === baseModel(m))?.name ?? m.slice(m.indexOf('/') + 1)
   const own = props.models.filter((m) => !m.startsWith('lovecode/') && !team.some((t) => t.id === m))
   if (props.models.length === 0) return null
   // A provider can bring hundreds: the chosen one and the first ones show, the rest by search.
-  const all = (ours?.models ?? []).filter((m) => fits(`${m.name} ${m.id} ${m.description}`))
+  const all = (ours?.models ?? []).filter((m) => fits(`${m.name} ${m.id} ${m.description} ${(m.providers ?? []).map((p) => p.name).join(' ')}`))
   const some = all.slice(0, MANY)
-  const now = all.find((m) => m.id === props.model)
+  const now = all.find((m) => m.id === plain)
   if (now && !some.includes(now)) some.unshift(now)
   const mine = own.filter(fits)
   const teams = team.filter((m) => fits(`${m.id} ${m.from}`))
   const option = (m: string, note: string) => (
-    <button key={m} type="button" className="opt" role="menuitemradio" aria-checked={props.model === m} onClick={() => props.onModel(m)}>
+    <button key={m} type="button" className="opt" role="menuitemradio" aria-checked={plain === m} onClick={() => props.onModel(m)}>
       <span>{short(m)}</span>
-      {props.model === m ? check : <small>{note}</small>}
+      {plain === m ? check : <small>{note}</small>}
     </button>
   )
   return (
@@ -293,7 +297,10 @@ export function EffortChip(props: {
       role="menu"
       chip={
         <>
-          <span>{props.model ? short(props.model) : 'Auto'}</span>
+          <span>
+            {props.model ? short(props.model) : 'Auto'}
+            {via && ` via ${via}`}
+          </span>
           {thinks && (
             <>
               <span className="ef" style={{ opacity: 0.5 }}>
@@ -326,7 +333,7 @@ export function EffortChip(props: {
                       <small>needs {m.minPlan === 'team' ? 'Team' : 'Pro'}</small>
                     </Link>
                   ) : (
-                    option(m.id, m.description)
+                    option(m.id, m.providers?.map((p) => p.name).join(', ') || m.description)
                   ),
                 )}
                 {all.length > some.length && <div className="lab">{all.length - some.length} more. Type a name to find one.</div>}
@@ -342,6 +349,22 @@ export function EffortChip(props: {
             {mine.slice(0, MANY).map((m) => option(m, m.slice(0, m.indexOf('/'))))}
             {!some.length && !teams.length && !mine.length && <div className="lab">No model has that in its name.</div>}
           </div>
+          {!!picked && !picked.locked && (!find.trim() || !!now) && (picked.providers?.length ?? 0) > 1 && (
+            <>
+              <hr />
+              <div className="lab">Provider for {picked.name}</div>
+              <button type="button" className="opt" role="menuitemradio" aria-checked={!props.chosenModel.includes('@')} onClick={() => props.onModel(picked.id)}>
+                <span>Automatic</span>
+                {!props.chosenModel.includes('@') ? check : <small>moves on if one fails</small>}
+              </button>
+              {picked.providers!.map((p) => (
+                <button key={p.id} type="button" className="opt" role="menuitemradio" aria-checked={props.chosenModel === p.id} onClick={() => props.onModel(p.id)}>
+                  <span>{p.name}</span>
+                  {props.chosenModel === p.id && check}
+                </button>
+              ))}
+            </>
+          )}
           {thinks && (
             <>
               <hr />

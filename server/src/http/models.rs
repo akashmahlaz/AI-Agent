@@ -79,12 +79,19 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Js
     let mut open: Vec<_> = all.iter().filter(|m| m.allows(plan)).collect();
     // The usual one first: that is what a client begins with.
     let usual = ours::default_for(plan);
-    let usual = |m: &ours::Ours| usual.as_deref().and_then(|u| u.split_once('/')).is_some_and(|u| u.1 == m.slug);
+    let usual = |m: &ours::Offer| usual.as_deref().and_then(|u| u.split_once('/')).is_some_and(|u| u.1 == m.slug);
     open.sort_by_key(|m| !usual(m));
-    let mut mine: Vec<Value> = open
-        .iter()
-        .map(|m| json!({ "id": format!("{}/{}", ours::NAME, m.slug), "object": "model", "owned_by": ours::NAME, "display_name": m.name, "description": m.description, "context_length": m.context, "default": usual(m) }))
-        .collect();
+    // A model of several providers comes first by itself, for whichever is
+    // best now, and then once for each of them.
+    let mut mine: Vec<Value> = Vec::new();
+    for m in &open {
+        let ways: Vec<&ours::Ours> = m.open(plan).collect();
+        let from: Vec<&str> = ways.iter().map(|w| w.from.as_str()).collect();
+        mine.push(json!({ "id": format!("{}/{}", ours::NAME, m.slug), "object": "model", "owned_by": ours::NAME, "display_name": m.name, "description": m.description, "context_length": ways.first().and_then(|w| w.context), "default": usual(m), "providers": from }));
+        if ways.len() > 1 {
+            mine.extend(ways.iter().map(|w| json!({ "id": format!("{}/{}@{}", ours::NAME, m.slug, w.at), "object": "model", "owned_by": ours::NAME, "display_name": format!("{} via {}", m.name, w.from), "description": m.description, "context_length": w.context, "default": false, "providers": [w.from] })));
+        }
+    }
     let bad = |e: anyhow::Error| AppError::Internal(format!("{e:#}"));
     for m in relay::shared(&state.db, g.workspace_id, g.account.is_none().then_some(g.user_id)).await.map_err(bad)? {
         mine.push(json!({ "id": format!("{SHARED}{}/{}", m.provider, m.model), "object": "model", "owned_by": "workspace", "display_name": m.model, "description": format!("From {}", m.label), "default": false }));
@@ -93,7 +100,7 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Js
     let workspace: Option<String> = sqlx::query_scalar("select name from workspaces where id = $1").bind(g.workspace_id).fetch_optional(&state.db).await?;
     // A trial's use doesn't begin again.
     let resets: Option<chrono::NaiveDate> = if plan == super::plans::Plan::Trial { None } else { Some(sqlx::query_scalar("select (date_trunc('month', now()) + interval '1 month')::date").fetch_one(&state.db).await?) };
-    let locked: Vec<Value> = all.iter().filter(|m| !m.allows(plan)).map(|m| json!({ "name": m.name, "plan": m.min_plan })).collect();
+    let locked: Vec<Value> = all.iter().filter(|m| !m.allows(plan)).map(|m| json!({ "name": m.name, "plan": m.min_plan() })).collect();
     let account = json!({
         "workspace": workspace, "plan": plan.key(), "planName": plan.name(), "resetsOn": resets, "locked": locked,
         "usedPercent": ours::percent(used, limit).floor(), "usedMicros": used, "limited": ours::allowance().on,
@@ -187,6 +194,8 @@ struct Bill {
     gov: Option<RunGov>,
     provider: String,
     slug: String,
+    /// The way it went.
+    via: Option<Uuid>,
     started: Instant,
     first: Option<Duration>,
     /// In and out, and what it cost.
@@ -208,12 +217,12 @@ impl Drop for Bill {
     fn drop(&mut self) {
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
         let (db, ws, user, slug) = (self.db.clone(), self.workspace, self.user, std::mem::take(&mut self.slug));
-        let (gov, provider) = (self.gov.take(), std::mem::take(&mut self.provider));
+        let (gov, provider, via) = (self.gov.take(), std::mem::take(&mut self.provider), self.via);
         let (took, first, failed) = (self.started.elapsed(), self.first, self.failed.take());
         let (p, c, timing) = self.usage.unwrap_or(if failed.is_some() && self.out == 0 { (0, 0, Timing::default()) } else { (self.sent, self.out.div_ceil(4), Timing::default()) });
         rt.spawn(async move {
             let call = gateway::Caller { db: &db, gov: gov.as_ref(), workspace: Some(ws), user, run: None, room: ours::Room::New };
-            let target = gateway::Target { provider: &provider, model: &slug, key: "", base_url: "", client: &HTTP, anthropic_style: false, auth_header: None };
+            let target = gateway::Target { provider: &provider, model: &slug, key: "", base_url: "", client: &HTTP, anthropic_style: false, auth_header: None, via: gateway::went(via) };
             let status = failed.as_deref().map_or(200, |e| Some(status_of(e)).filter(|s| *s != 0).unwrap_or(500));
             gateway::record_timed(&call, &target, status, took, Some((p, c)), failed.as_deref(), Timing { first_token: first, ..timing }).await;
         });
@@ -262,11 +271,11 @@ async fn complete(State(state): State<AppState>, headers: HeaderMap, Json(b): Js
     // The answer to a tool call: the work has begun.
     let room = if messages.last().is_some_and(|m| m.role == "tool") { ours::Room::Terminal } else { ours::Room::New };
     let effort = b.reasoning_effort.filter(|e| matches!(e.as_str(), "low" | "medium" | "high"));
-    let mut bill = Bill { db: state.db.clone(), workspace: g.workspace_id, user: g.user_id, gov, provider: to.as_ref().map_or(ours::NAME, |t| &t.provider).to_owned(), slug: slug.clone(), started: Instant::now(), first: None, usage: None, sent: context::estimate(&messages, &b.tools) as u64, out: 0, failed: None };
+    let mut bill = Bill { db: state.db.clone(), workspace: g.workspace_id, user: g.user_id, gov, provider: to.as_ref().map_or(ours::NAME, |t| &t.provider).to_owned(), slug: slug.clone(), via: None, started: Instant::now(), first: None, usage: None, sent: context::estimate(&messages, &b.tools) as u64, out: 0, failed: None };
     let call = gateway::Caller { db: &state.db, gov: bill.gov.as_ref(), workspace: Some(g.workspace_id), user: g.user_id, run: None, room };
     let target = match &to {
-        Some(t) => gateway::Target { provider: &t.provider, model: &slug, key: &t.secret, base_url: &t.base_url, client: crate::agent::runner::llm_client(t.custom_endpoint), anthropic_style: false, auth_header: None },
-        None => gateway::Target { provider: ours::NAME, model: &slug, key: "", base_url: "", client: &HTTP, anthropic_style: false, auth_header: None },
+        Some(t) => gateway::Target { provider: &t.provider, model: &slug, key: &t.secret, base_url: &t.base_url, client: crate::agent::runner::llm_client(t.custom_endpoint), anthropic_style: false, auth_header: None, via: Default::default() },
+        None => gateway::Target { provider: ours::NAME, model: &slug, key: "", base_url: "", client: &HTTP, anthropic_style: false, auth_header: None, via: Default::default() },
     };
     let stream = match gateway::open(&call, &target, &messages, &b.tools, effort.as_deref()).await {
         Ok(s) => s,
@@ -277,7 +286,7 @@ async fn complete(State(state): State<AppState>, headers: HeaderMap, Json(b): Js
             return Ok(no(status, code, &said));
         }
     };
-    bill.started = Instant::now();
+    (bill.started, bill.via) = (Instant::now(), target.via.get().copied());
     Ok(Sse::new(chunks(stream, bill, turn, b.model)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response())
 }
 

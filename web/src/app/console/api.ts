@@ -41,6 +41,8 @@ export interface Model {
   id: string; providerId: string; slug: string; model: string; name: string; description: string; minPlan: 'free' | 'pro' | 'team'
   priceIn: number | null; priceOut: number | null; priceCached: number | null; ownPrice: boolean; byHand: boolean; listed: boolean; contextTokens: number | null; enabled: boolean; isDefault: boolean; sort: number
   requests: number; costMicros: number
+  /** The admin's pick among its providers, and where it stands with them: 0 is asked first. */
+  preferred: boolean; group: { slug: string; name: string; place: number } | null
 }
 /** What people used this month on one plan. `unpriced`: requests nobody named a price for. */
 export interface Used { plan: string; people: number; requests: number; tokens: number; costMicros: number; unpriced: number }

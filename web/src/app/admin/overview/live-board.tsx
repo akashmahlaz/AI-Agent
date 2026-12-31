@@ -69,7 +69,7 @@ export function LiveBoard({ view, board, run, onRetry, groups }: { view: View; b
               <span className="num">{run}</span> tasks running in <span className="num">{run}</span> private sandboxes
             </span>
           </div>
-          <p>Each task gets its own sealed sandbox with no network. Work leaves only when a person opens the pull request.</p>
+          <p>Each task gets its own sandbox, cut off from our servers and every other task. Work leaves only when a person opens the pull request.</p>
           <div className="legend" aria-hidden>
             <span>
               <svg width="16" height="12" viewBox="0 0 16 12">
@@ -86,7 +86,7 @@ export function LiveBoard({ view, board, run, onRetry, groups }: { view: View; b
             </span>
             <span>
               <Lock s={12} w={1.6} />
-              No network
+              Sealed off
             </span>
           </div>
         </div>
@@ -255,7 +255,7 @@ function SandboxTip({ tip, on, groups }: { tip: { k: LiveTask; rect: DOMRect } |
             </div>
             <div className="lockline">
               <Lock />
-              Sealed sandbox · no network · wiped after the PR
+              Its own sandbox · wiped after the PR
             </div>
           </>
         )}

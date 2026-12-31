@@ -21,7 +21,8 @@ cargo run -- make-admin you@example.com    # the platform's first admin
 | `LOVECODE_SECRETS_KEY` | the sign-in secret | Seals every stored secret, API key and connection, so the secret that signs people in can't open them. At least 32 characters, such as from `openssl rand -base64 48`. When it is set, the server seals what is already stored again at its next start. Keep a copy somewhere safe: without it, stored secrets can't be opened. |
 | `LOVECODE_SECRETS_KEY_OLD` | unset | The key before, while you change to a new one. Remove it after one start. |
 | `LOVECODE_WEB_DIR` | unset | Folder with the built web app (`web/dist/client`). When set, the API also serves the SPA from the same port, so no Node server and no CORS. |
-| `LOVECODE_SANDBOX` | on | Agent shell commands (`exec`, background tasks) run in a bubblewrap sandbox: only the conversation's workspace is writable, no network, no server files or environment. Needs `/usr/bin/bwrap`; `GET /readyz` reports `"sandbox": true` when it works. `off` turns it off. |
+| `LOVECODE_SANDBOX` | on | Agent shell commands (`exec`, background tasks) run in a bubblewrap sandbox: only the conversation's workspace is writable, no server files or environment, and the only way out is a proxy to the public internet. Needs `/usr/bin/bwrap`; `GET /readyz` reports `"sandbox": true` when it works. `off` turns it off. |
+| `LOVECODE_AGENT_NET` | on | Linux: agents' commands and previews reach the public internet through a proxy; private addresses and this server stay closed. A team's network rule narrows it. `off` leaves them no way out. |
 | `LOVECODE_SANDBOX_NET` | off | macOS only: `on` lets sandboxed commands reach the internet and open ports of their own, so agents can install packages. This server's port and its database stay closed to them. |
 | `LOVECODE_PREVIEW_DOMAIN` | `localhost` when `LOVECODE_WEB_ORIGIN` is local, else no previews | The domain running apps are shown on, each at `p-<token>.<domain>`. Needs a wildcard DNS record and certificate that lead to this server. Use a different domain from the site's: these apps run code people and agents wrote. |
 | `LOVECODE_SITES_DOMAIN` | `localhost` when `LOVECODE_WEB_ORIGIN` is local, else no hosting | The domain published sites live on, each at `<address>.<domain>`. Needs a wildcard DNS record and certificate that lead to this server, and must not be the app's own domain or a parent of it. |
@@ -63,7 +64,7 @@ The first migration creates the durable core for the app: users, auth sessions, 
 Start a run with `"repo": "owner/name"` (and optionally `"branch"`). The
 server clones it into the conversation's workspace with the user's GitHub
 token; later runs in the conversation reuse that checkout. The agent edits
-and tests it in the sandbox with no network, then calls `publish_changes`:
+and tests it in the sandbox, then calls `publish_changes`:
 the commit and a git bundle are made inside the sandbox, and the server
 pushes the bundle from a fresh bare repository of its own and opens the pull
 request. The server never runs git in the agent's workspace (a planted hook

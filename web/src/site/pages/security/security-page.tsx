@@ -44,11 +44,10 @@ export function SecurityPage() {
             Trust center
           </span>
           <h1 className="h1" style={{ marginTop: 24 }}>
-            Your code works in a room with no doors.
+            Your code works in a room of its own.
           </h1>
           <p className="lead">
-            Every task runs in its own sandbox. There's no network inside, no keys inside, and your code leaves only as a branch our server pushes for a pull
-            request you review.
+            Every task runs in its own sandbox. It can reach the public internet to install packages and read docs, and nothing of ours: not our servers, not our keys, not another task. Your repository changes only through a branch our server pushes.
           </p>
           <div className="facts">
             {FACTS.map((f) => (
@@ -89,16 +88,14 @@ export function SecurityPage() {
         <div>
           <Sec id="isolation" n="01" title="Task isolation">
             <p className="lede">
-              Each task works in its own folder on our Linux server. Every command an agent runs there starts in a fresh bubblewrap sandbox: only that folder is
-              writable, there is no network, and nothing else on the server is visible.
+              Each task works in its own folder on our Linux server. Every command an agent runs there starts in a fresh bubblewrap sandbox: only that folder is writable, and nothing else on the server is visible.
             </p>
             <SpecGrid items={ISOLATION} />
           </Sec>
 
-          <Sec id="network" n="02" title="No network inside the sandbox">
+          <Sec id="network" n="02" title="One way out, to the public internet">
             <p className="lede">
-              A sandboxed command has no route to the internet, to our own services, or to other tasks. Code inside it can't download a script, call an unknown
-              server or send your source anywhere.
+              A sandboxed command has no network of its own. What it asks for goes through a proxy on our server, which connects to public addresses only. Our own services, private networks and other tasks can't be reached. Agents need the internet to build real software; it also means code they run could send out what is in the workspace, so keep production secrets out of it.
             </p>
             <SpecGrid items={NETWORK} />
           </Sec>

@@ -332,7 +332,7 @@ export function IntegrationsPage({ hosting = false }: { hosting?: boolean }) {
           <section className="cat">
             <h2>How the agents reach them</h2>
             <p className="why">
-              Agents never hold your keys and their sandbox stays offline. They ask, and {NAME} acts for them, only within the permissions you set here. Every request is in the audit log.
+              Agents never hold these keys. They ask, and {NAME} acts for them, only within the permissions you set here. Every request is in the audit log.
             </p>
             <Gate script={gate?.script} seed={gate?.seed} on={live ? new Set(list.filter((x) => x.st === 'on' || x.st === 'attn').map((x) => x.id)) : undefined} />
           </section>

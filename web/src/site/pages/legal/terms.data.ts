@@ -76,7 +76,7 @@ export const terms: LegalDoc = {
         },
         {
           p: [
-            'The workspace has no network access and does not contain your GitHub tokens or model keys. Calls to model providers and to GitHub are made by our control plane on your behalf, as described on our ',
+            'The workspace can reach the public internet, for example to install packages, and does not contain your GitHub tokens or model keys. It contains the environment secrets you choose to give agents. Calls to model providers and to GitHub are made by our control plane on your behalf, as described on our ',
             { to: '/security', t: ['security page'] },
             '.',
           ],
@@ -244,7 +244,7 @@ export const terms: LegalDoc = {
       blocks: [
         {
           p: [
-            'We use technical and organizational measures designed to protect your content, including isolated workspaces with no network access, encryption in transit and at rest, and strict internal access controls. Details are on our ',
+            'We use technical and organizational measures designed to protect your content, including isolated workspaces that cannot reach our internal network or each other, encryption in transit and at rest, and strict internal access controls. Details are on our ',
             { to: '/security', t: ['security page'] },
             '.',
           ],

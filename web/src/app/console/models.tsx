@@ -35,7 +35,16 @@ export function ModelsPage() {
   const live = (p: Provider) => d?.models.filter((m) => m.providerId === p.id && m.enabled && m.listed).length ?? 0
   const from = (m: Model) => d?.providers.find((p) => p.id === m.providerId)?.name ?? ''
   const words = find.trim().toLowerCase().split(/\s+/)
-  const hits = (d?.models ?? []).filter((m) => m.listed && words.every((w) => `${m.name} ${m.model} ${m.description} ${from(m)}`.toLowerCase().includes(w))).sort((a, b) => Number(b.slug === d?.default) - Number(a.slug === d?.default) || b.costMicros - a.costMicros || a.sort - b.sort)
+  const hits = (d?.models ?? []).filter((m) => m.listed && words.every((w) => `${m.name} ${m.model} ${m.description} ${from(m)}`.toLowerCase().includes(w)))
+  // A model that several providers have is one model: its rows stay together.
+  const bySet = new Map<string, Model[]>()
+  for (const m of hits) bySet.set(m.group?.slug ?? m.id, [...(bySet.get(m.group?.slug ?? m.id) ?? []), m])
+  const sets = [...bySet.values()].map((ways) => ways.sort((a, b) => (a.group?.place ?? 0) - (b.group?.place ?? 0)))
+  const spent = (ways: Model[]) => ways.reduce((n, m) => n + m.costMicros, 0)
+  const isDefault = (m: Model) => !!d?.default && m.group?.slug === d.default
+  sets.sort((a, b) => Number(isDefault(b[0]!)) - Number(isDefault(a[0]!)) || spent(b) - spent(a) || a[0]!.sort - b[0]!.sort)
+  /** How many providers have it, also those the search left out. */
+  const ways = (m: Model) => (m.group ? d!.models.filter((o) => o.group?.slug === m.group!.slug).length : 1)
   const total = (k: 'costMicros' | 'requests' | 'unpriced') => (d?.usage ?? []).reduce((n, u) => n + u[k], 0)
   const fresh = async () => {
     await qc.invalidateQueries({ queryKey: ['platform', '/platform/models'] })
@@ -61,7 +70,7 @@ export function ModelsPage() {
   }
   return (
     <>
-      <Head title="lovecode models">Add a provider with its key, and everyone can use all its models at once, on the web and in the terminal. You pay the provider. People never see the provider or the key.</Head>
+      <Head title="lovecode models">Add a provider with its key, and everyone can use all its models at once, on the web and in the terminal. You pay the provider. A model that two of them have shows once, with both names; people can leave the choice to lovecode or pick one. Nobody ever sees a key.</Head>
       {q.isError && !d ? <Failed q={q} /> : !d ? <Skeleton /> : (
         <>
           <section className="blk">
@@ -159,7 +168,6 @@ export function ModelsPage() {
                   <thead>
                     <tr>
                       <th>Model</th>
-                      <th>From plan</th>
                       <th className="num">Per million, in / out</th>
                       <th className="num">This month</th>
                       <th>On</th>
@@ -167,16 +175,20 @@ export function ModelsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {hits.slice(page * SIZE, (page + 1) * SIZE).map((m) => (
+                    {sets.slice(page * SIZE, (page + 1) * SIZE).flat().map((m) => (
                       <tr key={m.id} className={m.enabled ? undefined : 'off'}>
-                        <td>
-                          {m.name} {m.slug === d.default && <Tag tone="blue">Default</Tag>}
+                        <td className="model">
+                          {(m.group?.place ?? 0) === 0 ? m.group?.name ?? m.name : <span className="muted">{m.group!.name}</span>} {isDefault(m) && m.group?.place === 0 && <Tag tone="blue">Default</Tag>} {ways(m) > 1 && m.group?.place === 0 && <Tag>Asked first</Tag>} {m.minPlan !== 'free' && <Tag>From {PLAN[m.minPlan]}</Tag>}
                           <small className="mono">
                             {from(m)}: {m.model}
                           </small>
+                          {ways(m) > 1 && (m.preferred || m.group!.place > 0) && (
+                            <button type="button" className="first" onClick={() => void change(() => put(`/platform/models/${m.id}/first`, { on: !m.preferred }), m.preferred ? `${m.group!.name}: the best price goes first again` : `${m.group!.name} goes to ${from(m)} first`)}>
+                              {m.preferred ? 'Let the best price go first' : `Ask ${from(m)} first`}
+                            </button>
+                          )}
                           {tries[m.id] && <small className={tries[m.id]!.ok === false ? 'trysay bad' : 'trysay'}>{tries[m.id]!.say}</small>}
                         </td>
-                        <td>{PLAN[m.minPlan]}</td>
                         <td className="num">
                           {m.priceIn == null ? <span className="muted">Not known</span> : `$${m.priceIn} / $${m.priceOut}`}
                           {m.ownPrice && <small>set by you</small>}
@@ -201,7 +213,7 @@ export function ModelsPage() {
                   </tbody>
                 </table>
               )}
-              <Pages page={page} size={SIZE} total={hits.length} onPage={setPage} />
+              <Pages page={page} size={SIZE} total={sets.length} onPage={setPage} />
             </div>
           </section>
         </>

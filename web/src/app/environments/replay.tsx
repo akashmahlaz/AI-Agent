@@ -41,7 +41,7 @@ export const Replay = forwardRef<
           <Lock className="lock" size={12} width={1.8} />
           <span>
             {view.netOff
-              ? "Offline · agents working"
+              ? "Setup network closed · agents working"
               : `Network open · ${plural(hosts, "address")}`}
           </span>
         </span>
@@ -123,9 +123,9 @@ export const Replay = forwardRef<
             <span className="msg">
               <span className="sealedmsg">
                 <Lock size={14} width={1.7} />
-                Sandbox sealed.
+                Sandbox ready.
               </span>{" "}
-              Work started with no network.
+              The agents started their work.
             </span>
             <small className="muted">
               {fmtDur(foot.t)} · {foot.cache}

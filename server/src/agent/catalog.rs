@@ -47,6 +47,13 @@ struct Known {
 
 type Public = HashMap<String, HashMap<String, Known>>;
 
+/// What was read of models.dev, when, and for which addresses.
+struct Prices {
+    at: Instant,
+    places: HashSet<String>,
+    all: Public,
+}
+
 /// Families people ask for most, in the order they are shown.
 const FAMILIES: [&str; 11] = ["claude", "gpt", "gemini", "grok", "deepseek", "kimi", "qwen", "glm", "minimax", "devstral", "mistral"];
 
@@ -110,11 +117,29 @@ const PLACES: [(&str, &str); 14] = [
     ("alibaba", "dashscope-intl.aliyuncs.com/compatible-mode"),
 ];
 
-fn public(v: &Value) -> Public {
-    let mut all = Public::new();
-    for (id, p) in v.as_object().into_iter().flatten() {
-        let at = p["api"].as_str().map(place).or_else(|| PLACES.iter().find(|x| x.0 == id).map(|x| x.1.to_owned()));
-        let Some(at) = at else { continue };
+/// Reads the list one provider at a time and keeps only those at `places`:
+/// whole, it would take a hundred megabytes, for a few that are used.
+fn public<'de, D: serde::Deserializer<'de>>(from: D, places: &HashSet<String>) -> Result<Public, D::Error> {
+    struct Read<'a>(&'a HashSet<String>);
+    impl<'de> serde::de::Visitor<'de> for Read<'_> {
+        type Value = Public;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("providers by their id")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Public, A::Error> {
+            let mut all = Public::new();
+            while let Some((id, p)) = m.next_entry::<String, Value>()? {
+                take(&mut all, self.0, &id, &p);
+            }
+            Ok(all)
+        }
+    }
+    from.deserialize_map(Read(places))
+}
+
+fn take(all: &mut Public, places: &HashSet<String>, id: &str, p: &Value) {
+    let at = p["api"].as_str().map(place).or_else(|| PLACES.iter().find(|x| x.0 == id).map(|x| x.1.to_owned()));
+    if let Some(at) = at.filter(|a| places.contains(a)) {
         let models = all.entry(at).or_default();
         for (id, m) in p["models"].as_object().into_iter().flatten() {
             let get = |k: &str| num(&m["cost"][k]).filter(|v| (0.0..=10_000.0).contains(v)).map(|v| (v * 1e6).round() as i64);
@@ -128,7 +153,6 @@ fn public(v: &Value) -> Public {
             });
         }
     }
-    all
 }
 
 fn size(v: &Value) -> Option<i32> {
@@ -210,26 +234,44 @@ fn read(v: &Value, known: Option<&HashMap<String, Known>>) -> Vec<Found> {
 
 /* ---------- asking ---------- */
 
-static PUBLIC: LazyLock<Mutex<Option<(Instant, Arc<Public>)>>> = LazyLock::new(Default::default);
+static PUBLIC: LazyLock<Mutex<Option<Arc<Prices>>>> = LazyLock::new(Default::default);
 
-fn known_prices() -> Option<(Instant, Arc<Public>)> {
+fn known_prices() -> Option<Arc<Prices>> {
     PUBLIC.lock().ok()?.clone()
 }
 
-/// Reads models.dev. It is big and at times slow, so this is done aside, once
-/// a day: without it prices may be missing for a while, and nobody waits.
-async fn read_prices() -> Option<Arc<Public>> {
+/// Gives the memory a big piece of work used back to the system, which
+/// glibc otherwise keeps for later.
+fn tidy() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim may be called at any time, from any thread.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// Reads models.dev for the providers at `places`. It is big and at times
+/// slow, so this is done aside, once a day: without it prices may be missing
+/// for a while, and nobody waits.
+async fn read_prices(places: HashSet<String>) -> Option<Arc<Prices>> {
     let res = super::net_guard::client().get("https://models.dev/api.json").header("accept-encoding", "gzip").timeout(Duration::from_secs(120)).send().await.ok()?.error_for_status().ok()?;
     let packed = res.headers().get("content-encoding").is_some_and(|e| e == "gzip");
     let body = res.bytes().await.ok()?;
     let p = tokio::task::spawn_blocking(move || {
         const MOST: u64 = 100_000_000;
-        let v: Value = if packed { serde_json::from_reader(std::io::BufReader::new(std::io::Read::take(flate2::read::GzDecoder::new(&body[..]), MOST))).ok()? } else { serde_json::from_slice(&body).ok()? };
-        Some(Arc::new(public(&v)))
+        let all = if packed {
+            let r = std::io::BufReader::new(std::io::Read::take(flate2::read::GzDecoder::new(&body[..]), MOST));
+            public(&mut serde_json::Deserializer::from_reader(r), &places)
+        } else {
+            public(&mut serde_json::Deserializer::from_slice(&body), &places)
+        };
+        drop(body);
+        tidy();
+        Some(Arc::new(Prices { at: Instant::now(), all: all.ok()?, places }))
     })
     .await
     .ok()??;
-    *PUBLIC.lock().ok()? = Some((Instant::now(), p.clone()));
+    *PUBLIC.lock().ok()? = Some(p.clone());
     Some(p)
 }
 
@@ -280,12 +322,14 @@ pub async fn ask(at: &At<'_>) -> Result<Vec<Found>, Fault> {
         get(format!("{base}/key")).await?;
     }
     let v = get(format!("{base}/models{}", if anthropic { "?limit=1000" } else { "" })).await?;
-    let mut known = known_prices().map(|k| k.1);
-    // Just started, and the provider names no price itself: worth a moment.
-    if known.is_none() && read(&v, None).iter().all(|f| f.price.is_none()) {
-        known = tokio::time::timeout(Duration::from_secs(8), read_prices()).await.ok().flatten();
+    let here = place(base);
+    let mut known = known_prices();
+    // A new address, and the provider names no price itself: worth a moment.
+    if known.as_ref().is_none_or(|k| !k.places.contains(&here)) && read(&v, None).iter().all(|f| f.price.is_none()) {
+        let places = known.iter().flat_map(|k| k.places.iter().cloned()).chain([here.clone()]).collect();
+        known = tokio::time::timeout(Duration::from_secs(8), read_prices(places)).await.ok().flatten().or(known);
     }
-    let all = read(&v, known.as_ref().and_then(|k| k.get(&place(base))));
+    let all = read(&v, known.as_ref().and_then(|k| k.all.get(&here)));
     if all.is_empty() { Err(Fault::Other("The provider names no model that can use tools, which agents need.".into())) } else { Ok(all) }
 }
 
@@ -399,8 +443,13 @@ pub async fn failed(db: &PgPool, provider: Uuid, why: &Fault) -> Result<()> {
 pub fn spawn_jobs(db: PgPool) {
     tokio::spawn(async move {
         loop {
+            // Only for the providers there are: with none, nothing is read.
+            let urls: Vec<String> = sqlx::query_scalar("select base_url from platform_providers where enabled and coalesce(api_key_ciphertext, '') <> ''").fetch_all(&db).await.unwrap_or_default();
+            let places: HashSet<String> = urls.iter().map(|u| place(u)).collect();
             let had = known_prices();
-            if had.as_ref().is_none_or(|h| h.0.elapsed() > Duration::from_secs(24 * 3600)) && read_prices().await.is_some() && had.is_none() {
+            let new = had.as_ref().is_none_or(|h| !places.is_subset(&h.places));
+            let due = !places.is_empty() && (new || had.as_ref().is_some_and(|h| h.at.elapsed() > Duration::from_secs(24 * 3600)));
+            if due && read_prices(places).await.is_some() && new {
                 // Who was read before the prices came is read once more.
                 _ = sqlx::query("update platform_providers p set synced_at = null where sync_error is null and exists (select 1 from platform_models m where m.provider_id = p.id and m.listed and m.price_in is null)").execute(&db).await;
             }
@@ -443,10 +492,14 @@ mod tests {
 
     #[test]
     fn a_list_without_prices_gets_the_public_ones() {
-        let p = public(&json!({
+        let list = json!({
             "openai": { "models": { "gpt-6": { "name": "GPT-6", "tool_call": true, "cost": { "input": 1.25, "output": 10, "cache_read": 0.125 }, "limit": { "context": 400000 } }, "gpt-old": { "name": "Old", "tool_call": false } } },
-            "deepseek": { "api": "https://api.deepseek.com", "models": { "flash": { "name": "DeepSeek Flash", "tool_call": true, "cost": { "input": 0, "output": 0 } } } }
-        }));
+            "deepseek": { "api": "https://api.deepseek.com", "models": { "flash": { "name": "DeepSeek Flash", "tool_call": true, "cost": { "input": 0, "output": 0 } } } },
+            "other": { "api": "https://api.other.example/v1", "models": { "x": {} } }
+        });
+        let places = ["https://api.openai.com/v1", "https://api.deepseek.com"].map(place).into();
+        let p = public(list, &places).unwrap();
+        assert_eq!(p.len(), 2, "only the providers in use are kept");
         let v = json!({ "data": [{ "id": "gpt-6" }, { "id": "gpt-6-2026-11-02" }, { "id": "gpt-old" }, { "id": "text-embedding-3" }, { "id": "gpt-next" }] });
         let all = read(&v, p.get(&place("https://api.openai.com/v1")));
         assert_eq!(all.iter().map(|f| (f.id.as_str(), f.name.as_str())).collect::<Vec<_>>(), [("gpt-6", "GPT-6"), ("gpt-next", "GPT Next")]);
