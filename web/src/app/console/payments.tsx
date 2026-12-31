@@ -110,6 +110,8 @@ const WORDS: Record<string, string> = {
   'platform.role_set': 'Changed a role', 'platform.email_confirmed': 'Confirmed an email', 'platform.plan_set': 'Set a plan', 'platform.coupon_created': 'Made a coupon',
   'platform.coupon_on': 'Turned a coupon on', 'platform.coupon_off': 'Turned a coupon off', 'platform.provider_added': 'Added a provider', 'platform.provider_changed': 'Changed a provider',
   'platform.provider_removed': 'Removed a provider', 'platform.model_added': 'Added a model', 'platform.model_changed': 'Changed a model', 'platform.model_removed': 'Removed a model',
+  'platform.post_created': 'Started a post', 'platform.post_changed': 'Changed a post', 'platform.post_published': 'Published a post', 'platform.post_taken_down': 'Took a post down', 'platform.post_deleted': 'Deleted a draft',
+  'platform.job_created': 'Made a job', 'platform.job_changed': 'Changed a job', 'platform.job_deleted': 'Deleted a job', 'platform.application_moved': 'Moved an application', 'platform.application_answered': 'Answered an application',
   'platform.allowance_set': 'Changed what plans include', 'account.suspended': 'Suspended an account', 'account.unsuspended': 'Lifted a suspension', 'billing.coupon_used': 'Used a coupon',
 }
 const words = (a: string) => WORDS[a] ?? a.replace(/^[a-z]+\./, '').replace(/[._]/g, ' ').replace(/^./, (c) => c.toUpperCase())

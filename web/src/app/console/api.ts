@@ -1,5 +1,7 @@
 // The console's data (server/src/http/console.rs, /platform/…). Only people
 // whose account has the role "admin" get an answer; anyone else gets a 404.
+import type { Post } from '@/site/pages/blog/blog.data'
+import type { Role } from '@/site/pages/careers/careers.data'
 import { api, apiFetch, post } from '@/lib/api'
 
 export interface Overview {
@@ -41,6 +43,14 @@ export interface Model {
 export interface Models { providers: Provider[]; models: Model[]; allowance: { free: number; pro: number; team: number; trial: number } }
 export interface Listed { id: string; name: string | null; context: number | null; priceIn: number | null; priceOut: number | null; priceCached: number | null }
 export interface Change { id: string; what: string; at: string; target: string | null; after: Record<string, unknown> | null; who: string | null }
+
+export interface OwnPost extends Post { id: string; words: number; mail: boolean; mailedAt: string | null; updatedAt: string }
+export interface Job extends Role { open: boolean; applied: number; waiting: number }
+export type Stage = 'new' | 'talking' | 'answered' | 'closed'
+export interface Application {
+  id: string; name: string; email: string; job: string; link: string | null; note: string; keep: boolean; status: Stage
+  answer: string | null; answeredAt: string | null; answeredBy: string | null; at: string
+}
 
 export const put = <T>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body: JSON.stringify(body) })
 export const drop = (path: string) => api<unknown>(path, { method: 'DELETE' })

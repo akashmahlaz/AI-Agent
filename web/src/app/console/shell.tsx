@@ -18,6 +18,7 @@ const PAGES: [to: string, label: string, icon: ReactNode][] = [
   ['/console/coupons', 'Coupons', <><path d="M2 5.5a1.5 1.5 0 011.5-1.5h9A1.5 1.5 0 0114 5.5V7a1 1 0 000 2v1.5a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 012 10.5V9a1 1 0 000-2z" /><path d="M9.5 4.5v1.3M9.5 7.4v1.3M9.5 10.2v1.3" /></>],
   ['/console/payments', 'Payments', <><rect x="1.8" y="3.5" width="12.4" height="9" rx="2" /><path d="M1.8 6.5h12.4M4.5 10h2.5" /></>],
   ['/console/models', 'lovecode models', <path d="M8 1.8l1.6 4.6 4.6 1.6-4.6 1.6L8 14.2l-1.6-4.6L1.8 8l4.6-1.6z" />],
+  ['/console/site', 'Site', <><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M2 6h12M5 9h4M5 11h2.5" /></>],
   ['/console/activity', 'Activity', <><path d="M4 2.5h6l2.5 2.5v8.5H4z" /><path d="M6 7h4.5M6 9.5h4.5" /></>],
   ['/support/staff', 'Support queue', <><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="2.5" /></>],
 ]
@@ -28,7 +29,7 @@ export function ConsoleShell() {
   const me = useQuery(meQuery)
   const bar = useRef<HTMLElement>(null)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
-  const here = PAGES.find((p) => p[0] === pathname) ?? PAGES[0]!
+  const here = PAGES.find((p) => p[0] === pathname) ?? PAGES.find((p) => p[0] !== '/console' && pathname.startsWith(`${p[0]}/`)) ?? PAGES[0]!
   useEffect(() => {
     // On a phone the tabs scroll sideways: keep the open one in view.
     const b = bar.current

@@ -30,6 +30,7 @@ pub mod preview;
 pub(crate) mod projects;
 pub(crate) mod repository;
 mod ship;
+mod site;
 mod sites;
 mod notices;
 mod hosts;
@@ -134,6 +135,7 @@ pub fn spawn_jobs(state: &AppState) {
     crate::notify::spawn(state.clone());
     status::spawn_jobs(state.clone());
     forms::spawn_jobs(state.db.clone());
+    site::spawn_jobs(state.clone());
     limit::spawn_jobs();
     account::spawn_jobs(state.db.clone());
     workspace_danger::spawn_jobs(state.db.clone());
@@ -379,6 +381,7 @@ pub fn router(state: AppState) -> Router {
         .merge(plans::routes())
         .merge(checkout::routes())
         .merge(console::routes())
+        .merge(site::routes())
         .merge(models::routes())
         .merge(compliance::routes())
         .merge(support::routes())

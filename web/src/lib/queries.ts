@@ -1,4 +1,6 @@
 import { api } from './api'
+import type { Post } from '@/site/pages/blog/blog.data'
+import type { Role } from '@/site/pages/careers/careers.data'
 
 // Plain TanStack Query options, shared by route loaders and components.
 
@@ -174,4 +176,23 @@ export interface RunLog {
 export const runsQuery = {
   queryKey: ['runs'] as const,
   queryFn: () => api<{ logs: RunLog[] }>('/admin/logs').then((r) => r.logs),
+}
+
+// What the public site publishes from the Console (server/src/http/site.rs).
+export const postsQuery = {
+  queryKey: ['site', 'posts'] as const,
+  queryFn: () => api<{ posts: Post[] }>('/site/posts').then((r) => r.posts),
+  staleTime: 60_000,
+}
+
+export const postQuery = (slug: string) => ({
+  queryKey: ['site', 'post', slug] as const,
+  queryFn: () => api<Post>(`/site/posts/${encodeURIComponent(slug)}`),
+  staleTime: 60_000,
+})
+
+export const jobsQuery = {
+  queryKey: ['site', 'jobs'] as const,
+  queryFn: () => api<{ jobs: Role[] }>('/site/jobs').then((r) => r.jobs),
+  staleTime: 60_000,
 }

@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { forwardRef, useRef, useState, type FormEvent } from 'react'
 import { formError, sendForm, useFormTicket } from '@/site/live'
 import { Trap, trapValue } from '@/site/trap'
-import { ROLES } from './careers.data'
+import type { Role } from './careers.data'
 
 type Field = 'name' | 'email' | 'role' | 'link' | 'note'
 type Values = Record<Field, string>
@@ -20,13 +20,12 @@ function validate(v: Values): Partial<Record<Field, string>> {
   return errs
 }
 
-const roleName = (id: string) => (id === 'general' ? 'General application' : (ROLES.find((r) => r.id === id)?.title ?? ''))
-
 /**
  * The application form. It checks everything in the page, then sends it to the hiring inbox
  * (POST /careers/applications), which repeats the checks, and shows the thank-you state.
  */
-export const ApplyForm = forwardRef<HTMLInputElement, { role: string; onRole: (id: string) => void }>(function ApplyForm({ role, onRole }, nameRef) {
+export const ApplyForm = forwardRef<HTMLInputElement, { roles: Role[]; role: string; onRole: (id: string) => void }>(function ApplyForm({ roles, role, onRole }, nameRef) {
+  const roleName = (id: string) => (id === 'general' ? 'General application' : (roles.find((r) => r.id === id)?.title ?? ''))
   const [v, setV] = useState<Values>(EMPTY)
   const [errs, setErrs] = useState<Partial<Record<Field, string>>>({})
   const [done, setDone] = useState<{ name: string; role: string } | null>(null)
@@ -116,7 +115,7 @@ export const ApplyForm = forwardRef<HTMLInputElement, { role: string; onRole: (i
           <label htmlFor="f-role">Role</label>
           <select className="input" required {...bind('role')} ref={(el) => void (refs.current.role = el)}>
             <option value="">Choose a role</option>
-            {ROLES.map((r) => (
+            {roles.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.title}
               </option>

@@ -120,3 +120,9 @@
 .site .pg-blog .news input::placeholder{color:#757575}
 .site .pg-blog h1,.site .pg-blog h2,.site .pg-blog p{text-wrap:wrap}
 .site .pg-blog ::before,.site .pg-blog ::after{box-sizing:content-box}
+
+.site .pg-blog .wait{margin-top:96px}
+.site .pg-blog .wait .post{padding:30px 8px;display:grid;gap:12px}
+.site .pg-blog .wait i{display:block;height:18px;border-radius:6px;background:#0b0b100d}
+.site .pg-blog .wait i+i{height:12px}
+.site .pg-blog .unread{margin-top:96px;padding:48px 0;display:grid;gap:16px;justify-items:start}

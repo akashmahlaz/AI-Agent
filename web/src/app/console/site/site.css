@@ -1,0 +1,113 @@
+/* Console, Site: the blog's posts and their editor, jobs, applications. */
+.cs .st-parts { align-self: flex-start; }
+.cs .st-parts a { height: 28px; padding: 0 12px; border-radius: 7px; font-size: 13px; color: var(--soft); display: inline-flex; align-items: center; gap: 7px; }
+.cs .st-parts a[aria-current] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px #0000001a; font-weight: 500; }
+.cs .st-parts b { font: 500 11.5px var(--sans); min-width: 18px; padding: 1px 5px; border-radius: 9px; background: var(--blue); color: #fff; text-align: center; }
+
+/* a cover, painted by the blog's own styles */
+.cs .st-cover { display: block; background: none; overflow: visible; }
+.cs .st-cover .cover { display: grid; width: 100%; height: 100%; border-radius: inherit; }
+.cs .st-cover, .cs .st-cover .pg-blog { border-radius: 9px; }
+.cs .st-cover .pg-blog { display: block; height: 100%; }
+
+.cs .st-shelf h2 { font: 500 14.5px var(--sans); margin-bottom: 10px; }
+.cs .st-shelf ul { list-style: none; }
+.cs .st-shelf li + li { border-top: 1px solid var(--line); }
+.cs .st-post { display: flex; align-items: center; gap: 18px; padding: 12px 18px 12px 12px; transition: background .15s; }
+.cs .st-post:hover { background: var(--hover); }
+.cs .st-post .st-cover { width: 92px; height: 58px; flex: none; }
+.cs .st-post .motif { transform: scale(.52); }
+.cs .st-post .tx { flex: 1; min-width: 0; }
+.cs .st-post b { display: block; font-weight: 500; font-size: 15px; letter-spacing: -.01em; }
+.cs .st-post small { color: var(--faint); font-size: 12.5px; }
+
+/* the editor takes the whole page */
+.cs .wrap:has(> .st-ed) { max-width: none; padding-top: 0; padding-bottom: 32px; }
+.cs .st-ed { display: grid; gap: 14px; }
+.cs .st-bar { position: sticky; top: var(--tabs, 49px); z-index: 5; display: flex; align-items: center; gap: 10px; padding: 12px 0; background: var(--bg); }
+.cs .st-bar .sp { flex: 1; }
+.cs .st-bar small { color: var(--faint); font-size: 12.5px; }
+.cs .st-side { display: none; }
+.cs .st-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 20px; align-items: start; }
+.cs .st-write { display: grid; gap: 16px; }
+.cs .st-paper { padding: 30px 32px 24px; display: grid; }
+.cs .st-grow { display: block; width: 100%; resize: none; border: 0; outline: 0; background: none; field-sizing: content; overflow-wrap: anywhere; }
+.cs .st-grow::placeholder { color: var(--faint); }
+.cs .st-grow.ti { font: 500 32px/1.15 var(--sans); letter-spacing: -.035em; }
+.cs .st-grow.de { margin-top: 12px; font-size: 17px; line-height: 1.5; color: var(--soft); }
+.cs .st-grow.bo { min-height: 46vh; font: 14.5px/1.75 var(--mono); }
+.cs .st-tools { position: sticky; top: calc(var(--tabs, 49px) + 54px); z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 22px -10px 18px; padding: 7px 0; border-block: 1px solid var(--line); background: var(--card); }
+.cs .st-tools button { height: 28px; min-width: 28px; padding: 0 9px; border-radius: 7px; font-size: 13px; color: var(--soft); }
+.cs .st-tools button:hover { background: var(--hover); color: var(--ink); }
+.cs .st-tools i { font-style: italic; }
+.cs .st-tools small { margin-left: auto; padding-right: 10px; color: var(--faint); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.cs .st-paper { overflow: visible; }
+.cs .st-about { padding: 24px; display: grid; gap: 22px; }
+.cs .st-about .seg { justify-self: start; flex-wrap: wrap; }
+.cs .st-addr { display: flex; align-items: center; gap: 8px; color: var(--faint); font: 13px var(--mono); }
+.cs .st-addr .inp { color: var(--ink); }
+.cs .st-addr .inp:disabled { color: var(--faint); }
+.cs .st-del { justify-self: start; }
+.cs .st-cov { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 18px; }
+.cs .st-cov > .st-cover { height: 146px; }
+.cs .st-cov > .st-cover, .cs .st-cov > .st-cover .pg-blog { border-radius: 14px; }
+.cs .st-covr { display: grid; gap: 12px; align-content: start; }
+.cs .st-sw { display: flex; flex-wrap: wrap; gap: 6px; }
+.cs .st-sw button { width: 32px; height: 26px; border-radius: 9px; }
+.cs .st-sw button .st-cover { height: 100%; }
+.cs .st-sw button[aria-pressed=true] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
+.cs .st-see { position: sticky; top: calc(var(--tabs, 49px) + 56px); display: grid; gap: 10px; }
+.cs .st-seehead { display: flex; justify-content: space-between; align-items: center; color: var(--faint); font-size: 12.5px; }
+.cs .st-frame { height: calc(100dvh - 238px); min-height: 420px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--chip); }
+.cs .st-frame iframe { display: block; background: #fff; border: 0; transform-origin: 0 0; max-width: none; }
+.site .pg-post .st-solo { padding-bottom: 120px; }
+
+.cs .st-mail { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.cs .st-mail b { display: block; font-weight: 500; }
+.cs .st-mail small { color: var(--faint); font-size: 12.5px; }
+
+.cs .st-job { text-align: left; }
+.cs .st-job b { display: block; font-weight: 500; }
+.cs .st-job small { color: var(--soft); font-size: 13px; }
+.cs .st-job:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.cs .row.off .st-job { opacity: .55; }
+.cs .row.off { opacity: 1; }
+
+.cs .st-app { width: 100%; text-align: left; transition: background .15s; }
+.cs .st-app:hover { background: var(--hover); }
+.cs .st-app .rl { flex: 0 0 220px; min-width: 0; }
+.cs .st-app .rl b { display: block; font-weight: 500; }
+.cs .st-app .rl small { color: var(--soft); font-size: 13px; }
+.cs .st-app .note { flex: 1; min-width: 0; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kit .st-drawer { display: flex; flex-direction: column; }
+.kit .st-drawer .hd { display: flex; align-items: center; gap: 12px; padding: 18px 20px; border-bottom: 1px solid var(--line); }
+.kit .st-drawer .hd span:nth-child(2) { flex: 1; min-width: 0; }
+.kit .st-drawer .hd b { display: block; font-weight: 500; font-size: 16px; }
+.kit .st-drawer .hd small, .kit .st-drawer .was small { color: var(--soft); font-size: 13px; }
+.kit .st-drawer .in { flex: 1; overflow-y: auto; padding: 20px; display: grid; gap: 22px; align-content: start; }
+.kit .st-drawer dl { display: grid; gap: 8px; font-size: 13.5px; }
+.kit .st-drawer dl div { display: grid; grid-template-columns: 96px minmax(0, 1fr); }
+.kit .st-drawer dt { color: var(--faint); }
+.kit .st-drawer dd { overflow-wrap: anywhere; }
+.kit .st-drawer dd a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line2); }
+.kit .st-drawer .say { font-size: 15.5px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kit .st-drawer .was { padding: 14px 16px; border-radius: 12px; background: var(--chip); }
+.kit .st-drawer .was p { margin-top: 6px; white-space: pre-wrap; }
+.kit .st-drawer .seg { justify-self: start; }
+.kit .st-drawer .ft { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--line); }
+
+@container (max-width: 1000px) {
+  .cs .st-side { display: inline-flex; }
+  .cs .st-two { grid-template-columns: minmax(0, 1fr); }
+  .cs .st-ed[data-side=write] .st-see, .cs .st-ed[data-side=see] .st-write { display: none; }
+}
+@container (max-width: 700px) {
+  .cs .st-bar { flex-wrap: wrap; }
+  .cs .st-paper { padding: 20px 18px; }
+  .cs .st-tools { top: 0; position: static; }
+  .cs .st-cov { grid-template-columns: 1fr; }
+  .cs .st-post .less, .cs .st-app .note { display: none; }
+  .cs .st-post { flex-wrap: wrap; gap: 10px 14px; }
+  .cs .st-post .tx { flex: 1 1 60%; }
+  .cs .st-app .rl { flex: 1; }
+}

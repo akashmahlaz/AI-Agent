@@ -293,6 +293,24 @@ pub struct Broadcast {
     topic: Option<String>,
 }
 
+/// One mail to everyone confirmed on a list who follows the topic. An address
+/// that fails doesn't keep the others from theirs.
+pub async fn send(state: &AppState, list: &str, topic: Option<&str>, subject: &str, body: &str, link: &str) -> sqlx::Result<usize> {
+    let mut sent = 0;
+    for (id, email, topics) in audience(state, list).await? {
+        if topic.is_some_and(|t| !topics.is_empty() && !topics.iter().any(|x| x == t)) {
+            continue;
+        }
+        let lines = vec![body.to_owned(), format!("Unsubscribe in one click: {}", unsubscribe_link(state, id))];
+        let mail = templates::simple("list_send", &email, subject.to_owned(), &lines, ("Read it", link), None);
+        match state.mailer.send(&state.db, mail).await {
+            Ok(_) => sent += 1,
+            Err(err) => tracing::warn!("a subscriber could not be emailed: {err:#}"),
+        }
+    }
+    Ok(sent)
+}
+
 /// POST /admin/lists/{list}/send: a release note or a new post, to everyone
 /// confirmed on that list. For the people who run the status page.
 async fn send_to_list(State(state): State<AppState>, headers: HeaderMap, Path(list): Path<String>, Json(b): Json<Broadcast>) -> AppResult<Json<Value>> {
@@ -305,18 +323,7 @@ async fn send_to_list(State(state): State<AppState>, headers: HeaderMap, Path(li
     }
     let (_, page_path) = about(&list);
     let link = b.link.clone().filter(|l| l.starts_with(&web(&state))).unwrap_or_else(|| format!("{}{page_path}", web(&state)));
-    let mut sent = 0;
-    for (id, email, topics) in audience(&state, &list).await? {
-        if let Some(t) = &b.topic {
-            if !topics.is_empty() && !topics.iter().any(|x| x == t) {
-                continue;
-            }
-        }
-        let lines = vec![b.body.trim().to_owned(), format!("Unsubscribe in one click: {}", unsubscribe_link(&state, id))];
-        let mail = templates::simple("list_send", &email, b.subject.trim().to_owned(), &lines, ("Read it", &link), None);
-        state.mailer.send(&state.db, mail).await.map_err(|e| AppError::Internal(e.to_string()))?;
-        sent += 1;
-    }
+    let sent = send(&state, &list, b.topic.as_deref(), b.subject.trim(), b.body.trim(), &link).await?;
     Ok(Json(json!({ "sent": sent })))
 }
 

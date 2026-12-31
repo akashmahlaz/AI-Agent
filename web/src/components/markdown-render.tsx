@@ -51,3 +51,12 @@ export function MarkdownBody({ text, live }: { text: string; live?: boolean }) {
     </Markdown>
   )
 }
+
+/** A blog post: the same, with an address on every heading. */
+export function ArticleBody({ text }: { text: string }) {
+  return (
+    <Markdown components={components} highlighter={highlightMarkdownCode} frontmatter={false} headingIds>
+      {text}
+    </Markdown>
+  )
+}

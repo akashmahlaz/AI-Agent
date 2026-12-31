@@ -27,7 +27,7 @@ use crate::{agent::ours, state::AppState};
 
 const PAGE: i64 = 50;
 
-async fn admin(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
+pub async fn admin(state: &AppState, headers: &HeaderMap) -> AppResult<Uuid> {
     if super::token_from_request(headers).is_some_and(super::tokens::is_api_token) {
         return Err(AppError::NotFound("no such page".into()));
     }

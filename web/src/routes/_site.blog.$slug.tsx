@@ -1,15 +1,18 @@
 import { createFileRoute, notFound } from '@tanstack/react-router'
 import { NAME } from '@/lib/brand'
+import { ApiError } from '@/lib/api'
+import { postQuery, postsQuery } from '@/lib/queries'
 import { PostPage } from '@/site/pages/blog-post/post-page'
 
 export const Route = createFileRoute('/_site/blog/$slug')({
-  // The posts load with this page, not with every page of the site: the
-  // post page's own code needs the same file, so both arrive together.
-  loader: async ({ params }) => {
-    const { findPost } = await import('@/site/pages/blog/blog.data')
-    const post = findPost(params.slug)
-    if (!post) throw notFound()
-    return { post }
+  loader: async ({ context, params }) => {
+    void context.queryClient.prefetchQuery(postsQuery)
+    try {
+      return { post: await context.queryClient.ensureQueryData(postQuery(params.slug)) }
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) throw notFound()
+      throw e
+    }
   },
   head: ({ loaderData }) => ({
     meta: loaderData

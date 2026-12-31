@@ -1,7 +1,10 @@
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { NAME } from '@/lib/brand'
-import { findPost, longDate, topicOf, type Post } from '../blog/blog.data'
+import { useQuery } from '@tanstack/react-query'
+import { postsQuery } from '@/lib/queries'
+import { longDate, topicOf, type Post } from '../blog/blog.data'
+import { Article } from './article'
 import { useCopy } from '../docs/use-copy'
 import { SecondReader } from './second-reader'
 import { CONTENTS } from './second-reader.data'
@@ -11,13 +14,13 @@ import './blog-post.css'
 export function PostPage({ post }: { post: Post }) {
   return (
     <main className="pg-post">
-      {post.full ? <FullPost post={post} /> : <SoonPost post={post} />}
+      {post.state === 'live' ? <FullPost post={post} /> : <SoonPost post={post} />}
       <Related current={post.slug} />
     </main>
   )
 }
 
-function Head({ post }: { post: Post }) {
+export function Head({ post }: { post: Post }) {
   return (
     <section className="atmos pagehead">
       <div className="wrap">
@@ -27,13 +30,18 @@ function Head({ post }: { post: Post }) {
           </Link>
           <div className="meta">
             <span className="tag">{topicOf(post.topic).label}</span>
-            <time dateTime={post.date}>{longDate(post.date)}</time>
-            <span className="dot" />
-            <span>{post.minutes} min read</span>
-            {post.example && <span className="tag">Example</span>}
+            {post.state === 'soon' ? (
+              <span>Being written</span>
+            ) : (
+              <>
+                <time dateTime={post.publishAt ?? undefined}>{longDate(post.publishAt ?? new Date().toISOString())}</time>
+                <span className="dot" />
+                <span>{post.minutes} min read</span>
+              </>
+            )}
           </div>
           <h1>{post.title}</h1>
-          <p className="dek">{post.dek ?? post.summary}</p>
+          <p className="dek">{post.dek || post.summary}</p>
           <div className="by">
             <i aria-hidden="true" />
             <div>
@@ -48,8 +56,10 @@ function Head({ post }: { post: Post }) {
   )
 }
 
+type Section = { id: string; label: string }
+
 /** Reading progress (0 to 1) through `article`, and the contents entry in view. */
-function useReading(article: RefObject<HTMLElement | null>) {
+function useReading(article: RefObject<HTMLElement | null>, contents: readonly Section[]) {
   const [state, setState] = useState({ p: 0, cur: -1 })
   useEffect(() => {
     const onScroll = () => {
@@ -58,7 +68,7 @@ function useReading(article: RefObject<HTMLElement | null>) {
       const r = el.getBoundingClientRect()
       const p = Math.max(0, Math.min(1, -r.top / (r.height - innerHeight * 0.6)))
       let cur = -1
-      CONTENTS.forEach((c, i) => {
+      contents.forEach((c, i) => {
         const h = document.getElementById(c.id)
         if (h && h.getBoundingClientRect().top < 140) cur = i
       })
@@ -67,13 +77,17 @@ function useReading(article: RefObject<HTMLElement | null>) {
     onScroll()
     addEventListener('scroll', onScroll, { passive: true })
     return () => removeEventListener('scroll', onScroll)
-  }, [article])
+  }, [article, contents])
   return state
 }
 
 function FullPost({ post }: { post: Post }) {
   const article = useRef<HTMLElement>(null)
-  const { p, cur } = useReading(article)
+  // Written in the Console, or still the article that came with the site's code.
+  const written = !!post.body?.trim()
+  const [found, setFound] = useState<Section[]>([])
+  const contents: readonly Section[] = written ? found : CONTENTS
+  const { p, cur } = useReading(article, contents)
   const { text, copy } = useCopy('Copy link')
   const finished = p >= 0.98
   return (
@@ -82,9 +96,9 @@ function FullPost({ post }: { post: Post }) {
       <Head post={post} />
       <div className="layout">
         <nav className="toc" aria-label="Contents">
-          <h4>Contents</h4>
+          {contents.length > 0 && <h4>Contents</h4>}
           <ol>
-            {CONTENTS.map((c, i) => (
+            {contents.map((c, i) => (
               <li key={c.id}>
                 <a href={`#${c.id}`} className={i === cur ? 'on' : undefined}>
                   {c.label}
@@ -103,7 +117,7 @@ function FullPost({ post }: { post: Post }) {
             <Link to="/blog">More posts</Link>
           </div>
         </nav>
-        <SecondReader ref={article} />
+        {written ? <Article ref={article} text={post.body!} onSections={setFound} /> : <SecondReader ref={article} />}
       </div>
     </>
   )
@@ -111,7 +125,7 @@ function FullPost({ post }: { post: Post }) {
 
 /** A post that is listed but not published yet. */
 function SoonPost({ post }: { post: Post }) {
-  const lead = findPost('why-we-gave-our-agents-a-reviewer')
+  const lead = useQuery(postsQuery).data?.find((p) => p.state === 'live')
   return (
     <>
       <Head post={post} />
@@ -119,11 +133,11 @@ function SoonPost({ post }: { post: Post }) {
         <div aria-hidden="true" />
         <article>
           <div className="aside">
-            <b>This post is being written.</b> We publish a story when it is finished, not before, so this one is still on the workbench. The next post arrives in about two weeks.
+            <b>This post is being written.</b> We publish a story when it is finished, not before, so this one is still on the workbench.
           </div>
           {lead && (
             <p>
-              Until then, here is one on checking an agent’s work:{' '}
+              Until then, here is our latest:{' '}
               <Link to="/blog/$slug" params={{ slug: lead.slug }}>
                 {lead.title}
               </Link>
@@ -137,40 +151,35 @@ function SoonPost({ post }: { post: Post }) {
 }
 
 function Related({ current }: { current: string }) {
+  const [a, b] = (useQuery(postsQuery).data ?? []).filter((p) => p.slug !== current)
+  const small = (p: Post) => `${topicOf(p.topic).label} · ${p.state === 'live' ? `${p.minutes} min` : 'being written'}`
   return (
     <section className="related wrap">
       <h2 className="h3">Keep reading</h2>
       <div className="rows">
-        {current === 'a-team-not-a-bot' ? (
-          <Link className="r paint p1" to="/blog/$slug" params={{ slug: 'why-we-gave-our-agents-a-reviewer' }}>
+        {a ? (
+          <Link className="r paint p1" to="/blog/$slug" params={{ slug: a.slug }}>
             <div>
-              <small>Engineering · 11 min</small>
-              <b>What a second reader catches</b>
+              <small>{small(a)}</small>
+              <b>{a.title}</b>
             </div>
             <span className="link">Read</span>
           </Link>
         ) : (
-          <Link className="r paint p1" to="/blog/$slug" params={{ slug: 'a-team-not-a-bot' }}>
+          <Link className="r paint p1" to="/blog">
             <div>
-              <small>Product · 8 min</small>
-              <b>A team, not a bot: the reasoning behind four roles</b>
+              <small>Blog</small>
+              <b>All posts from the workbench</b>
             </div>
             <span className="link">Read</span>
           </Link>
         )}
         <div className="stack">
-          {current === 'writing-tasks-your-agents-can-actually-finish' ? (
-            <Link className="r paint p3" to="/blog" style={{ minHeight: 0 }}>
+          {b && (
+            <Link className="r paint p3" to="/blog/$slug" params={{ slug: b.slug }} style={{ minHeight: 0 }}>
               <div>
-                <small>Blog · every post</small>
-                <b>All posts from the workbench</b>
-              </div>
-            </Link>
-          ) : (
-            <Link className="r paint p3" to="/blog/$slug" params={{ slug: 'writing-tasks-your-agents-can-actually-finish' }} style={{ minHeight: 0 }}>
-              <div>
-                <small>Field notes · 7 min</small>
-                <b>Writing tasks your agents can actually finish</b>
+                <small>{small(b)}</small>
+                <b>{b.title}</b>
               </div>
             </Link>
           )}

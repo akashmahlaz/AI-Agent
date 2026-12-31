@@ -72,10 +72,11 @@ export const PERKS: { title: string; color: string; items: [string, string][] }[
   },
 ]
 
+/** An open job, as the server gives it; the Console writes them. */
 export type Role = {
   id: string
   title: string
-  team: 'Engineering' | 'Design' | 'Security' | 'Go-to-market'
+  team: string
   loc: string
   type: string
   about: string
@@ -83,136 +84,6 @@ export type Role = {
   bring: string[]
   nice: string[]
 }
-
-export const ROLES: Role[] = [
-  {
-    id: 'runtime',
-    title: 'Senior Software Engineer, Sandbox Runtime',
-    team: 'Engineering',
-    loc: 'Remote · UTC−3 to UTC+5:30',
-    type: 'Full time',
-    about:
-      'Every task runs in its own sealed workspace. You will make those workspaces start faster, survive restarts and stay locked down, at the scale of thousands of tasks at once.',
-    do: [
-      'Own the lifecycle of workspaces: create, snapshot, resume, destroy',
-      'Tighten isolation: filesystem, process and network boundaries',
-      'Cut cold-start time and make long tasks cheaper to run',
-      'Write the runbooks and be part of the on-call rotation',
-    ],
-    bring: [
-      'Years of systems programming, ideally in Rust or Go',
-      'Hands-on experience with Linux isolation: namespaces, cgroups, seccomp or micro-VMs',
-      'Care for observability and failure modes',
-      'Clear writing about hard trade-offs',
-    ],
-    nice: ['You have run a multi-tenant compute platform in production'],
-  },
-  {
-    id: 'web',
-    title: 'Product Engineer, Web App',
-    team: 'Engineering',
-    loc: 'Remote · UTC to UTC+10',
-    type: 'Full time',
-    about: 'The app is where people steer agents, review changes and open pull requests. You will build the parts they touch every day, on desktop and phone.',
-    do: [
-      'Build features end to end, from idea to production',
-      'Make live task threads fast, even with thousands of events',
-      'Shape the review experience with design',
-      'Keep the app accessible and keyboard friendly',
-    ],
-    bring: [
-      'Deep experience with TypeScript and a modern UI framework',
-      'Comfort with real-time data: WebSockets, streaming, optimistic updates',
-      'An eye for detail and motion',
-      'A habit of shipping small and often',
-    ],
-    nice: ['You have built developer tools or code review interfaces'],
-  },
-  {
-    id: 'design',
-    title: 'Senior Product Designer',
-    team: 'Design',
-    loc: 'Remote · UTC−5 to UTC+5:30',
-    type: 'Full time',
-    about: 'Working with agents is new. You will decide what it should feel like: how people brief a team, follow its work, and trust what comes back.',
-    do: [
-      'Design core flows across web and mobile',
-      'Prototype in code or high-fidelity tools, and test with developers',
-      'Grow our design system with engineering',
-      'Write down the principles behind your decisions',
-    ],
-    bring: [
-      'A portfolio of shipped product work for technical users',
-      'Strong interaction and visual craft',
-      'Comfort reading code and a diff',
-      'Calm, clear critique',
-    ],
-    nice: ['Experience designing for real-time or collaborative software'],
-  },
-  {
-    id: 'security',
-    title: 'Security Engineer',
-    team: 'Security',
-    loc: 'Remote · 4 hours overlap with UTC',
-    type: 'Full time',
-    about: 'Customers trust us with their code. You will make sure that trust is earned in the design, not just in the policy documents.',
-    do: [
-      'Threat-model new features with the teams building them',
-      'Run our responsible disclosure program and triage reports',
-      'Harden the GitHub App, token handling and key storage',
-      'Lead incident response drills',
-    ],
-    bring: [
-      'Experience securing cloud infrastructure and web applications',
-      'Working knowledge of sandboxing and secrets management',
-      'The judgement to tell real risk from noise',
-      'The ability to explain risk in plain words',
-    ],
-    nice: ['You have taken a company through an independent security audit'],
-  },
-  {
-    id: 'advocate',
-    title: 'Developer Advocate',
-    team: 'Go-to-market',
-    loc: 'Remote · any time zone',
-    type: 'Full time',
-    about: 'Developers learn from people they trust. You will show how real teams work with agents, honestly, including where it falls short.',
-    do: [
-      'Write guides, examples and talks grounded in real work',
-      'Bring what you hear from developers back to the product team',
-      'Improve the docs and getting-started experience',
-      'Host workshops with engineering teams',
-    ],
-    bring: [
-      'A background as a working software engineer',
-      'A track record of writing or teaching that developers value',
-      'Comfort on camera and on stage',
-      'Honesty over hype',
-    ],
-    nice: ['You maintain or contribute to open source projects'],
-  },
-  {
-    id: 'solutions',
-    title: 'Solutions Engineer, Enterprise',
-    team: 'Go-to-market',
-    loc: 'Remote · UTC−8 to UTC−3',
-    type: 'Full time',
-    about: 'Larger teams bring security reviews, single sign-on and custom setups. You will help them get from first call to their first merged pull request.',
-    do: [
-      'Run technical evaluations with engineering leaders',
-      'Answer security questionnaires with the security team',
-      'Help customers set up SSO, repository access and model keys',
-      'Turn repeated questions into better docs and features',
-    ],
-    bring: [
-      'Experience in a customer-facing technical role',
-      'Hands-on knowledge of Git workflows and CI',
-      'Patience and structure in complex conversations',
-      'Willingness to travel a few times a year',
-    ],
-    nice: ['You have worked as a software engineer before'],
-  },
-]
 
 export const APPLY_STEPS: [string, string][] = [
   ['Send a short note', "Tell us what you'd like to work on and link to something you've made. No cover letter needed."],

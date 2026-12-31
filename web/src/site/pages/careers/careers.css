@@ -153,3 +153,8 @@
   .site main.pg-careers form.glass{padding:20px}
   .site main.pg-careers .way{padding:22px}
 }
+
+.site .pg-careers .norole{margin-top:36px;padding:34px 0;border-block:1px solid var(--line);font-size:20px;letter-spacing:-.01em}
+.site .pg-careers .norole button{text-decoration:underline;text-underline-offset:3px}
+.site .pg-careers .wait{margin-top:36px;display:grid;gap:44px;padding:20px 0}
+.site .pg-careers .wait i{display:block;height:20px;border-radius:6px;background:#0b0b100d}

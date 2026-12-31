@@ -1,7 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ROLES, type Role } from './careers.data'
-
-const TEAMS = ['All', ...new Set(ROLES.map((r) => r.team))] as const
+import type { Role } from './careers.data'
 
 const plus = (
   <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -10,10 +8,11 @@ const plus = (
 )
 
 /** Open roles with a team filter. Each opens to the full description. */
-export function Roles({ onApply }: { onApply: (id: string) => void }) {
+export function Roles({ roles, onApply }: { roles: Role[]; onApply: (id: string) => void }) {
+  const teams = ['All', ...new Set(roles.map((r) => r.team))]
   const [team, setTeam] = useState<string>('All')
   const [openId, setOpenId] = useState<string | null>(null)
-  const shown = ROLES.filter((r) => team === 'All' || r.team === team)
+  const shown = roles.filter((r) => team === 'All' || r.team === team)
 
   // A link to #role-<id> opens that role.
   useEffect(() => {
@@ -23,15 +22,15 @@ export function Roles({ onApply }: { onApply: (id: string) => void }) {
   return (
     <>
       <div className="filters" role="group" aria-label="Filter roles by team">
-        {TEAMS.map((t) => (
+        {teams.map((t) => (
           <button key={t} type="button" aria-pressed={t === team} onClick={() => setTeam(t)}>
             {t}
-            <small>{t === 'All' ? ROLES.length : ROLES.filter((r) => r.team === t).length}</small>
+            <small>{t === 'All' ? roles.length : roles.filter((r) => r.team === t).length}</small>
           </button>
         ))}
       </div>
       <div className="list">
-        {ROLES.map((r) => (
+        {roles.map((r) => (
           <RoleRow key={r.id} role={r} hidden={!shown.includes(r)} open={openId === r.id} onApply={onApply} />
         ))}
         <p className="empty" hidden={shown.length > 0}>

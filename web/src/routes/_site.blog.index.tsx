@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { NAME } from '@/lib/brand'
+import { postsQuery } from '@/lib/queries'
 import { isTopic, type Topic } from '@/site/pages/blog/topics'
 import { BlogPage } from '@/site/pages/blog/blog-page'
 
@@ -8,6 +9,7 @@ type BlogSearch = { topic?: Topic }
 export const Route = createFileRoute('/_site/blog/')({
   // An unknown topic is dropped (set to undefined, so the raw value is not kept).
   validateSearch: (search: Record<string, unknown>): BlogSearch => ({ topic: isTopic(search.topic) ? search.topic : undefined }),
+  loader: ({ context }) => void context.queryClient.prefetchQuery(postsQuery),
   head: () => ({
     meta: [
       { title: `Blog · ${NAME}` },

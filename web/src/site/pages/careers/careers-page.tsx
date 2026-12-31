@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { jobsQuery } from '@/lib/queries'
 import { useReveal } from '@/site/use-reveal'
 import { ApplyForm } from './apply-form'
-import { APPLY_STEPS, PERKS, ROLES } from './careers.data'
+import { APPLY_STEPS, PERKS } from './careers.data'
 import { Roles } from './roles'
 import { Week } from './week'
 import './careers.css'
@@ -13,6 +15,8 @@ export function CareersPage() {
   const nameRef = useRef<HTMLInputElement>(null)
   const [role, setRole] = useState('')
   useReveal(ref)
+  const jobs = useQuery(jobsQuery)
+  const roles = jobs.data
 
   const apply = (id: string) => {
     setRole(id)
@@ -29,7 +33,7 @@ export function CareersPage() {
             <div>
               <span className="pill">
                 <b />
-                <span>Careers · {ROLES.length} open roles</span>
+                <span>Careers{roles && roles.length > 0 ? ` · ${roles.length} open role${roles.length === 1 ? '' : 's'}` : ''}</span>
               </span>
               <h1 className="h1">Do the work only people can do.</h1>
               <p className="lead">
@@ -172,7 +176,24 @@ export function CareersPage() {
         <h2 className="h2" id="roles-h" style={{ marginTop: 12 }}>
           Find your part of the team
         </h2>
-        <Roles onApply={apply} />
+        {roles?.length ? (
+          <Roles roles={roles} onApply={apply} />
+        ) : roles ? (
+          <p className="norole">Nothing is open right now. If you think you belong here anyway, write to us.</p>
+        ) : jobs.isError ? (
+          <p className="norole" role="alert">
+            The roles didn’t load.{' '}
+            <button type="button" onClick={() => void jobs.refetch()}>
+              Try again
+            </button>
+          </p>
+        ) : (
+          <div className="list wait" aria-busy="true" aria-label="Loading roles">
+            {[46, 38, 52, 41].map((w) => (
+              <i key={w} style={{ width: `${w}%` }} />
+            ))}
+          </div>
+        )}
         <p className="muted" style={{ marginTop: 22, fontSize: 15 }}>
           Don't see your role? Send a general application below. We read every one.
         </p>
@@ -196,7 +217,7 @@ export function CareersPage() {
               ))}
             </ol>
           </div>
-          <ApplyForm ref={nameRef} role={role} onRole={setRole} />
+          <ApplyForm ref={nameRef} roles={roles ?? []} role={role} onRole={setRole} />
         </div>
       </section>
     </main>

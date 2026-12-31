@@ -80,6 +80,8 @@ async fn ask(st: &AppState, token: &str, method: &str, path: &str, body: Value) 
     let app: Router = Router::new()
         .merge(checkout::routes())
         .merge(console::routes())
+        .merge(super::site::routes())
+        .merge(super::forms::routes())
         .merge(super::billing::routes())
         .route("/providers", get(super::settings::providers).post(super::settings::update_provider))
         .route("/agent/runs", post(super::agent::create_run))
@@ -487,4 +489,89 @@ async fn an_address_github_verified_needs_no_code() {
     let (hidden, _) = enter(id + 1, None).await.unwrap();
     assert!(!confirmed(hidden).await);
     assert!(enter(id + 2, Some(mail)).await.is_none());
+}
+
+#[tokio::test]
+async fn a_post_goes_from_a_draft_to_the_blog_and_its_readers() {
+    let st = st!();
+    let (b, other) = (boss(&st).await, person(&st, "reader").await);
+    assert_eq!(ask(&st, &other.token, "GET", "/platform/site/posts", Value::Null).await.0, StatusCode::NOT_FOUND);
+    let tag = Uuid::new_v4().simple().to_string();
+    let (s, v) = ask(&st, &b.token, "POST", "/platform/site/posts", json!({ "title": format!("What’s new {tag}") })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (id, slug) = (v["id"].as_str().unwrap().to_owned(), format!("whats-new-{tag}"));
+    let (at, open) = (format!("/platform/site/posts/{id}"), format!("/site/posts/{slug}"));
+    let full = |state: &str, body: &str| json!({ "slug": slug, "title": "What’s new", "topic": "product", "summary": "All of it.", "cover": "team", "body": body, "state": state, "mail": true });
+    assert_eq!(ask(&st, "", "GET", &open, Value::Null).await.0, StatusCode::NOT_FOUND, "a draft is nobody else's");
+    assert_eq!(ask(&st, &b.token, "PUT", &at, full("live", " ")).await.0, StatusCode::BAD_REQUEST, "nothing to read yet");
+
+    // Announced: listed, and without its text.
+    assert_eq!(ask(&st, &b.token, "PUT", &at, full("soon", "secret so far")).await.0, StatusCode::OK);
+    let (_, v) = ask(&st, "", "GET", &open, Value::Null).await;
+    assert!(v["state"] == "soon" && v.get("body").is_none(), "{v}");
+
+    // Tomorrow is not yet.
+    let mut later = full("live", "Hello.");
+    later["publishAt"] = json!(chrono::Utc::now() + chrono::Duration::days(1));
+    assert_eq!(ask(&st, &b.token, "PUT", &at, later).await.0, StatusCode::OK);
+    assert_eq!(ask(&st, "", "GET", &open, Value::Null).await.0, StatusCode::NOT_FOUND);
+
+    let reader = format!("{tag}@kirana.example");
+    sqlx::query("insert into subscriptions (id, email, list, topics, confirmed_at, unsubscribe_hash) values ($1, $2, 'blog', '{product}', now(), $3)").bind(Uuid::now_v7()).bind(&reader).bind(&tag).execute(&st.db).await.unwrap();
+    let (s, v) = ask(&st, &b.token, "PUT", &at, full("live", "Hello.")).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, v) = ask(&st, "", "GET", &open, Value::Null).await;
+    assert_eq!(v["body"], "Hello.");
+    let (_, v) = ask(&st, "", "GET", "/site/posts", Value::Null).await;
+    assert!(v["posts"].as_array().unwrap().iter().any(|p| p["slug"] == slug));
+    // Its readers hear of it, and only once.
+    super::site::mail_posts(&st).await.unwrap();
+    let mailed = async || -> Option<chrono::DateTime<chrono::Utc>> { sqlx::query_scalar("select mailed_at from site_posts where slug = $1").bind(&slug).fetch_one(&st.db).await.unwrap() };
+    let first = mailed().await;
+    assert!(first.is_some());
+    assert_eq!(ask(&st, &b.token, "PUT", &at, full("live", "Hello again.")).await.0, StatusCode::OK);
+    super::site::mail_posts(&st).await.unwrap();
+    assert_eq!(mailed().await, first);
+
+    let mut moved = full("live", "Hello.");
+    moved["slug"] = json!(format!("other-{tag}"));
+    assert_eq!(ask(&st, &b.token, "PUT", &at, moved).await.0, StatusCode::BAD_REQUEST, "links to it exist");
+    let mut old = full("live", "Mine.");
+    old["since"] = json!("2026-01-01T00:00:00Z");
+    assert_eq!(ask(&st, &b.token, "PUT", &at, old).await.0, StatusCode::CONFLICT, "someone else was faster");
+    assert_eq!(ask(&st, &b.token, "DELETE", &at, Value::Null).await.0, StatusCode::BAD_REQUEST, "what is out is taken down first");
+    assert_eq!(ask(&st, &b.token, "PUT", &at, full("draft", "Hello.")).await.0, StatusCode::OK);
+    assert_eq!(ask(&st, "", "GET", &open, Value::Null).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(ask(&st, &b.token, "DELETE", &at, Value::Null).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_job_opens_and_its_applications_are_answered() {
+    let st = st!();
+    let b = boss(&st).await;
+    let tag = Uuid::new_v4().simple().to_string();
+    let job = |open: bool| json!({ "title": format!("Editor {tag}"), "team": "Design", "loc": "Remote", "type": "Full-time", "about": "Words.", "do": ["Write", " "], "open": open });
+    let (s, v) = ask(&st, &b.token, "POST", "/platform/site/jobs", job(false)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let id = v["id"].as_str().unwrap().to_owned();
+    let listed = async || ask(&st, "", "GET", "/site/jobs", Value::Null).await.1["jobs"].as_array().unwrap().iter().find(|j| j["id"] == id.as_str()).cloned();
+    assert!(listed().await.is_none(), "closed");
+    let at = format!("/platform/site/jobs/{id}");
+    assert_eq!(ask(&st, &b.token, "PUT", &at, job(true)).await.0, StatusCode::OK);
+    assert_eq!(listed().await.unwrap()["do"], json!(["Write"]));
+
+    let who = Uuid::now_v7();
+    sqlx::query("insert into job_applications (id, name, email, role, note) values ($1, 'Asha Rao', $2, $3, 'I write plainly.')").bind(who).bind(format!("{tag}@kirana.example")).bind(&id).execute(&st.db).await.unwrap();
+    let find = async |status: &str| ask(&st, &b.token, "GET", &format!("/platform/site/applications?status={status}"), Value::Null).await.1["applications"].as_array().unwrap().iter().find(|a| a["id"] == who.to_string()).cloned();
+    assert_eq!(find("new").await.unwrap()["job"], format!("Editor {tag}"));
+    assert_eq!(ask(&st, &b.token, "POST", &format!("/platform/site/applications/{who}/answer"), json!({ "text": "Hi" })).await.0, StatusCode::BAD_REQUEST);
+    let (s, v) = ask(&st, &b.token, "POST", &format!("/platform/site/applications/{who}/answer"), json!({ "text": "Thank you, Asha. Can we talk on Monday?" })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let a = find("answered").await.unwrap();
+    assert!(a["answer"].as_str().unwrap().contains("Monday") && a["answeredBy"] == b.email.as_str(), "{a}");
+
+    assert_eq!(ask(&st, &b.token, "DELETE", &at, Value::Null).await.0, StatusCode::BAD_REQUEST, "open");
+    assert_eq!(ask(&st, &b.token, "PUT", &at, job(false)).await.0, StatusCode::OK);
+    assert_eq!(ask(&st, &b.token, "DELETE", &at, Value::Null).await.0, StatusCode::OK);
+    assert!(find("answered").await.is_some(), "the application stays");
 }

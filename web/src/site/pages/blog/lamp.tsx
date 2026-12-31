@@ -37,7 +37,7 @@ export function Lamp({ post, on, target }: { post: Post | null; on: boolean; tar
     <div className={on ? 'lamp on' : 'lamp'} ref={el} aria-hidden="true">
       {post && (
         <div className={`cover cv-${post.cover}`}>
-          <MotifView motif={post.motif} />
+          {post.motif && <MotifView motif={post.motif} />}
         </div>
       )}
     </div>
