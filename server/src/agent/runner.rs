@@ -709,7 +709,10 @@ fn system_message(spec: &RunnerSpec) -> String {
         if spec.plan_only {
             text.push_str(team::PLAN_ONLY);
         } else if spec.design.is_none() && !spec.baseline && spec.channel == "coding" && super::sandbox::available() {
-            text.push_str("\n\nFor a new website or web app, begin with `start_app` unless the person names another framework or the workspace already has an app. Give it a look of its own, made for what it is about.");
+            match super::template::note(spec.workspace.root()) {
+                Some(here) => text.push_str(&here),
+                None => text.push_str("\n\nFor a new website or web app, begin with `start_app` unless the person names another framework or the workspace already has an app. Give it a look of its own, made for what it is about."),
+            }
             text.push_str("\n\nWhen you build or change something with a web page, open it with `show_preview` before you finish: the person sees it running beside the chat. Fix what it reports. A browser that is already here can check more; don't download one only for that, it takes minutes.");
             text.push_str(" When they ask to put it live, use `deploy_app`. Look for tools to connect their own domain, to make a GitHub repository, or to read and run GitHub Actions and its runners when they ask for that.");
         }

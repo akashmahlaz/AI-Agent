@@ -293,21 +293,41 @@ pub async fn start(State(state): State<AppState>, headers: HeaderMap, Path(id): 
     if !inside {
         return Err(AppError::BadRequest("The app’s folder isn’t in this task.".into()));
     }
-    let policy = super::policy::install_hosts(&state, &task.member).await?;
-    let hosts = preview::install_hosts(&state.db, task.workspace_id, task.repo.as_deref(), policy.as_deref()).await.map_err(internal)?;
-    let extra = match &task.repo {
-        Some(repo) => {
-            let recipe = crate::env::recipe(&state.db, task.workspace_id, repo).await.map_err(internal)?;
-            let (cache, machine) = recipe.as_ref().map_or((false, None), |r| (r.cache_enabled, Some(r.machine_size.as_str())));
-            crate::env::setup::agent_extra(&state.db, task.workspace_id, &repo.to_ascii_lowercase(), cache, machine).await
-        }
-        None => crate::env::setup::task_extra(&state.db, task.workspace_id, id).await,
-    }
-    .map_err(internal)?;
-    uses::note(&state.db, Use { workspace: task.workspace_id, kind: uses::Kind::Preview, task: Some(id), deploy: None, user: Some(auth.user_id), repo: task.repo.as_deref() }, &extra.env).await.map_err(internal)?;
-    preview::start(preview::Start { task: id, user: task.owner_id, root, launch, extra, hosts }).map_err(|e| AppError::BadRequest(e.to_string()))?;
+    run(&state, &task.member, auth.user_id, task.owner_id, id, task.repo.as_deref(), root, launch).await?;
     audit::write(&state.db, Audit::person(auth.user_id, "task.preview_started").workspace(task.workspace_id).target("task", id, None).req(&headers)).await?;
     answer(&state, &headers, id, true).await
+}
+
+/// Starts a task's app with what its agents get.
+#[allow(clippy::too_many_arguments)]
+async fn run(state: &AppState, member: &perm::Member, who: Uuid, owner: Uuid, id: Uuid, repo: Option<&str>, root: std::path::PathBuf, launch: Launch) -> AppResult<()> {
+    let ws = member.workspace_id;
+    let policy = super::policy::install_hosts(state, member).await?;
+    let hosts = preview::install_hosts(&state.db, ws, repo, policy.as_deref()).await.map_err(internal)?;
+    let extra = match repo {
+        Some(repo) => {
+            let recipe = crate::env::recipe(&state.db, ws, repo).await.map_err(internal)?;
+            let (cache, machine) = recipe.as_ref().map_or((false, None), |r| (r.cache_enabled, Some(r.machine_size.as_str())));
+            crate::env::setup::agent_extra(&state.db, ws, &repo.to_ascii_lowercase(), cache, machine).await
+        }
+        None => crate::env::setup::task_extra(&state.db, ws, id).await,
+    }
+    .map_err(internal)?;
+    uses::note(&state.db, Use { workspace: ws, kind: uses::Kind::Preview, task: Some(id), deploy: None, user: Some(who), repo }, &extra.env).await.map_err(internal)?;
+    preview::start(preview::Start { task: id, user: owner, root, launch, extra, hosts }).map_err(|e| AppError::BadRequest(e.to_string()))?;
+    Ok(())
+}
+
+/// A new app was just placed for a task: it runs before the agent's first
+/// word. What goes wrong here never stops the task.
+pub(crate) async fn first_look(state: &AppState, member: &perm::Member, who: Uuid, id: Uuid, root: &std::path::Path) {
+    if Site::new(&state.config).domain.is_none() {
+        return;
+    }
+    let (Ok(root), Some(launch)) = (root.canonicalize(), preview::detect(root)) else { return };
+    if let Err(e) = run(state, member, who, who, id, None, root, launch).await {
+        tracing::warn!("a new app's preview didn't start: {e}");
+    }
 }
 
 /// DELETE /agent/conversations/{id}/preview

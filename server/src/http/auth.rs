@@ -39,6 +39,9 @@ use crate::{
 };
 
 const ACCESS_COOKIE: &str = "lovecode_access_token";
+/// Its name over HTTPS. A browser takes a `__Host-` cookie only from this
+/// very host, so a preview at an address beside it can't plant one.
+const HOST_COOKIE: &str = "__Host-lovecode_access_token";
 const TOKEN_VERSION: &str = "v1";
 
 type HmacSha256 = Hmac<Sha256>;
@@ -390,12 +393,9 @@ pub async fn logout(State(state): State<AppState>, req_headers: HeaderMap) -> Ap
         audit::write(&state.db, Audit::person(claims.sub, "auth.signed_out").req(&req_headers)).await?;
     }
     let mut headers = HeaderMap::new();
-    headers.insert(
-        header::SET_COOKIE,
-        clear_cookie_header()?
-            .parse()
-            .map_err(|_| AppError::Internal("internal error".into()))?,
-    );
+    for gone in clear_cookies() {
+        headers.append(header::SET_COOKIE, axum::http::HeaderValue::from_static(gone));
+    }
 
     Ok((headers, Json(serde_json::json!({ "ok": true }))))
 }
@@ -1022,33 +1022,69 @@ fn token_from_headers(headers: &HeaderMap) -> Option<&str> {
         }
     }
 
-    headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|cookies| {
-            cookies.split(';').find_map(|cookie| {
-                let (name, value) = cookie.trim().split_once('=')?;
-                (name == ACCESS_COOKIE).then_some(value)
-            })
-        })
+    cookie(headers, HOST_COOKIE).or_else(|| cookie(headers, ACCESS_COOKIE))
+}
+
+fn cookie<'a>(headers: &'a HeaderMap, wanted: &str) -> Option<&'a str> {
+    headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|c| {
+        let (name, value) = c.trim().split_once('=')?;
+        (name == wanted).then_some(value)
+    })
+}
+
+/// Whether a request that brings the sign-in cookie comes from another site's
+/// page. Apps in previews live at addresses beside this one, and browsers
+/// send them this site's cookies: they may not act with them.
+pub fn from_elsewhere(headers: &HeaderMap, web_origin: &str) -> bool {
+    let with_cookie = cookie(headers, HOST_COOKIE).or_else(|| cookie(headers, ACCESS_COOKIE)).is_some();
+    let Some(origin) = headers.get(header::ORIGIN).filter(|_| with_cookie) else { return false };
+    let origin = origin.to_str().unwrap_or("null").trim_end_matches('/');
+    let own = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+    let same = origin.split_once("://").is_some_and(|(_, host)| Some(host) == own);
+    !same && !origin.eq_ignore_ascii_case(web_origin.trim_end_matches('/'))
 }
 
 fn access_cookie_header(token: &str, max_age_seconds: i64, secure: bool) -> AppResult<String> {
-    let secure = if secure { "; Secure" } else { "" };
+    let (name, secure) = if secure { (HOST_COOKIE, "; Secure") } else { (ACCESS_COOKIE, "") };
     Ok(format!(
-        "{ACCESS_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age_seconds}{secure}"
+        "{name}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age_seconds}{secure}"
     ))
 }
 
-fn clear_cookie_header() -> AppResult<String> {
-    Ok(format!(
-        "{ACCESS_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
-    ))
+/// Both names: someone may have signed in before the new one.
+fn clear_cookies() -> [&'static str; 2] {
+    ["lovecode_access_token=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0", "__Host-lovecode_access_token=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure"]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_sites_page_cant_act_with_the_cookie() {
+        let of = |pairs: &[(header::HeaderName, &'static str)]| {
+            let mut h = HeaderMap::new();
+            for (k, v) in pairs {
+                h.append(k.clone(), axum::http::HeaderValue::from_static(v));
+            }
+            h
+        };
+        let app = "https://lovecode.in";
+        let mine = (header::COOKIE, "a=1; __Host-lovecode_access_token=x");
+        let from = |origin| from_elsewhere(&of(&[mine.clone(), (header::HOST, "lovecode.in"), (header::ORIGIN, origin)]), app);
+        assert!(from("https://p-1.lovecode.in") && from("null") && from("https://lovecode.in.evil.com"));
+        assert!(!from("https://lovecode.in"));
+        // Through a dev server the page's own origin is the site's.
+        assert!(!from_elsewhere(&of(&[mine.clone(), (header::HOST, "127.0.0.1:8080"), (header::ORIGIN, "http://localhost:3000")]), "http://localhost:3000"));
+        // Without the cookie there is nothing to misuse: an identity
+        // provider posts its answer from its own page.
+        assert!(!from_elsewhere(&of(&[(header::HOST, "lovecode.in"), (header::ORIGIN, "https://idp.example")]), app));
+        assert!(!from_elsewhere(&of(&[mine, (header::HOST, "lovecode.in")]), app));
+        // The host's own cookie wins over one that a neighbour could plant.
+        let both = of(&[(header::COOKIE, "lovecode_access_token=planted; __Host-lovecode_access_token=own")]);
+        assert_eq!(token_from_headers(&both), Some("own"));
+        assert_eq!(token_from_headers(&of(&[(header::COOKIE, "lovecode_access_token=old")])), Some("old"));
+    }
 
     #[test]
     fn oauth_state_checks_signature_purpose_and_expiry() {

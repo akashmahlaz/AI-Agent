@@ -2,10 +2,14 @@
 # Run on the VM as root: install or update the lovecode preview from a release
 # tarball next to Postgres, as its own systemd service on 127.0.0.1.
 # It lives beside agenticd and does not touch it.
-# Usage: bash vm-install.sh /tmp/lovecode.tgz https://lovecode.in
+# Usage: bash vm-install.sh /tmp/lovecode.tgz https://lovecode.in [lovecode.in]
+# The third is the domain whose names (`p-<token>.<domain>`) show previews.
+# /tmp/lovecode-kit.tgz, when it is there, becomes the new kit (ops/kit.sh).
 set -euo pipefail
 TARBALL=${1:?tarball path}
 PUBLIC_URL=${2:?public https URL}
+PREVIEW_DOMAIN=${3:-}
+KIT=/opt/lovecode-kit
 PORT=${LOVECODE_PORT:-8090}
 APP=/opt/lovecode
 DATA=/var/lib/lovecode
@@ -118,6 +122,10 @@ LOVECODE_OAUTH_REDIRECT_BASE=$PUBLIC_URL
 LOVECODE_COOKIE_SECURE=true
 LOVECODE_MIGRATE=1
 LOVECODE_WORKSPACE_ROOT=$DATA/workspaces
+LOVECODE_KIT_DIR=$KIT
+LOVECODE_PREVIEW_DOMAIN=$PREVIEW_DOMAIN
+# A running app takes about 500 MB, and the first GB is for everything else.
+LOVECODE_PREVIEW_MAX=$(awk '/MemTotal/ {n = int(($2 / 1048576 - 1) * 2); print (n < 1 ? 1 : n > 40 ? 40 : n)}' /proc/meminfo)
 RUST_LOG=info
 ENV
 chown root:lovecode "$ENV_DIR/deploy.env" && chmod 0640 "$ENV_DIR/deploy.env"
@@ -167,6 +175,23 @@ chown -R lovecode:lovecode "$NEW"
 rm -rf "$APP.old"; [[ -d "$APP" ]] && mv "$APP" "$APP.old"
 mv "$NEW" "$APP"
 
+# The kit is root's: tasks and the server only read it.
+# Without room for a new one the old stays: the site matters more.
+if [[ -f /tmp/lovecode-kit.tgz && $(df -Pm /opt | awk 'NR == 2 {print $4}') -lt 2500 ]]; then
+  echo "Less than 2.5 GB free under /opt: the new kit was left out." >&2
+  rm -f /tmp/lovecode-kit.tgz
+fi
+if [[ -f /tmp/lovecode-kit.tgz ]]; then
+  rm -rf "$KIT.new"; mkdir -p "$KIT.new"
+  tar -xzf /tmp/lovecode-kit.tgz -C "$KIT.new"
+  chown -R root:root "$KIT.new"; chmod -R a+rX "$KIT.new"
+  rm -rf "$KIT.old"; [[ -d "$KIT" ]] && mv "$KIT" "$KIT.old"
+  mv "$KIT.new" "$KIT"
+  rm -rf "$KIT.old" /tmp/lovecode-kit.tgz
+fi
+
+# All but the first GB, for the server and what tasks and previews run.
+MEMORY=$(awk '/MemTotal/ {n = int($2 / 1024) - 1024; print (n < 1024 ? 1024 : n)}' /proc/meminfo)
 cat > /etc/systemd/system/lovecode.service <<UNIT
 [Unit]
 Description=lovecode preview
@@ -197,7 +222,7 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 ReadWritePaths=$DATA
-MemoryMax=1G
+MemoryMax=${MEMORY}M
 # Agent commands run as child processes in the sandbox. Cap how many there
 # can be, and keep the server itself last in line if memory runs out.
 TasksMax=512

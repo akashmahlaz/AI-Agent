@@ -245,8 +245,8 @@ pub async fn publish_new(root: &Path, repo: &str, token: &str) -> Result<String>
          n=0\n\
          find . -mindepth 2 -name .git -not -path './.git/*' -not -path '*/node_modules/*' -prune > .git/inner/list\n\
          while IFS= read -r g; do n=$((n+1)); mv \"$g\" \".git/inner/$n-$$\"; done < .git/inner/list\n\
-         [ -f .gitignore ] || printf 'node_modules/\\n.env\\n.env.*\\n!.env.example\\n' > .gitignore\n\
-         printf 'node_modules/\\n.env\\n.env.*\\n!.env.example\\n.lovecode/designs/*/versions/\\n' >> .git/info/exclude\n\
+         [ -f .gitignore ] || printf 'node_modules\\n.env\\n.env.*\\n!.env.example\\n' > .gitignore\n\
+         printf 'node_modules\\n.env\\n.env.*\\n!.env.example\\n.lovecode/designs/*/versions/\\n' >> .git/info/exclude\n\
          git config user.name 'Lovecode Agent'\n\
          git config user.email 'lovecode-agent@users.noreply.github.com'\n\
          git checkout -q -B {b}\n\

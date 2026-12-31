@@ -3,8 +3,9 @@
 //!
 //! The same model from several providers is one model here, and each provider
 //! a way to it. `lovecode/<slug>` goes the admin's first way, or the cheapest
-//! one, and on to the next when a provider fails. `lovecode/<slug>@<provider>`
-//! goes only that way.
+//! one, and on to the next when a provider fails. `lovecode/<slug>@<route>`
+//! goes that way first. People see what a way costs and how fast it is, never
+//! whose it is: a route is a short code that says nothing.
 //!
 //! A run only ever carries the slug. The real model, its address and its key
 //! are put in by the gateway as the request leaves, so none of them is in a
@@ -51,6 +52,10 @@ pub struct Ours {
     pub provider: Uuid,
     pub from: String,
     pub at: String,
+    /// What stands for the provider in the ids people get.
+    pub code: String,
+    /// The shelf an admin put it on (agent/tiers.rs).
+    pub tier: Option<String>,
     /// The admin wants this way tried first.
     pub preferred: bool,
     pub slug: String,
@@ -73,6 +78,12 @@ pub struct Ours {
 }
 
 impl Ours {
+    /// Whether `at` in a model's id means this one: its code, or the
+    /// provider's name, which ids had before.
+    fn is(&self, at: &str) -> bool {
+        self.code == at || self.at == at
+    }
+
     pub fn key(&self) -> Result<String> {
         crate::http::settings::open_key(&self.sealed).map_err(|e| anyhow::anyhow!("{e}"))
     }
@@ -187,6 +198,12 @@ fn gather(rows: Vec<(Ours, bool)>, age: &HashMap<Uuid, usize>) -> (Vec<Offer>, H
     (all, slugs)
 }
 
+/// The code for a provider: always the same, and nobody can read it.
+fn code(provider: Uuid) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(provider.as_bytes()).iter().take(3).map(|b| format!("{b:02x}")).collect()
+}
+
 fn rank(p: Plan) -> u8 {
     match p {
         Plan::Free => 0,
@@ -277,7 +294,7 @@ pub async fn load_speeds(db: &PgPool) -> Result<()> {
 /// (another server may have changed them).
 pub async fn load(db: &PgPool) -> Result<()> {
     let rows = sqlx::query(
-        "select m.id, m.provider_id, m.preferred, p.name as from_name, m.enabled and m.listed and p.enabled and coalesce(p.api_key_ciphertext, '') <> '' as live, m.slug, m.model, m.name, m.description, m.min_plan, m.price_in, m.price_out, m.price_cached, m.price_write, m.context_tokens, m.is_default,
+        "select m.id, m.provider_id, m.preferred, p.name as from_name, m.enabled and m.listed and p.enabled and coalesce(p.api_key_ciphertext, '') <> '' as live, m.slug, m.model, m.name, m.description, m.min_plan, m.price_in, m.price_out, m.price_cached, m.price_write, m.context_tokens, m.is_default, m.tier,
                 p.base_url, p.api_style, p.auth_header, coalesce(p.api_key_ciphertext, '') as sealed
            from platform_models m join platform_providers p on p.id = m.provider_id
           order by m.is_default desc, m.by_hand desc, m.sort, p.created_at, m.name",
@@ -302,6 +319,8 @@ pub async fn load(db: &PgPool) -> Result<()> {
                 provider,
                 from: r.try_get("from_name")?,
                 at: ats.get(&provider).cloned().unwrap_or_default(),
+                code: code(provider),
+                tier: r.try_get("tier")?,
                 preferred: r.try_get("preferred")?,
                 slug: r.try_get("slug")?,
                 model: r.try_get("model")?,
@@ -357,14 +376,14 @@ pub fn split(picked: &str) -> (&str, Option<&str>) {
     picked.split_once('@').map_or((picked, None), |(s, p)| (s, Some(p)))
 }
 
-/// The model someone picked, with the ways that pick leaves: only the
-/// provider they named, while it has the model.
+/// The model someone picked, with the way they picked in front. The others
+/// stay behind it: a provider that fails must not stop the work.
 pub fn offer(picked: &str) -> Option<Offer> {
     let (slug, at) = split(picked);
     let k = KNOWN.read().ok()?;
     let mut o = k.models.get(*k.slugs.get(slug)?)?.clone();
-    if o.ways.iter().any(|w| Some(w.at.as_str()) == at) {
-        o.ways.retain(|w| Some(w.at.as_str()) == at);
+    if let Some(at) = at {
+        o.ways.sort_by_key(|w| !w.is(at));
     }
     Some(o)
 }
@@ -384,8 +403,8 @@ pub fn way(id: Uuid) -> Option<Ours> {
 /// another provider's for the same model.
 pub fn now(picked: &str) -> Option<String> {
     let o = offer(picked)?;
-    Some(match split(picked).1.filter(|at| o.ways.len() == 1 && o.ways[0].at == *at) {
-        Some(at) => format!("{}@{at}", o.slug),
+    Some(match split(picked).1.and_then(|at| o.ways.first().filter(|w| w.is(at))) {
+        Some(w) => format!("{}@{}", o.slug, w.code),
         None => o.slug,
     })
 }
@@ -524,7 +543,13 @@ mod tests {
     use crate::agent::relay::Timing;
 
     fn model() -> Ours {
-        Ours { id: Uuid::now_v7(), provider: Uuid::nil(), from: "P".into(), at: "p".into(), preferred: false, slug: "a".into(), model: "x/a".into(), name: "A".into(), description: String::new(), min_plan: "pro".into(), base_url: String::new(), api_style: "openai".into(), auth_header: None, sealed: String::new(), priced: true, price_in: 3_000_000, price_out: 15_000_000, price_cached: Some(300_000), price_write: Some(3_750_000), context: None, is_default: false }
+        Ours::sample()
+    }
+
+    impl Ours {
+        pub fn sample() -> Ours {
+        Ours { tier: None, code: "c0de01".into(), id: Uuid::now_v7(), provider: Uuid::nil(), from: "P".into(), at: "p".into(), preferred: false, slug: "a".into(), model: "x/a".into(), name: "A".into(), description: String::new(), min_plan: "pro".into(), base_url: String::new(), api_style: "openai".into(), auth_header: None, sealed: String::new(), priced: true, price_in: 3_000_000, price_out: 15_000_000, price_cached: Some(300_000), price_write: Some(3_750_000), context: None, is_default: false }
+        }
     }
 
     #[test]

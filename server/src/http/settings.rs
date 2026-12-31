@@ -182,17 +182,21 @@ async fn ours_json(state: &AppState, ws: Uuid) -> AppResult<serde_json::Value> {
     let plan = super::plans::of(&state.db, ws).await?;
     let bad = |e: anyhow::Error| AppError::Internal(format!("{e:#}"));
     let (limit, used) = (ours::limit(&state.db, ws, plan).await.map_err(bad)?, ours::spent(&state.db, ws, plan).await.map_err(bad)?);
+    let shelves = crate::agent::tiers::shelves(&all);
     Ok(json!({
-        "models": all.iter().map(|m| json!({
+        "models": all.iter().zip(shelves).map(|(m, (tier, known))| json!({
+            // The shelf it stands on, and whether it shows before a search.
+            "tier": tier, "known": known,
             "id": format!("{}/{}", ours::NAME, m.slug), "name": m.name, "description": m.description,
             "minPlan": m.min_plan(), "locked": !m.allows(plan),
-            // Who it comes from, the one asked first in front.
+            // The ways to it, the one asked first in front. Whose they are
+            // stays with the platform's admins.
             // Prices are in millionths of a dollar for a million tokens; the
             // speed is what its last requests here took.
             "providers": if m.allows(plan) { m.open(plan).map(|w| {
                 let speed = ours::speed(w.id);
                 json!({
-                    "id": format!("{}/{}@{}", ours::NAME, m.slug, w.at), "name": w.from,
+                    "id": format!("{}/{}@{}", ours::NAME, m.slug, w.code),
                     "priceIn": w.priced.then_some(w.price_in), "priceOut": w.priced.then_some(w.price_out),
                     "firstMs": speed.map(|s| s.first_ms), "perSecond": speed.and_then(|s| s.per_second),
                 })

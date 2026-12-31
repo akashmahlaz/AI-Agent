@@ -48,7 +48,7 @@ export const cookies: LegalDoc = {
           table: {
             head: ['Name', 'Type', 'What it does', 'Lasts'],
             rows: [
-              [[{ code: 'lovecode_access_token' }], ['Essential'], ['Keeps you signed in securely (a copy is kept in local storage for the app)'], ['Until you sign out, or 30 days']],
+              [[{ code: '__Host-lovecode_access_token' }], ['Essential'], ['Keeps you signed in securely (a copy is kept in local storage for the app)'], ['Until you sign out, or 30 days']],
               [[{ code: 'lovecode_gh_link' }], ['Essential'], ['Connects your GitHub account safely while you sign in or install the app'], ['30 minutes']],
               [[{ code: 'lovecode_google_state' }], ['Essential'], ['Protects signing in with Google'], ['10 minutes']],
               [[{ code: 'lc-cookie-consent' }], ['Essential'], ['Remembers your cookie choices (local storage)'], ['Until you change them']],

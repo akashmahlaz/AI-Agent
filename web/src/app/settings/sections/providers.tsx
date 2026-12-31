@@ -148,7 +148,7 @@ export function Providers() {
               <div key={m.id} className={s.row}>
                 <div className={s.rl}>
                   <b>{m.name}</b>
-                  {m.providers?.length ? <small>From {m.providers.map((p) => p.name).join(', ')}</small> : m.description && <small>{m.description}</small>}
+                  {m.description && <small>{m.description}</small>}
                 </div>
                 <div className={s.rc}>
                   {m.locked ? (

@@ -22,6 +22,14 @@ COPY server/src ./src
 COPY server/templates ./templates
 RUN cargo build --release --locked
 
+# What new apps run on (ops/kit.sh).
+FROM node:22-bookworm-slim AS kit
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY ops/kit.sh ./ops/kit.sh
+COPY server/templates ./server/templates
+RUN bash ops/kit.sh /kit
+
 # What agents need to work with: git, the sandbox, and the usual languages.
 FROM node:22-bookworm-slim
 RUN apt-get update \
@@ -35,10 +43,12 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=api /app/target/release/server /usr/local/bin/server
 COPY --from=web /web/dist/client /app/web
+COPY --from=kit /kit /app/kit
 USER lovecode
 ENV RUST_LOG=info \
     LOVECODE_MIGRATE=1 \
     LOVECODE_WEB_DIR=/app/web \
+    LOVECODE_KIT_DIR=/app/kit \
     LOVECODE_API_BIND=0.0.0.0:8080 \
     LOVECODE_WORKSPACE_ROOT=/data/workspaces \
     CHROME_BIN=/usr/bin/chromium

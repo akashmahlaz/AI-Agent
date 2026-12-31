@@ -12,6 +12,7 @@ import { conversationQuery, type MessagePart } from '@/lib/queries'
 import { apiFetch } from '@/lib/api'
 import { queryClient } from '@/lib/query'
 import { splitDiff } from '@/lib/diff'
+import { previewQuery } from '@/app/preview/data'
 import { ThreadBar } from '@/app/delta/bar'
 import type { ThreadTab } from '@/app/delta/panel'
 import { useFullWidth } from '@/lib/sidebar'
@@ -89,6 +90,16 @@ function Task({ id }: { id: string }) {
       if (e.type === 'tool-call-output-available' && name && EDITS.has(name)) setEdits((n) => n + 1)
     }
   }
+  // A new app runs from the moment it is asked for: a task that has only just
+  // begun opens with it.
+  const fresh = !!run && !linked && !view && data.messages.length <= 2
+  const { data: app } = useQuery({ ...previewQuery(id), enabled: fresh })
+  const greeted = useRef(false)
+  useEffect(() => {
+    if (!fresh || greeted.current || !app || app.state === 'off' || app.state === 'failed') return
+    greeted.current = true
+    if (window.innerWidth > 1100) setPanel((p) => p ?? 'preview')
+  }, [fresh, app])
   // The panel gets the sidebar's space; the tasks stay in a slim rail.
   useFullWidth(!!panel, 'rail')
   // Design mode takes the whole task: no side panel beside the canvas.

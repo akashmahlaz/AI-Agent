@@ -54,6 +54,10 @@ pub struct Launch {
 
 const FILES: &str = "exec python3 -m http.server $PORT --bind 127.0.0.1";
 
+/// What goes wrong in the browser is written to `PAGE_LOG`, for the agent.
+const OJ: &str = "exec oj dev --port $PORT --host=127.0.0.1 --forward-console-log=.oj-cache/page.log";
+const PAGE_LOG: &str = ".oj-cache/page.log";
+
 /// Works out how to start what is in the folder: a package's dev or start
 /// script, else a plain page. Looks at the root, then one folder down.
 pub fn detect(root: &Path) -> Option<Launch> {
@@ -86,6 +90,10 @@ fn script(dir: &Path) -> Option<String> {
     let pkg: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     let name = ["dev", "start"].into_iter().find(|s| pkg["scripts"][*s].is_string())?;
     let line = pkg["scripts"][name].as_str()?;
+    // The kit runs it without Node, and sooner.
+    if sandbox::kit().is_some() && name == "dev" && line.trim() == "vite dev" && pkg["dependencies"]["@tanstack/react-start"].is_string() {
+        return Some(OJ.into());
+    }
     let runs = |tool: &str| line.split_whitespace().any(|w| w == tool);
     // Only a script that is one command can take more arguments at its end.
     let single = !line.contains(['&', '|', ';']);
@@ -186,6 +194,8 @@ pub struct Preview {
     log: Mutex<VecDeque<String>>,
     began: Instant,
     used: AtomicU64,
+    /// How much of the browser's messages the agent has read.
+    heard: AtomicU64,
     open: AtomicUsize,
     stopping: AtomicBool,
     stop: Notify,
@@ -277,6 +287,26 @@ impl Preview {
         }
     }
 
+    /// What the page said went wrong in people's browsers since the last time.
+    async fn browser_said(&self) -> Option<String> {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        let at = self.root.join(&self.launch.dir).join(PAGE_LOG);
+        // The app writes in there: only a plain file, inside the workspace.
+        if !at.canonicalize().ok()?.starts_with(&self.root) {
+            return None;
+        }
+        let mut f = tokio::fs::File::open(&at).await.ok()?;
+        let len = f.metadata().await.ok().filter(|m| m.is_file())?.len();
+        let from = self.heard.swap(len, Ordering::Relaxed);
+        let from = if from > len { 0 } else { from }.max(len.saturating_sub(16_000));
+        f.seek(std::io::SeekFrom::Start(from)).await.ok()?;
+        let mut out = Vec::new();
+        f.take(16_000).read_to_end(&mut out).await.ok()?;
+        let text = String::from_utf8_lossy(&out);
+        let text = super::redact::text(Some(self.seal), text.trim());
+        (!text.is_empty()).then(|| super::render::middle_cut(&text, 4000).to_string())
+    }
+
     /// Waits until it runs or is over.
     pub async fn settled(&self, most: Duration) -> State {
         let end = tokio::time::Instant::now() + most;
@@ -365,7 +395,16 @@ pub fn start(s: Start) -> Result<Arc<Preview>> {
     theirs.sort_by_key(|p| std::cmp::Reverse(p.unused()));
     let over = (theirs.len() + 1).saturating_sub(PER_PERSON);
     theirs.iter().take(over).for_each(|p| p.end());
-    if BY_TOKEN.len() >= most() + over {
+    // Then whoever has nobody looking at theirs.
+    let mut room = over;
+    if BY_TOKEN.len() >= most() + room {
+        let idle = BY_TOKEN.iter().filter(|p| p.task != s.task && p.user != s.user && p.open.load(Ordering::Relaxed) == 0 && p.unused() > 60).map(|p| p.clone()).max_by_key(|p| p.unused());
+        if let Some(p) = idle {
+            p.end();
+            room += 1;
+        }
+    }
+    if BY_TOKEN.len() >= most() + room {
         bail!("Too many previews are running on this server. Try again in a few minutes.");
     }
     let token = format!("{}{}", Uuid::new_v4().simple(), &Uuid::new_v4().simple().to_string()[..8]);
@@ -385,6 +424,7 @@ pub fn start(s: Start) -> Result<Arc<Preview>> {
         log: Mutex::new(VecDeque::new()),
         began: Instant::now(),
         used: AtomicU64::new(0),
+        heard: AtomicU64::new(0),
         open: AtomicUsize::new(0),
         stopping: AtomicBool::new(false),
         stop: Notify::new(),
@@ -494,6 +534,9 @@ async fn run(p: &Arc<Preview>, s: Start, serve: Serve) -> Result<(), String> {
     let way_out = proxy.as_ref().map(|p| p.socket.clone());
     // Running, it has one where the sandbox's network is its own: on a Mac
     // two apps would ask for the relay's one port.
+    if super::template::link(&cwd).unwrap_or(false) {
+        p.say("Its packages were here already.");
+    }
     if let Some(cmd) = install(&cwd) {
         p.set(State::Installing);
         p.say(&format!("$ {}", cmd.split(" || ").next().unwrap_or(cmd)));
@@ -598,7 +641,7 @@ fn other_port(p: &Preview, given: u16) -> Option<u16> {
 pub fn tool_definition() -> Value {
     json!({ "type": "function", "function": {
         "name": "show_preview",
-        "description": "Start the app and show it running beside the chat, then check that its page opens. Use it whenever you built or changed something with a web page, before you say it is done: it reports the page's status and what the server printed. Call it again to check after a change; it restarts only if `command` changes or `restart` is true. The person sees the app update as files change.",
+        "description": "Start the app and show it running beside the chat, then check that its page opens. Use it whenever you built or changed something with a web page, before you say it is done: it reports the page's status, what the server printed and, where the app can tell, the errors in the person's browser. Call it again to check after a change; it restarts only if `command` changes or `restart` is true. The person sees the app update as files change.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -670,6 +713,9 @@ pub async fn tool(ctx: &super::tools::AgentContext, input: &Value) -> Result<Val
             }
             // What the page's first build printed.
             tokio::time::sleep(Duration::from_millis(300)).await;
+            if let Some(said) = p.browser_said().await {
+                out["browser"] = json!(said);
+            }
         }
         State::Failed(why) => out["problem"] = json!(why),
         _ => out["problem"] = json!("It was stopped before it ran."),
@@ -709,6 +755,7 @@ mod tests {
 
     fn folder(files: &[(&str, &str)]) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("pv-{}", Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
         for (p, text) in files {
             let p = dir.join(p);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -739,6 +786,39 @@ mod tests {
             assert_eq!(got.as_ref().map(|l| (l.command.as_str(), l.dir.as_str())), *want, "{files:?}");
             std::fs::remove_dir_all(dir).ok();
         }
+    }
+
+    /// The whole way of a new app: it shows before anything is written, and a
+    /// change shows by itself. Needs the kit (ops/kit.sh, LOVECODE_KIT_DIR).
+    #[tokio::test]
+    async fn a_new_app_shows_at_once_and_follows_changes() {
+        if sandbox::kit().is_none() || !sandbox::can_run_apps() {
+            eprintln!("no kit or no sandbox; skipping");
+            return;
+        }
+        let dir = folder(&[]);
+        let ws = crate::agent::files::Workspace::new(dir.clone()).unwrap();
+        assert!(crate::agent::template::begin(&ws, "make a website for a bakery").await);
+        let launch = detect(&dir).unwrap();
+        assert_eq!(launch.command, OJ);
+        let p = begin(&dir, launch, vec![]);
+        assert_eq!(p.settled(Duration::from_secs(90)).await, State::Running, "{:?}", p.lines(80));
+        let (status, body) = p.page("/").await.unwrap();
+        assert!(status == 200 && body.contains("taking shape"), "{status} {body} {:?}", p.lines(80));
+        let page = dir.join("src/routes/index.tsx");
+        let text = std::fs::read_to_string(&page).unwrap();
+        std::fs::write(&page, text.replace("taking shape", "open for bread")).unwrap();
+        let mut shown = false;
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            shown = p.page("/").await.is_ok_and(|(_, b)| b.contains("open for bread"));
+            if shown {
+                break;
+            }
+        }
+        assert!(shown, "the change never showed: {:?}", p.lines(80));
+        stop(p.task);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]

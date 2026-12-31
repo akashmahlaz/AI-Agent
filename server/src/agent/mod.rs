@@ -19,6 +19,7 @@ pub mod model_facts;
 pub mod net_guard;
 pub mod openai;
 pub mod ours;
+pub mod tiers;
 pub mod preview;
 pub mod prompt;
 pub mod publish;

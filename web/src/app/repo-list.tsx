@@ -29,6 +29,8 @@ const when = (iso: string) => {
   return t === 'now' ? 'just now' : /^\d+[mhd]$/.test(t) ? `${t} ago` : t
 }
 
+const few = (n: number) => (n < 1000 ? String(n) : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`)
+
 /** Better matches first: the name starts with it, then has it, then the owner or description. */
 function rank(r: GithubRepo, q: string) {
   const [owner = '', name = ''] = r.full_name.toLowerCase().split('/')
@@ -61,17 +63,19 @@ export function RepoList({ value, manageUrl, onPick }: { value: string; manageUr
   const lately = Date.now() - LATELY * 86_400_000
   const busy = !query && list.length > BUSY + 3 ? list.slice(0, BUSY).filter((r) => !r.archived && r.active_at && Date.parse(r.active_at) > lately).length : 0
 
-  const row = (r: GithubRepo) => {
+  const row = (r: GithubRepo, rich = false) => {
     const [owner, name] = r.full_name.split('/')
     const at = r.active_at ?? r.pushed_at
     const tasks = r.tasks ? `${r.tasks} ${r.tasks === 1 ? 'task' : 'tasks'} here` : ''
     return (
-      <button key={r.full_name} type="button" className="opt two" role="option" aria-selected={r.full_name === value} title={r.description || r.full_name} onClick={() => onPick(r.full_name)}>
+      <button key={r.full_name} type="button" className={rich ? 'opt two rich' : 'opt two'} role="option" aria-selected={r.full_name === value} title={r.description || r.full_name} onClick={() => onPick(r.full_name)}>
         <span className="tw">
           <span>
             {owners > 1 && <i>{owner}/</i>}
             {name}
+            {r.archived ? <u>Archived</u> : r.permissions?.push === false ? <u title="Your GitHub account can’t push here">Read only</u> : r.fork ? <u>Fork</u> : null}
           </span>
+          {rich && r.description && <small className="about">{r.description}</small>}
           <small>
             {r.language && (
               <>
@@ -80,10 +84,12 @@ export function RepoList({ value, manageUrl, onPick }: { value: string; manageUr
               </>
             )}
             {at && <span>{when(at)}</span>}
-            {tasks && <span>{tasks}</span>}
+            {!!r.stargazers_count && <span title="Stars">★ {few(r.stargazers_count)}</span>}
+            {!!r.open_issues_count && <span title="Open issues and pull requests">{few(r.open_issues_count)} open</span>}
+            {tasks && <span className="mine">{tasks}</span>}
           </small>
         </span>
-        {r.full_name === value ? <Ic.Check className="ck" /> : <em>{r.archived ? 'Archived' : r.private ? 'Private' : 'Public'}</em>}
+        {r.full_name === value ? <Ic.Check className="ck" /> : <em>{r.private ? 'Private' : 'Public'}</em>}
       </button>
     )
   }
@@ -129,9 +135,9 @@ export function RepoList({ value, manageUrl, onPick }: { value: string; manageUr
           </div>
         )}
         {busy > 0 && <div className="lab">Most active</div>}
-        {list.slice(0, busy).map(row)}
+        {list.slice(0, busy).map((r) => row(r, true))}
         {busy > 0 && <div className="lab">All repositories</div>}
-        {list.slice(busy, Math.max(shown, busy)).map(row)}
+        {list.slice(busy, Math.max(shown, busy)).map((r) => row(r))}
         {data && list.length === 0 && (
           <div className="lab">{REPO_RE.test(q.trim()) ? 'Press Enter to use this repository' : all.length === 0 ? "The app can't reach any repository yet. Choose some on GitHub." : 'No repository matches'}</div>
         )}

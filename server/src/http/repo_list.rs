@@ -48,6 +48,19 @@ pub struct Repo {
     pub pushed_at: Option<String>,
     pub language: Option<String>,
     pub description: Option<String>,
+    #[serde(default)]
+    pub stargazers_count: u32,
+    /// Issues and pull requests that are open.
+    #[serde(default)]
+    pub open_issues_count: u32,
+    pub permissions: Option<May>,
+}
+
+/// What the account may do there.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct May {
+    #[serde(default)]
+    pub push: bool,
 }
 
 #[derive(Debug, Default)]

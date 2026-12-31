@@ -434,6 +434,8 @@ async fn models(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
     // Which rows are one model to people, and which of them is asked first.
     let offers = ours::all();
     let place = |id: Uuid| offers.iter().find_map(|o| Some((o, o.ways.iter().position(|w| w.id == id)?)));
+    let shelves = crate::agent::tiers::shelves(&offers);
+    let shelf = |id: Uuid| offers.iter().zip(&shelves).find(|(o, _)| o.ways.iter().any(|w| w.id == id)).map(|(_, s)| s.0);
     Ok(Json(json!({
         "default": ours::default_for(super::plans::Plan::Free).and_then(|d| d.split_once('/').map(|d| d.1.to_owned())),
         "usage": by_plan.iter().map(|r| Ok(json!({
@@ -452,6 +454,7 @@ async fn models(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
             "contextTokens": r.try_get::<Option<i32>, _>("context_tokens")?, "enabled": r.try_get::<bool, _>("enabled")?, "isDefault": r.try_get::<bool, _>("is_default")?, "sort": r.try_get::<i32, _>("sort")?,
             "requests": r.try_get::<i64, _>("requests")?, "costMicros": r.try_get::<i64, _>("cost")?, "preferred": r.try_get::<bool, _>("preferred")?,
             "group": place(r.try_get("id")?).map(|p| json!({ "slug": p.0.slug, "name": p.0.name, "place": p.1 })),
+            "tier": r.try_get::<Option<String>, _>("tier")?, "shelf": shelf(r.try_get("id")?),
         }))).collect::<Result<Vec<_>, sqlx::Error>>()?,
     })))
 }
@@ -753,6 +756,32 @@ async fn first_way(State(state): State<AppState>, headers: HeaderMap, Path(id): 
     Ok(Json(json!({ "ok": true })))
 }
 
+#[derive(Deserialize)]
+struct Shelf {
+    /// None: its name and price decide again.
+    tier: Option<String>,
+}
+
+/// PUT /platform/models/{id}/tier {tier}: the shelf it stands on in people's
+/// list, for every provider that has it.
+async fn set_tier(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Json(b): Json<Shelf>) -> AppResult<Json<Value>> {
+    use crate::agent::tiers::{BEST, FRONTIER, NORMAL};
+    let me = admin(&state, &headers).await?;
+    if b.tier.as_deref().is_some_and(|t| ![FRONTIER, BEST, NORMAL].contains(&t)) {
+        return Err(AppError::BadRequest("There is no such shelf.".into()));
+    }
+    reload(&state).await?;
+    let all = ours::all();
+    let Some(o) = all.iter().find(|o| o.ways.iter().any(|w| w.id == id)) else {
+        return Err(AppError::BadRequest("Turn on the model and its provider first.".into()));
+    };
+    let ids: Vec<Uuid> = o.ways.iter().map(|w| w.id).collect();
+    sqlx::query("update platform_models set tier = $1, updated_at = now() where id = any($2)").bind(&b.tier).bind(&ids).execute(&state.db).await?;
+    reload(&state).await?;
+    audit::write(&state.db, Audit::person(me, "platform.model_tier").target("model", id, Some(&o.name)).after(json!({ "tier": b.tier })).req(&headers)).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
 /// POST /platform/models/{id}/try: asks it one small thing, the way a task does.
 async fn try_model(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     use crate::agent::{gateway, openai::{ChatMessage, OpenAiEvent}};
@@ -849,6 +878,7 @@ pub fn routes() -> Router<AppState> {
         .route("/platform/models", get(models).post(add_model))
         .route("/platform/models/{id}", put(set_model).delete(drop_model))
         .route("/platform/models/{id}/first", put(first_way))
+        .route("/platform/models/{id}/tier", put(set_tier))
         .route("/platform/models/{id}/try", post(try_model))
         .route("/platform/providers", post(add_provider))
         .route("/platform/providers/{id}", put(set_provider).delete(drop_provider))

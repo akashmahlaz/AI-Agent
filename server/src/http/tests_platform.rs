@@ -605,8 +605,8 @@ async fn a_provider_brings_every_model_it_has() {
     sqlx::query("delete from platform_providers where id = $1").bind(pid).execute(&st.db).await.unwrap();
 }
 
-/// Two providers with the same model: people see it once, both names with
-/// it, and a task goes on with the second when the first one fails.
+/// Two providers with the same model: people see both ways to it by price,
+/// never by name, and a task goes on with the second when the first fails.
 #[tokio::test]
 async fn one_model_from_two_providers_shows_once_and_moves_on() {
     use crate::agent::gateway;
@@ -643,16 +643,23 @@ async fn one_model_from_two_providers_shows_once_and_moves_on() {
     };
     let shown = list().await;
     assert_eq!(shown.len(), 1, "{shown:?}");
-    let names = |m: &Value| m["providers"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().split(' ').next().unwrap().to_owned()).collect::<Vec<_>>();
-    assert_eq!(names(&shown[0]), ["Cheap", "Solid"]);
+    let prices = |m: &Value| m["providers"].as_array().unwrap().iter().map(|p| p["priceIn"].as_i64().unwrap() / 1_000_000).collect::<Vec<_>>();
+    assert_eq!(prices(&shown[0]), [1, 2]);
+    let all = shown[0].to_string();
+    assert!(!all.contains("Cheap") && !all.contains("Solid"), "a provider's name got out: {all}");
     let id = shown[0]["id"].as_str().unwrap().strip_prefix("lovecode/").unwrap().to_owned();
     let pins: Vec<String> = shown[0]["providers"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().strip_prefix("lovecode/").unwrap().to_owned()).collect();
     let client = reqwest::Client::new();
     let caller = gateway::Caller { db: &st.db, gov: None, workspace: Some(p.ws), user: p.id, run: None, room: ours::Room::New };
     let target = |model| gateway::Target { provider: "lovecode", model, key: "", base_url: "", client: &client, anthropic_style: false, auth_header: None, via: Default::default() };
-    // Only the one that was picked, also when it fails.
-    assert!(gateway::open(&caller, &target(&pins[0]), &[], &[], None).await.is_err());
-    assert_eq!((*refused.lock().unwrap(), seen.lock().unwrap().len()), (1, 0));
+    // The one that was picked is asked first, whatever it costs.
+    let mut s = gateway::open(&caller, &target(&pins[1]), &[], &[], None).await.unwrap();
+    while s.next().await.is_some() {}
+    assert_eq!((*refused.lock().unwrap(), seen.lock().unwrap().len()), (0, 1));
+    // When it fails, the task goes on with the other.
+    let mut s = gateway::open(&caller, &target(&pins[0]), &[], &[], None).await.unwrap();
+    while s.next().await.is_some() {}
+    assert_eq!((*refused.lock().unwrap(), seen.lock().unwrap().len()), (1, 2));
     // Left to lovecode, the other one answers, and its price is what counts.
     let t = target(&id);
     let mut s = gateway::open(&caller, &t, &[], &[], None).await.unwrap();
@@ -674,7 +681,7 @@ async fn one_model_from_two_providers_shows_once_and_moves_on() {
     assert!(way(&fast[0], 0)["firstMs"].is_null());
     // An admin puts the other one first.
     assert_eq!(ask(&st, &boss.token, "PUT", &format!("/platform/models/{}/first", made[1].1), json!({ "on": true })).await.0, StatusCode::OK);
-    assert_eq!(names(&list().await[0]), ["Solid", "Cheap"]);
+    assert_eq!(prices(&list().await[0]), [2, 1]);
     for (pid, _) in made {
         ask(&st, &boss.token, "DELETE", &format!("/platform/providers/{pid}"), Value::Null).await;
     }

@@ -455,7 +455,7 @@ pub fn router(state: AppState) -> Router {
     let https = state.config.web_origin.starts_with("https://");
     let previews = preview::Site::new(&state.config);
     let sites = state.clone();
-    let router = router.layer(cors(state));
+    let router = router.layer(axum::middleware::from_fn_with_state(state.clone(), own_pages_only)).layer(cors(state));
     let router = if https {
         router.layer(tower_http::set_header::SetResponseHeaderLayer::if_not_present(
             header::STRICT_TRANSPORT_SECURITY,
@@ -468,6 +468,16 @@ pub fn router(state: AppState) -> Router {
     // this app.
     let router = router.layer(axum::middleware::from_fn_with_state(sites, sites::by_host));
     router.layer(axum::middleware::from_fn_with_state(previews, preview::by_host))
+}
+
+/// Another site's page can't change anything, or open a live connection, with
+/// this person's sign-in cookie.
+async fn own_pages_only(axum::extract::State(state): axum::extract::State<AppState>, req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    let acts = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) || req.headers().contains_key(header::UPGRADE);
+    if acts && auth::from_elsewhere(req.headers(), &state.config.web_origin) {
+        return axum::response::IntoResponse::into_response(error::AppError::Forbidden("This came from another site's page.".into()));
+    }
+    next.run(req).await
 }
 
 fn cors(state: AppState) -> CorsLayer {

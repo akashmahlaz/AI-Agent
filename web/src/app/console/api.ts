@@ -43,7 +43,10 @@ export interface Model {
   requests: number; costMicros: number
   /** The admin's pick among its providers, and where it stands with them: 0 is asked first. */
   preferred: boolean; group: { slug: string; name: string; place: number } | null
+  /** The admin's word for its shelf in people's list, and the one it is on. */
+  tier: Shelf | null; shelf: Shelf | null
 }
+export type Shelf = 'frontier' | 'best' | 'normal'
 /** What people used this month on one plan. `unpriced`: requests nobody named a price for. */
 export interface Used { plan: string; people: number; requests: number; tokens: number; costMicros: number; unpriced: number }
 export interface Models { providers: Provider[]; models: Model[]; default: string | null; usage: Used[] }

@@ -317,6 +317,21 @@
 .lcw .opt em:not(:where(.kit *)) { font-style: normal; flex: none; text-align: right; font-size: 11.5px; line-height: 1.35; color: var(--soft); font-variant-numeric: tabular-nums; }
 .lcw .opt em small:not(:where(.kit *)) { display: block; max-width: none; font-size: 11.5px; }
 .lcw .opt u:not(:where(.kit *)) { text-decoration: none; margin-left: 7px; padding: 1px 6px; border-radius: 6px; font-size: 11px; background: var(--chip); color: var(--soft); }
+.lcw .pop.models:not(:where(.kit *)) { width: min(400px, calc(100vw - 24px)); }
+.lcw .pop.models .list:not(:where(.kit *)) { max-height: 420px; }
+.lcw .pop .shelf:not(:where(.kit *)), .lcw .opt.mrow:not(:where(.kit *)) { display: grid; grid-template-columns: minmax(0, 1fr) 62px 92px 16px; gap: 8px; align-items: center; }
+.lcw a.opt.mrow:not(:where(.kit *)) { grid-template-columns: minmax(0, 1fr) auto; }
+.lcw .pop .shelf:not(:where(.kit *)) { padding-top: 12px; color: var(--soft); font-weight: 500; }
+.lcw .pop .shelf.first:not(:where(.kit *)) { padding-top: 8px; }
+.lcw .pop .shelf > span + span:not(:where(.kit *)) { font-weight: 400; color: var(--faint); text-align: right; }
+.lcw .opt.mrow:not(:where(.kit *)) { padding: 7px 10px; }
+.lcw .opt.mrow i:not(:where(.kit *)) { font-style: normal; font-size: 12px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lcw .opt.mrow .lat:not(:where(.kit *)) { color: light-dark(#1d5bd8, #7aa7ff); }
+.lcw .opt.mrow .usd:not(:where(.kit *)) { color: light-dark(#137a3e, #5fce8c); }
+.lcw .opt.mrow[aria-checked=true]:not(:where(.kit *)) { background: var(--sel); }
+.lcw .opt.rich:not(:where(.kit *)) { padding-block: 8px; align-items: flex-start; }
+.lcw .opt .about:not(:where(.kit *)) { color: var(--soft); }
+.lcw .opt .mine:not(:where(.kit *)) { color: var(--blue); }
 .lcw .pop .seen:not(:where(.kit *)) { display: flex; gap: 2px; padding: 2px 4px 4px; }
 .lcw .pop .seen button:not(:where(.kit *)) { padding: 4px 9px; border-radius: 7px; font-size: 12px; color: var(--soft); }
 .lcw .pop .seen button small:not(:where(.kit *)) { color: var(--faint); font-size: 11px; }
@@ -470,3 +485,6 @@
 @media (prefers-reduced-motion: reduce) { .lcw *:not(:where(.kit *)), .lcw *:not(:where(.kit *))::before, .lcw *:not(:where(.kit *))::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
 .lcw .tmore:not(:where(.kit *)) { display: block; margin: 2px 8px 6px 32px; font-size: 12px; line-height: 1.4; color: var(--faint); }
 .lcw .tmore:hover:not(:where(.kit *)) { color: var(--ink); }
+
+/* A task standing in line, and why. */
+.in-line { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; font-size: 13px; color: var(--soft); }

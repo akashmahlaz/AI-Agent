@@ -1,7 +1,7 @@
 // The composer's chips: repository, branch (pick one or create a new one
 // from the base), and the model with its effort.
 import { Bones } from '@/components/boot'
-import { useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import * as Ic from '@/components/icons'
@@ -16,8 +16,13 @@ export { REPO_RE }
 const BRANCH_RE = /^(?!-)(?!.*\.\.)[\w./-]+$/
 export const EFFORT: Record<ReasoningLevel, string> = { none: 'Fast', auto: 'Medium effort', high: 'High effort' }
 
-/** How many models show before a search. */
-const MANY = 30
+/** How many of one shelf show when there are hundreds. */
+const MANY = 40
+const SHELVES = [
+  ['frontier', 'Frontier'],
+  ['best', 'Best'],
+  ['normal', 'Normal'],
+] as const
 
 const check = <Ic.Check className="ck" />
 
@@ -28,11 +33,10 @@ const price = (w?: Way) => (w?.priceIn == null || w.priceOut == null ? '' : w.pr
 const secs = (ms: number) => `${(ms / 1000).toFixed(ms < 9950 ? 1 : 0)}s`
 /** What an agent would pay: it reads far more than it writes. */
 const weight = (w: Way) => (w.priceIn == null || w.priceOut == null ? Infinity : w.priceIn * 4 + w.priceOut)
-/** The only one with the lowest number, if it is the only one. */
-function least(ways: Way[], of: (w: Way) => number) {
-  const n = ways.map(of)
-  const min = Math.min(...n)
-  return Number.isFinite(min) && n.filter((x) => x === min).length === 1 ? ways[n.indexOf(min)]!.id : ''
+interface Row {
+  m: OurModel
+  w?: Way
+  id: string
 }
 
 /** A chip that opens a popover above it. */
@@ -254,22 +258,30 @@ export function EffortChip(props: {
   const thinks = !!props.chosenModel && modelSupportsReasoning(props.chosenModel)
   const offer = useQuery(providersQuery).data
   const [find, setFind] = useState('')
+  const [everything, setEverything] = useState(false)
   const words = find.trim().toLowerCase().split(/\s+/)
   const fits = (m: string) => words.every((w) => m.toLowerCase().includes(w))
   const ours = offer?.lovecode
   const team = offer?.workspace ?? []
-  // One model may come from several providers: `lovecode/x@provider` is one of them.
+  // There may be several ways to one model: `lovecode/x@code` is one of them.
   const plain = baseModel(props.model)
-  const picked = ours?.models.find((o) => o.id === baseModel(props.chosenModel))
-  const via = ours?.models.find((o) => o.id === plain)?.providers?.find((p) => p.id === props.model)?.name
   const short = (m: string) => ours?.models.find((o) => o.id === baseModel(m))?.name ?? m.slice(m.indexOf('/') + 1)
   const own = props.models.filter((m) => !m.startsWith('lovecode/') && !team.some((t) => t.id === m))
   if (props.models.length === 0) return null
-  // A provider can bring hundreds: the chosen one and the first ones show, the rest by search.
-  const all = (ours?.models ?? []).filter((m) => fits(`${m.name} ${m.id} ${m.description} ${(m.providers ?? []).map((p) => p.name).join(' ')}`))
-  const some = all.slice(0, MANY)
-  const now = all.find((m) => m.id === plain)
-  if (now && !some.includes(now)) some.unshift(now)
+  const searching = !!find.trim()
+  // A model stands once for every way there is to it. People choose by price
+  // and speed; the way that is asked first carries the model's own id.
+  const rows: Row[] = (ours?.models ?? [])
+    .filter((m) => (searching ? fits(`${m.name} ${m.id.split('@')[0]} ${m.description}`) : everything || m.known !== false || m.id === plain))
+    .flatMap((m): Row[] => (m.providers?.length ? m.providers.map((w) => ({ m, w, id: m.providers!.length > 1 ? w.id : m.id })) : [{ m, id: m.id }]))
+  // One picked before by its model alone is the way asked first.
+  const at = rows.some((r) => r.id === props.model) ? props.model : (rows.find((r) => r.m.id === plain)?.id ?? '')
+  const hidden = searching || everything ? 0 : (ours?.models.length ?? 0) - new Set(rows.map((r) => r.m.id)).size
+  const cost = (r: Row) => (r.m.locked ? Number.MAX_VALUE : r.w ? weight(r.w) : Infinity)
+  const shelves = SHELVES.map(([tier, title]) => ({
+    title,
+    rows: rows.filter((r) => (r.m.tier ?? 'best') === tier).sort((a, b) => (cost(a) === cost(b) ? 0 : cost(a) - cost(b)) || (a.w?.firstMs ?? 1e9) - (b.w?.firstMs ?? 1e9)),
+  })).filter((g) => g.rows.length > 0)
   const mine = own.filter(fits)
   const teams = team.filter((m) => fits(`${m.id} ${m.from}`))
   const option = (m: string, note: string) => (
@@ -278,37 +290,39 @@ export function EffortChip(props: {
       {plain === m ? check : <small>{note}</small>}
     </button>
   )
-  /** One of lovecode's: who has it, what it costs and how soon it answers. */
-  const oursRow = (m: OurModel) => {
-    const first = m.providers?.[0]
-    return (
-      <button key={m.id} type="button" className="opt two" role="menuitemradio" aria-checked={plain === m.id} title={m.description || undefined} onClick={() => props.onModel(m.id)}>
-        <span className="tw">
-          <span>{m.name}</span>
-          <small>{m.providers?.map((p) => p.name).join(', ') || m.description}</small>
-        </span>
-        {plain === m.id ? check : (
-          <em>
-            {price(first)}
-            {first?.firstMs != null && <small>{secs(first.firstMs)}</small>}
-          </em>
-        )}
+  const oursRow = ({ m, w, id }: Row) =>
+    m.locked ? (
+      <Link key={id} to="/settings" search={{ section: 'billing' }} className="opt mrow">
+        <span style={{ opacity: 0.55 }}>{m.name}</span>
+        <small>needs {m.minPlan === 'team' ? 'Team' : 'Pro'}</small>
+      </Link>
+    ) : (
+      <button
+        key={id}
+        type="button"
+        className="opt mrow"
+        role="menuitemradio"
+        aria-checked={at === id}
+        title={w?.perSecond ? `${m.name}: about ${w.perSecond} tokens a second` : m.description || undefined}
+        aria-label={[m.name, w?.firstMs != null && `starts in ${secs(w.firstMs)}`, w && price(w) && `${price(w)} for a million tokens in and out`].filter(Boolean).join(', ')}
+        onClick={() => props.onModel(id)}
+      >
+        <span>{m.name}</span>
+        <i className="lat">{w?.firstMs != null ? secs(w.firstMs) : ''}</i>
+        <i className="usd">{price(w)}</i>
+        {at === id ? check : <i className="ck" />}
       </button>
     )
-  }
-  const ways = picked?.providers ?? []
-  const [cheap, fast] = [least(ways, weight), least(ways, (w) => w.firstMs ?? Infinity)]
   return (
     <Picker
       label="Model and effort"
       className="effort"
-      popClass="right wide"
+      popClass="right wide models"
       role="menu"
       chip={
         <>
           <span>
             {props.model ? short(props.model) : 'Auto'}
-            {via && ` via ${via}`}
           </span>
           {thinks && (
             <>
@@ -324,7 +338,7 @@ export function EffortChip(props: {
     >
       {() => (
         <>
-          {props.models.length > 12 ? <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a model" aria-label="Find a model" autoFocus /> : <div className="lab">Model</div>}
+          {props.models.length > 8 ? <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a model" aria-label="Find a model" autoFocus /> : <div className="lab">Model</div>}
           <div className="list">
             {!find.trim() && (
               <button type="button" className="opt" role="menuitemradio" aria-checked={!props.model} onClick={() => props.onModel('')}>
@@ -332,24 +346,29 @@ export function EffortChip(props: {
                 {!props.model ? check : <small>your default</small>}
               </button>
             )}
-            {some.length > 0 && (
-              <>
-                <div className="lab both">
-                  <span>lovecode{ours?.usedPercent ? ` · ${ours.usedPercent}% used this month` : ''}</span>
-                  {some.some((m) => price(m.providers?.[0])) && <span>1M tokens in / out</span>}
+            {shelves.map((g, n) => (
+              <Fragment key={g.title}>
+                <div className={'lab shelf' + (n ? '' : ' first')}>
+                  <span>{g.title}</span>
+                  {n === 0 && (
+                    <>
+                      <span className="lat" title="How soon the first word comes, from the last week's requests">
+                        First word
+                      </span>
+                      <span className="usd" title="Dollars for a million tokens in, and out">
+                        1M in / out
+                      </span>
+                    </>
+                  )}
                 </div>
-                {some.map((m) =>
-                  m.locked ? (
-                    <Link key={m.id} to="/settings" search={{ section: 'billing' }} className="opt">
-                      <span style={{ opacity: 0.55 }}>{m.name}</span>
-                      <small>needs {m.minPlan === 'team' ? 'Team' : 'Pro'}</small>
-                    </Link>
-                  ) : (
-                    oursRow(m)
-                  ),
-                )}
-                {all.length > some.length && <div className="lab">{all.length - some.length} more. Type a name to find one.</div>}
-              </>
+                {g.rows.slice(0, searching || everything ? MANY : undefined).map(oursRow)}
+                {(searching || everything) && g.rows.length > MANY && <div className="lab">{g.rows.length - MANY} more. Type a name to find one.</div>}
+              </Fragment>
+            ))}
+            {hidden > 0 && (
+              <button type="button" className="opt create" onClick={() => setEverything(true)}>
+                Show {hidden} more {hidden === 1 ? 'model' : 'models'}
+              </button>
             )}
             {teams.length > 0 && (
               <>
@@ -359,35 +378,8 @@ export function EffortChip(props: {
             )}
             {mine.length > 0 && (!!ours?.models.length || team.length > 0) && <div className="lab">Your own keys</div>}
             {mine.slice(0, MANY).map((m) => option(m, m.slice(0, m.indexOf('/'))))}
-            {!some.length && !teams.length && !mine.length && <div className="lab">No model has that in its name.</div>}
+            {!shelves.length && !teams.length && !mine.length && <div className="lab">No model has that in its name.</div>}
           </div>
-          {!!picked && !picked.locked && (!find.trim() || !!now) && (picked.providers?.length ?? 0) > 1 && (
-            <>
-              <hr />
-              <div className="lab">Provider for {picked.name}</div>
-              <button type="button" className="opt" role="menuitemradio" aria-checked={!props.chosenModel.includes('@')} onClick={() => props.onModel(picked.id)}>
-                <span>Automatic</span>
-                {!props.chosenModel.includes('@') ? check : <small>best price, moves on if one fails</small>}
-              </button>
-              {ways.map((p) => (
-                <button key={p.id} type="button" className="opt two" role="menuitemradio" aria-checked={props.chosenModel === p.id} onClick={() => props.onModel(p.id)}>
-                  <span className="tw">
-                    <span>
-                      {p.name}
-                      {p.id === cheap && <u>Cheapest</u>}
-                      {p.id === fast && <u className="fast">Fastest</u>}
-                    </span>
-                    <small>
-                      <span>{price(p) || 'Price not given'}</span>
-                      {p.firstMs != null && <span>starts in {secs(p.firstMs)}</span>}
-                      {p.perSecond != null && <span>{p.perSecond} tokens/s</span>}
-                    </small>
-                  </span>
-                  {props.chosenModel === p.id && check}
-                </button>
-              ))}
-            </>
-          )}
           {thinks && (
             <>
               <hr />

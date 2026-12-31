@@ -76,10 +76,12 @@ export interface OurModel {
   description: string
   minPlan: 'free' | 'pro' | 'team'
   locked: boolean
-  /** Everyone who has it, the first to be asked first. */
+  /** The shelf it stands on, and whether it shows before a search. */
+  tier?: 'frontier' | 'best' | 'normal'
+  known?: boolean
+  /** The ways to it, the one asked first in front. */
   providers?: {
     id: string
-    name: string
     /** Millionths of a dollar for a million tokens; null when nobody says. */
     priceIn?: number | null
     priceOut?: number | null
@@ -89,7 +91,7 @@ export interface OurModel {
   }[]
 }
 
-/** A model's id without the provider picked for it. */
+/** A model's id without the way picked for it. */
 export const baseModel = (id: string) => (id.startsWith('lovecode/') ? id.split('@')[0]! : id)
 
 export interface ProvidersResponse {
@@ -114,6 +116,11 @@ export interface GithubRepo {
   updated_at?: string | null
   description?: string | null
   archived?: boolean
+  fork?: boolean
+  stargazers_count?: number
+  open_issues_count?: number
+  /** What this account may do there; no push means no pull requests from here. */
+  permissions?: { push?: boolean } | null
   /** The person's tasks on it, and when they or anyone pushing last touched it. */
   tasks?: number
   active_at?: string | null

@@ -133,6 +133,15 @@ const RELAY_BIN: &str = "/run/lovecode-relay";
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 const RELAY_SOCK: &str = "/run/lovecode-proxy.sock";
 
+/// What new apps run on, already here: `bin/oj`, which runs and checks them
+/// without Node, and `node_modules`, the starting app's packages
+/// (LOVECODE_KIT_DIR; made by ops/kit.sh). Everyone reads it, nobody writes.
+pub fn kit() -> Option<&'static Path> {
+    static KIT: LazyLock<Option<std::path::PathBuf>> =
+        LazyLock::new(|| std::env::var_os("LOVECODE_KIT_DIR").map(std::path::PathBuf::from).filter(|d| d.join("bin/oj").is_file() && d.join("node_modules").is_dir()).and_then(|d| d.canonicalize().ok()));
+    KIT.as_deref()
+}
+
 /// A shell command (`sh -c`, so pipes and `&&` work) run in the sandbox,
 /// with `root` writable and `cwd` (inside `root`) as the working folder.
 pub fn shell(command: &str, root: &Path, cwd: &Path) -> Command {
@@ -156,13 +165,18 @@ fn bwrap_in(command: &str, root: &Path, cwd: &Path, extra: &Extra) -> Command {
     for p in &extra.read {
         cmd.arg("--ro-bind-try").arg(p).arg(p);
     }
+    let mut path = String::from("/usr/local/bin:/usr/bin:/bin");
+    if let Some(kit) = kit() {
+        cmd.arg("--ro-bind-try").arg(kit).arg(kit);
+        path = format!("{path}:{}/bin", kit.display());
+    }
     // After them: the workspace may stand inside one of these folders.
     cmd.args(["--bind", &root, &root]);
     for p in &extra.locked {
         cmd.arg("--ro-bind-try").arg(p).arg(p);
     }
     cmd.args(["--chdir", &cwd])
-        .args(["--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin"])
+        .args(["--setenv", "PATH", &path])
         .args(["--setenv", "HOME", &root])
         .args(["--setenv", "LANG", "C.UTF-8"])
         .args(["--setenv", "TERM", "dumb"])
@@ -407,6 +421,10 @@ mod seatbelt {
             params.push((format!("READ{i}"), real(p)));
             profile.push_str(&format!("(allow file-read* (subpath (param \"READ{i}\")))\n"));
         }
+        if let Some(kit) = super::kit() {
+            params.push(("KIT".into(), kit.to_path_buf()));
+            profile.push_str("(allow file-read* (subpath (param \"KIT\")))\n");
+        }
         for (i, p) in extra.locked.iter().enumerate() {
             params.push((format!("LOCKED{i}"), real(p)));
             profile.push_str(&format!("(deny file-write* (subpath (param \"LOCKED{i}\")))\n"));
@@ -423,10 +441,12 @@ mod seatbelt {
         }
         if let (false, Some(serve)) = (open, &extra.serve) {
             // Its own port, and nothing else on this Mac. An app also calls
-            // itself (a dev server's pages asking its own API).
+            // itself (a dev server's pages asking its own API). Its tools
+            // also listen on a free port the system picks; the app still calls
+            // nothing but its own port. FSEvents tells them of changed files.
             let p = serve.port;
             profile.push_str(&format!(
-                "(allow network-bind network-inbound (local ip \"localhost:{p}\"))\n(allow network-outbound (remote ip \"localhost:{p}\"))\n(allow system-socket)\n"
+                "(allow network-bind network-inbound (local ip \"localhost:{p}\"))\n(allow network-outbound (remote ip \"localhost:{p}\"))\n(allow network-bind network-inbound (local ip \"*:*\"))\n(allow mach-lookup (global-name \"com.apple.FSEvents\"))\n(allow system-socket)\n"
             ));
         }
         let relay = extra.proxy_socket.as_ref().and_then(|s| relay_exe().ok().map(|exe| (real(s), real(&exe))));
@@ -454,6 +474,9 @@ mod seatbelt {
         cmd.args(["/bin/sh", "-c"]).arg(command);
         // Homebrew has python3 but no `python`, which is what gets typed.
         let mut dirs = path(home.as_deref());
+        if let Some(kit) = super::kit() {
+            dirs = format!("{dirs}:{}/bin", kit.display());
+        }
         if !std::env::split_paths(&dirs).any(|d| d.join("python").exists()) {
             if let Some(py) = std::env::split_paths(&dirs).map(|d| d.join("python3")).find(|p| p.exists()) {
                 let bin = tmp.join("bin");

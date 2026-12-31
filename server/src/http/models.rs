@@ -82,14 +82,13 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Js
     let usual = |m: &ours::Offer| usual.as_deref().and_then(|u| u.split_once('/')).is_some_and(|u| u.1 == m.slug);
     open.sort_by_key(|m| !usual(m));
     // A model of several providers comes first by itself, for whichever is
-    // best now, and then once for each of them.
+    // best now, and then once for each of them, told apart by price and speed.
     let mut mine: Vec<Value> = Vec::new();
     for m in &open {
         let ways: Vec<&ours::Ours> = m.open(plan).collect();
-        let from: Vec<&str> = ways.iter().map(|w| w.from.as_str()).collect();
-        mine.push(json!({ "id": format!("{}/{}", ours::NAME, m.slug), "object": "model", "owned_by": ours::NAME, "display_name": m.name, "description": m.description, "context_length": ways.first().and_then(|w| w.context), "default": usual(m), "providers": from }));
+        mine.push(json!({ "id": format!("{}/{}", ours::NAME, m.slug), "object": "model", "owned_by": ours::NAME, "display_name": m.name, "description": m.description, "context_length": ways.first().and_then(|w| w.context), "default": usual(m) }));
         if ways.len() > 1 {
-            mine.extend(ways.iter().map(|w| json!({ "id": format!("{}/{}@{}", ours::NAME, m.slug, w.at), "object": "model", "owned_by": ours::NAME, "display_name": format!("{} via {}", m.name, w.from), "description": m.description, "context_length": w.context, "default": false, "providers": [w.from] })));
+            mine.extend(ways.iter().map(|w| json!({ "id": format!("{}/{}@{}", ours::NAME, m.slug, w.code), "object": "model", "owned_by": ours::NAME, "display_name": format!("{} {}", m.name, about(w)), "description": m.description, "context_length": w.context, "default": false })));
         }
     }
     let bad = |e: anyhow::Error| AppError::Internal(format!("{e:#}"));
@@ -106,6 +105,20 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Js
         "usedPercent": ours::percent(used, limit).floor(), "usedMicros": used, "limited": ours::allowance().on,
     });
     Ok(Json(json!({ "object": "list", "data": mine, "account": account })))
+}
+
+/// `($4 / $20, 0.8s)`: what tells one way to a model from another.
+fn about(w: &ours::Ours) -> String {
+    let usd = |n: i64| {
+        let s = format!("{:.3}", n as f64 / 1e6);
+        format!("${}", s.trim_end_matches('0').trim_end_matches('.'))
+    };
+    let price = w.priced.then(|| format!("{} / {}", usd(w.price_in), usd(w.price_out)));
+    let speed = ours::speed(w.id).map(|s| format!("{:.1}s", s.first_ms as f64 / 1000.0));
+    match [price, speed].into_iter().flatten().collect::<Vec<_>>().join(", ") {
+        s if s.is_empty() => format!("(route {})", &w.code[..2]),
+        s => format!("({s})"),
+    }
 }
 
 #[derive(Deserialize)]

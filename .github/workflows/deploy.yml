@@ -134,7 +134,21 @@ jobs:
         run: bash ops/ai-agent/ssh-setup.sh
       - name: Route the hostname through the tunnel
         id: route
-        run: echo "host=$(bash ops/ai-agent/cloudflare-route.sh)" >> "$GITHUB_OUTPUT"
+        run: |
+          said=$(bash ops/ai-agent/cloudflare-route.sh)
+          echo "host=$(sed -n 1p <<<"$said")" >> "$GITHUB_OUTPUT"
+          echo "previews=$(sed -n 2p <<<"$said")" >> "$GITHUB_OUTPUT"
+      - name: Send the kit new apps run on, when it changed
+        run: |
+          want=$(bash ops/kit.sh --stamp)
+          if [ "$(ssh vm cat /opt/lovecode-kit/stamp 2>/dev/null)" = "$want" ]; then
+            echo "The VM has it already."
+          else
+            bash ops/kit.sh "$PWD/kit"
+            tar -czf kit.tgz -C kit .
+            ls -la kit.tgz
+            scp -q kit.tgz vm:/tmp/lovecode-kit.tgz
+          fi
       - name: Pass the GitHub App credentials to the VM
         if: env.LOVECODE_GITHUB_APP_ID != '' && env.LOVECODE_GITHUB_APP_PRIVATE_KEY != '' && env.GITHUB_CLIENT_SECRET != ''
         run: |
@@ -157,7 +171,7 @@ jobs:
       - name: Install or update on the VM
         run: |
           scp -q lovecode.tgz vm:/tmp/lovecode.tgz
-          ssh vm "$SUDO bash -s -- /tmp/lovecode.tgz https://${{ steps.route.outputs.host }}" < ops/ai-agent/vm-install.sh
+          ssh vm "$SUDO bash -s -- /tmp/lovecode.tgz https://${{ steps.route.outputs.host }} ${{ steps.route.outputs.previews }}" < ops/ai-agent/vm-install.sh
       - name: Measure size, memory and speed on the VM
         continue-on-error: true
         run: ssh vm "$SUDO bash -s" < ops/ai-agent/measure.sh | tee -a "$GITHUB_STEP_SUMMARY"

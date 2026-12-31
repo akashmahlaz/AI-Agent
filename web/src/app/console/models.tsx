@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Dialog, Switch, Tag, useToast } from '@/app/ui-kit'
 import { providersQuery } from '@/lib/queries'
-import { cost, drop, PLAN, post, put, say, when, type ApiStyle, type Brought, type Model, type Models, type Provider } from './api'
+import { cost, drop, PLAN, post, put, say, when, type ApiStyle, type Brought, type Model, type Models, type Provider, type Shelf } from './api'
 import { Actions, Failed, Head, Pages, Skeleton, useRead } from './bits'
 
 /** Addresses people use most; any other one works too. */
@@ -17,6 +17,8 @@ const KNOWN: [name: string, url: string, style: ApiStyle][] = [
   ['Groq', 'https://api.groq.com/openai/v1', 'openai'],
 ]
 const SIZE = 25
+/** Where a model stands in people's list. */
+const SHELF: Record<Shelf, string> = { frontier: 'Frontier', best: 'Best', normal: 'Normal' }
 const STYLE: Record<ApiStyle, string> = { openai: 'OpenAI chat completions', responses: 'OpenAI responses', anthropic: 'Anthropic messages' }
 
 export function ModelsPage() {
@@ -168,6 +170,7 @@ export function ModelsPage() {
                   <thead>
                     <tr>
                       <th>Model</th>
+                      <th>Shown under</th>
                       <th className="num">Per million, in / out</th>
                       <th className="num">This month</th>
                       <th>On</th>
@@ -188,6 +191,18 @@ export function ModelsPage() {
                             </button>
                           )}
                           {tries[m.id] && <small className={tries[m.id]!.ok === false ? 'trysay bad' : 'trysay'}>{tries[m.id]!.say}</small>}
+                        </td>
+                        <td>
+                          {m.group?.place === 0 && (
+                            <select className="inp shelf" aria-label={`Where ${m.name} is shown`} value={m.tier ?? ''} onChange={(e) => void change(() => put(`/platform/models/${m.id}/tier`, { tier: e.target.value || null }), `${m.group!.name} moved`)}>
+                              <option value="">Automatic{m.shelf && !m.tier ? ` (${SHELF[m.shelf]})` : ''}</option>
+                              {Object.entries(SHELF).map(([k, v]) => (
+                                <option key={k} value={k}>
+                                  {v}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                         </td>
                         <td className="num">
                           {m.priceIn == null ? <span className="muted">Not known</span> : `$${m.priceIn} / $${m.priceOut}`}

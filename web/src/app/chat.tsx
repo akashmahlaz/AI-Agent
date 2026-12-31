@@ -12,6 +12,7 @@ import { baseModel, conversationsQuery, githubQuery, githubReposQuery, meQuery, 
 import { agentRef, applyParts, contextLines, cancelRun, createRun, emptyStream, followRun, respondRun, uploadFile, type StreamState } from '@/lib/stream'
 import { api, post } from '@/lib/api'
 import { reasoningFor, type ReasoningLevel } from '@/lib/reasoning'
+import { Clock } from '@/components/icons'
 import { AskContext } from './ask'
 import { Composer, type Attachment } from './composer'
 import { EmptyState } from './empty-state'
@@ -73,7 +74,7 @@ export interface ChatProps {
 interface TeamView {
   state: string
   /** The run going on now, and how far its reply is already saved as messages. */
-  run?: { id: string; status: string; startedAt: string; savedSeq: number; savedAt: string | null } | null
+  run?: { id: string; status: string; startedAt: string; waiting: string | null; savedSeq: number; savedAt: string | null } | null
   question: { id: string; runId: string; agent: string | null; question: string; options: string[]; context: unknown } | null
 }
 
@@ -252,7 +253,8 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
   const going = teamQ.data?.run ?? null
   const seen = going ? ended.current.get(going.id) : undefined
   // Going on by itself, and not one this page saw end a moment ago.
-  const joining = !follow && going && seen !== true ? going : null
+  const joining = !follow && going && !going.waiting && seen !== true ? going : null
+  const inLine = !stream && !pending ? going?.waiting : null
   const teamAt = teamQ.dataUpdatedAt
   useEffect(() => {
     if (!joining || (typeof seen === 'number' && Date.now() < seen)) return
@@ -535,6 +537,7 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
             />
             </AskContext>
             <div className="after">
+              {inLine && <p className="in-line" role="status"><Clock s={14} />{inLine}</p>}
               {conversationId && <RunStateCard conversationId={conversationId} busy={busy} wait={stream?.wait} onRun={setActiveRun} />}
               {afterThread}
             </div>

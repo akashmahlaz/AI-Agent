@@ -521,7 +521,7 @@ async fn ensure_history(root: &Path) {
         return;
     }
     let script = "git init -q && mkdir -p .git/info \
-        && printf 'node_modules/\\n.lovecode/designs/*/versions/\\n' >> .git/info/exclude \
+        && printf 'node_modules\\n.lovecode/designs/*/versions/\\n' >> .git/info/exclude \
         && git config gc.auto 0 && git config user.name 'Lovecode Agent' && git config user.email 'lovecode-agent@users.noreply.github.com' \
         && git -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q --allow-empty -m 'Start'";
     let mut cmd = sandbox::shell(script, root, root);

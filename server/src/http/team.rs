@@ -619,7 +619,7 @@ pub(crate) async fn team_view(state: &AppState, conversation: Uuid) -> AppResult
     // The run going on now, and how far its reply is saved as messages: a
     // page opened mid-run shows the messages and follows the run from there.
     let live = sqlx::query(
-        "select r.id, r.status, coalesce(r.started_at, r.created_at) as since, s.sequence, s.created_at as saved_at
+        "select r.id, r.status, r.wait_reason, coalesce(r.started_at, r.created_at) as since, s.sequence, s.created_at as saved_at
            from runs r
            left join lateral (select sequence, created_at from run_events
                                where run_id = r.id and event_type = 'step-saved' order by sequence desc limit 1) s on true
@@ -632,6 +632,8 @@ pub(crate) async fn team_view(state: &AppState, conversation: Uuid) -> AppResult
     let live = match live {
         Some(l) => json!({
             "id": l.try_get::<Uuid, _>("id")?, "status": l.try_get::<String, _>("status")?,
+            // Why it stands in line, while it does.
+            "waiting": l.try_get::<Option<String>, _>("wait_reason")?,
             "startedAt": l.try_get::<chrono::DateTime<chrono::Utc>, _>("since")?,
             "savedSeq": l.try_get::<Option<i64>, _>("sequence")?.unwrap_or(0),
             "savedAt": l.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("saved_at")?,
