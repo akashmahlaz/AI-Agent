@@ -23,17 +23,20 @@ const INTERRUPTED: i32 = 130;
 /// models the plan has.
 async fn thinker(config: &Config) -> Result<Mind> {
     let effort = config.effort;
+    let Some(key) = config.cloud_token() else {
+        bail!("Sign in first: love login. In CI, set LOVECODE_TOKEN to an API key from lovecode's settings.");
+    };
+    let base = format!("{}/v1", config.cloud());
+    let account = providers::account(&key, &base).await;
+    if matches!(account, Err(Fault::Wrong)) {
+        bail!("lovecode didn't take the sign-in. Run love login, or make a new API key in lovecode's settings.");
+    }
     if let Some(c) = config.first() {
         return config.mind(&c, effort).with_context(|| format!("The key for {} is gone. Start love and use /connect.", plain(&c.name)));
     }
-    let Some(key) = config.cloud_token() else {
-        bail!("Nobody to think with yet. Run love login, or set LOVECODE_TOKEN to an API key from lovecode's settings.");
-    };
-    let base = format!("{}/v1", config.cloud());
-    let models = match providers::account(&key, &base).await {
+    let models = match account {
         Ok((m, _)) => m,
-        Err(Fault::Wrong) => bail!("lovecode didn't take the sign-in. Run love login, or make a new API key in lovecode's settings."),
-        Err(Fault::Empty) => bail!("Your lovecode plan has no models yet."),
+        Err(Fault::Wrong | Fault::Empty) => bail!("Your lovecode plan has no models yet."),
         Err(Fault::Quiet(why)) => bail!("lovecode: {why}"),
     };
     let best = providers::best(&models).context("Your lovecode plan has no models yet.")?;

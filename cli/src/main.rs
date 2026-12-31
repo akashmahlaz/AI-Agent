@@ -50,7 +50,7 @@ love \"what to do\"   open it and begin
 love -c             go on with the last chat here
 love -p \"what to do\" do it with no window and print the answer, for scripts and CI
                     (- reads the task from a pipe, --yes allows everything)
-love login          sign in to lovecode: your plan's models, and your cloud tasks
+love login          sign in to lovecode, which love needs; a free account is enough
 love update         get the newest one now; it also does so by itself, once a day
 
 / shows every command, @ points at a file, !command runs it yourself.
@@ -170,7 +170,7 @@ fn run(config: Config, start: Start) -> Result<()> {
 
     let mut app = App::new(term::Term::new(terminal::size()?), root.clone(), wire.clone(), handle.clone(), config);
     app.only_login = start.login;
-    app.begins = start.go_on || start.first.is_some();
+    app.goes_on = start.go_on;
     app.hello();
     app.draw()?;
 
@@ -197,12 +197,9 @@ fn run(config: Config, start: Start) -> Result<()> {
             }
         });
         std::thread::spawn(move || surroundings(&root, &tell));
-        if start.go_on {
-            app.go_on();
-        }
         if let Some(text) = start.first {
             app.input.set(text);
-            if app.config.first().is_some() {
+            if app.welcome.is_none() {
                 app.begin();
             }
         }

@@ -425,7 +425,7 @@ impl App {
     pub fn think(&self) {
         let (config, effort, wire) = (self.config.clone(), self.effort, self.wire.clone());
         // The Keychain is asked through a program, which takes a moment.
-        self.runtime.spawn_blocking(move || wire.think(config.first().and_then(|c| config.mind(&c, effort))));
+        self.runtime.spawn_blocking(move || wire.think(config.first().filter(|_| config.signed_in()).and_then(|c| config.mind(&c, effort))));
     }
 
     /* ---------- models ---------- */
@@ -519,7 +519,7 @@ impl App {
         });
     }
 
-    fn sign_in(&mut self, code: String) {
+    pub fn sign_in(&mut self, code: String) {
         self.stop_waiting();
         self.trying = Trying { title: "Sign in to lovecode".into(), what: "Signing in…".into(), ..Trying::default() };
         let (config, pass, n, tell) = (self.config.clone(), self.pass.clone(), self.n, self.wire.tell.clone());
@@ -561,15 +561,6 @@ impl App {
         self.over |= self.only_login;
     }
 
-    /// Their own key is how they go on.
-    pub fn stay(&mut self) {
-        match Config::change(|c| c.own = true) {
-            Ok(c) => self.config = c,
-            Err(e) => self.wrong(&format!("I couldn't save it: {e:#}")),
-        }
-        self.greeted();
-    }
-
     /// Asks lovecode for the plan and its models, off to the side.
     pub fn ask_account(&self) {
         if !self.config.signed_in() {
@@ -596,7 +587,13 @@ impl App {
         let (all, account) = match r {
             Ok(r) => r,
             // Away for a moment: only who asked wants to know.
-            Err(Fault::Wrong) if asked || cloud.is_some() => return self.space_say("Your sign-in to lovecode has ended. /login brings it back."),
+            Err(Fault::Wrong) if config::var("LOVECODE_TOKEN").is_some() => return self.sign_in_first(Some("lovecode doesn't take the LOVECODE_TOKEN in your shell. Take it out, then sign in.")),
+            Err(Fault::Wrong) => {
+                if let Ok(c) = config::signed(None) {
+                    self.config = c;
+                }
+                return self.sign_in_first(Some("Your sign-in to lovecode has ended."));
+            }
             Err(Fault::Quiet(why)) if asked => return self.space_say(&format!("lovecode: {why}")),
             Err(_) => return,
         };

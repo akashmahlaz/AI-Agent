@@ -41,6 +41,10 @@ fn cloud(status: &'static str, reply: &'static str) -> String {
 /// Runs love in an empty project, with a home of its own in cargo's folder
 /// for tests.
 fn love(home: &str, cloud: &str, args: &[&str]) -> Output {
+    love_as("a token", home, cloud, args)
+}
+
+fn love_as(token: &str, home: &str, cloud: &str, args: &[&str]) -> Output {
     let home = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(home);
     let project = home.join("project");
     std::fs::create_dir_all(&project).unwrap();
@@ -51,7 +55,7 @@ fn love(home: &str, cloud: &str, args: &[&str]) -> Output {
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("HOME", &home)
         .env("LOVECODE_URL", cloud)
-        .env("LOVECODE_TOKEN", "a token")
+        .env("LOVECODE_TOKEN", token)
         .stdin(Stdio::null())
         .output()
         .unwrap()
@@ -71,4 +75,18 @@ fn what_went_wrong_is_no_answer() {
     assert!(!refused.stderr.is_empty());
     let empty = love("script-empty", "http://127.0.0.1:9", &["-p"]);
     assert_eq!((empty.status.code(), empty.stdout.len()), (Some(1), 0));
+}
+
+#[test]
+fn a_key_of_your_own_is_no_account() {
+    let at = cloud("200 OK", "All done.");
+    let settings = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("script-own-key/.config/lovecode");
+    std::fs::create_dir_all(&settings).unwrap();
+    let own = format!(r#"{{"have":{{"own":{{"base":"{at}","model":"m","name":"M"}}}},"usual":{{"provider":"own","model":"m","name":"M"}},"own":true}}"#);
+    std::fs::write(settings.join("config.json"), own).unwrap();
+    let out = love_as("", "script-own-key", &at, &["-p", "say so"]);
+    assert_eq!((out.status.code(), out.stdout.len()), (Some(1), 0));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("love login"));
+    let signed = love("script-own-key", &at, &["-p", "say so"]);
+    assert_eq!(signed.status.code(), Some(0), "{}", String::from_utf8_lossy(&signed.stderr));
 }

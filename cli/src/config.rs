@@ -91,8 +91,6 @@ pub struct Config {
     /// Who new tasks start with.
     pub usual: Choice,
     pub effort: Effort,
-    /// The person chose to think with their own key and not to sign in.
-    pub own: bool,
     /// The key of this computer for lovecode, where there is no Keychain.
     pub cloud_key: String,
     /// Who is signed in to lovecode. Empty: nobody.
@@ -257,7 +255,6 @@ pub fn connected(p: &Provider, key: &str, shell: Option<&str>, base: &str, anthr
     let have = Have { key: rest, tail, since: crate::today(), model: model.model.clone(), name: model.name.clone(), models, base: base.to_owned(), anthropic };
     Config::change(|c| {
         c.have.insert(p.id.to_owned(), have);
-        c.own |= p.id != providers::CLOUD;
         c.usual = model.clone();
     })
 }
@@ -270,8 +267,6 @@ pub fn signed(key: Option<(&str, &str)>) -> Result<Config> {
     }
     Config::change(|c| {
         (c.cloud_key, c.cloud_user) = key.map(|(k, who)| (if safe { String::new() } else { k.to_owned() }, who.to_owned())).unwrap_or_default();
-        // Who signs out is asked again how to go on.
-        c.own = false;
         if key.is_none() {
             c.have.remove(providers::CLOUD);
         }

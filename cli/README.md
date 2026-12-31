@@ -19,11 +19,12 @@ From source: `cargo install --path cli --locked`.
 
 To release: raise `version` in `Cargo.toml` and push to main.
 
-The first start asks you to sign in to lovecode, which brings the models of your
-plan with no key to paste. Over SSH, sign in from another device. Or go on
-without an account: paste a key, sign in to OpenRouter in your browser, use a
-key that is already in your shell, or pick a model that runs on this computer
-with Ollama or LM Studio. `/connect` adds more later, and takes one out again.
+love needs a lovecode account, and a free one is enough. The first start asks
+you to sign in, which brings the models of your plan with no key to paste. Over
+SSH, sign in from another device. Once you are in, `/connect` adds a key of your
+own, OpenRouter through your browser, a key that is already in your shell, or a
+model that runs on this computer with Ollama or LM Studio, and takes one out
+again.
 
 While a lovecode model thinks, the line at the bottom shows your plan and how
 much of what it includes is used; `/usage` shows more. The terminal and the web

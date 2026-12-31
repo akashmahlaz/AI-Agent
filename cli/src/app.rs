@@ -121,8 +121,8 @@ pub struct App {
     pub welcome: Option<Instant>,
     /// love was only opened to sign in.
     pub only_login: bool,
-    /// It was opened with work to do, so nothing is asked first.
-    pub begins: bool,
+    /// Asked to go on with the last chat: done once they are signed in.
+    pub goes_on: bool,
     /// The lovecode plan, as last heard.
     pub account: Option<Account>,
     /// How much was used when it was last said that it runs out.
@@ -180,7 +180,7 @@ impl App {
             last: String::new(),
             welcome: None,
             only_login: false,
-            begins: false,
+            goes_on: false,
             account: None,
             warned: 0,
             asks_usage: false,
@@ -916,6 +916,15 @@ impl App {
         if !self.trying.what.is_empty() {
             return;
         }
+        // Before signing in only lovecode's own key opens the door.
+        if !one && self.welcome.is_some() && !self.config.signed_in() {
+            if crate::cloud::is_key(t.trim()) {
+                self.sign_in(t.trim().to_owned());
+            } else {
+                self.fault = Some("Sign in to lovecode first. After that, /connect takes a key of your own.".into());
+            }
+            return;
+        }
         // A key on the first screen says whose it is.
         if !one && self.pick.as_ref().is_some_and(|p| p.kind == Kind::Welcome) {
             match crate::providers::whose(t.trim()) {
@@ -973,12 +982,13 @@ impl App {
                 KeyCode::Up | KeyCode::Down => self.arrow(k.code == KeyCode::Down),
                 KeyCode::Char('k' | 'j') if !ctrl && !alt => self.arrow(k.code == KeyCode::Char('j')),
                 KeyCode::Enter => self.choose(false),
-                KeyCode::Esc => self.greeted(),
+                KeyCode::Esc if self.config.signed_in() => self.greeted(),
                 KeyCode::Char(c @ '1'..='3') if !ctrl && !alt => {
-                    if let Some(p) = &mut self.pick {
-                        p.at = c as usize - '1' as usize;
+                    let n = c as usize - '1' as usize;
+                    if let Some(p) = self.pick.as_mut().filter(|p| n < p.all.len()) {
+                        p.at = n;
+                        self.choose(false);
                     }
-                    self.choose(false);
                 }
                 _ => {}
             }
@@ -1268,7 +1278,6 @@ impl App {
             Kind::Welcome => match item.id.as_str() {
                 "browser" => self.pick_provider(crate::providers::CLOUD),
                 "code" => self.login_by(true),
-                "stay" => self.stay(),
                 _ => self.connect(),
             },
             Kind::Chat => {
@@ -1359,20 +1368,21 @@ impl App {
                 self.ask_account();
             }
             "login" => self.login(),
-            "logout" => {
-                let said = match crate::config::signed(None) {
-                    Ok(c) => {
-                        self.config = c;
-                        self.account = None;
-                        self.models.retain(|m| m.provider != crate::providers::CLOUD);
-                        self.think();
-                        "Signed out of lovecode on this computer."
-                    }
-                    Err(_) => "I couldn't change love's settings file.",
-                };
-                self.space();
-                self.say(said);
-            }
+            "logout" => match crate::config::signed(None) {
+                Ok(c) => {
+                    self.config = c;
+                    self.account = None;
+                    self.models.retain(|m| m.provider != crate::providers::CLOUD);
+                    self.think();
+                    self.space();
+                    self.say("Signed out of lovecode on this computer.");
+                    self.sign_in_first(None);
+                }
+                Err(_) => {
+                    self.space();
+                    self.say("I couldn't change love's settings file.");
+                }
+            },
             "help" => {
                 self.space();
                 for l in crate::HELP.lines() {
@@ -1438,15 +1448,28 @@ impl App {
         }
     }
 
-    /// Who isn't signed in is asked how to begin, until they say that their
-    /// own key is how.
+    /// love is for who has a lovecode account: nobody else gets past the first
+    /// screen, with a key of their own or without.
     pub fn hello(&mut self) {
-        let asks = self.config.first().is_none() || !(self.config.signed_in() || self.config.own || self.begins);
-        if asks && !self.only_login {
+        if (self.config.first().is_none() || !self.config.signed_in()) && !self.only_login {
             self.welcome = Some(Instant::now());
             return self.greet();
         }
         self.head();
+        if std::mem::take(&mut self.goes_on) {
+            self.go_on();
+        }
+    }
+
+    /// Back to the first screen: they signed out, or lovecode ended it.
+    pub fn sign_in_first(&mut self, why: Option<&str>) {
+        if self.working.is_some() {
+            self.wire.stop(true);
+        }
+        self.wire.job(Job::Fresh);
+        self.welcome = Some(Instant::now());
+        self.greet();
+        self.fault = why.map(str::to_owned);
     }
 
     /// The choices of the first screen.
@@ -1455,21 +1478,14 @@ impl App {
         let first = if self.config.signed_in() {
             item("browser", "Go on with your lovecode account", format!("Signed in as {}.", text::plain(&self.config.cloud_user)))
         } else {
-            item("browser", "Sign in with lovecode", "Opens your browser. Your plan's models, with no key to bring.".into())
+            item("browser", "Sign in with lovecode", "Opens your browser. New here? Make a free account there.".into())
         };
-        let own = match self.config.first() {
-            Some(c) => item("stay", &format!("Go on with {}", text::plain(&c.name)), "With what you connected yourself. love won't ask again.".into()),
-            None => item("own", "Bring your own key, or a local model", "Claude, GPT, OpenRouter, Ollama and more. No account needed.".into()),
-        };
-        let mut pick = Pick::new(
-            Kind::Welcome,
-            "",
-            vec![
-                first,
-                item("code", "Sign in from another device", "For a server or SSH: open a link anywhere, paste the code here.".into()),
-                own,
-            ],
-        );
+        let mut ways = vec![first, item("code", "Sign in from another device", "For a server or SSH: open a link anywhere, paste the code here.".into())];
+        // Signed in, on a plan that has no model yet.
+        if self.config.signed_in() {
+            ways.push(item("own", "Bring your own key, or a local model", "Claude, GPT, OpenRouter, Ollama and more, with your account.".into()));
+        }
+        let mut pick = Pick::new(Kind::Welcome, "", ways);
         // Over SSH no browser opens here.
         pick.at = usize::from(!self.config.signed_in() && !crate::providers::has_browser());
         (self.prompt, self.fault, self.pick) = (None, None, Some(pick));
@@ -1480,6 +1496,9 @@ impl App {
         if self.welcome.take().is_some() {
             (self.pick, self.prompt, self.fault) = (None, None, None);
             self.head();
+            if std::mem::take(&mut self.goes_on) {
+                self.go_on();
+            }
         }
     }
 

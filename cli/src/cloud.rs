@@ -290,11 +290,16 @@ pub fn page(config: &Config, pass: &Pass, port: Option<u16>) -> String {
     u.into()
 }
 
+/// An API key from lovecode's settings, by how it begins.
+pub fn is_key(t: &str) -> bool {
+    t.starts_with("lcp_") || t.starts_with("lcsa_")
+}
+
 /// Changes what came back for a key of this computer's own: a code from the
 /// page, or an API key that was pasted. Gives the key and whose it is.
 pub async fn sign_in(config: &Config, pass: &Pass, code: &str) -> Result<(String, String)> {
     let code = code.trim();
-    let key = if code.starts_with("lcp_") || code.starts_with("lcsa_") {
+    let key = if is_key(code) {
         code.to_owned()
     } else {
         let r = client()?
