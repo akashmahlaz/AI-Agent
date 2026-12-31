@@ -8,9 +8,9 @@ name: Web
 on:
   push:
     branches: [main]
-    paths-ignore: [cli/**, Android/**, docs/**, "*.md", .github/workflows/love.yml]
+    paths-ignore: [cli/**, editor/**, Android/**, docs/**, "*.md", .github/workflows/love.yml]
   pull_request:
-    paths-ignore: [cli/**, Android/**, docs/**, "*.md", .github/workflows/love.yml]
+    paths-ignore: [cli/**, editor/**, Android/**, docs/**, "*.md", .github/workflows/love.yml]
   workflow_dispatch:
 
 permissions:

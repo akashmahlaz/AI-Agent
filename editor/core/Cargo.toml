@@ -1,0 +1,60 @@
+[package]
+name = "lovecode-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "The engine under lovecode for Mac: files, text, search, git and the agent."
+
+[lib]
+name = "lovecore"
+crate-type = ["staticlib", "lib"]
+
+# Writes the Swift side of the bridge: cargo run --features uniffi/cli --bin uniffi-bindgen-swift
+[[bin]]
+name = "uniffi-bindgen-swift"
+path = "uniffi-bindgen-swift.rs"
+required-features = ["uniffi/cli"]
+
+[dependencies]
+uniffi = "0.33"
+ropey = "1.6"
+# What the agent from cli/ and server/ needs, with the same versions and features.
+anyhow = "1.0.100"
+async-stream = "0.3.6"
+base64 = "0.22.1"
+bytes = "1.7.2"
+crossterm = "0.29.0"
+dashmap = "6.1.0"
+futures = "0.3.31"
+ignore = "0.4.23"
+libc = "0.2"
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+sha2 = "0.11.3"
+similar = "2.6.0"
+tokio = { version = "1.48.0", features = ["macros", "rt", "process", "io-util", "sync", "time", "fs", "net", "signal"] }
+tracing = "0.1.41"
+unicode-width = "0.2.3"
+url = "2.5.4"
+uuid = { version = "1.19.0", features = ["serde", "v4", "v7"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+opt-level = "s"
+# Unwind, so a fault in the engine reaches Swift as an error and the window stays.
+panic = "unwind"
+
+[profile.release.package.regex-automata]
+opt-level = 3
+[profile.release.package.memchr]
+opt-level = 3
+[profile.release.package.aho-corasick]
+opt-level = 3
+[profile.release.package.ropey]
+opt-level = 3

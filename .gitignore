@@ -40,3 +40,10 @@ DEPLOY.md
 /*-RESEARCH.md
 /PLANS-SIMULATION.md
 *.context
+
+# lovecode for Mac
+editor/core/target/
+editor/mac/.build/
+editor/mac/build/
+editor/build/
+editor/mac/Sources/Lovecore/lovecore.swift
