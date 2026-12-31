@@ -408,7 +408,7 @@ export function RunStateCard({ conversationId, busy, wait, onRun }: { conversati
                 {errLine}
                 {retryButtons(false)}
                 <span className={s.sp} />
-                <Lnk to="/integrations" search={{ open: 'models' }}>
+                <Lnk to="/settings" search={{ section: 'providers' }}>
                   {card.cause === 'credit' ? 'Choose another model' : 'Check provider settings'}
                 </Lnk>
               </>

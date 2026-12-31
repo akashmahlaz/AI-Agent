@@ -6,6 +6,6 @@ import { SecurityPage } from '@/app/admin/security/security-page'
 // devices, two-step sign-in, the encryption key and security alerts.
 // ?state=loading|fresh|error previews the page's other states.
 export const Route = createFileRoute('/_app/admin/security')({
-  head: () => ({ meta: [{ title: `Security · Settings · ${NAME}` }] }),
+  head: () => ({ meta: [{ title: `Security · Admin console · ${NAME}` }] }),
   component: SecurityPage,
 })

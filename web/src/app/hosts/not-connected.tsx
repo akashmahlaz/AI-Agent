@@ -7,7 +7,7 @@ export function NotConnected({ name, why }: { name: string; why: string }) {
       <h1 style={{ fontSize: 22, fontWeight: 500 }}>{name} isn’t connected</h1>
       <p>{why}</p>
       <Link to="/integrations" search={{ open: 'hosting' }} style={{ textDecoration: 'underline' }}>
-        Open Hosting in Settings
+        Open Integrations
       </Link>
     </main>
   )

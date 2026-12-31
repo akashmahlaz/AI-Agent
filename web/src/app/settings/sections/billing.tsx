@@ -1,5 +1,5 @@
-// Billing of a personal workspace: the plan and its payment, billing details
-// and invoices. A team's are under Workspace.
+// Billing: the plan, its payment, billing details and invoices, for one
+// person and for who runs a team.
 import { useEffect, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
@@ -10,6 +10,7 @@ import { cx, emailOk, Sec, useStore } from '../store'
 import { errText, payInvoice } from '@/app/pay/api'
 import { printInvoice } from '@/app/pay/invoice'
 import { Payment } from '@/app/pay/payment'
+import { PlanCard } from './plan'
 
 type Details = { contacts: string[]; legalName: string | null; country: string | null; taxId: string | null; poNumber: string | null; owner: string | null }
 
@@ -135,9 +136,10 @@ export function Billing() {
 
   return (
     <Sec id="billing" desc="You pay us for the agent and the private workspaces it works in. Your own model keys are billed by their providers.">
-      <div className={cx(s.blk, 'kit')} style={{ background: 'none' }}>
-        <h2>Plan and payment</h2>
-        {store.wsId && <Payment ws={store.wsId} team={false} owner={store.current?.role === 'owner'} members={1} toast={store.toast} />}
+      <PlanCard canChange={store.current?.role === 'owner'} />
+      <div className={cx(s.blk, 'kit')} style={{ background: 'none' }} id="payment">
+        <h2>Payment</h2>
+        {store.wsId && <Payment ws={store.wsId} team={store.team} owner={store.current?.role === 'owner'} members={store.billed} toast={store.toast} />}
       </div>
       <div className={s.blk}>
         <h2>Billing details</h2>

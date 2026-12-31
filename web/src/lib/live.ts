@@ -109,6 +109,16 @@ export function reconnect(ws: string) {
   void run(ws, next)
 }
 
+// A browser may keep a page it left, stream and all, to go back to it. Over
+// HTTP/1.1 six such streams stop every later page from loading, so a page
+// lets go of its stream as it leaves and takes it up again if it returns.
+if (typeof window !== 'undefined') {
+  addEventListener('pagehide', () => channels.forEach((ch) => ch.ctrl.abort()))
+  addEventListener('pageshow', (e) => {
+    if (e.persisted) for (const ws of [...channels.keys()]) reconnect(ws)
+  })
+}
+
 /** The sidebar badge: what waits on the person in the workspace. */
 export const inboxCountQuery = (ws: string) => ({
   queryKey: ['inbox', ws, 'count'] as const,

@@ -1,5 +1,4 @@
 /* The console: lovecode's own admin pages. Controls come from ui-kit/kit.css. */
-.cs .set-nav .ct { margin-left: auto; }
 .cs-sk { height: 14px; display: block; }
 .cs .wrap { display: flex; flex-direction: column; gap: 22px; }
 .cs .wrap .phead { margin-bottom: 4px; }

@@ -96,7 +96,7 @@ export function StepModels(p: Props) {
             <Lock />
             <span>
               Stored encrypted and never shown again. Our servers use it for the team's model calls; it never enters a task's workspace. Remove it any time in{' '}
-              <Link className="ulink" to="/integrations" search={{ open: 'models' }}>
+              <Link className="ulink" to="/settings" search={{ section: 'providers' }}>
                 Settings
               </Link>
               .

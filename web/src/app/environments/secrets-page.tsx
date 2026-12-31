@@ -41,7 +41,7 @@ export function SecretsPage() {
     <SetupFrame
       page="secrets"
       className="pg-environments"
-      top={<SetupTop title="Settings" sub={`${wsNow?.name ?? ""} · Shared secrets`} />}
+      top={<SetupTop title="Shared secrets" sub={`${wsNow?.name ?? ""} · Setup`} />}
     >
       <div className="shead">
         <h1>Shared secrets</h1>

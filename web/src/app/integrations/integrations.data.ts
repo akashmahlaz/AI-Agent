@@ -121,7 +121,7 @@ export const INT: Integration[] = [
 
 export type FilterId = 'all' | 'connected' | Cat
 export const FILTS: [FilterId, string][] = [
-  ['all', 'All'], ['connected', 'Connected'], ['chat', 'Chat'], ['issues', 'Issues'], ['mon', 'Monitoring'], ['id', 'Identity'], ['other', 'Other'],
+  ['all', 'All'], ['connected', 'Connected'], ['host', 'Hosting'], ['code', 'Code'], ['chat', 'Chat'], ['issues', 'Issues'], ['mon', 'Monitoring'], ['id', 'Identity'], ['other', 'Other'],
 ]
 export const matches = (x: Integration, f: FilterId) => f === 'all' || (f === 'connected' ? x.st === 'on' || x.st === 'attn' : x.cat === f)
 

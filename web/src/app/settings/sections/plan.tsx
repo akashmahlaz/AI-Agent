@@ -1,9 +1,10 @@
 // The plan: what it includes, and the others to compare it with. It is bought
-// and cancelled under Billing.
+// and cancelled under it, in Payment.
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { Check } from '../icons'
 import { PLAN_RANK, PLANS, type PlanName } from '../settings.data'
+import { reducedMotion } from '@/app/ui-kit/cx'
 import s from '../settings.module.css'
 import { cx, money, n0, plural, useStore } from '../store'
 
@@ -125,8 +126,12 @@ export function PlanCard({ canChange }: { canChange: boolean }) {
             >
               Cancel
             </button>
-            <button type="button" className={cx(s.btn, s.pri)} disabled={!canApply} onClick={() => void (pick === 'Team' ? navigate({ to: '/workspace/new' }) : navigate({ to: '/settings', search: { section: 'billing' } }))}>
-              {pick === 'Team' ? 'Create a team' : pick === 'Free' ? 'Go to billing to cancel' : 'Continue'}
+            <button type="button" className={cx(s.btn, s.pri)} disabled={!canApply} onClick={() => {
+                if (pick === 'Team') return void navigate({ to: '/workspace/new' })
+                setPicker(false)
+                ;(document.getElementById('choose-plan') ?? document.getElementById('payment'))?.scrollIntoView({ behavior: reducedMotion() ? 'instant' : 'smooth', block: 'center' })
+              }}>
+              {pick === 'Team' ? 'Create a team' : pick === 'Free' ? 'Cancel under Payment' : 'Continue'}
             </button>
           </div>
         </div>

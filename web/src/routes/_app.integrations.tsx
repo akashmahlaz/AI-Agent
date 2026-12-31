@@ -1,15 +1,19 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { NAME } from "@/lib/brand";
-import { IntegrationsPage, type ConnectionsView } from "@/app/integrations/integrations-page";
+import { IntegrationsPage } from "@/app/integrations/integrations-page";
 
-const NAMES: Record<ConnectionsView, string> = { models: "AI models", github: "Code", hosting: "Hosting" };
+type Open = "models" | "github" | "hosting";
 
-// /integrations: the tools the workspace is connected to. ?open=models|github|hosting
-// opens its AI models, code and hosts, each a page of Settings.
+// /integrations: the team's tools, reached only through the gate. ?open=hosting
+// shows only the hosts; models and github are old links to pages of Settings.
 export const Route = createFileRoute("/_app/integrations")({
-  validateSearch: (search: Record<string, unknown>): { open?: ConnectionsView } => ({
-    open: typeof search.open === "string" && search.open in NAMES ? (search.open as ConnectionsView) : undefined,
+  validateSearch: (search: Record<string, unknown>): { open?: Open } => ({
+    open: ["models", "github", "hosting"].includes(search.open as Open) ? (search.open as Open) : undefined,
   }),
-  head: ({ match }) => ({ meta: [{ title: `${NAMES[(match.search as { open?: ConnectionsView }).open!] ?? "Tools"} · Settings · ${NAME}` }] }),
-  component: () => <IntegrationsPage view={Route.useSearch().open} />,
+  beforeLoad: ({ search }) => {
+    if (search.open === "models" || search.open === "github")
+      throw redirect({ to: "/settings", search: { section: search.open === "models" ? "providers" : "github" }, replace: true });
+  },
+  head: () => ({ meta: [{ title: `Integrations · ${NAME}` }] }),
+  component: () => <IntegrationsPage hosting={Route.useSearch().open === "hosting"} />,
 });

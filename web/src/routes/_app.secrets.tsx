@@ -4,6 +4,6 @@ import { SecretsPage } from "@/app/environments/secrets-page";
 
 // /secrets: the workspace's shared, write-only secrets.
 export const Route = createFileRoute("/_app/secrets")({
-  head: () => ({ meta: [{ title: `Shared secrets · Settings · ${NAME}` }] }),
+  head: () => ({ meta: [{ title: `Shared secrets · ${NAME}` }] }),
   component: SecretsPage,
 });

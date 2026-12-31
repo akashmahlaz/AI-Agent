@@ -368,7 +368,7 @@ export function ProvidersPage() {
 
       <div className="phead">
         <div className="tx">
-          <h1>Company model keys</h1>
+          <h1>Model providers</h1>
           <p>
             Keys the company adds once. Groups use them without ever seeing them, each key has its own budget, and when a provider fails, running tasks move on instead of stopping.
           </p>

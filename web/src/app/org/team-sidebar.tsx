@@ -70,6 +70,8 @@ export function WorkspaceSwitcher({
   const close = () => setOpen(false)
   const teams = list.filter((w) => w.kind === 'team')
   const personal = list.find((w) => w.kind === 'personal')
+  // Owners and admins only, as the menu says.
+  const admin = ws?.role === 'owner' || ws?.role === 'admin'
   const choose = (w: Ws) => {
     close()
     if (w.id === ws?.id) return
@@ -141,9 +143,20 @@ export function WorkspaceSwitcher({
             </svg>
             Create a workspace
           </Link>
+          {admin && (
+            <Link className="opt" role="menuitem" to={route('/admin')} onClick={close}>
+              <svg className="ic" {...svg(1.5)}>
+                <path d="M8 1.8l5 2v4c0 3.2-2.2 5.4-5 6.4-2.8-1-5-3.2-5-6.4v-4z" />
+                <path d="M5.8 8l1.6 1.6 3-3.2" />
+              </svg>
+              <span className="ol">
+                Admin console<small>Owners and admins</small>
+              </span>
+            </Link>
+          )}
           <Link className="opt" role="menuitem" to="/settings" onClick={close}>
             <Ic.Gear className="ic" />
-            Settings
+            Your settings
           </Link>
           <hr />
           <Link className="opt home" role="menuitem" to="/" onClick={close}>
@@ -216,6 +229,13 @@ export function ProjectsNav() {
           <rect x="9" y="9.5" width="5" height="5" rx="1.4" />
         </svg>
         <span>Projects</span>
+        <span />
+      </Link>
+      <Link className="nv" to="/integrations" activeProps={{ className: 'on', 'aria-current': 'page' }}>
+        <svg {...svg(1.5)}>
+          <path d="M6 2v3M10 2v3M4.5 5h7v3a3.5 3.5 0 01-7 0zM8 11.5V14" />
+        </svg>
+        <span>Integrations</span>
         <span />
       </Link>
     </nav>

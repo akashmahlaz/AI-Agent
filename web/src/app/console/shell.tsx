@@ -1,12 +1,12 @@
 import '@/app/ui-kit/kit.css'
-import '@/app/settings/nav.css'
+import '@/app/admin/admin.css'
 import './console.css'
 // The console: running lovecode itself. People, plans, coupons, payments,
 // lovecode's own models and the support queue. The server decides who may see
 // it (users.role); this shell only keeps everyone else off an empty page.
 import { Link, Outlet, useLocation } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { meQuery } from '@/lib/queries'
 import { useSidebar } from '@/lib/sidebar'
 import { Svg } from '@/app/settings/icons'
@@ -26,11 +26,14 @@ export function ConsoleShell() {
   const pathname = useLocation().pathname.replace(/\/+$/, '')
   const sidebar = useSidebar()
   const me = useQuery(meQuery)
-  const [shown, setShown] = useState(false)
+  const bar = useRef<HTMLElement>(null)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   const here = PAGES.find((p) => p[0] === pathname) ?? PAGES[0]!
   useEffect(() => {
-    setShown(false)
+    // On a phone the tabs scroll sideways: keep the open one in view.
+    const b = bar.current
+    const a = b?.querySelector<HTMLElement>('[aria-current=page]')
+    if (b && a) b.scrollLeft = a.offsetLeft - (b.clientWidth - a.offsetWidth) / 2
     scroller?.scrollTo({ top: 0, behavior: 'instant' })
   }, [pathname, scroller])
   const admin = me.data?.role === 'admin'
@@ -51,30 +54,17 @@ export function ConsoleShell() {
         </Link>
       </div>
       {admin && (
-        <div className="set-body">
-          <div className="set-side" onKeyDown={(e) => e.key === 'Escape' && setShown(false)}>
-            <button type="button" className="set-now" aria-expanded={shown} onClick={() => setShown(!shown)}>
-              <Svg>{here[2]}</Svg>
-              {here[1]}
-              <Svg className="chev">
-                <path d="M4 6l4 4 4-4" />
-              </Svg>
-            </button>
-            <nav className="set-nav" aria-label="Console">
-              {PAGES.map(([to, label, icon]) => (
-                <Link key={to} to={to as never} aria-current={to === here[0] ? 'page' : undefined} activeOptions={{ exact: true }} activeProps={{}}>
-                  <Svg>{icon}</Svg>
-                  {label}
-                </Link>
-              ))}
-            </nav>
-          </div>
-          <div className="set-main">
-            <div className="sbody" ref={setScroller}>
-              <div className="wrap">
-                <Outlet />
-              </div>
-            </div>
+        <div className="sbody" ref={setScroller}>
+          <nav className="atabs" aria-label="Console" ref={bar}>
+            {PAGES.map(([to, label, icon]) => (
+              <Link key={to} to={to as never} aria-current={to === here[0] ? 'page' : undefined} activeOptions={{ exact: true }} activeProps={{}}>
+                <Svg>{icon}</Svg>
+                {label}
+              </Link>
+            ))}
+          </nav>
+          <div className="wrap">
+            <Outlet />
           </div>
         </div>
       )}

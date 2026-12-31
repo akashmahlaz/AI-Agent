@@ -91,7 +91,7 @@ export function NoReposState({ onMenu }: StateProps) {
                 <Link className={cx(s.btn, s.pri)} to="/chat">
                   Start the first task
                 </Link>
-                <Lnk to="/integrations" search={{ open: 'github' }}>
+                <Lnk to="/settings" search={{ section: 'github' }}>
                   Change repository access
                 </Lnk>
               </>
@@ -103,7 +103,7 @@ export function NoReposState({ onMenu }: StateProps) {
                     <span>Install the GitHub app</span>
                   </BusyLabel>
                 </button>
-                <Lnk to="/integrations" search={{ open: 'github' }}>
+                <Lnk to="/settings" search={{ section: 'github' }}>
                   Use a personal account instead
                 </Lnk>
               </>

@@ -74,7 +74,7 @@ export function RateState({ onMenu }: StateProps) {
           foot={
             <>
               <small>Happens often? A key with a higher limit means fewer pauses.</small>
-              <Lnk to="/integrations" search={{ open: 'models' }}>
+              <Lnk to="/settings" search={{ section: 'providers' }}>
                 Change keys
               </Lnk>
             </>

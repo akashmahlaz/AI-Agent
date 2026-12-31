@@ -143,7 +143,7 @@ export const ENDPOINTS = [
 
 /** Error rows: status, code, then what to do (parts in `code` marks are shown as code). */
 export const ERRORS = [
-  ['401', 'invalid_token', ['Create a new token in Settings → Your API keys.']],
+  ['401', 'invalid_token', ['Create a new token in Settings → API keys.']],
   ['403', 'repo_not_installed', ['Add the repository to the GitHub App.']],
   ['409', 'task_busy', ['The agent is still working. Send it when the task finishes.']],
   ['429', 'rate_limited', ['Wait for the seconds in ', { code: 'Retry-After' }, '.']],
@@ -152,7 +152,7 @@ export const ERRORS = [
 
 /* Code samples. Colour marks are explained in ./code.tsx. */
 
-export const AUTH_SH = `‹k›export‹/› API_URL=‹s›"https://…"‹/›      ‹c›# from Settings → Your API keys‹/›
+export const AUTH_SH = `‹k›export‹/› API_URL=‹s›"https://…"‹/›      ‹c›# from Settings → API keys‹/›
 ‹k›export‹/› API_TOKEN=‹s›"tok_live_…"‹/›  ‹c›# keep it secret‹/›`
 
 export const CREATE_CURL = `curl -X POST ‹s›"$API_URL/v1/tasks"‹/› \\

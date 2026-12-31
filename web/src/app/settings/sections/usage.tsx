@@ -1,4 +1,4 @@
-// Plan and usage: the plan, then workspace hours this month and last from the workspace's own runs
+// Usage: workspace hours this month and last from the workspace's own runs
 // (GET /me/usage), a bar chart per day with a tooltip and a table view,
 // splits by agent and repository, and limits. Prices and the included pool
 // follow the plan. Limits and alerts are the workspace's (PUT /billing/cap,
@@ -10,7 +10,6 @@ import { NAME } from '@/lib/brand'
 import { PERIODS, PLANS, REPO_SHARES, sum, tasksOn, type Period, type PeriodId } from '../settings.data'
 import s from '../settings.module.css'
 import { cx, fmt, money, n0, Sec, useActive, useStore } from '../store'
-import { PlanCard } from './plan'
 
 const dayName = (month: number, d: number, year = new Date().getFullYear() - (month > new Date().getMonth() ? 1 : 0)) => new Date(year, month, d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 
@@ -110,7 +109,6 @@ export function Usage() {
 
   return (
     <Sec id="usage" desc="A workspace hour is the time a task's private workspace is running, counted by the minute. Waiting for you costs nothing.">
-      <PlanCard canChange={admin} />
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <div className={s.seg} role="group" aria-label="Billing period">
           {(['dec', 'nov'] as const).map((p) => (
@@ -164,7 +162,7 @@ export function Usage() {
           </div>
         )}
       </div>
-      <div className={agentShares.length ? s.two : undefined}>
+      <div className={agentShares.length ? s.two : s.one}>
         {agentShares.length > 0 && (
           <div className={s.card}>
             <h3>By agent</h3>
@@ -178,6 +176,7 @@ export function Usage() {
         <div className={s.card}>
           <h3>By repository</h3>
           <div className={s.hbars}>
+            {!repoShares.length && <small style={{ color: 'var(--faint)' }}>Nothing yet this month. Each repository's hours show here after its first task.</small>}
             {repoShares.map(([n, share]) => (
               <HBar key={n} label={n} mono width={(share / maxRepo) * 100} value={`${fmt(used * share)} h`} />
             ))}

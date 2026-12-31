@@ -232,7 +232,7 @@ export function EnvironmentsPage() {
   // loading, error or "nothing yet" page.
   if (!import.meta.env.DEV && (!eq.data || !envs[cur]))
     return (
-      <SetupFrame page="environments" top={<SetupTop title="Settings" sub={`${wsNow?.name ?? ""} · Environments`} />}>
+      <SetupFrame page="environments" top={<SetupTop title="Environments" sub={`${wsNow?.name ?? ""} · Setup`} />}>
         <div className="shead">
           <h1>Environments</h1>
           <p>
@@ -272,10 +272,10 @@ export function EnvironmentsPage() {
       page="environments"
       top={
         <SetupTop
-          title="Settings"
+          title="Environments"
           sub={
             <>
-              {wsNow?.name ?? (import.meta.env.DEV ? WORKSPACE.name : "")} · Environments ·{" "}
+              {wsNow?.name ?? (import.meta.env.DEV ? WORKSPACE.name : "")} · Setup ·{" "}
               <span className="mono" style={{ fontSize: 11.5 }}>
                 {cur}
               </span>

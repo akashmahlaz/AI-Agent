@@ -123,7 +123,7 @@ export function AgentsPage() {
       page="agents"
       bodyRef={body}
       top={
-        <SetupTop title="Settings" sub={`${live || !import.meta.env.DEV ? (wsNow?.name ?? '') : WORKSPACE.name} · Agents`}>
+        <SetupTop title="Agents" sub={`${live || !import.meta.env.DEV ? (wsNow?.name ?? '') : WORKSPACE.name} · Setup`}>
           <button type="button" className="btn pri" onClick={() => setAgOpen(true)}>
             {PLUS(14, 1.8)}
             <span className="lbl">New agent</span>
