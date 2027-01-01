@@ -439,14 +439,18 @@ mod seatbelt {
         if open {
             profile.push_str(&net_rules());
         }
+        if extra.serve.is_some() {
+            // How a dev server hears that a file changed.
+            profile.push_str("(allow mach-lookup (global-name \"com.apple.FSEvents\"))\n");
+        }
         if let (false, Some(serve)) = (open, &extra.serve) {
             // Its own port, and nothing else on this Mac. An app also calls
             // itself (a dev server's pages asking its own API). Its tools
             // also listen on a free port the system picks; the app still calls
-            // nothing but its own port. FSEvents tells them of changed files.
+            // nothing but its own port.
             let p = serve.port;
             profile.push_str(&format!(
-                "(allow network-bind network-inbound (local ip \"localhost:{p}\"))\n(allow network-outbound (remote ip \"localhost:{p}\"))\n(allow network-bind network-inbound (local ip \"*:*\"))\n(allow mach-lookup (global-name \"com.apple.FSEvents\"))\n(allow system-socket)\n"
+                "(allow network-bind network-inbound (local ip \"localhost:{p}\"))\n(allow network-outbound (remote ip \"localhost:{p}\"))\n(allow network-bind network-inbound (local ip \"*:*\"))\n(allow system-socket)\n"
             ));
         }
         let relay = extra.proxy_socket.as_ref().and_then(|s| relay_exe().ok().map(|exe| (real(s), real(&exe))));
