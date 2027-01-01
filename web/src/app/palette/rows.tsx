@@ -4,7 +4,7 @@ import { Check } from '@/app/board/team-base'
 import { cx } from '@/app/ui-kit/cx'
 import { I } from './icons'
 import { ST } from './palette.data'
-import { branchFor, marks, type Row } from './search'
+import { marks, type Row } from './search'
 
 /** Text with the searched words in <mark>. */
 export function Hl({ text, words }: { text: string; words: string[] }) {
@@ -40,7 +40,7 @@ export function ResultRow({ r, i, on, words, onHover, onPick, selRef }: Props) {
     const t = r.text ? `“${r.text}”` : `Describe the task for ${r.repo}…`
     icon = I.plus
     title = r.forced ? (r.text ? 'Start: ' + t : t) : 'Start a task: ' + t
-    sub = `${r.repo} · ${r.forced ? 'new branch ' + branchFor(r.text || '') : 'guessed ' + r.why}`
+    sub = `${r.repo} · ${r.forced ? 'on ' + (r.from ?? 'main') : 'guessed ' + r.why}`
     end = <span className="kbd">⌘↵</span>
   } else if (r.type === 'task') {
     icon = I[ST[r.s][2]]

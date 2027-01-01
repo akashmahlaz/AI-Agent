@@ -13,6 +13,8 @@ import { useMenu } from './use-menu'
 interface Shipping {
   repo: string | null
   base: string | null
+  /** Where Push goes: the branch the task works on. */
+  target: string | null
   /** Work that isn't on GitHub yet; null when that can't be told. */
   pending: boolean | null
   canPush: boolean
@@ -80,7 +82,7 @@ function Panel({ id, title, busy, d, toPush, onAsk, onDone }: { id: string; titl
   const qc = useQueryClient()
   const [message, setMessage] = useState(title.slice(0, 120))
   const prOpen = d.pr && (d.pr.state === 'open' || d.pr.state === 'draft')
-  const base = d.base ?? 'main'
+  const base = d.target ?? d.base ?? 'main'
   const push = useMutation({
     mutationFn: () => (prOpen ? post(`/agent/conversations/${id}/pull-request`, { title: message.trim() }) : post(`/agent/conversations/${id}/ship`, { message: message.trim() })),
     onSettled: () => {
@@ -184,7 +186,7 @@ function Panel({ id, title, busy, d, toPush, onAsk, onDone }: { id: string; titl
                 Open a pull request
               </ReviewLink>
             )}
-            <p className="say">{busy ? 'Ready as soon as the agent finishes.' : !prOpen && d.site ? `A push to ${base} can update your live site on ${d.site.host}.` : !prOpen ? 'A pull request lets someone check it first.' : 'Sends the new changes to it.'}</p>
+            <p className="say">{busy ? 'Ready as soon as the agent finishes.' : !prOpen && d.site && base === d.base ? `A push to ${base} can update your live site on ${d.site.host}.` : !prOpen ? 'A pull request lets someone check it first.' : 'Sends the new changes to it.'}</p>
           </form>
         </>
       )}

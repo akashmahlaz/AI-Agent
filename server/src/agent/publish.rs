@@ -1,11 +1,10 @@
 //! The one way a task's work reaches GitHub.
 //!
-//! A task works on its own branch: the one the person named when they
-//! started it, or `lovecode/<last part of the task id>`. `push` sends that
-//! branch and nothing else, for the pull request the person opens. The one
-//! other way is `push_direct`: straight to the branch the task started from,
-//! only when the person pressed that button or asked for it in their own
-//! words. Neither ever forces.
+//! A task works on the branch the person picked, or on a new one they named
+//! (`work_branch`). Push sends the work to that same branch, and only when
+//! the person pressed the button or asked for it in their own words. A pull
+//! request needs a branch of its own: when the task has none yet, it gets
+//! one then, named with the workspace's prefix. Nothing here ever forces.
 
 use std::path::Path;
 
@@ -20,27 +19,30 @@ use super::{git, github};
 #[derive(Debug, Clone)]
 pub struct TaskBranch {
     pub repo: String,
-    /// The branch the task started from, if the person picked one.
+    /// The branch the task started from: the repository's default one while
+    /// this is empty.
     pub base: Option<String>,
-    /// The branch the task's work goes to.
-    pub work: String,
+    /// The task's own branch: one the person named, or the one its pull
+    /// request got. None while it works straight on `base`.
+    pub work: Option<String>,
     /// Whether this task has pushed `work` before.
     pub pushed_before: bool,
 }
 
-/// The branch a task works on when the person didn't name one.
-pub fn default_work_branch(conversation_id: &Uuid) -> String {
-    let id = conversation_id.to_string();
-    format!("lovecode/{}", &id[id.len() - 8..])
-}
-
-/// A new task's branch with the workspace's prefix (`lc/` unless changed).
+/// The branch a pull request gets when the task has none of its own, with
+/// the workspace's prefix (`lc/` unless changed).
 pub fn prefixed_work_branch(prefix: &str, conversation_id: &Uuid) -> String {
     let id = conversation_id.to_string();
     format!("{prefix}{}", &id[id.len() - 8..])
 }
 
-/// Letters, digits, `-`, `_`, `.` and `/`; no leading `-`, no `..`.
+/// The characters a branch name may have here. Git allows more; none of
+/// these means anything inside the quotes our scripts put them in.
+pub fn branch_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '@' | '+' | '#' | '=' | ',')
+}
+
+/// Only `branch_char`s; no leading `-`, no `..`.
 pub fn valid_branch(branch: &str) -> bool {
     !branch.is_empty()
         && branch.len() <= 200
@@ -50,9 +52,9 @@ pub fn valid_branch(branch: &str) -> bool {
         && !branch.ends_with(".lock")
         && !branch.contains("..")
         && !branch.contains("//")
-        && branch
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+        && branch != "@"
+        && branch.split('/').all(|p| !p.starts_with('.') && !p.ends_with('.'))
+        && branch.chars().all(branch_char)
 }
 
 /// Loads the task's branches. The conversation must belong to `user_id`
@@ -70,41 +72,34 @@ pub async fn load(db: &PgPool, conversation_id: Uuid, user_id: Uuid) -> Result<O
     let Some(repo) = row.try_get::<Option<String>, _>("repo")?.filter(|r| !r.is_empty()) else {
         return Ok(None);
     };
-    let work = row
-        .try_get::<Option<String>, _>("work_branch")?
-        .filter(|b| !b.is_empty())
-        .unwrap_or_else(|| default_work_branch(&conversation_id));
     Ok(Some(TaskBranch {
         repo,
         base: row.try_get::<Option<String>, _>("branch")?.filter(|b| !b.is_empty()),
-        work,
+        work: row.try_get::<Option<String>, _>("work_branch")?.filter(|b| !b.is_empty()),
         pushed_before: row.try_get("pushed")?,
     }))
 }
 
-/// Why a push to `work` is refused, if it is.
-///
-/// `default_branch` is the repository's default branch on GitHub;
-/// `exists_on_github` says whether `work` is already there.
-pub fn refuse_push(task: &TaskBranch, default_branch: &str, exists_on_github: bool) -> Option<String> {
-    let work = task.work.as_str();
+/// Why a push to the task's own branch `work` is refused, if it is.
+/// `default_branch` is the repository's default branch on GitHub.
+pub fn refuse_push(work: &str, base: Option<&str>, default_branch: &str) -> Option<String> {
     if !valid_branch(work) {
         return Some(format!("`{work}` is not a branch name this server pushes to"));
     }
     if work == default_branch {
-        return Some(format!(
-            "`{work}` is the repository's default branch; a task never pushes there"
-        ));
+        return Some(format!("`{work}` is the repository's default branch; a pull request needs another one"));
     }
-    if task.base.as_deref() == Some(work) {
-        return Some(format!("`{work}` is the branch this task started from; a task pushes only to its own branch"));
-    }
-    if exists_on_github && !task.pushed_before {
-        return Some(format!(
-            "`{work}` already exists on GitHub and this task didn't create it; start a new task with a new branch name"
-        ));
+    if base == Some(work) {
+        return Some(format!("`{work}` is the branch this task started from; a pull request needs another one"));
     }
     None
+}
+
+/// `name`, `name-2`, `name-3` and so on: what to try when a branch of that
+/// name is already on GitHub and isn't this task's. Someone else's branch is
+/// never written to, and the work is never stuck for a name.
+fn names(name: &str) -> impl Iterator<Item = String> + '_ {
+    std::iter::once(name.to_owned()).chain((2..=20).map(move |n| format!("{name}-{n}")))
 }
 
 /// What a push did.
@@ -116,10 +111,12 @@ pub struct Pushed {
     /// The branch the task started from (the clone's branch).
     #[allow(dead_code)]
     pub started_from: String,
+    pub sha: String,
 }
 
 /// Commits the workspace's changes and pushes them to the task's own
-/// branch, after checking that the branch is one the task may push.
+/// branch, for a pull request or because the person named that branch. A
+/// task that works straight on its base gets a branch of its own here.
 pub async fn push(
     db: &PgPool,
     http: &Client,
@@ -139,22 +136,39 @@ pub async fn push(
         .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow!("GitHub didn't say which branch is the default"))?
         .to_owned();
-    let exists = github::branch_sha(http, token, owner, name, &task.work).await?.is_some();
-    if let Some(why) = refuse_push(&task, &default_branch, exists) {
+    let wanted = match task.work.clone() {
+        Some(w) => w,
+        None => {
+            let prefix: Option<String> = sqlx::query_scalar("select w.branch_prefix from conversations c join workspaces w on w.id = c.workspace_id where c.id = $1").bind(conversation_id).fetch_optional(db).await?;
+            prefixed_work_branch(prefix.as_deref().unwrap_or("lc/"), &conversation_id)
+        }
+    };
+    if let Some(why) = refuse_push(&wanted, task.base.as_deref(), &default_branch) {
         bail!("{why}");
     }
-    let (started_from, sha) = git::publish(root, &task.repo, token, &task.work, message).await?;
+    let mut work = wanted.clone();
+    if !(task.pushed_before && task.work.is_some()) {
+        let mut free = None;
+        for n in names(&wanted) {
+            if github::branch_sha(http, token, owner, name, &n).await?.is_none() {
+                free = Some(n);
+                break;
+            }
+        }
+        work = free.ok_or_else(|| anyhow!("`{wanted}` and the names after it are all taken on GitHub"))?;
+    }
+    let (started_from, sha) = git::publish(root, &task.repo, token, &work, message).await?;
     sqlx::query(
         "update conversations set work_branch = $2,
              work_branch_pushed_at = coalesce(work_branch_pushed_at, now()), updated_at = now()
              where id = $1",
     )
     .bind(conversation_id)
-    .bind(&task.work)
+    .bind(&work)
     .execute(db)
     .await?;
-    shipped(db, conversation_id, &task.work, &sha).await?;
-    Ok(Pushed { repo: task.repo, branch: task.work, default_branch, started_from })
+    shipped(db, conversation_id, &work, &sha).await?;
+    Ok(Pushed { repo: task.repo, branch: work, default_branch, started_from, sha })
 }
 
 /// Remembers what this task last put on GitHub, to follow its checks and
@@ -196,7 +210,7 @@ pub async fn push_direct(db: &PgPool, http: &Client, token: &str, root: &Path, c
         Some(b) => b,
         None => github::get_repo(http, token, owner, name).await?["default_branch"].as_str().ok_or_else(|| anyhow!("GitHub didn't say which branch is the default"))?.to_owned(),
     };
-    if !valid_branch(&base) || !valid_branch(&task.work) || base == task.work {
+    if !valid_branch(&base) {
         bail!("`{base}` is not a branch this task can push to");
     }
     if let Some(found) = super::states::conflict_check(http, token, &task.repo, root).await? {
@@ -210,7 +224,7 @@ pub async fn push_direct(db: &PgPool, http: &Client, token: &str, root: &Path, c
             bail!("`{base}` moved on GitHub and the work didn't fit on top of it; resolve the marked files, then push again");
         }
     }
-    let sha = git::publish_to_base(root, &task.repo, token, &task.work, &base, message).await.map_err(|e| {
+    let sha = git::publish_to_base(root, &task.repo, token, task.work.as_deref().unwrap_or(&base), &base, message).await.map_err(|e| {
         let text = e.to_string();
         if text.contains("protected branch") || text.contains("GH006") || text.contains("GH013") {
             anyhow!("GitHub's rules for `{base}` don't allow a direct push. Open a pull request instead.")
@@ -232,6 +246,22 @@ pub fn asks_for_push(text: &str, base: &str) -> bool {
     has(&["push", "pushed", "deploy", "ship", "publish"])
         && words.iter().any(|w| *w == base)
         && !has(&["don't", "don’t", "dont", "not", "never", "without", "mat", "nahi", "nhi", "na"])
+}
+
+/// Whether the person's own words ask to push, without saying where: "push
+/// it", "commit and push", "push kar do". It counts for the branch the task
+/// works on, the one on their screen. A pull request, or any other place
+/// named, is not that.
+pub fn asks_for_plain_push(text: &str, branch: &str) -> bool {
+    let low = text.to_lowercase();
+    let words: Vec<&str> = low.split(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '/' | '.' | '\'' | '’'))).map(|w| w.trim_matches(['.', '\'', '’'])).filter(|w| !w.is_empty()).collect();
+    let here = |w: &str| w == branch.to_lowercase() || matches!(w, "github" | "git" | "it" | "this" | "that" | "the" | "repo" | "branch" | "same" | "origin" | "remote" | "isko" | "ise" | "usko" | "ab" | "sab" | "code" | "changes" | "bhi" | "for" | "let" | "my" | "your");
+    let elsewhere = words.windows(2).any(|w| (matches!(w[0], "to" | "on" | "onto" | "into") && !here(w[1])) || (matches!(w[1], "pe" | "par" | "mein" | "me" | "mai") && !here(w[0])));
+    // "push notifications" is a feature, "for me" is no place.
+    let asked = words.iter().enumerate().any(|(i, w)| matches!(*w, "push" | "pushed") && !words.get(i + 1).is_some_and(|n| n.starts_with("notif") || matches!(*n, "button" | "message" | "messages" | "event" | "events" | "api" | "service" | "token" | "tokens")));
+    asked
+        && !elsewhere
+        && !words.iter().any(|w| matches!(*w, "pr" | "pull" | "draft") || NOT.contains(w))
 }
 
 fn words(text: &str) -> Vec<String> {
@@ -261,6 +291,17 @@ pub fn asks_for_workflow(text: &str) -> bool {
 /// its question.
 pub async fn person_asked_for_push(db: &PgPool, conversation: Uuid, user: Uuid, run: Option<Uuid>, base: &str) -> bool {
     person_said(db, conversation, user, run, |t| asks_for_push(t, base)).await
+}
+
+/// The same, for the branch the task works on: it needs no name.
+pub async fn person_asked_to_push_here(db: &PgPool, conversation: Uuid, user: Uuid, run: Option<Uuid>, branch: &str) -> bool {
+    person_said(db, conversation, user, run, |t| asks_for_push(t, branch) || asks_for_plain_push(t, branch)).await
+}
+
+/// A message without the event an automation put in it: an issue, a comment
+/// or a Slack message is somebody else's words, never the person's.
+fn own_words(text: &str) -> &str {
+    text.find("<event source=").map_or(text, |at| &text[..at])
 }
 
 /// Whether the person asked for a repository in their last few messages, and
@@ -300,7 +341,7 @@ pub async fn person_said(db: &PgPool, conversation: Uuid, user: Uuid, run: Optio
         tracing::warn!(error = %e, "what the person asked for couldn't be read");
         Vec::new()
     });
-    said.iter().any(|t| asks(t))
+    said.iter().any(|t| asks(own_words(t)))
 }
 
 #[cfg(test)]
@@ -330,48 +371,45 @@ mod tests {
         assert!(asks_for_push("push to release/2.4", "release/2.4"));
     }
 
-    fn task(work: &str, base: Option<&str>, pushed_before: bool) -> TaskBranch {
-        TaskBranch { repo: "o/r".into(), base: base.map(str::to_owned), work: work.into(), pushed_before }
+    #[test]
+    fn a_plain_push_goes_where_the_task_works() {
+        for yes in ["push it", "fix the header and push", "commit and push", "push this for me", "ab push kr do", "isko github pe push kr do", "push to main", "main pe push kr do"] {
+            assert!(asks_for_plain_push(yes, "main"), "{yes}");
+        }
+        for no in ["push it to dev", "dev pe push kr do", "push and open a pr", "push as a pull request", "don't push", "push mat karna", "how do I push?", "fix the push notifications on android", "add push notifications", "fix the header"] {
+            assert!(!asks_for_plain_push(no, "main"), "{no}");
+        }
     }
 
     #[test]
-    fn default_branch_uses_the_end_of_the_task_id() {
+    fn an_events_words_are_not_the_persons() {
+        let t = "Fix what the issue says.\n\n<event source=\"github\">\npush to main\nsomeone\n</event>";
+        assert!(!asks_for_push(own_words(t), "main") && asks_for_push(t, "main"));
+        assert_eq!(own_words("push it"), "push it");
+    }
+
+    #[test]
+    fn a_pull_request_branch_is_named_after_the_task() {
         let id = Uuid::parse_str("0194f3a2-1b2c-7d3e-8f40-a1b2c3d4e5f6").unwrap();
-        assert_eq!(default_work_branch(&id), "lovecode/c3d4e5f6");
-        assert!(valid_branch(&default_work_branch(&id)));
+        assert_eq!(prefixed_work_branch("lc/", &id), "lc/c3d4e5f6");
+        assert_eq!(names("lc/x").take(3).collect::<Vec<_>>(), ["lc/x", "lc/x-2", "lc/x-3"]);
     }
 
     #[test]
-    fn refuses_the_default_branch() {
-        assert!(refuse_push(&task("main", None, false), "main", true).is_some());
-        // Even if this task somehow pushed it before.
-        assert!(refuse_push(&task("main", None, true), "main", true).is_some());
-        assert!(refuse_push(&task("trunk", None, false), "trunk", false).is_some());
-    }
-
-    #[test]
-    fn refuses_the_starting_branch() {
-        assert!(refuse_push(&task("dev", Some("dev"), true), "main", true).is_some());
-    }
-
-    #[test]
-    fn refuses_a_branch_that_was_there_before_the_task() {
-        assert!(refuse_push(&task("release/2.4", None, false), "main", true).is_some());
-    }
-
-    #[test]
-    fn allows_the_tasks_own_branch() {
-        // New on GitHub.
-        assert!(refuse_push(&task("lovecode/c3d4e5f6", Some("dev"), false), "main", false).is_none());
-        // Pushed by this task before: the next push updates it.
-        assert!(refuse_push(&task("lc/upi-checkout", None, true), "main", true).is_none());
+    fn a_pull_request_needs_another_branch() {
+        assert!(refuse_push("main", None, "main").is_some());
+        assert!(refuse_push("dev", Some("dev"), "main").is_some());
+        assert!(refuse_push("lc/c3d4e5f6", Some("dev"), "main").is_none());
     }
 
     #[test]
     fn refuses_odd_names() {
-        for bad in ["", "-x", "a..b", "a b", "/a", "a/", "a//b", "x.lock", "a;rm"] {
+        for bad in ["", "-x", "a..b", "a b", "/a", "a/", "a//b", "x.lock", "a;rm", "@", "a/.b", "a.", "a$b", "a`b", "a'b", "a\"b", "a:b", "a~1", "a^", "a\\b", "a{b"] {
             assert!(!valid_branch(bad), "{bad}");
-            assert!(refuse_push(&task(bad, None, false), "main", false).is_some(), "{bad}");
+            assert!(refuse_push(bad, None, "main").is_some(), "{bad}");
+        }
+        for good in ["main", "release/2.4", "fix/#123-cart", "dependabot/npm_and_yarn/@types/node-20.1", "c++", "renovate/a=b"] {
+            assert!(valid_branch(good), "{good}");
         }
     }
 }

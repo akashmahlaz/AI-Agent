@@ -7,7 +7,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/api'
-import { conversationsQuery, githubReposQuery } from '@/lib/queries'
+import { conversationsQuery, githubReposQuery, taskBranch } from '@/lib/queries'
 import { inboxCountQuery } from '@/lib/live'
 import { ago as since } from '@/lib/time'
 import { membersQuery, type Ws } from '@/app/org/api'
@@ -171,7 +171,7 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
           title: c.title,
           s: 'mine',
           r: repo,
-          b: c.workBranch ?? '',
+          b: taskBranch(c) ?? '',
           o: you,
           g: '',
           pr: null,

@@ -91,6 +91,11 @@ fn kept(user: Uuid, within: Duration) -> Option<Arc<Listing>> {
     KEPT.get(&user).filter(|k| k.at.elapsed() < within).map(|k| k.list.clone())
 }
 
+/// A repository's default branch, when the person's list already says it.
+pub fn default_branch(user: Uuid, repo: &str) -> Option<String> {
+    kept(user, KEEP)?.repos.iter().find(|r| r.full_name.eq_ignore_ascii_case(repo)).and_then(|r| r.default_branch.clone())
+}
+
 /// The list, and whether a newer one is on its way.
 pub async fn of(state: &AppState, user: Uuid, now: bool) -> AppResult<(Arc<Listing>, bool)> {
     if !now {
@@ -233,7 +238,7 @@ pub async fn branches(state: &AppState, user: Uuid, repo: &str) -> AppResult<Val
     let Some(token) = github_app::token_for_repo(state, user, repo).await? else {
         return Err(AppError::BadRequest("GitHub is not connected".into()));
     };
-    let known = kept(user, KEEP).and_then(|l| l.repos.iter().find(|r| r.full_name.eq_ignore_ascii_case(repo)).and_then(|r| r.default_branch.clone()));
+    let known = default_branch(user, repo);
     let (default, names) = branch_names(&API.to_string(), repo, &token, known).await?;
     Ok(serde_json::json!({ "default": default, "branches": names }))
 }

@@ -64,12 +64,6 @@ export function guessRepo(text: string): Guess {
   return { repo: 'kirana-app', why: 'the repository you have open' }
 }
 
-const STOP = ['the', 'a', 'an', 'to', 'on', 'in', 'for', 'of', 'and', 'with', 'when', 'it', 'is', 'that', 'so', 'please']
-export function branchFor(text: string) {
-  const w = (text.toLowerCase().match(/[a-z0-9]+/g) || []).filter((x) => !STOP.includes(x)).slice(0, 5)
-  return 'lc/' + (w.join('-') || 'new-task')
-}
-
 export const looksLikeTask = (text: string) =>
   text.split(/\s+/).length >= 3 || /^(add|fix|make|write|remove|update|upgrade|move|rename|find|speed|stop|show|hide|support|refactor|test)\b/i.test(text)
 

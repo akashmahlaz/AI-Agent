@@ -289,7 +289,7 @@ pub async fn base_of(root: &Path) -> Result<(String, String)> {
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let mut lines = text.lines();
     let (Some(base), Some(sha)) = (lines.next(), lines.next()) else { bail!("this task has no base branch") };
-    if !base.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/')) || !valid_tree(sha.trim()) {
+    if !base.chars().all(super::publish::branch_char) || !valid_tree(sha.trim()) {
         bail!("this task has no base branch");
     }
     Ok((base.to_owned(), sha.trim().to_owned()))

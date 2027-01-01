@@ -113,19 +113,18 @@ pub(crate) async fn start_run(
         None => None,
     };
     let branch = match payload.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-        Some(b) if valid_branch(b) => Some(b.to_owned()),
+        Some(b) if crate::agent::publish::valid_branch(b) => Some(b.to_owned()),
         Some(_) => return Err(AppError::BadRequest("invalid branch name".into())),
         None => None,
     };
     let work_branch = match payload.work_branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-        Some(b) if valid_branch(b) => Some(b.to_owned()),
+        Some(b) if crate::agent::publish::valid_branch(b) => Some(b.to_owned()),
         Some(_) => return Err(AppError::BadRequest("invalid branch name".into())),
         None => None,
     };
 
-    if work_branch.is_some() && work_branch == branch {
-        return Err(AppError::BadRequest("the task's branch must be a new branch, not the one it starts from".into()));
-    }
+    // Naming the branch the work starts from means working on it.
+    let work_branch = work_branch.filter(|w| Some(w) != branch.as_ref());
 
     // Who starts the run, in which workspace: the task's, or the current one.
     let run_member: Option<super::perm::Member>;
@@ -157,20 +156,6 @@ pub(crate) async fn start_run(
                     let repo: Option<String> = r.try_get("repo")?;
                     let saved_branch: Option<String> = r.try_get("branch")?;
                     let saved_work: Option<String> = r.try_get("work_branch")?;
-                    // A task on a repo always has its own branch; an older
-                    // one that never named it gets the default now.
-                    let saved_work = match (&repo, saved_work) {
-                        (Some(_), None) => {
-                            let work = crate::agent::publish::default_work_branch(&id);
-                            sqlx::query("update conversations set work_branch = $2 where id = $1 and work_branch is null")
-                                .bind(id)
-                                .bind(&work)
-                                .execute(&state.db)
-                                .await?;
-                            Some(work)
-                        }
-                        (_, w) => w,
-                    };
                     (id, repo, saved_branch, saved_work)
                 }
                 None => return Err(AppError::BadRequest("unknown conversation".into())),
@@ -188,13 +173,18 @@ pub(crate) async fn start_run(
             }
             run_member = Some(member);
             let id = Uuid::now_v7();
-            let work_branch = match (&new_repo, work_branch) {
-                (Some(_), None) => {
-                    // The workspace's branch prefix (settings → GitHub).
-                    let prefix: String = sqlx::query_scalar("select branch_prefix from workspaces where id = $1").bind(ws_id).fetch_optional(&state.db).await?.unwrap_or_else(|| "lc/".into());
-                    Some(crate::agent::publish::prefixed_work_branch(&prefix, &id))
+            // No branch picked: the default one, which the picker showed. A
+            // name for a new branch that is on GitHub already means that
+            // branch, not another with the same name.
+            let (branch, work_branch) = match &new_repo {
+                Some(r) => {
+                    let branch = branch.or_else(|| super::repo_list::default_branch(user_id, r));
+                    match work_branch {
+                        Some(w) if on_github(&state, user_id, r, &w).await => (Some(w), None),
+                        w => (branch, w),
+                    }
                 }
-                (_, w) => w,
+                None => (None, None),
             };
             sqlx::query(
                 "insert into conversations (id, user_id, title, channel, repo, branch, work_branch, workspace_id) values ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -204,13 +194,12 @@ pub(crate) async fn start_run(
             .bind(truncate_title(payload.earlier.iter().find(|m| m.role == "user").map_or(prompt, |m| m.text.trim())))
             .bind(channel)
             .bind(new_repo.as_deref())
-            .bind(new_repo.as_ref().and(branch.as_deref()))
-            .bind(new_repo.as_ref().and(work_branch.as_deref()))
+            .bind(branch.as_deref())
+            .bind(work_branch.as_deref())
             .bind(ws_id)
             .execute(&state.db)
             .await?;
-            let (b, w) = if new_repo.is_some() { (branch, work_branch) } else { (None, None) };
-            (id, new_repo, b, w)
+            (id, new_repo, branch, work_branch)
         }
     };
 
@@ -774,14 +763,12 @@ pub(crate) fn valid_repo(repo: &str) -> bool {
     matches!((parts.next(), parts.next(), parts.next()), (Some(o), Some(n), None) if ok(o) && ok(n))
 }
 
-/// A branch name safe to pass to git as an argument.
-fn valid_branch(branch: &str) -> bool {
-    branch.len() <= 200
-        && !branch.starts_with('-')
-        && !branch.contains("..")
-        && branch
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+/// Whether a repository has this branch on GitHub. When GitHub doesn't
+/// answer, no: the push looks again, and never writes to somebody else's.
+async fn on_github(state: &AppState, user: Uuid, repo: &str, branch: &str) -> bool {
+    let (Ok(Some(token)), Some((owner, name))) = (super::github_app::token_for_repo(state, user, repo).await, repo.split_once('/')) else { return false };
+    let ask = crate::agent::github::branch_sha(crate::agent::net_guard::client(), &token, owner, name, branch);
+    matches!(tokio::time::timeout(std::time::Duration::from_secs(5), ask).await, Ok(Ok(Some(_))))
 }
 
 pub(crate) fn workspace_path_for(

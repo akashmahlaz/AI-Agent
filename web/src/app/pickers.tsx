@@ -13,7 +13,9 @@ import { useMenu } from './use-menu'
 
 export { REPO_RE }
 
-const BRANCH_RE = /^(?!-)(?!.*\.\.)[\w./-]+$/
+// The server's own rule (publish::valid_branch): no odd characters, and no
+// part that is empty or starts or ends with a dot.
+const BRANCH_RE = /^(?![-/])(?!@$)(?!.*(\.\.|\/\/|\/\.|\.\/))(?!\.)[\w./@+#=,-]{1,200}(?<![/.])(?<!\.lock)$/
 export const EFFORT: Record<ReasoningLevel, string> = { none: 'Fast', auto: 'Medium effort', high: 'High effort' }
 
 /** How many of one shelf show when there are hundreds. */
@@ -167,8 +169,10 @@ function BranchList({ repo, from, work, onPick }: { repo: string; from: string; 
         onKeyDown={(e) => {
           if (e.key !== 'Enter') return
           e.preventDefault()
-          if (canCreate) onPick(typed, true)
-          else if (list[0]) onPick(list[0], false)
+          // The name as typed first: "dev" is not "old-dev", the first match.
+          if (all.includes(typed)) onPick(typed, false)
+          else if (canCreate) onPick(typed, true)
+          else if (typed && list[0]) onPick(list[0], false)
         }}
         placeholder="Find or create a branch"
         aria-label="Find or create a branch"
@@ -230,7 +234,7 @@ export function FixedChip({ kind, value, repo }: { kind: 'repo' | 'branch'; valu
     >
       {(close) => (
         <>
-          <div className="lab">{kind === 'repo' ? 'This task works on' : 'This task pushes its work to'}</div>
+          <div className="lab">{kind === 'repo' ? 'This task works on' : 'This task works on, and pushes to'}</div>
           <div className={'opt' + (kind === 'branch' ? ' mono' : '')}>
             <span>{kind === 'repo' ? repo : value}</span>
             {check}

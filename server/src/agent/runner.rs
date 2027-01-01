@@ -739,23 +739,21 @@ fn system_message(spec: &RunnerSpec) -> String {
             } else {
                 "Shell commands are not available on this server, so you can't run the code; read it carefully instead."
             };
-            let work = spec
-                .work_branch
-                .clone()
-                .unwrap_or_else(|| super::publish::default_work_branch(&spec.conversation_id));
-            let start = match spec.branch.as_deref() {
-                Some(base) => format!(" The work starts from the branch `{base}`."),
-                None => String::new(),
+            let base = spec.branch.as_deref().unwrap_or("the repository's default branch");
+            let work = spec.work_branch.as_deref().unwrap_or(base);
+            let start = match spec.work_branch.as_deref() {
+                Some(own) => format!(" This task has its own branch `{own}`, which starts from `{base}`."),
+                None => format!(" This task works on the branch `{base}`, the one the person picked: stay on it, and don't make another."),
             };
             let publish = match spec.role() {
                 "main" if spec.is_lead() => format!(
                     " When the change is done, call `publish_changes` once with a \
-                     short commit message; it commits on this task's own branch `{work}` in the workspace. Nothing goes to \
-                     GitHub until the person reviews it and opens the pull request. Only if they asked you to push to the branch the \
-                     work started from (like \"push to main\"), pass `to_base: true` to push it there. Then reply with \
+                     short commit message; it commits on `{work}` in the workspace, and nothing goes to GitHub: \
+                     the person pushes it or opens a pull request. Only if they asked you to push, pass `push: true` to send it to \
+                     `{work}` on GitHub. Then reply with \
                      what changed, how you tested it, and that it is ready for review."
                 ),
-                _ => format!(" The main agent commits the work on the task's own branch `{work}`."),
+                _ => format!(" The main agent commits the work, on `{work}`."),
             };
             text.push_str(&format!(
                 "\n\n<repository>\nThe GitHub repository {repo} is checked out at the workspace root. \
@@ -770,6 +768,30 @@ fn system_message(spec: &RunnerSpec) -> String {
         }
     }
     text
+}
+
+/// Writes down the branch a task works on, when nobody picked one.
+async fn works_on(db: &Pool<Postgres>, task: Uuid, base: &str) -> Result<()> {
+    sqlx::query("update conversations set branch = $2 where id = $1 and coalesce(branch, '') = ''").bind(task).bind(base).execute(db).await?;
+    Ok(())
+}
+
+/// After a fresh clone of `base`: a task that pushed its own branch before
+/// goes on from there. When that branch was merged, or is gone, the work is
+/// in the base (or given up), and the next push takes a free name.
+async fn back_on_its_branch(spec: &RunnerSpec, repo: &str, token: &str, base: &str) -> Result<()> {
+    works_on(&spec.db, spec.conversation_id, base).await?;
+    let Some(work) = spec.work_branch.as_deref() else { return Ok(()) };
+    let row = sqlx::query("select work_branch_pushed_at is not null as pushed, pr_state from conversations where id = $1").bind(spec.conversation_id).fetch_optional(&spec.db).await?;
+    let Some(row) = row else { return Ok(()) };
+    if !row.try_get::<bool, _>("pushed")? {
+        return Ok(());
+    }
+    let merged = row.try_get::<Option<String>, _>("pr_state")?.as_deref() == Some("merged");
+    if merged || !super::git::resume_branch(spec.workspace.root(), repo, token, work, base).await? {
+        sqlx::query("update conversations set work_branch_pushed_at = null where id = $1").bind(spec.conversation_id).execute(&spec.db).await?;
+    }
+    Ok(())
 }
 
 /// People's line comments on the review page that no run has read yet:
@@ -911,8 +933,24 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         let fresh = !spec.workspace.root().join(".git").exists();
         if fresh {
             handle.emit(&events::progress(&format!("Cloning {repo}…"))).await?;
-            super::git::ensure_checkout(spec.workspace.root(), repo, spec.branch.as_deref(), token).await?;
+            let on = super::git::ensure_checkout(spec.workspace.root(), repo, spec.branch.as_deref(), token).await?;
+            if let (Some(base), true) = (on, spec.is_lead()) {
+                if let Err(err) = back_on_its_branch(&spec, repo, token, &base).await {
+                    // Without this the next message would find a checkout
+                    // that lacks the task's work, and go on from it.
+                    std::fs::remove_dir_all(spec.workspace.root()).ok();
+                    std::fs::create_dir_all(spec.workspace.root())?;
+                    return Err(err);
+                }
+                spec.branch.get_or_insert(base);
+            }
             handle.emit(&events::progress_done(&format!("Cloned {repo}"))).await?;
+        } else if let (None, true) = (&spec.branch, spec.is_lead()) {
+            // A task from before its base was written down.
+            if let Ok((base, _)) = super::states::base_of(spec.workspace.root()).await {
+                works_on(&spec.db, spec.conversation_id, &base).await?;
+                spec.branch = Some(base);
+            }
         }
         // The repository's environment (setup on its allowlist).
         if let (true, Some(ws)) = (spec.is_lead(), spec.workspace_id) {

@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
-import type { ConversationDetail } from '@/lib/queries'
+import { taskBranch, type ConversationDetail } from '@/lib/queries'
 import { useSidebar } from '@/lib/sidebar'
 import { ago } from '@/lib/time'
 import { Elapsed } from './elapsed'
@@ -118,7 +118,7 @@ function ReviewButton({ task }: { task: TaskBar }) {
 /** "kirana-app · lc/upi-checkout · Working 12m" under the title. */
 function SubLine({ task }: { task: TaskBar }) {
   const { conversation: c, busy, runStart, pr, counts } = task
-  const branch = c.workBranch || c.branch
+  const branch = taskBranch(c)
   const ws = useWorkspaceId() ?? ''
   // Asked again when a run ends: the task may have become a project.
   const { data: projects } = useQuery({ ...projectsQuery(ws), queryKey: [...projectsQuery(ws).queryKey, busy], enabled: !!ws, staleTime: 60_000 })

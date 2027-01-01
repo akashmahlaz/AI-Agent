@@ -241,7 +241,7 @@ pub async fn changes(
     if !sandbox::available() {
         return Err(AppError::ServiceUnavailable("changes need the sandbox".into()));
     }
-    let script = "base=$(git config lovecode.base || echo HEAD); \
+    let script = "base=$(git config lovecode.base || echo HEAD); base=$(git rev-parse -q --verify \"refs/remotes/origin/$base\" || echo \"$base\"); \
         git -c core.hooksPath=/dev/null -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv \"$base\" -- ; \
         printf '\\0'; \
         git -c core.fsmonitor=false ls-files --others --exclude-standard -z";

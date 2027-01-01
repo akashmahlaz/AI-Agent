@@ -28,7 +28,7 @@ import { SCOPES, TASKS, type Scope, type TaskEntry } from './palette.data'
 import { asTitle, samplePack, useLivePack } from './live'
 import { Preview } from './preview'
 import { ResultRow } from './rows'
-import { branchFor, build, isRow, isSec, parse, scopeCount, type Page, type Row } from './search'
+import { build, isRow, isSec, parse, scopeCount, type Page, type Row } from './search'
 import { PALETTE_STATES, type PaletteState } from './states'
 import { savePref } from '@/lib/prefs'
 import { cancelRun, createRun } from '@/lib/stream'
@@ -183,7 +183,7 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
   }
 
   // "Start task": the task starts on the server, in the repository guessed
-  // (or picked), on a new branch named from the words. The palette closes,
+  // (or picked), on its default branch. The palette closes,
   // the new task joins the sidebar and a toast says where it runs.
   const startTask = async (t: string, row?: Row) => {
     if (!t.trim()) {
@@ -194,10 +194,9 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
     if (!sample) {
       if (starting) return
       const g = row?.type === 'new' ? row : { ...pack.guess(t), text: t }
-      const branch = branchFor(t)
       setStarting(true)
       try {
-        await createRun({ prompt: asTitle(t.trim()), repo: g.full, branch: g.full ? g.from : undefined, work_branch: g.full ? branch : undefined })
+        await createRun({ prompt: asTitle(t.trim()), repo: g.full, branch: g.full ? g.from : undefined })
         onClose()
         setQ('')
         setPage(null)
@@ -206,7 +205,7 @@ export default function Palette({ open, onOpen, onClose, preview, onPreview }: P
         toast(
           g.full ? (
             <span>
-              Started in <b>{g.repo}</b> on <span className="mono">{branch}</span>. lovecode is reading the code.
+              Started in <b>{g.repo}</b> on <span className="mono">{g.from}</span>. lovecode is reading the code.
             </span>
           ) : (
             'Started. lovecode is on it.'

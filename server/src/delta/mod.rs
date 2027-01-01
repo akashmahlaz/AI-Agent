@@ -685,7 +685,7 @@ pub async fn versions(root: &Path, path: &str, base_first: bool, trees: &[(Strin
     let q = shell_words::quote(path).into_owned();
     let mut script = String::from("set +e; ");
     if base_first {
-        script.push_str(&format!("printf '\\001'; b=$(git config lovecode.base || echo HEAD); git -c core.fsmonitor=false show \"$b\":{q} 2>/dev/null; "));
+        script.push_str(&format!("printf '\\001'; b=$(git config lovecode.base || echo HEAD); b=$(git rev-parse -q --verify \"refs/remotes/origin/$b\" || echo \"$b\"); git -c core.fsmonitor=false show \"$b\":{q} 2>/dev/null; "));
     }
     for (t, _) in trees {
         script.push_str(&format!("printf '\\001'; git -c core.fsmonitor=false show {t}:{q} 2>/dev/null; "));

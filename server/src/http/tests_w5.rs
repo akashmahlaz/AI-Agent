@@ -583,7 +583,7 @@ async fn integrations_permissions_gate_log_and_webhooks() {
     let Json(v) = hub::list(State(st.clone()), h(&member.token)).await.unwrap();
     let gh = v["integrations"].as_array().unwrap().iter().find(|i| i["id"] == "github").unwrap().clone();
     assert_eq!(gh["perms"].as_array().unwrap().len(), 8);
-    assert_eq!(gh["never"][0], "Merge a pull request or push to main");
+    assert_eq!(gh["never"][0], "Merge a pull request, or push without being asked");
     assert_eq!(v["canEdit"], false);
     // Members can't change permissions; owners can, but never a locked one.
     assert_eq!(status(&hub::save(State(st.clone()), h(&member.token), Path("github".into()), body(json!({ "permissions": { "review": false } }))).await.unwrap_err()), StatusCode::FORBIDDEN);
@@ -1042,6 +1042,42 @@ async fn only_the_starter_pushes_to_the_base_branch() {
     let again = format!("{} Continue from where you stopped.", crate::agent::recovery::RESUME_PROMPT);
     sqlx::query("insert into messages (id, conversation_id, user_id, role, content, created_at) values ($1, $2, $3, 'user', $4, now() + interval '1 minute')").bind(Uuid::now_v7()).bind(id).bind(p.id).bind(&again).execute(&st.db).await.unwrap();
     assert!(person_asked_for_push(&st.db, id, p.id, None, "main").await);
+}
+
+/// The branch picked when a task starts is the one it keeps; only a name the
+/// person typed makes another.
+#[tokio::test]
+async fn a_task_keeps_the_branch_that_was_picked() {
+    let st = st!();
+    let p = person(&st, "Isha").await;
+    let start = |more: Value| {
+        let (st, user) = (st.clone(), p.id);
+        async move {
+            let mut ask = json!({ "prompt": "fix the header", "repo": "o/r" });
+            ask.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let auth = super::perm::Authed { user_id: user, session_id: None };
+            // No model is set up here, so the run may be refused after the
+            // task was made: what matters is the task.
+            let started = super::agent::start_run(&st, &auth, serde_json::from_value(ask).unwrap(), None, None).await;
+            let row: Option<(Option<String>, Option<String>)> = sqlx::query_as("select branch, work_branch from conversations where user_id = $1 order by created_at desc limit 1").bind(user).fetch_optional(&st.db).await.unwrap();
+            sqlx::query("delete from conversations where user_id = $1").bind(user).execute(&st.db).await.unwrap();
+            (started.err().map(|e| e.to_string()), row)
+        }
+    };
+    let task = |b: Option<&str>, w: Option<&str>| Some((b.map(str::to_owned), w.map(str::to_owned)));
+    for (ask, want) in [
+        (json!({ "branch": "main" }), task(Some("main"), None)),
+        (json!({}), task(None, None)),
+        (json!({ "branch": "main", "work_branch": "upi-checkout" }), task(Some("main"), Some("upi-checkout"))),
+        (json!({ "branch": "main", "work_branch": "main" }), task(Some("main"), None)),
+        (json!({ "branch": "fix/#12-cart" }), task(Some("fix/#12-cart"), None)),
+    ] {
+        let (err, got) = start(ask.clone()).await;
+        assert_eq!(got, want, "{ask}: {err:?}");
+    }
+    // A name no push would take is refused now, not after the work.
+    let (err, got) = start(json!({ "branch": "main", "work_branch": "a//b" })).await;
+    assert!(got.is_none() && err.unwrap().contains("invalid branch"));
 }
 
 /// Every repository and every task with code is a project; its secrets are

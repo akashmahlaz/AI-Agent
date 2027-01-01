@@ -32,7 +32,7 @@ const GITHUB_PERMS: &[PermDef] = &[
             p("read", "in", "Read code, issues and pull requests", "Needed for every task", true, Some("Always on")),
             p("ci", "in", "Read CI results", "So the agent can see failing checks", true, None),
             p("review", "in", "Read review comments", "So agents can answer reviewers", true, None),
-            p("push", "out", "Push to lc/ branches", "Never to main or protected branches", true, Some("Always on")),
+            p("push", "out", "Push the task's branch", "Only when you ask, never with force", true, Some("Always on")),
             p("open_pr", "out", "Open a pull request", "Only when a person presses Open pull request", true, Some("Person only")),
             p("actions", "out", "Run GitHub Actions", "Failed ones again; a new one only when a person asks", true, None),
             p("create_repo", "out", "Create a repository", "Only when a person asks, for a task without one", true, None),
@@ -73,7 +73,7 @@ pub fn catalogue(provider: &str) -> &'static [PermDef] {
 /// The things a tool never allows, whatever the settings.
 pub fn never(provider: &str) -> &'static [&'static str] {
     match provider {
-        "github" => &["Merge a pull request or push to main", "Change branch protection or repository settings", "Delete a branch, tag or release", "Read repositories you did not add"],
+        "github" => &["Merge a pull request, or push without being asked", "Change branch protection or repository settings", "Delete a branch, tag or release", "Read repositories you did not add"],
         "slack" => &["Read private channels or direct messages it was not added to", "Post as a person", "Invite people or change channels"],
         "linear" => &["Delete or archive issues", "Change cycles, projects or priorities"],
         "jira" => &["Delete issues", "Change workflows, fields or permissions"],
@@ -91,7 +91,8 @@ fn github_request(ctx: &AgentContext, tool: &str, input: &Value) -> (&'static st
     let on = repo.as_deref().map(|r| format!(" in {r}")).unwrap_or_default();
     match tool {
         "publish_changes" if input["to_base"] == true => ("push", "out", "Push straight to the branch the work started from".into(), ctx.repo.clone()),
-        "publish_changes" => ("push", "out", format!("Push to {}", ctx.work_branch.as_deref().unwrap_or("the task's branch")), ctx.repo.clone()),
+        "publish_changes" if input["push"] == true => ("push", "out", format!("Push to {}", ctx.work_branch.as_deref().unwrap_or("the branch the task works on")), ctx.repo.clone()),
+        "publish_changes" => ("push", "out", "Commit the work in the task's workspace".into(), ctx.repo.clone()),
         "github_create_repo" => ("create_repo", "out", "Create a repository".into(), None),
         "github_list_runners" => ("ci", "in", format!("Read the self-hosted runners{on}"), repo),
         "github_list_workflow_runs" | "github_get_workflow_failures" => ("ci", "in", format!("Read GitHub Actions runs{on}"), repo),
@@ -106,10 +107,10 @@ fn github_request(ctx: &AgentContext, tool: &str, input: &Value) -> (&'static st
     }
 }
 
-/// Branches nothing here may push to.
+/// Names a task's own new branch can't have.
 fn protected(branch: &str) -> bool {
     let b = branch.to_ascii_lowercase();
-    matches!(b.as_str(), "main" | "master" | "develop" | "trunk" | "production" | "prod") || b.starts_with("release/") || b.starts_with("hotfix/")
+    matches!(b.as_str(), "main" | "master" | "develop" | "trunk" | "production" | "prod")
 }
 
 /// The verdict for one request: Ok(reason allowed) or Err(reason refused).
@@ -231,8 +232,10 @@ mod tests {
     fn never_rules_come_before_settings() {
         let all_on = json!({});
         assert!(decide("github", "push", "out", &all_on, &[], Some("a/b"), Some("main")).is_err());
-        assert!(decide("github", "push", "out", &all_on, &[], Some("a/b"), Some("release/1.2")).is_err());
-        assert_eq!(decide("github", "push", "out", &all_on, &[], Some("a/b"), Some("lc/upi-checkout")).unwrap(), "Allowed: push to lc/ branches");
+        // A new branch the person named, and the one they picked (no own branch).
+        assert!(decide("github", "push", "out", &all_on, &[], Some("a/b"), Some("hotfix/login")).is_ok());
+        assert!(decide("github", "push", "out", &all_on, &[], Some("a/b"), None).is_ok());
+        assert_eq!(decide("github", "push", "out", &all_on, &[], Some("a/b"), Some("lc/upi-checkout")).unwrap(), "Allowed: push the task's branch");
         assert!(decide("github", "settings", "out", &all_on, &[], None, None).is_err());
         // Locked permissions can't be switched off.
         assert!(decide("github", "read", "in", &json!({ "read": false }), &[], None, None).is_ok());

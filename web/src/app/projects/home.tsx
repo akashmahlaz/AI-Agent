@@ -432,7 +432,7 @@ function CodePanel({ p }: { p: Project }) {
     <div className="prow">
       <span className="rl">
         <b>{p.repo ? p.repo : 'Kept in your account'}</b>
-        <small>{p.repo ? 'Every task works on a branch of its own' : 'Download it or put it on GitHub from its task'}</small>
+        <small>{p.repo ? 'A task works on the branch you pick' : 'Download it or put it on GitHub from its task'}</small>
       </span>
       {p.repo ? (
         <a className="btn sm" href={`https://github.com/${p.repo}`} target="_blank" rel="noreferrer">

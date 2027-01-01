@@ -2,8 +2,8 @@
 //!
 //!   GET  /agent/conversations/{id}/ship  what is not on GitHub yet, and the
 //!        checks and deploy of what is
-//!   POST /agent/conversations/{id}/ship  {message}: push straight to the
-//!        branch the task started from
+//!   POST /agent/conversations/{id}/ship  {message}: push to the branch the
+//!        task works on: the one the person picked, or its own
 //!
 //! Hosts (Vercel, Netlify, Cloudflare, Render and others) that build from a
 //! repository report each deploy to GitHub, so which host it is, and whether
@@ -110,7 +110,7 @@ pub async fn get(State(state): State<AppState>, headers: HeaderMap, Path(id): Pa
     let auth = perm::authed(&state, &headers).await?;
     let task = perm::task(&state, &auth, id, TaskAccess::Read).await?;
     let Some(repo) = task.repo.clone().filter(|r| !r.is_empty()) else { return Ok(Json(json!({ "repo": null }))) };
-    let row = sqlx::query("select branch, shipped_to, shipped_sha, shipped_at, pr_number, pr_url, pr_state from conversations where id = $1").bind(id).fetch_one(&state.db).await?;
+    let row = sqlx::query("select branch, work_branch, shipped_to, shipped_sha, shipped_at, pr_number, pr_url, pr_state from conversations where id = $1").bind(id).fetch_one(&state.db).await?;
     let sha: Option<String> = row.try_get("shipped_sha")?;
     let to: Option<String> = row.try_get("shipped_to")?;
     let root = super::agent::workspace_path_for(&state, &task.owner_id, &id, None)?;
@@ -151,6 +151,8 @@ pub async fn get(State(state): State<AppState>, headers: HeaderMap, Path(id): Pa
     Ok(Json(json!({
         "repo": repo,
         "base": base,
+        // Where Push goes: the branch the task's chip shows.
+        "target": row.try_get::<Option<String>, _>("work_branch")?.filter(|b| !b.is_empty()).or_else(|| base.clone()),
         "pending": pending,
         "canPush": task.is_mine() && task.member.can(perm::Perm::PrOpen),
         // In a team a person presses the button; the agent only commits.
@@ -168,7 +170,7 @@ pub struct Push {
     pub message: String,
 }
 
-/// The person pressed "Push to main". The same rules as opening a pull
+/// The person pressed "Push to …": the branch the task works on. The same rules as opening a pull
 /// request: only the task's starter, the workspace's policy and sign-off,
 /// and never while the agent works.
 pub async fn push(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Json(body): Json<Push>) -> AppResult<Json<Value>> {
@@ -194,6 +196,11 @@ pub async fn push(State(state): State<AppState>, headers: HeaderMap, Path(id): P
     if !root.join(".git").exists() {
         return Err(AppError::Conflict("There is nothing new to push.".into()));
     }
+    let own = publish::load(&state.db, id, auth.user_id).await.map_err(|e| AppError::Internal(e.to_string()))?.is_some_and(|t| t.work.is_some());
+    if own {
+        let done = publish::push(&state.db, net_guard::client(), &token, &root, id, auth.user_id, message).await.map_err(|e| AppError::BadRequest(e.to_string()))?;
+        return pushed(&state, &headers, auth.user_id, task.workspace_id, id, &done.repo, &done.branch, &done.sha, "task.pushed").await;
+    }
     let done = match publish::push_direct(&state.db, net_guard::client(), &token, &root, id, auth.user_id, message).await {
         Ok(d) => d,
         Err(e) => {
@@ -204,20 +211,26 @@ pub async fn push(State(state): State<AppState>, headers: HeaderMap, Path(id): P
             return Err(AppError::BadRequest(e.to_string()));
         }
     };
-    let url = format!("https://github.com/{}/commit/{}", done.repo, done.sha);
-    let note = format!("Pushed to `{}`: [{}]({url})", done.base, &done.sha[..done.sha.len().min(7)]);
+    pushed(&state, &headers, auth.user_id, task.workspace_id, id, &done.repo, &done.base, &done.sha, "task.pushed_to_base").await
+}
+
+/// Notes a push in the task and the audit log.
+#[allow(clippy::too_many_arguments)]
+async fn pushed(state: &AppState, headers: &HeaderMap, user: Uuid, workspace: Uuid, id: Uuid, repo: &str, branch: &str, sha: &str, what: &'static str) -> AppResult<Json<Value>> {
+    let url = format!("https://github.com/{repo}/commit/{sha}");
+    let note = format!("Pushed to `{branch}`: [{}]({url})", &sha[..sha.len().min(7)]);
     sqlx::query("insert into messages (id, conversation_id, user_id, role, content, parts) values ($1, $2, $3, 'assistant', $4, $5)")
         .bind(Uuid::now_v7())
         .bind(id)
-        .bind(auth.user_id)
+        .bind(user)
         .bind(&note)
         .bind(json!([{ "type": "text", "text": note }]))
         .execute(&state.db)
         .await?;
     // Not "merged": that would clear the working copy, and people go on.
     crate::agent::team::set_state(&state.db, id, "idle", None).await.map_err(super::team::internal)?;
-    audit::write(&state.db, Audit::person(auth.user_id, "task.pushed_to_base").workspace(task.workspace_id).target("task", id, Some(&repo)).after(json!({ "base": done.base, "sha": done.sha })).req(&headers)).await?;
-    Ok(Json(json!({ "branch": done.base, "sha": done.sha, "url": url })))
+    audit::write(&state.db, Audit::person(user, what).workspace(workspace).target("task", id, Some(repo)).after(json!({ "branch": branch, "sha": sha })).req(headers)).await?;
+    Ok(Json(json!({ "branch": branch, "sha": sha, "url": url })))
 }
 
 #[cfg(test)]

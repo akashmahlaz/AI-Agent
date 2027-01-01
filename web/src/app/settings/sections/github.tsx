@@ -191,7 +191,7 @@ export function GitHubSection() {
             <div className={s.rl}>
               <b>Branch prefix</b>
               <small>
-                Every task works on its own branch. Example: <span className="mono">{(prefix.trim() || 'lc/') + 'upi-checkout'}</span>
+                A pull request gets a branch of its own. Example: <span className="mono">{(prefix.trim() || 'lc/') + 'upi-checkout'}</span>
               </small>
             </div>
             <div className={s.rc}>

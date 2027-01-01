@@ -114,13 +114,43 @@ pub async fn ensure_checkout(root: &Path, repo: &str, branch: Option<&str>, toke
     Ok(Some(base))
 }
 
-/// Commit the workspace's changes on `branch` and push it. Returns the
-/// branch the clone started from. Never opens a pull request, and pushes
-/// only `branch` (no other ref, never with force).
-/// Commits everything in the checkout onto the task's branch, inside the
-/// sandbox, without pushing (the agent's `publish_changes`). Returns how many
-/// commits the branch has on top of its base.
-pub async fn commit_local(root: &Path, branch: &str, message: &str) -> Result<u64> {
+/// Puts a fresh checkout on the task's own branch, which it pushed before:
+/// its files were cleared away, and going on from the base alone would lose
+/// that work and make the next push impossible. False when the branch isn't
+/// on GitHub any more. Only for a clone nothing of the agent's has touched.
+pub async fn resume_branch(root: &Path, repo: &str, token: &str, work: &str, base: &str) -> Result<bool> {
+    let home = scratch_dir("resume")?;
+    let result = async {
+        let git = |token: Option<&str>, args: &[&str]| {
+            let mut c = host_git(&home, token);
+            c.arg("-C").arg(root).args(["-c", "core.hooksPath=/dev/null"]).args(args);
+            c
+        };
+        let url = remote_url(repo);
+        let heads = run(git(Some(token), &["ls-remote", "--heads", &url, &format!("refs/heads/{work}")]), "git ls-remote", 60).await?;
+        if heads.trim().is_empty() {
+            return Ok(false);
+        }
+        let (theirs, ours) = (format!("+refs/heads/{work}:refs/heads/{work}"), format!("+refs/heads/{base}:refs/remotes/origin/{base}"));
+        run(git(Some(token), &["fetch", "--quiet", "--depth", "50", "--no-tags", &url, &theirs]), "git fetch", 300).await?;
+        let (from, to) = (format!("refs/remotes/origin/{base}"), format!("refs/heads/{work}"));
+        // Where they parted can be further back than what was fetched.
+        if run(git(None, &["merge-base", &from, &to]), "git merge-base", 30).await.is_err() {
+            run(git(Some(token), &["fetch", "--quiet", "--unshallow", "--no-tags", &url, &theirs, &ours]), "git fetch", 600).await?;
+        }
+        run(git(None, &["checkout", "--quiet", work, "--"]), "git checkout", 120).await?;
+        Ok(true)
+    }
+    .await;
+    std::fs::remove_dir_all(&home).ok();
+    result
+}
+
+/// Commits everything in the checkout, inside the sandbox, without pushing
+/// (the agent's `publish_changes`): on the task's own branch, or on the one
+/// it started from while it has none. Returns that branch and how many
+/// commits it has on top of GitHub's.
+pub async fn commit_local(root: &Path, branch: Option<&str>, message: &str) -> Result<(String, u64)> {
     if !sandbox::available() {
         bail!("committing needs the sandbox, which is not available on this server");
     }
@@ -131,11 +161,12 @@ pub async fn commit_local(root: &Path, branch: &str, message: &str) -> Result<u6
     let script = format!(
         "set -e\n\
          base=$(git config lovecode.base)\n\
-         git checkout -q -B {br}\n\
+         br={br}; [ -n \"$br\" ] || br=$base\n\
+         git checkout -q -B \"$br\"\n\
          git add -A\n\
          git -c core.hooksPath=/dev/null commit -q -m {msg} >/dev/null || true\n\
-         git rev-list --count \"origin/$base..HEAD\"",
-        br = q(branch),
+         echo \"$br\"; git rev-list --count \"origin/$base..HEAD\"",
+        br = q(branch.unwrap_or("")),
         msg = q(message),
     );
     let out = timeout(Duration::from_secs(120), sandbox::shell(&script, root, root).output())
@@ -145,7 +176,9 @@ pub async fn commit_local(root: &Path, branch: &str, message: &str) -> Result<u6
     if !out.status.success() {
         bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().parse().unwrap_or(0))
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let (on, n) = text.trim().rsplit_once('\n').unwrap_or(("", "0"));
+    Ok((on.trim().to_owned(), n.trim().parse().unwrap_or(0)))
 }
 
 /// Returns the branch the work started from and the commit that was pushed.
@@ -187,7 +220,7 @@ async fn commit_and_push(root: &Path, repo: &str, token: &str, branch: &str, to_
          n=$(git rev-list --count \"origin/$base..HEAD\")\n\
          if [ \"$n\" = 0 ]; then echo 'nothing to publish: there are no changes on top of the base branch' >&2; exit 3; fi\n\
          rm -f {bundle}\n\
-         git bundle create -q {bundle} \"origin/$base..{br}\"\n\
+         br={br}; git bundle create -q {bundle} \"origin/$base..$br\"\n\
          echo \"$base\"",
         br = q(branch),
         msg = q(message),
@@ -201,7 +234,7 @@ async fn commit_and_push(root: &Path, repo: &str, token: &str, branch: &str, to_
         bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
     }
     let base = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if base.is_empty() || !base.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/')) {
+    if base.is_empty() || !base.chars().all(super::publish::branch_char) {
         bail!("could not tell which branch the work started from");
     }
     if to_base.is_some_and(|b| b != base) {
@@ -336,7 +369,7 @@ async fn push_bundle(work: &Path, bundle_src: &Path, repo: &str, token: &str, br
 /// sandbox to fetch from (the rebase before a pull request). Git runs only
 /// in a scratch directory here, never in the agent's checkout.
 pub async fn fetch_base_bundle(root: &Path, repo: &str, token: &str, base: &str, old: &str) -> Result<()> {
-    if !base.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/')) || !old.chars().all(|c| c.is_ascii_hexdigit()) {
+    if !base.chars().all(super::publish::branch_char) || !old.chars().all(|c| c.is_ascii_hexdigit()) {
         bail!("not a branch and commit");
     }
     let work = scratch_dir("base")?;
@@ -520,6 +553,70 @@ mod tests {
         publish_to_base(&ws, "o/r", "token", "lovecode/next1234", "main", "Bye").await.unwrap();
         assert_eq!(git(&bare, &["show", "main:app/index.html"]), "bye");
         assert_eq!(git(&bare, &["show", "main:other.txt"]), "theirs");
+        REMOTE.with(|r| *r.borrow_mut() = None);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Main is picked: the work is committed on main and a push lands on
+    /// main, while the change stays countable. A pull request gets a branch
+    /// of its own, and a checkout made again goes on from that branch.
+    #[tokio::test]
+    async fn work_stays_on_the_picked_branch() {
+        if !sandbox::available() {
+            eprintln!("sandbox not available; skipping");
+            return;
+        }
+        let dir = scratch_dir("test-picked").unwrap();
+        let (remotes, seed, ws) = (dir.join("remotes"), dir.join("seed"), dir.join("ws"));
+        for d in [&remotes.join("o"), &seed, &ws] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        git(&remotes.join("o"), &["init", "-q", "--bare", "r.git"]);
+        let bare = remotes.join("o/r.git");
+        git(&seed, &["init", "-q"]);
+        for (n, text) in ["one", "two"].iter().enumerate() {
+            std::fs::write(seed.join("a.txt"), text).unwrap();
+            git(&seed, &["add", "-A"]);
+            git(&seed, &["commit", "-q", "-m", &format!("c{n}")]);
+        }
+        git(&seed, &["push", "-q", bare.to_str().unwrap(), "main", "main:refs/heads/fix/#12-cart"]);
+        REMOTE.with(|r| *r.borrow_mut() = Some(format!("file://{}", remotes.display())));
+
+        ensure_checkout(&ws, "o/r", Some("main"), "token").await.unwrap();
+        std::fs::write(ws.join("a.txt"), "three").unwrap();
+        assert_eq!(commit_local(&ws, None, "Three").await.unwrap(), ("main".to_owned(), 1));
+        assert_eq!(git(&ws, &["branch", "--show-current"]), "main");
+        // Committed on a local main, and still the task's change.
+        assert_eq!(crate::agent::team::diffstat(&ws).await.unwrap().len(), 1);
+        let sha = publish_to_base(&ws, "o/r", "token", "main", "main", "Three").await.unwrap();
+        assert_eq!(git(&bare, &["rev-parse", "main"]), sha);
+        assert_eq!(git(&bare, &["for-each-ref", "--format=%(refname:short)", "refs/heads"]), "fix/#12-cart\nmain", "no branch nobody asked for");
+        assert!(crate::agent::team::diffstat(&ws).await.unwrap().is_empty());
+
+        // Now a pull request, then the files are cleared away.
+        std::fs::write(ws.join("b.txt"), "new").unwrap();
+        commit_local(&ws, None, "New").await.unwrap();
+        publish(&ws, "o/r", "token", "lc/abc12345", "New").await.unwrap();
+        assert_eq!(git(&bare, &["rev-parse", "main"]), sha, "a pull request leaves main alone");
+        let again = dir.join("again");
+        std::fs::create_dir_all(&again).unwrap();
+        ensure_checkout(&again, "o/r", Some("main"), "token").await.unwrap();
+        assert!(!again.join("b.txt").exists());
+        assert!(!resume_branch(&again, "o/r", "token", "lc/gone", "main").await.unwrap());
+        assert!(resume_branch(&again, "o/r", "token", "lc/abc12345", "main").await.unwrap());
+        assert_eq!(std::fs::read_to_string(again.join("b.txt")).unwrap(), "new");
+        std::fs::write(again.join("c.txt"), "more").unwrap();
+        assert_eq!(commit_local(&again, Some("lc/abc12345"), "More").await.unwrap().1, 2);
+        publish(&again, "o/r", "token", "lc/abc12345", "More").await.unwrap();
+        assert_eq!(git(&bare, &["ls-tree", "--name-only", "lc/abc12345"]), "a.txt\nb.txt\nc.txt");
+
+        // A picked branch with an odd but ordinary name works the same.
+        let odd = dir.join("odd");
+        std::fs::create_dir_all(&odd).unwrap();
+        ensure_checkout(&odd, "o/r", Some("fix/#12-cart"), "token").await.unwrap();
+        std::fs::write(odd.join("a.txt"), "cart").unwrap();
+        publish_to_base(&odd, "o/r", "token", "fix/#12-cart", "fix/#12-cart", "Cart").await.unwrap();
+        assert_eq!(git(&bare, &["show", "fix/#12-cart:a.txt"]), "cart");
         REMOTE.with(|r| *r.borrow_mut() = None);
         std::fs::remove_dir_all(dir).ok();
     }

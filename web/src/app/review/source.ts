@@ -253,7 +253,8 @@ export function buildReal(
     sample: false,
     title: conv.title,
     repo: conv.repo ?? null,
-    branch: conv.workBranch ?? conv.branch ?? 'main',
+    // Without a branch of its own yet, opening the pull request makes one.
+    branch: conv.workBranch || 'a new branch',
     defaultBase: base,
     bases: branches ? [...new Set([base, ...branches.branches])] : [base],
     // How long the agents worked: their runs' time (each top-level run once), else the task's age.

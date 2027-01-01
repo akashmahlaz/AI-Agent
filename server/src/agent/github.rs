@@ -148,10 +148,15 @@ pub async fn create_pull_request(
     .await
 }
 
+/// A branch name in an address: `#` would end it. Its slashes stay.
+fn in_url(branch: &str) -> String {
+    urlencoding::encode(branch).replace("%2F", "/")
+}
+
 /// The commit a branch points at on GitHub, or `None` when the branch
 /// doesn't exist (GitHub answers 404 for a missing ref).
 pub async fn branch_sha(client: &Client, token: &str, owner: &str, repo: &str, branch: &str) -> Result<Option<String>> {
-    let url = format!("{API_BASE}/repos/{owner}/{repo}/git/ref/heads/{branch}");
+    let url = format!("{API_BASE}/repos/{owner}/{repo}/git/ref/heads/{}", in_url(branch));
     let resp = client
         .get(&url)
         .headers(auth_headers(token)?)
@@ -536,7 +541,7 @@ pub async fn list_pull_requests(
 /// Deletes a branch (DELETE …/git/refs/heads/{branch}); 204 on success.
 pub async fn delete_branch(client: &Client, token: &str, owner: &str, repo: &str, branch: &str) -> Result<()> {
     let resp = client
-        .delete(format!("{API_BASE}/repos/{owner}/{repo}/git/refs/heads/{branch}"))
+        .delete(format!("{API_BASE}/repos/{owner}/{repo}/git/refs/heads/{}", in_url(branch)))
         .headers(auth_headers(token)?)
         .send()
         .await

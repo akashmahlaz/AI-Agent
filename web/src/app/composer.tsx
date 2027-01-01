@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
-import { githubQuery, type ConversationDetail } from '@/lib/queries'
+import { githubQuery, taskBranch, type ConversationDetail } from '@/lib/queries'
 import type { ReasoningLevel } from '@/lib/reasoning'
 import { BranchChip, ConnectGitHub, EffortChip, FixedChip, REPO_RE, RepoChip } from './pickers'
 import type { DesignRun } from '@/lib/design'
@@ -165,7 +165,7 @@ export function Composer(props: ComposerProps) {
     el.style.height = Math.min(el.scrollHeight, 200) + 'px'
   }, [text])
 
-  const chatBranch = c?.workBranch || c?.branch
+  const chatBranch = c ? taskBranch(c) : null
   const designOn = !!dm || design.on
   return (
     <form

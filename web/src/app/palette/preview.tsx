@@ -5,7 +5,7 @@ import { route } from '@/app/org/routes'
 import { useStatusSummary, type Level } from '@/site/live'
 import { I } from './icons'
 import { ST, type Entry, type TaskEntry } from './palette.data'
-import { branchFor, type Row } from './search'
+import { type Row } from './search'
 
 type Props = {
   r: Row | undefined
@@ -81,12 +81,10 @@ export function Preview({ r, loading, onRun, onCompose, onNavigate, tasks, onSha
               </dd>
             </>
           )}
-          <dt>From</dt>
-          <dd className="mono">{r.from ?? 'main'}</dd>
           <dt>Branch</dt>
           <dd>
             <span className="brn">
-              {branchFor(text)}
+              {r.from ?? 'main'}
               <span className="typing" />
             </span>
           </dd>
@@ -97,7 +95,7 @@ export function Preview({ r, loading, onRun, onCompose, onNavigate, tasks, onSha
           </button>
           <span style={{ fontSize: 12, color: 'var(--faint)', alignSelf: 'center' }}>or keep typing</span>
         </div>
-        <p style={{ fontSize: 12, color: 'var(--faint)' }}>Nothing reaches {repo} until you open the pull request.</p>
+        <p style={{ fontSize: 12, color: 'var(--faint)' }}>Nothing reaches {repo} until you push or open a pull request.</p>
       </>
     )
   }

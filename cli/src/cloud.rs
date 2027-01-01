@@ -172,7 +172,7 @@ pub async fn back(root: &Path, config: &Config, task: uuid::Uuid, had: Option<&A
         bail!("That task works on {}, and this folder is another project.", if repo.is_empty() { "no repository" } else { repo });
     }
     let (Some(from), Some(patch)) = (v["base"].as_str(), v["patch"].as_str()) else {
-        bail!("The cloud has put this task's files away. What it pushed is on the branch {}.", v["task"]["workBranch"].as_str().unwrap_or("of the task"));
+        bail!("The cloud has put this task's files away. What it pushed is on the branch {}.", v["task"]["workBranch"].as_str().or(v["task"]["branch"].as_str()).unwrap_or("of the task"));
     };
     if !matches!(from.len(), 40 | 64) || !from.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("The cloud didn't say where the work began.");

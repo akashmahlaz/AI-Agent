@@ -459,7 +459,7 @@ function Home({ n, r, api }: { n: string; r: RepoInfo; api: ReposApi }) {
               ))}
               <div className="cfoot">
                 <small>
-                  Agents push only to <span className="mono">lc/</span> branches. A person merges into these.
+                  Agents never push to these on their own. A person does, or merges a pull request.
                 </small>
               </div>
             </div>

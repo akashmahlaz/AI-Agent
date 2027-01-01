@@ -73,7 +73,7 @@ fn valid_comment_path(path: &str) -> bool {
 
 /// Checks the request and gives back the cleaned title, the base to use
 /// (if the request named one) and the review comments as GitHub takes them.
-fn check_body(body: &PullRequestBody, work: &str) -> Result<(String, Option<String>, Vec<Value>), String> {
+fn check_body(body: &PullRequestBody, work: Option<&str>) -> Result<(String, Option<String>, Vec<Value>), String> {
     let title = body.title.trim();
     if title.is_empty() {
         return Err("Give the pull request a title.".into());
@@ -89,7 +89,7 @@ fn check_body(body: &PullRequestBody, work: &str) -> Result<(String, Option<Stri
         if !publish::valid_branch(b) {
             return Err("That base branch name isn't valid.".into());
         }
-        if b == work {
+        if Some(b) == work {
             return Err("A pull request can't merge a branch into itself.".into());
         }
     }
@@ -137,7 +137,7 @@ pub async fn open_pull_request(
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?
         .ok_or_else(|| AppError::BadRequest("This task has no repository, so there is nothing to open a pull request on.".into()))?;
-    let (title, asked_base, comments) = check_body(&body, &task.work).map_err(AppError::BadRequest)?;
+    let (title, asked_base, comments) = check_body(&body, task.work.as_deref()).map_err(AppError::BadRequest)?;
 
     // The workspace's policy: who opens pull requests, and the sign-off a
     // person gives first (the request waits in the reviewers' inbox).
@@ -335,32 +335,32 @@ mod tests {
 
     #[test]
     fn needs_a_title() {
-        assert!(check_body(&body(json!({ "title": "  " })), "w").is_err());
-        let (title, base, comments) = check_body(&body(json!({ "title": " Fix it " })), "w").unwrap();
+        assert!(check_body(&body(json!({ "title": "  " })), Some("w")).is_err());
+        let (title, base, comments) = check_body(&body(json!({ "title": " Fix it " })), Some("w")).unwrap();
         assert_eq!(title, "Fix it");
         assert!(base.is_none() && comments.is_empty());
     }
 
     #[test]
     fn base_must_be_another_valid_branch() {
-        assert!(check_body(&body(json!({ "title": "t", "base": "w" })), "w").is_err());
-        assert!(check_body(&body(json!({ "title": "t", "base": "a..b" })), "w").is_err());
-        let (_, base, _) = check_body(&body(json!({ "title": "t", "base": "release/2.4" })), "w").unwrap();
+        assert!(check_body(&body(json!({ "title": "t", "base": "w" })), Some("w")).is_err());
+        assert!(check_body(&body(json!({ "title": "t", "base": "a..b" })), Some("w")).is_err());
+        let (_, base, _) = check_body(&body(json!({ "title": "t", "base": "release/2.4" })), Some("w")).unwrap();
         assert_eq!(base.as_deref(), Some("release/2.4"));
     }
 
     #[test]
     fn checks_reviewers_and_comments() {
-        assert!(check_body(&body(json!({ "title": "t", "reviewers": ["ok-name", "bad name"] })), "w").is_err());
-        assert!(check_body(&body(json!({ "title": "t", "comments": [{ "path": "../x", "line": 1, "body": "b" }] })), "w").is_err());
-        assert!(check_body(&body(json!({ "title": "t", "comments": [{ "path": "a.rs", "line": 0, "body": "b" }] })), "w").is_err());
-        assert!(check_body(&body(json!({ "title": "t", "comments": [{ "path": "a.rs", "line": 3, "side": "UP", "body": "b" }] })), "w").is_err());
+        assert!(check_body(&body(json!({ "title": "t", "reviewers": ["ok-name", "bad name"] })), Some("w")).is_err());
+        assert!(check_body(&body(json!({ "title": "t", "comments": [{ "path": "../x", "line": 1, "body": "b" }] })), Some("w")).is_err());
+        assert!(check_body(&body(json!({ "title": "t", "comments": [{ "path": "a.rs", "line": 0, "body": "b" }] })), Some("w")).is_err());
+        assert!(check_body(&body(json!({ "title": "t", "comments": [{ "path": "a.rs", "line": 3, "side": "UP", "body": "b" }] })), Some("w")).is_err());
         let (_, _, comments) = check_body(
             &body(json!({ "title": "t", "reviewers": ["octocat"], "comments": [
                 { "path": "src/a.rs", "line": 3, "body": "why?" },
                 { "path": "src/b.rs", "line": 9, "side": "LEFT", "body": "gone" }
             ] })),
-            "w",
+            Some("w"),
         )
         .unwrap();
         assert_eq!(comments[0]["side"], "RIGHT");

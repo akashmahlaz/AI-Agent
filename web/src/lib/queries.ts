@@ -11,7 +11,8 @@ export interface Conversation {
   channel: string
   /** GitHub repository (owner/name) a coding chat works on. */
   repo?: string | null
-  /** Branch the chat started from, and the branch its work is pushed to. */
+  /** The branch picked for the chat, and its own branch if it has one: named
+   *  by the person, or made for its pull request. */
   branch?: string | null
   workBranch?: string | null
   createdAt: string
@@ -25,6 +26,9 @@ export interface Conversation {
   /** How many of the team's agents have worked on it. */
   agents?: number
 }
+
+/** The branch a task works on and pushes to. */
+export const taskBranch = (c: { branch?: string | null; workBranch?: string | null }) => c.workBranch || c.branch || null
 
 export interface MessagePart {
   type: string
