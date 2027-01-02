@@ -313,15 +313,18 @@ function ConnectDialog({
   const [env, setEnv] = useState(true)
   const [err, setErr] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [find, setFind] = useState('')
   const [wasOpen, setWasOpen] = useState(false)
   if (open && !wasOpen) {
     setWasOpen(true)
     setPick(pre ?? null)
     setGroups(S.live ? [] : ['platform'])
     setErr(false)
+    setFind('')
   }
   if (!open && wasOpen) setWasOpen(false)
-  const avail = S.nc.filter((x) => !x[3])
+  const words = find.trim().toLowerCase()
+  const avail = S.nc.filter((x) => !x[3] && (!words || x[0].toLowerCase().includes(words) || x[1].toLowerCase().includes(words)))
   return (
     <Dialog
       open={open}
@@ -362,6 +365,14 @@ function ConnectDialog({
     >
       <div className="fld">
         <span className="lb">Repository</span>
+        <input
+          className="inp"
+          type="search"
+          placeholder={S.nc.length ? `Search ${S.nc.length} repositories…` : 'No repository to connect'}
+          value={find}
+          onChange={(e) => setFind(e.target.value)}
+          aria-label="Search repositories to connect"
+        />
         <div className="radios">
           {avail.map(([n, d, l]) => (
             <label key={n} className="radio">
@@ -385,6 +396,7 @@ function ConnectDialog({
               </span>
             </label>
           ))}
+          {words && !avail.length && <span className="hint">No repository matches “{find.trim()}”.</span>}
         </div>
         {err && <span className="err">Pick a repository to connect.</span>}
       </div>

@@ -155,7 +155,6 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
         .repos
         .iter()
         .filter(|g| !repos.contains(&g.full_name.to_ascii_lowercase()))
-        .take(100)
         .map(|g| json!({ "repo": g.full_name, "name": g.name, "d": g.description, "lang": g.language, "archived": g.archived }))
         .collect();
     let gh = super::github_app::status(&state, auth.user_id).await.unwrap_or(json!({}));

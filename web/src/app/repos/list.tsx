@@ -319,7 +319,7 @@ function ListBody({ api }: { api: ReposApi }) {
             <div className="empty">Can’t check GitHub for other repositories right now.</div>
           ) : (
             <>
-              {S.nc.map(([n, d, l, arch]) => (
+              {S.nc.slice(0, 24).map(([n, d, l, arch]) => (
                 <div key={n} className={cx('nc', arch && 'arch')}>
                   <RepoIcon lang={l} />
                   <span>
@@ -339,6 +339,14 @@ function ListBody({ api }: { api: ReposApi }) {
                   )}
                 </div>
               ))}
+              {S.nc.length > 24 && (
+                <div className="nc">
+                  <span>
+                    <b>…and {S.nc.length - 24} more</b>
+                    <small>Type a name in Connect a repository to find any of them.</small>
+                  </span>
+                </div>
+              )}
               <div className="cfoot">
                 <small>Don't see a repository? The GitHub App only sees the ones it was given on GitHub.</small>
                 <button className="btn sm ghost" type="button" onClick={() =>
