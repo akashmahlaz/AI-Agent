@@ -23,7 +23,7 @@ const MANY = 40
 const SHELVES = [
   ['frontier', 'Frontier'],
   ['best', 'Best'],
-  ['normal', 'Normal'],
+  ['fast', 'Fast'],
 ] as const
 
 const check = <Ic.Check className="ck" />

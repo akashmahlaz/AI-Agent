@@ -18,7 +18,7 @@ const KNOWN: [name: string, url: string, style: ApiStyle][] = [
 ]
 const SIZE = 25
 /** Where a model stands in people's list. */
-const SHELF: Record<Shelf, string> = { frontier: 'Frontier', best: 'Best', normal: 'Normal' }
+const SHELF: Record<Shelf, string> = { frontier: 'Frontier', best: 'Best', fast: 'Fast' }
 const STYLE: Record<ApiStyle, string> = { openai: 'OpenAI chat completions', responses: 'OpenAI responses', anthropic: 'Anthropic messages' }
 
 export function ModelsPage() {
@@ -195,7 +195,7 @@ export function ModelsPage() {
                         <td>
                           {m.group?.place === 0 && (
                             <select className="inp shelf" aria-label={`Where ${m.name} is shown`} value={m.tier ?? ''} onChange={(e) => void change(() => put(`/platform/models/${m.id}/tier`, { tier: e.target.value || null }), `${m.group!.name} moved`)}>
-                              <option value="">Automatic{m.shelf && !m.tier ? ` (${SHELF[m.shelf]})` : ''}</option>
+                              <option value="">Automatic{m.shelf && !m.tier ? ` (${SHELF[m.shelf]}` + (m.why ? ` · ${m.why}` : '') + ')' : ''}</option>
                               {Object.entries(SHELF).map(([k, v]) => (
                                 <option key={k} value={k}>
                                   {v}

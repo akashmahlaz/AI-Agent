@@ -81,8 +81,10 @@ export interface OurModel {
   minPlan: 'free' | 'pro' | 'team'
   locked: boolean
   /** The shelf it stands on, and whether it shows before a search. */
-  tier?: 'frontier' | 'best' | 'normal'
+  tier?: 'frontier' | 'best' | 'fast'
   known?: boolean
+  /** Why it stands on that shelf (agent/tiers.rs). */
+  why?: string
   /** The ways to it, the one asked first in front. */
   providers?: {
     id: string
