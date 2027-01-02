@@ -585,6 +585,10 @@ async fn deletion_requests_holds_exports_and_reports() {
     // A hold stops the clock; deletion is refused; lifting adds the days back.
     let Json(hold) = compliance::place_hold(State(st.clone()), h(&c.owner.token), Path(c.ws), body(json!({ "kind": "person", "person": c.member.id, "matter": "Matter 22-114", "reviewOn": "2027-03-31" }))).await.unwrap();
     assert_eq!(hold["frozen"].as_array().unwrap().len(), 1);
+    // A search that ends only now undoes neither the hold nor the check.
+    compliance::search(&st, c.ws, rid).await.unwrap();
+    let now: (String, Option<bool>) = sqlx::query_as("select status, (found->>'reviewed')::boolean from deletion_requests where id = $1").bind(rid).fetch_one(&st.db).await.unwrap();
+    assert_eq!(now, ("held".into(), Some(true)));
     let e = compliance::place_hold(State(st.clone()), h(&c.owner.token), Path(c.ws), body(json!({ "kind": "person", "person": c.member.id, "matter": "Other" }))).await.unwrap_err();
     assert_eq!(status(&e), StatusCode::CONFLICT);
     assert!(compliance::run_deletion(State(st.clone()), h(&c.admin.token), Path((c.ws, rid)), body(json!({ "confirm": "delete" }))).await.unwrap_err().to_string().contains("legal hold"));

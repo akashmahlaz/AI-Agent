@@ -286,14 +286,23 @@ async fn counts(state: &AppState, ws: Uuid, user: Option<Uuid>, who: &str, email
 /// The background search for a new request: what was found, and whether
 /// there are mentions a person has to check first.
 pub async fn search(state: &AppState, ws: Uuid, id: Uuid) -> AppResult<()> {
-    let r = sqlx::query("select who, user_id, email, status from deletion_requests where id = $1").bind(id).fetch_one(&state.db).await?;
+    let r = sqlx::query("select who, user_id, email from deletion_requests where id = $1").bind(id).fetch_one(&state.db).await?;
     let who: String = r.try_get("who")?;
     let mut found = counts(state, ws, r.try_get("user_id")?, &who, r.try_get::<Option<String>, _>("email")?.as_deref()).await?;
     let mentions = found["mentions"].as_i64().unwrap_or(0);
     found["reviewed"] = json!(mentions == 0);
-    let status: String = r.try_get("status")?;
-    let next = if status == "held" { "held" } else if mentions > 0 { "finding" } else { "ready" };
-    sqlx::query("update deletion_requests set found = $2, status = case when status = 'deleted' then status else $3 end where id = $1").bind(id).bind(found).bind(next).execute(&state.db).await?;
+    // Meanwhile a hold may have been placed, or the matches checked: what the
+    // request is now decides, not what it was when the search began.
+    sqlx::query(
+        "update deletion_requests set found = $2 || case when found->>'reviewed' = 'true' then '{\"reviewed\": true}'::jsonb else '{}'::jsonb end,
+                status = case when status = 'finding' and ($3 or found->>'reviewed' = 'true') then 'ready' else status end
+          where id = $1",
+    )
+    .bind(id)
+    .bind(found)
+    .bind(mentions == 0)
+    .execute(&state.db)
+    .await?;
     Ok(())
 }
 

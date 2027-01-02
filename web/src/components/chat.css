@@ -316,7 +316,6 @@
 .lcw .pop.wide .list:not(:where(.kit *)) { flex: 0 1 auto; min-height: 72px; max-height: 360px; overscroll-behavior: contain; }
 .lcw .pop.below:not(:where(.kit *)) { bottom: auto; top: calc(100% + 8px); }
 .lcw .pop .lab.both:not(:where(.kit *)) { display: flex; justify-content: space-between; gap: 10px; }
-/* what the agent's browser showed */
 /* a choice that can be taken back from its chip */
 .lcw .cw.clears:not(:where(.kit *)) { display: inline-flex; flex: none; border-radius: 9px; background: var(--chip); }
 .lcw .cw.clears .chip:not(:where(.kit *)) { background: none; padding-right: 4px; }
