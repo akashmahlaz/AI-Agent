@@ -107,6 +107,13 @@ page downloaded), `PERF_OUT=file.json` (keeps the numbers).
   the main script. The topics now live in `blog/topics.ts`, and the post
   loader imports the posts lazily. Main script: 234.4 KB → 230.3 KB
   (79.2 → 77.4 KB gzip).
+- **Web: everything together may be 5.56 MB, was 5.5 MB.** Added on purpose:
+  the console's Usage page, the publish panel that shows every connected host,
+  several repositories for one task and the pictures of the agent's browser.
+  None of it is in the main script; each loads with its own page.
+- **Server: the agents' browser.** One Chrome per task, closed after 3 minutes
+  without use, `LOVECODE_BROWSER_MAX` at once. Opening it takes about a
+  second the first time, the next looks reuse it.
 - Already in place and checked against the Cargo book: the release profile
   uses `lto = "fat"`, `codegen-units = 1` and `strip = "symbols"`.
   `panic = "abort"` was left out on purpose: with it, one panicking request

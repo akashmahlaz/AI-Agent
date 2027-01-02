@@ -688,7 +688,7 @@ pub async fn github_oauth_start(
         .or_else(|| token_from_headers(&headers))
         .ok_or(AppError::Unauthorized)?;
     let user_id = super::session::check(&state, token).await?.user_id;
-    Ok(Redirect::temporary(&super::github_app::start(&state, user_id, None)?))
+    Ok(Redirect::temporary(&super::github_app::start(&state, user_id, None, false)?))
 }
 
 #[derive(Deserialize)]

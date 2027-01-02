@@ -112,6 +112,7 @@ fn plain(tool: &str, r: &Value) -> Option<String> {
         }
         "write_file" => format!("Wrote {} ({} bytes)", s("path")?, n("bytes").unwrap_or(0)),
         "get_background_task_output" => r.get("output")?.as_array()?.iter().filter_map(Value::as_str).collect::<String>(),
+        "use_browser" => super::browser::told(r)?,
         "show_preview" => {
             let mut out = match (s("state")?, n("status")) {
                 ("running", Some(code)) => format!("Running (`{}`). {} answered {code}{}", s("command")?, s("path").unwrap_or("/"), s("title").map(|t| format!(", titled \"{t}\"")).unwrap_or_default()),

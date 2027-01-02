@@ -2,10 +2,13 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { KitLayer } from '@/app/ui-kit/layer'
-import { HOST_ABOUT, HOST_NAME, connectNetlify, connectVercel, hostsApi, type Host, type HostId } from './data'
+import { HOST_ABOUT, HOST_NAME, connectNetlify, connectVercel, connectedSay, hostsApi, type Host, type HostAccount, type HostId } from './data'
+import { ago } from '@/lib/time'
+import { said } from '@/app/projects/data'
 
 // Connecting a host, from wherever it is needed: the task's Publish button,
-// a project, or Integrations. Supports OAuth (Vercel & Netlify), AWS IAM Role,
+// a project, or Integrations. A workspace has as many accounts at each as it
+// likes: the ones it has are listed, and another is added. Supports OAuth (Vercel & Netlify), AWS IAM Role,
 // AWS Access Keys, AWS Temporary Session Keys (SSO/STS), and BYOH custom hosts.
 
 const POLICY = '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"amplify:*","Resource":"*"}]}'
@@ -66,12 +69,15 @@ export default function HostDialog({
   const [account, setAccount] = useState('')
   const [byHand, setByHand] = useState(false)
   const [awsMode, setAwsMode] = useState<AwsMode | null>(null)
-  const [sure, setSure] = useState(false)
+  const [adding, setAdding] = useState(false)
+  /** The account about to go; 'all' for every one. */
+  const [sure, setSure] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
-  const now = hosts.find((h) => h.id === picked && h.connected)
   const name = HOST_NAME[picked]
   const it = hosts.find((h) => h.id === picked)
+  const accounts = it?.accounts ?? []
+  const listing = asking && accounts.length > 0 && !adding
   const oauth = picked !== 'aws' && !byHand && !!it?.oauth
   const activeAwsMode: AwsMode = awsMode ?? (it?.roleLink ? 'role' : 'keys')
   const role = picked === 'aws' && activeAwsMode === 'role' ? it?.roleLink : null
@@ -94,15 +100,16 @@ export default function HostDialog({
     },
     onSuccess: (r) => {
       refresh()
-      onDone(`${name} is connected (${r.account})`)
+      onDone(connectedSay(name, r.account, r.already))
     },
   })
 
   const drop = useMutation({
-    mutationFn: () => hostsApi.disconnect(picked),
-    onSuccess: () => {
+    mutationFn: (a: HostAccount | null) => hostsApi.disconnect(picked, a?.id),
+    onSuccess: (_, a) => {
       refresh()
-      onDone(`${name} is disconnected`)
+      setSure(null)
+      if (!a || accounts.length < 2) onDone(a ? `${a.name} is disconnected` : `Every ${name} account is disconnected`)
     },
   })
 
@@ -127,51 +134,52 @@ export default function HostDialog({
       <Dialog
         open
         noValidate
-        title={!asking ? 'Where should it go live?' : now ? name : `Connect ${name}`}
-        sub={!asking ? 'Connect a host once, and every project can be published there.' : now ? `Connected as ${now.account ?? name}${now.by ? ` by ${now.by}` : ''}` : HOST_ABOUT[picked]}
+        title={!asking ? 'Where should it go live?' : listing ? `${name} accounts` : accounts.length ? `Add another ${name} account` : `Connect ${name}`}
+        sub={!asking ? 'Connect a host once, and every project can be published there.' : listing ? 'Every project can be published to any of these. You choose which when you publish.' : accounts.length ? 'It stands next to the ones you have. One that is connected already only gets its new key.' : HOST_ABOUT[picked]}
         onClose={onClose}
         onSubmit={(v) => {
           if (v === 'cancel') return
           if (v === 'pick') setAsking(true)
+          if (v === 'add') setAdding(true)
           if (v === 'back') {
-            setAsking(false)
+            if (adding) setAdding(false)
+            else setAsking(false)
             setByHand(false)
             setAwsMode(null)
           }
           if (v === 'save' && !busy && ready) oauth ? go.mutate() : connect.mutate()
-          if (v === 'drop' && !busy) sure ? drop.mutate() : setSure(true)
           return false
         }}
         left={
-          asking && now ? (
-            <button className="btn red sm" value="drop" disabled={busy}>
-              {sure ? 'Disconnect? Live sites stay up' : 'Disconnect'}
+          listing && accounts.length > 1 ? (
+            <button type="button" className="btn red sm" disabled={busy} onClick={() => (sure === 'all' ? drop.mutate(null) : setSure('all'))}>
+              {sure === 'all' ? `Disconnect all ${accounts.length}? Live sites stay up` : 'Disconnect all'}
             </button>
           ) : undefined
         }
         actions={
           <>
-            {asking && !host && !now ? (
+            {(asking && !host && !listing) || adding ? (
               <button className="btn" value="back" disabled={busy}>
                 Back
               </button>
             ) : (
               <button className="btn" value="cancel">
-                Cancel
+                {listing ? 'Done' : 'Cancel'}
               </button>
             )}
-            <button className="btn pri" value={asking ? 'save' : 'pick'} disabled={asking && (busy || !ready)}>
+            <button className="btn pri" value={listing ? 'add' : asking ? 'save' : 'pick'} disabled={asking && !listing && (busy || !ready)}>
               {!asking
                 ? 'Continue'
+                : listing
+                  ? 'Add another account'
                 : connect.isPending
                   ? `Checking with ${name}…`
                   : oauth
                     ? busy
                       ? `Opening ${name}…`
                       : `Continue on ${name}`
-                    : now
-                      ? 'Replace credentials'
-                      : 'Connect'}
+                    : 'Connect'}
             </button>
           </>
         }
@@ -184,7 +192,7 @@ export default function HostDialog({
                   <input type="radio" name="host" checked={picked === h} onChange={() => setPicked(h)} />
                   <span>
                     <b>{HOST_NAME[h]}</b>
-                    <small>{hosts.some((x) => x.id === h && x.connected) ? 'Connected' : HOST_ABOUT[h]}</small>
+                    <small>{hosts.find((x) => x.id === h)?.accounts?.map((a) => a.name).join(', ') || HOST_ABOUT[h]}</small>
                   </span>
                 </label>
               ))}
@@ -195,10 +203,34 @@ export default function HostDialog({
               </button>
             )}
           </>
+        ) : listing ? (
+          <div className="card">
+            {accounts.map((a) => (
+              <div className="row" key={a.id}>
+                <div className="rl">
+                  <b>{a.name}</b>
+                  <small style={a.attention ? { color: 'var(--del)' } : undefined}>{a.attention ?? `Connected ${a.by ? `by ${a.by}, ` : ''}${said(ago(a.at))}`}</small>
+                </div>
+                <div className="rc">
+                  {a.attention && (
+                    <button className="btn sm pri" value="add">
+                      Connect again
+                    </button>
+                  )}
+                  <button type="button" className="btn sm red" disabled={busy} onClick={() => (sure === a.id ? drop.mutate(a) : setSure(a.id))}>
+                    {sure === a.id ? 'Yes, disconnect' : 'Disconnect'}
+                  </button>
+                </div>
+              </div>
+            ))}
+            {sure && sure !== 'all' && (
+              <div className="cfoot">
+                <small>Its live sites stay up. Projects can’t be published there until you connect it again.</small>
+              </div>
+            )}
+          </div>
         ) : (
           <>
-            {now?.attention && <div className="errbox">{now.attention}</div>}
-
             {picked === 'aws' ? (
               <>
                 <div className="seg" role="tablist" aria-label="AWS connection method">
@@ -303,7 +335,7 @@ export default function HostDialog({
 
                 {oauth ? (
                   <p className="muted">
-                    {name} asks which account lovecode may deploy to, then brings you right back here. No tokens to copy.
+                    {name} asks which account lovecode may deploy to, then brings you right back here. No tokens to copy.{accounts.length > 0 && ` For a different account, sign in to that one on ${name} first.`}
                   </p>
                 ) : (
                   <>
@@ -332,12 +364,12 @@ export default function HostDialog({
                 Checked with {name}, then encrypted. Nobody can read it here again, and the agent never sees it.
               </p>
             )}
-            {error && (
-              <span role="alert" style={{ color: 'var(--del)', fontSize: 13 }}>
-                {error.message}
-              </span>
-            )}
           </>
+        )}
+        {error && (
+          <span role="alert" style={{ color: 'var(--del)', fontSize: 13 }}>
+            {error.message}
+          </span>
         )}
       </Dialog>
     </KitLayer>

@@ -50,7 +50,7 @@ function toWs(w: EntWs): Workspace {
     c: 'wc1',
     owner: w.ownerName ?? '',
     members: w.members,
-    hours: w.hours,
+    credits: w.credits,
     cc: '',
     you: w.current,
     groups: Array.from({ length: w.groups }, () => ''),
@@ -382,7 +382,7 @@ export function WorkspacesPage() {
           </div>
         </div>
 
-        {loading ? <TilesLoading /> : one ? <TilesOne w={oneWs} /> : <Tiles wss={lag.wss} share={lag.share} onGo={goTo} />}
+        {loading ? <TilesLoading /> : one ? <TilesOne w={oneWs} /> : <Tiles wss={lag.wss} onGo={goTo} />}
 
         <div className="blk mt">
           <h2>
@@ -399,7 +399,6 @@ export function WorkspacesPage() {
           ) : (
             <WorkspaceList
               wss={lag.wss}
-              share={lag.share}
               error={phase === 'error'}
               retrying={retrying}
               onRetry={() => {
@@ -439,23 +438,11 @@ export function WorkspacesPage() {
           <CombinedBill
             key={live ? 'live:' + (world.po ?? '') : 'sample'}
             wss={world.wss}
-            share={world.share}
             loading={loading}
             po={live ? world.po || undefined : undefined}
             billedTo={live ? world.billedTo : undefined}
             rates={live ? world.rates : undefined}
             onPo={live ? (po) => setBilling({ po }).then(reread) : undefined}
-            onShare={(v) => {
-              const snap = world
-              apply({ ...world, share: v })
-              const over = world.wss.map((w) => ({ w, x: Math.max(0, w.hours - w.members * 250) })).sort((a, b) => b.x - a.x)[0]
-              toast(v ? (over && over.x > 0 ? `Unused hours now cover ${over.w.n}’ ${Math.round(over.x)} extra hours` : 'Unused hours are now shared across workspaces') : 'Each workspace pays for its own extra hours')
-              if (live)
-                setBilling({ shareHours: v }).then(reread, (e) => {
-                  apply(snap)
-                  toast(why(e))
-                })
-            }}
             onCostCenter={(ws, cc) => {
               const snap = world
               apply({ ...world, wss: world.wss.map((w) => (w.id === ws ? { ...w, cc } : w)) })

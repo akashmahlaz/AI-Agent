@@ -78,8 +78,8 @@ Typed, from the designs: `WORKSPACE` (Kirana Labs, Team plan, enterprise
 Kirana Group, domain, GitHub org, renewal, my role), `PERSONAL`, `GROUPS` and
 `G` (6 groups with lead, colour, repositories), `MEMBERS` (48, with email,
 role, groups, last active in minutes, sign-in, status, hours, tasks, joined),
-`INVITES` (5), `REPOS`, `PRICE` (40), `POOL` (250 h), `EXTRA` (0.25), `BUDGET`
-(3000), `INBOX_UNREAD` (3), `HOURS_USED`, `HOURS_POOL`, `groupHours(id)`,
+`INVITES` (5), `REPOS`, `PRICE` (40), `POOL` (2,500 credits), `BUDGET`
+(3000), `INBOX_UNREAD` (3), `CREDITS_USED`, `groupHours(id)`,
 `ago(minutes)`, `fmt(n)`, `money(n)`. Page-only content goes in your own
 `*.data.ts`. Nothing here comes from the server yet: when it does, these
 exports become queries of the same shape.

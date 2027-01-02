@@ -29,6 +29,8 @@ export function useWorkspace() {
         // The plan, and with it the models, are the workspace's.
         qc.invalidateQueries({ queryKey: ['providers'] }),
         qc.invalidateQueries({ queryKey: ['enterprise'] }),
+        qc.invalidateQueries({ queryKey: ['usage'] }),
+        qc.invalidateQueries({ queryKey: ['credits'] }),
       ])
     },
     [current?.id, qc],

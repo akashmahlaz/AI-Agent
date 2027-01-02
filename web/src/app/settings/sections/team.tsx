@@ -1,13 +1,16 @@
-// Team and members: the pooled hours, invites, members and their roles,
+// Team and members: the shared credits, invites, members and their roles,
 // and what each role can do. Invites, roles and removals go to the server
 // (the same endpoints as the admin console), for owners and admins.
+import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { errText, wsApi, ROLE_KEY } from '@/app/org/api'
 import { Check, Mail } from '../icons'
-import { PLANS, ROLES, type Role } from '../settings.data'
+import { PLANS, type PlanFacts } from '@/lib/plans'
+import { credits, creditsQuery } from '@/lib/usage'
+import { ROLES, type Role } from '../settings.data'
 import s from '../settings.module.css'
-import { cx, emailOk, fmt, n0, plural, Sec, useStore } from '../store'
+import { cx, emailOk, plural, Sec, useStore } from '../store'
 
 export function TeamSection() {
   const store = useStore()
@@ -23,15 +26,15 @@ export function TeamSection() {
     }
     await store.refetchMembers()
   }
-  const P = PLANS[plan]
+  const P: PlanFacts = PLANS[plan]
+  const { data: c } = useQuery(creditsQuery)
   const [confirm, setConfirm] = useState<string | null>(null)
   const [mail, setMail] = useState('')
   const [role, setRole] = useState<Role>('Member')
   const [err, setErr] = useState<string | null>(null)
   const pend = Math.max(0, members.length - store.billed)
   const who = P.perMember ? `${plural(store.billed, 'member')}${pend ? ` · ${plural(pend, 'invite')} pending` : ''}` : '1 of 1 person'
-  const pct = Math.min(100, (store.used / store.includedHours) * 100)
-  const hours = `${fmt(store.used)} of ${n0(store.includedHours)} ${P.perMember ? 'pooled ' : ''}hours used`
+  const left = c?.on ? `${credits(c.left)} credits left` : ''
 
   const invite = async (e: FormEvent) => {
     e.preventDefault()
@@ -61,23 +64,25 @@ export function TeamSection() {
   return (
     <Sec
       id="team"
-      desc="Everyone here shares repositories, providers and the pool of workspace hours. Roles decide who can open pull requests and who can change money and keys."
+      desc="Everyone here shares repositories, providers and credits. Roles decide who can open pull requests and who can change money and keys."
     >
       <div className={s.card}>
         <div className={s.seats}>
           <div className={s.rl}>
             <b>
-              {who} · {hours}
+              {[who, left].filter(Boolean).join(' · ')}
             </b>
             <small>
               {P.perMember
-                ? `Team bills $${P.m} per member a month, with no member limit. Each new member adds ${P.hrs} hours to the pool once they accept.`
-                : `${plan} is for one person. Create a team to invite others.`}
+                ? `Team is $${P.m} a member a month, with no member limit. Each member adds ${credits(P.credits)} credits a month for everyone.`
+                : `${P.name} is for one person. Create a team to invite others.`}
             </small>
           </div>
-          <div className={s.meter} role="img" aria-label={hours} style={{ maxWidth: 260 }}>
-            <b style={{ width: `${pct}%` }} />
-          </div>
+          {c?.on && (
+            <div className={s.meter} role="img" aria-label={`${c.percent}% of the credits used`} style={{ maxWidth: 260 }}>
+              <b style={{ width: `${c.percent}%` }} />
+            </div>
+          )}
         </div>
         {lead ? (
           <form className={s.invite} noValidate onSubmit={(e) => void invite(e)}>
@@ -106,7 +111,7 @@ export function TeamSection() {
           </form>
         ) : (
           <div className={s.cfoot}>
-            <small>{store.team ? 'An owner or admin invites people and changes roles.' : 'A team shares its repositories, hours and tasks.'}</small>
+            <small>{store.team ? 'An owner or admin invites people and changes roles.' : 'A team shares its repositories, credits and tasks.'}</small>
             {!store.team && (
               <Link className={cx(s.btn, s.pri)} to="/workspace/new">
                 Create a team

@@ -83,7 +83,9 @@ async fn ask(st: &AppState, token: &str, method: &str, path: &str, body: Value) 
         .merge(super::site::routes())
         .merge(super::forms::routes())
         .merge(super::billing::routes())
-        .route("/providers", get(super::settings::providers).post(super::settings::update_provider))
+        .merge(super::credits::routes())
+        .merge(super::consumption::routes())
+        .route("/providers", get(super::settings::providers).post(super::settings::update_provider).delete(super::settings::delete_all_providers))
         .route("/agent/runs", post(super::agent::create_run))
         .with_state(st.clone());
     let req = Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}")).header("content-type", "application/json");
@@ -244,13 +246,14 @@ async fn a_plan_is_bought_renewed_and_cancelled_at_paypal() {
 }
 
 #[tokio::test]
-async fn an_unpaid_invoice_stops_extra_hours_until_it_is_paid() {
+async fn an_old_invoice_is_paid_at_paypal() {
     let st = st!();
     let (pal, url) = pal().await;
     paypal::set_for_test(Some(&url));
     let p = person(&st, "late").await;
     let iid = Uuid::now_v7();
     sqlx::query("update workspaces set plan = 'pro' where id = $1").bind(p.ws).execute(&st.db).await.unwrap();
+    super::credits::forget(p.ws);
     sqlx::query("insert into invoices (id, workspace_id, number, period, issued_on, seats, seat_cents, extra_hours, extra_cents, total_cents) values ($1, $2, $3, '2026-01-01', '2026-02-01', 1, 0, 10, 300, 300)")
         .bind(iid)
         .bind(p.ws)
@@ -258,14 +261,12 @@ async fn an_unpaid_invoice_stops_extra_hours_until_it_is_paid() {
         .execute(&st.db)
         .await
         .unwrap();
-    assert!(checkout::overdue(&st.db, p.ws).await.unwrap());
     let at = |what: &str| format!("/workspaces/{}/billing/invoices/{iid}/{what}", p.ws);
     let (s, v) = ask(&st, &p.token, "POST", &at("pay"), Value::Null).await;
     assert_eq!((s, v["approveUrl"].as_str()), (StatusCode::OK, Some("https://paypal.test/pay")), "{v}");
     assert_eq!(ask(&st, &p.token, "POST", &at("paid"), Value::Null).await.1["paid"], false, "not agreed to yet");
     pal.lock().unwrap().order["status"] = json!("APPROVED");
     assert_eq!(ask(&st, &p.token, "POST", &at("paid"), Value::Null).await.1["paid"], true);
-    assert!(!checkout::overdue(&st.db, p.ws).await.unwrap());
     let n: i64 = sqlx::query_scalar("select amount_cents from payments where invoice_id = $1").bind(iid).fetch_one(&st.db).await.unwrap();
     assert_eq!(n, 300);
     paypal::set_for_test(None);
@@ -327,6 +328,7 @@ async fn a_lovecode_model_hides_its_key_and_counts_its_cost() {
     assert_eq!(tasks, 0, "a refused start leaves no empty task");
     // With Pro, the request goes out with the real name and key.
     sqlx::query("update workspaces set plan = 'pro' where id = $1").bind(p.ws).execute(&st.db).await.unwrap();
+    super::credits::forget(p.ws);
     let client = reqwest::Client::new();
     let caller = gateway::Caller { db: &st.db, gov: None, workspace: Some(p.ws), user: p.id, run: None, room: ours::Room::New };
     let target = gateway::Target { provider: "lovecode", model: &slug, key: "", base_url: "", client: &client, anthropic_style: false, auth_header: None, via: Default::default() };
@@ -336,15 +338,38 @@ async fn a_lovecode_model_hides_its_key_and_counts_its_cost() {
     gateway::record(&caller, &target, 200, std::time::Duration::ZERO, Some((1_000_000, 100_000)), None).await;
     let r: (String, i64, String) = sqlx::query_as("select model, cost_micros, plan from provider_requests where workspace_id = $1").bind(p.ws).fetch_one(&st.db).await.unwrap();
     assert_eq!(r, (slug.clone(), 3_000_000, "pro".into()), "$2 in and $1 out, on Pro");
-    // Past the month's $15: nothing is refused while the limits are off. Once
-    // they are on, a new task is, and a running one has room.
+    // The console says who used what, on which model; nobody else may ask.
+    let (s, u) = ask(&st, &boss.token, "GET", &format!("/platform/usage?days=7&user={}", p.id), Value::Null).await;
+    assert_eq!(s, StatusCode::OK, "{u}");
+    assert_eq!((u["now"]["costMicros"].as_i64(), u["now"]["requests"].as_i64(), u["now"]["people"].as_i64(), u["before"]["requests"].as_i64()), (Some(3_000_000), Some(1), Some(1), Some(0)), "{u}");
+    assert_eq!((u["people"][0]["costMicros"].as_i64(), u["people"][0]["creditsUsed"].as_f64(), u["byDay"].as_array().unwrap().len()), (Some(3_000_000), Some(20.0), 7), "{u}");
+    assert_eq!((u["models"][0]["model"].as_str(), u["models"][0]["via"].as_str(), u["paidCents"].as_i64()), (Some(name.as_str()), Some("Upstream"), None), "{u}");
+    gateway::record(&caller, &target, 503, std::time::Duration::ZERO, None, Some("upstream  is\nbusy")).await;
+    let (_, u) = ask(&st, &boss.token, "GET", &format!("/platform/usage?user={}", p.id), Value::Null).await;
+    assert_eq!((u["now"]["failedRequests"].as_i64(), u["errors"][0]["error"].as_str(), u["errors"][0]["status"].as_i64()), (Some(1), Some("upstream is busy"), Some(503)), "{u}");
+    assert_eq!(ask(&st, &boss.token, "GET", "/platform/usage?days=90", Value::Null).await.0, StatusCode::OK);
+    assert_eq!(ask(&st, &p.token, "GET", "/platform/usage", Value::Null).await.0, StatusCode::NOT_FOUND);
+    sqlx::query("delete from provider_requests where workspace_id = $1 and status = 503").bind(p.ws).execute(&st.db).await.unwrap();
+    // Past the month's 1,500 credits a new task is refused, and a running one
+    // has room. Credits that are given let it start again, and are what pays.
     for _ in 0..4 {
         gateway::record(&caller, &target, 200, std::time::Duration::ZERO, Some((1_000_000, 100_000)), None).await;
     }
-    assert!(ours::refuses(&st.db, Some(p.ws), &slug, ours::Room::New).await.unwrap().is_none());
-    let pro = super::plans::Plan::Pro;
-    assert!(ours::used_up(&st.db, p.ws, pro, ours::Room::New).await.unwrap().unwrap().contains("1st"));
-    assert!(ours::used_up(&st.db, p.ws, pro, ours::Room::Task).await.unwrap().is_none());
+    let refused = |room| ours::refuses(&st.db, Some(p.ws), &slug, room);
+    let why = refused(ours::Room::New).await.unwrap().unwrap();
+    assert!(why.contains("1,500 Pro credits") && why.contains("add credits"), "{why}");
+    assert!(refused(ours::Room::Task).await.unwrap().is_none());
+    let (s, v) = ask(&st, &boss.token, "POST", &format!("/platform/workspaces/{}/credits", p.ws), json!({ "credits": 400, "note": "sorry" })).await;
+    assert_eq!((s, v["left"].as_f64()), (StatusCode::OK, Some(400.0)), "{v}");
+    assert!(refused(ours::Room::New).await.unwrap().is_none());
+    for (left, kept) in [(100.0, 3_000_000), (0.0, 1_000_000)] {
+        gateway::record(&caller, &target, 200, std::time::Duration::ZERO, Some((1_000_000, 100_000)), None).await;
+        let pack: i64 = sqlx::query_scalar("select pack_micros from provider_requests where workspace_id = $1 order by created_at desc, id desc limit 1").bind(p.ws).fetch_one(&st.db).await.unwrap();
+        super::credits::forget(p.ws);
+        let (_, c) = ask(&st, &p.token, "GET", "/me/credits", Value::Null).await;
+        assert_eq!((c["left"].as_f64(), pack), (Some(left), kept), "{c}");
+    }
+    assert_eq!(ask(&st, &p.token, "POST", &format!("/platform/workspaces/{}/credits", p.ws), json!({ "credits": 400 })).await.0, StatusCode::NOT_FOUND);
     // The console tries it for real.
     let id = m["id"].as_str().unwrap();
     let (_, v) = ask(&st, &boss.token, "POST", &format!("/platform/models/{id}/try"), Value::Null).await;
@@ -352,6 +377,41 @@ async fn a_lovecode_model_hides_its_key_and_counts_its_cost() {
     // The key can't be sent to a new address by changing only the address.
     let (s, _) = ask(&st, &boss.token, "PUT", &format!("/platform/providers/{pid}"), json!({ "name": "Upstream", "baseUrl": "https://example.com/v1" })).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Paused: gone for everyone at once, and open pages hear of it.
+    let mut open = crate::live::subscribe(p.ws);
+    let offered = || async { ask(&st, &p.token, "GET", "/providers", Value::Null).await.1["lovecode"]["models"].as_array().unwrap().iter().any(|x| x["id"] == format!("lovecode/{slug}")) };
+    assert!(offered().await);
+    for on in [false, true] {
+        while open.try_recv().is_ok() {}
+        let (s, _) = ask(&st, &boss.token, "PUT", &format!("/platform/providers/{pid}/enabled"), json!({ "enabled": on })).await;
+        assert_eq!((s, offered().await), (StatusCode::OK, on));
+        assert!(open.try_recv().unwrap().text.contains("models.changed"));
+    }
+    assert_eq!(ask(&st, &p.token, "PUT", &format!("/platform/providers/{pid}/enabled"), json!({ "enabled": false })).await.0, StatusCode::NOT_FOUND);
+    // Several repositories: one is the task's own, and there is an end to them.
+    for (more, why) in [
+        (json!({ "also_repos": ["a/b"] }), "first"),
+        (json!({ "repo": "a/b", "also_repos": ["not a repo"] }), "owner/name"),
+        (json!({ "repo": "a/0", "also_repos": ["a/1", "a/2", "a/3", "a/4", "A/0", "a/1", "a/5"] }), "up to 5"),
+    ] {
+        let mut run = run.clone();
+        run.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let (s, v) = ask(&st, &p.token, "POST", "/agent/runs", run).await;
+        assert!(s == StatusCode::BAD_REQUEST && v.to_string().contains(why), "{v}");
+    }
+    // Their own provider's models are told like lovecode's.
+    sqlx::query("insert into provider_profiles (id, user_id, provider, models, model_facts, facts_at) values ($1, $2, 'custom-mine', '[\"v/fast-1\"]', '{\"v/fast-1\":{\"name\":\"Fast 1\",\"in\":90000,\"out\":180000,\"about\":true}}', now())").bind(Uuid::now_v7()).bind(p.id).execute(&st.db).await.unwrap();
+    let (_, v) = ask(&st, &p.token, "GET", "/providers", Value::Null).await;
+    let t = &v["modelTiers"]["custom-mine/v/fast-1"];
+    assert!(t["name"] == "Fast 1" && t["priceIn"] == 90000 && t["about"] == true && t["tier"].is_string(), "{v}");
+    assert_eq!(ask(&st, &p.token, "DELETE", "/providers", Value::Null).await.1["removed"], 1);
+    // A person's own keys: the last one may go, and all of them at once.
+    for name in ["openai", "groq", "deepseek"] {
+        sqlx::query("insert into provider_profiles (id, user_id, provider, models) values ($1, $2, $3, '[]')").bind(Uuid::now_v7()).bind(p.id).bind(name).execute(&st.db).await.unwrap();
+    }
+    let (s, v) = ask(&st, &p.token, "DELETE", "/providers", Value::Null).await;
+    assert_eq!((s, &v["removed"]), (StatusCode::OK, &json!(3)));
+    assert_eq!(ask(&st, &p.token, "GET", "/providers", Value::Null).await.1["profiles"], json!([]));
     assert_eq!(ask(&st, &boss.token, "DELETE", &format!("/platform/providers/{pid}"), Value::Null).await.0, StatusCode::OK);
     assert!(ours::get(&slug).is_none());
 }
@@ -396,10 +456,11 @@ async fn love_uses_lovecode_models_with_its_token() {
     assert_eq!(call(only_read, "POST", "/v1/chat/completions", say.clone()).await.0, StatusCode::FORBIDDEN);
     assert!(!call(start.clone(), "GET", "/v1/models", Value::Null).await.1.contains(&id));
     let (s, b) = call(start.clone(), "POST", "/v1/chat/completions", say.clone()).await;
-    assert!(s == StatusCode::PAYMENT_REQUIRED && b.contains("Pro plan"), "{b}");
+    assert!(s == StatusCode::PAYMENT_REQUIRED && b.contains("every paid plan"), "{b}");
     assert!(seen.lock().unwrap().is_empty());
 
     sqlx::query("update workspaces set plan = 'pro' where id = $1").bind(p.ws).execute(&st.db).await.unwrap();
+    super::credits::forget(p.ws);
     let (_, b) = call(start.clone(), "GET", "/v1/models", Value::Null).await;
     assert!(b.contains(&id) && !b.contains("vendor/quick") && !b.contains(&url), "{b}");
     let (s, b) = call(start.clone(), "POST", "/v1/chat/completions", say.clone()).await;
@@ -420,27 +481,24 @@ async fn love_uses_lovecode_models_with_its_token() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     assert_eq!(cost, Some(3_000_000));
-    // The terminal hears the plan and what was used of it: $3, with no limit.
+    // The terminal hears the plan and what was used of it: 300 of 1,500.
     let account = |b: &str| serde_json::from_str::<Value>(b).unwrap()["account"].clone();
-    ours::forget(p.ws);
+    super::credits::forget(p.ws);
     let a = account(&call(start.clone(), "GET", "/v1/models", Value::Null).await.1);
-    assert_eq!((a["planName"].as_str(), a["usedPercent"].as_f64(), a["usedMicros"].as_i64(), a["limited"].as_bool()), (Some("Pro"), Some(0.0), Some(3_000_000), Some(false)), "{a}");
+    assert_eq!((a["planName"].as_str(), a["usedPercent"].as_f64(), a["usedMicros"].as_i64(), a["limited"].as_bool()), (Some("Pro"), Some(20.0), Some(3_000_000), Some(true)), "{a}");
     assert!(a["resetsOn"].as_str().is_some_and(|d| d.ends_with("-01")), "{a}");
-    use super::plans::Plan;
-    // Used up, once limits are on: nothing new begins, but work that has begun
-    // goes on, up to half more. Until then nobody is stopped.
+    // Used up: nothing new begins, but work that has begun goes on a little.
     let spend = |ws: Uuid, micros: i64| {
         let (db, user) = (st.db.clone(), p.id);
         async move {
             sqlx::query("insert into provider_requests (id, workspace_id, provider, status, latency_ms, cost_micros, user_id) values ($1, $2, 'lovecode', 200, 1, $3, $4)").bind(Uuid::now_v7()).bind(ws).bind(micros).bind(user).execute(&db).await.unwrap();
-            ours::forget(ws);
+            super::credits::forget(ws);
         }
     };
     spend(p.ws, 13_000_000).await;
-    assert_eq!(call(start.clone(), "POST", "/v1/chat/completions", say.clone()).await.0, StatusCode::OK);
-    let up = |room| ours::used_up(&st.db, p.ws, Plan::Pro, room);
+    let up = |room| super::credits::used_up(&st.db, p.ws, room);
     assert!(up(ours::Room::New).await.unwrap().is_some() && up(ours::Room::Terminal).await.unwrap().is_none());
-    spend(p.ws, 13_000_000).await;
+    spend(p.ws, 3_000_000).await;
     assert!(up(ours::Room::Terminal).await.unwrap().is_some());
     // What is given for nothing is given once: a second trial, or a second
     // free workspace, of the same person brings no more of it.
@@ -455,12 +513,12 @@ async fn love_uses_lovecode_models_with_its_token() {
     let (t1, t2, f1, f2) = (team("trial").await, team("trial").await, team("free").await, team("free").await);
     spend(t1, 2_000_000).await;
     spend(f1, 700_000).await;
-    assert_eq!(ours::spent(&st.db, t2, Plan::Trial).await.unwrap(), 2_000_000);
-    assert_eq!(ours::spent(&st.db, f2, Plan::Free).await.unwrap(), 700_000);
+    assert_eq!(super::credits::standing(&st.db, t2).await.unwrap().used, 2_000_000);
+    assert_eq!(super::credits::standing(&st.db, f2).await.unwrap().used, 700_000);
     // A chat from the terminal stands in its task in order, before what is
     // asked there, and gives it its name.
     sqlx::query("delete from provider_requests where workspace_id = $1").bind(p.ws).execute(&st.db).await.unwrap();
-    ours::forget(p.ws);
+    super::credits::forget(p.ws);
     let mut run: crate::agent::types::RunRequest = serde_json::from_value(json!({ "prompt": "go on", "model": id })).unwrap();
     run.earlier = [("user", "Fix the cart"), ("assistant", "Looking."), ("user", "And the tests")].map(|(r, t)| crate::agent::types::Earlier { role: r.into(), text: t.into() }).into();
     let auth = super::perm::authed(&st, &axum::http::HeaderMap::from_iter([(axum::http::header::AUTHORIZATION, format!("Bearer {}", p.token).parse().unwrap())])).await.unwrap();
@@ -627,6 +685,7 @@ async fn one_model_from_two_providers_shows_once_and_moves_on() {
     };
     let (boss, p) = (boss(&st).await, person(&st, "twice").await);
     sqlx::query("update workspaces set plan = 'pro' where id = $1").bind(p.ws).execute(&st.db).await.unwrap();
+    super::credits::forget(p.ws);
     let tag = Uuid::now_v7().simple().to_string();
     let mut made = Vec::new();
     // The one that fails is cheaper, so it is asked first.
@@ -685,4 +744,70 @@ async fn one_model_from_two_providers_shows_once_and_moves_on() {
     for (pid, _) in made {
         ask(&st, &boss.token, "DELETE", &format!("/platform/providers/{pid}"), Value::Null).await;
     }
+}
+
+/// Starter is bought, a pack on top of it, and then Pro: what was paid for
+/// is there each time, and nothing of it is lost on the way.
+#[tokio::test]
+async fn credits_are_bought_and_go_along_to_the_next_plan() {
+    let st = st!();
+    let (pal, url) = pal().await;
+    paypal::set_for_test(Some(&url));
+    let p = person(&st, "climber").await;
+    let at = |what: &str| format!("/workspaces/{}/billing/{what}", p.ws);
+    let pay = |plan: &'static str| {
+        let (st, p, pal) = (st.clone(), &p, pal.clone());
+        async move {
+            let (s, v) = ask(&st, &p.token, "POST", &format!("/workspaces/{}/billing/checkout", p.ws), json!({ "plan": plan })).await;
+            assert_eq!(s, StatusCode::OK, "{v}");
+            {
+                let mut x = pal.lock().unwrap();
+                x.sub["status"] = json!("ACTIVE");
+                x.sub["billing_info"] = json!({ "next_billing_time": (chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339() });
+            }
+            ask(&st, &p.token, "POST", &format!("/workspaces/{}/billing/refresh", p.ws), Value::Null).await;
+        }
+    };
+    let credits = || async {
+        super::credits::forget(p.ws);
+        ask(&st, &p.token, "GET", "/me/credits", Value::Null).await.1
+    };
+    assert_eq!(credits().await["limit"], 100.0);
+    pay("starter").await;
+    let c = credits().await;
+    assert_eq!((c["plan"].as_str(), c["limit"].as_f64(), c["left"].as_f64()), (Some("starter"), Some(300.0), Some(300.0)), "{c}");
+    // Looking again doesn't begin the month anew.
+    let since = c["since"].clone();
+    ask(&st, &p.token, "POST", &at("refresh"), Value::Null).await;
+    assert_eq!(credits().await["since"], since);
+    // A pack opens when its money came, once.
+    assert_eq!(ask(&st, &p.token, "POST", &at("credits"), json!({ "dollars": 7 })).await.0, StatusCode::BAD_REQUEST);
+    let (s, v) = ask(&st, &p.token, "POST", &at("credits"), json!({ "dollars": 5 })).await;
+    assert_eq!((s, v["approveUrl"].as_str()), (StatusCode::OK, Some("https://paypal.test/pay")), "{v}");
+    let id: Uuid = sqlx::query_scalar("select id from credit_packs where workspace_id = $1").bind(p.ws).fetch_one(&st.db).await.unwrap();
+    let paid = at(&format!("credits/{id}/paid"));
+    assert_eq!(ask(&st, &p.token, "POST", &paid, Value::Null).await.1["paid"], false);
+    assert_eq!(credits().await["left"], 300.0);
+    pal.lock().unwrap().order["status"] = json!("APPROVED");
+    for _ in 0..2 {
+        let (_, v) = ask(&st, &p.token, "POST", &paid, Value::Null).await;
+        assert_eq!((v["paid"].as_bool(), v["credits"]["left"].as_f64()), (Some(true), Some(600.0)), "{v}");
+    }
+    // 120 used, then Pro: the 180 left of Starter come along.
+    sqlx::query("insert into provider_requests (id, workspace_id, provider, status, latency_ms, cost_micros, user_id) values ($1, $2, 'lovecode', 200, 1, 1200000, $3)").bind(Uuid::now_v7()).bind(p.ws).bind(p.id).execute(&st.db).await.unwrap();
+    // Had Starter been paid for a year, its three whole months to come would too.
+    let paid = |period: &'static str, days: i32| sqlx::query("update plan_subscriptions set period = $2, paid_until = now() + make_interval(days => $3) where workspace_id = $1").bind(p.ws).bind(period).bind(days).execute(&st.db);
+    paid("yearly", 125).await.unwrap();
+    assert_eq!(super::credits::leftover(&st.db, p.ws).await.unwrap(), ((180 + 900) * super::credits::CREDIT, 12));
+    paid("monthly", 30).await.unwrap();
+    pay("pro").await;
+    let c = credits().await;
+    assert_eq!((c["plan"].as_str(), c["used"].as_f64(), c["left"].as_f64()), (Some("pro"), Some(0.0), Some(1980.0)), "{c}");
+    assert_eq!(ask(&st, &p.token, "POST", &at("checkout"), json!({ "plan": "starter" })).await.0, StatusCode::CONFLICT);
+    // A month later what Pro left is still there, and a month after that not.
+    sqlx::query("update provider_requests set created_at = now() - interval '40 days', cost_micros = 5000000 where workspace_id = $1").bind(p.ws).execute(&st.db).await.unwrap();
+    sqlx::query("update workspaces set plan_since = now() - interval '45 days' where id = $1").bind(p.ws).execute(&st.db).await.unwrap();
+    let c = credits().await;
+    assert_eq!((c["carried"].as_f64(), c["left"].as_f64()), (Some(1000.0), Some(2980.0)), "{c}");
+    paypal::set_for_test(None);
 }

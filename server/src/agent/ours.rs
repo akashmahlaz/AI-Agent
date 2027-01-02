@@ -10,8 +10,8 @@
 //! A run only ever carries the slug. The real model, its address and its key
 //! are put in by the gateway as the request leaves, so none of them is in a
 //! task's row, its events or its workspace. Every request is
-//! counted at what the provider charges for it. A plan's monthly allowance can
-//! stop new ones, once an admin turns it on; it is off for now.
+//! counted at what the provider charges for it, and taken from the
+//! workspace's credits (http/credits.rs).
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, RwLock};
@@ -19,18 +19,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use dashmap::DashMap;
-use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use crate::http::plans::Plan;
+use crate::http::{credits::{self, Allowance}, plans::Plan};
 
 /// The provider name people see and tasks keep.
 pub const NAME: &str = "lovecode";
-
-/// How many running tasks may still go past the allowance, in millionths of
-/// a dollar: one that started inside it isn't cut off half way.
-const LEEWAY: i64 = 3_000_000;
 
 /// How far past the allowance a request may go.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,8 +34,7 @@ pub enum Room {
     New,
     /// A task of ours, already at work.
     Task,
-    /// `love` in the middle of its work. That is the program's own word for
-    /// it, so it gets less.
+    /// `love` in the middle of its work.
     Terminal,
 }
 
@@ -207,33 +201,8 @@ fn code(provider: Uuid) -> String {
 fn rank(p: Plan) -> u8 {
     match p {
         Plan::Free => 0,
-        Plan::Pro => 1,
+        Plan::Starter | Plan::Pro => 1,
         Plan::Team | Plan::Trial | Plan::Enterprise => 2,
-    }
-}
-
-/// What a month includes, in cents: Team and Enterprise per member. `trial`
-/// is for a whole trial, and once per person, however many teams they try.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Allowance {
-    /// Off: use is counted, and nothing is refused for it.
-    #[serde(default)]
-    pub on: bool,
-    pub free: i64,
-    pub pro: i64,
-    pub team: i64,
-    #[serde(default = "trial")]
-    pub trial: i64,
-}
-
-fn trial() -> i64 {
-    500
-}
-
-impl Default for Allowance {
-    fn default() -> Self {
-        Allowance { on: false, free: 100, pro: 1500, team: 1500, trial: trial() }
     }
 }
 
@@ -247,8 +216,6 @@ struct Known {
 }
 
 static KNOWN: LazyLock<RwLock<Known>> = LazyLock::new(Default::default);
-/// Spent this month per workspace, briefly.
-static SPENT: LazyLock<DashMap<Uuid, (Instant, i64)>> = LazyLock::new(DashMap::new);
 /// Providers that just failed, and until when they are asked last.
 static RESTS: LazyLock<DashMap<Uuid, Instant>> = LazyLock::new(DashMap::new);
 
@@ -293,6 +260,10 @@ pub async fn load_speeds(db: &PgPool) -> Result<()> {
 /// Reads the models again: at startup, after a change, and every half minute
 /// (another server may have changed them).
 pub async fn load(db: &PgPool) -> Result<()> {
+    // One at a time: of two at once, the older read could land last and hide
+    // the change the newer one was for.
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = TURN.lock().await;
     let rows = sqlx::query(
         "select m.id, m.provider_id, m.preferred, p.name as from_name, m.enabled and m.listed and p.enabled and coalesce(p.api_key_ciphertext, '') <> '' as live, m.slug, m.model, m.name, m.description, m.min_plan, m.price_in, m.price_out, m.price_cached, m.price_write, m.context_tokens, m.is_default, m.tier,
                 p.base_url, p.api_style, p.auth_header, coalesce(p.api_key_ciphertext, '') as sealed
@@ -341,13 +312,34 @@ pub async fn load(db: &PgPool) -> Result<()> {
             }, r.try_get("live")?))
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
-    let allowance: Option<serde_json::Value> = sqlx::query_scalar("select value from platform_settings where key = 'allowance'").fetch_optional(db).await?;
+    let allowance: Option<serde_json::Value> = sqlx::query_scalar("select value from platform_settings where key = 'credits'").fetch_optional(db).await?;
     let allowance = allowance.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
     let (models, slugs) = gather(rows, &age);
+    let mut changed = false;
     if let Ok(mut k) = KNOWN.write() {
+        changed = *shown(&k.models) != *shown(&models);
         *k = Known { models: Arc::new(models), slugs, allowance };
     }
+    // Open pages drop a stopped provider, or show a new one, at once; also
+    // those on another server, which reads the change within half a minute.
+    if changed {
+        crate::live::publish_everywhere("models.changed");
+    }
     Ok(())
+}
+
+/// What people see of the models: two that are equal here look the same.
+fn shown(models: &[Offer]) -> String {
+    use std::fmt::Write;
+    let mut s = String::new();
+    for m in models {
+        let _ = write!(s, "{}|{}|{}", m.slug, m.name, m.ways.len());
+        for w in &m.ways {
+            let _ = write!(s, "|{}:{}:{}:{}:{:?}:{}:{}", w.id, w.min_plan, w.price_in, w.price_out, w.tier, w.description, w.is_default);
+        }
+        s.push('\n');
+    }
+    s
 }
 
 pub fn spawn_jobs(db: PgPool) {
@@ -446,62 +438,6 @@ pub fn default_for(plan: Plan) -> Option<String> {
     open().next().map(|m| format!("{NAME}/{}", m.slug))
 }
 
-/// How much of the allowance is used. Without one there is nothing to use up.
-pub fn percent(used: i64, limit: i64) -> f64 {
-    match (allowance().on, limit) {
-        (false, _) => 0.0,
-        (true, ..=0) => 100.0,
-        (true, _) => (used as f64 / limit as f64 * 100.0).min(100.0),
-    }
-}
-
-/// The month's allowance for a workspace, in millionths of a dollar.
-pub async fn limit(db: &PgPool, ws: Uuid, plan: Plan) -> Result<i64> {
-    let a = allowance();
-    let cents = match plan {
-        Plan::Free => a.free,
-        Plan::Pro => a.pro,
-        Plan::Trial => a.trial,
-        Plan::Team | Plan::Enterprise => a.team * crate::http::billing::seats(db, ws).await.map_err(|e| anyhow::anyhow!("{e}"))?.max(1),
-    };
-    Ok(cents * 10_000)
-}
-
-/// What counts against the workspace's allowance, in millionths of a dollar:
-/// this month's use. What costs nothing is given to a person and not to a
-/// workspace, or a new workspace would be new money: so Free counts all the
-/// free workspaces of whoever made this one, and a trial all their trials.
-pub async fn spent(db: &PgPool, ws: Uuid, plan: Plan) -> Result<i64> {
-    if let Some(hit) = SPENT.get(&ws).filter(|h| h.0.elapsed() < Duration::from_secs(15)) {
-        return Ok(hit.1);
-    }
-    let own = "select $1::uuid as id";
-    let theirs = "select $1::uuid as id union select o.id from workspaces w join workspaces o on o.created_by = w.created_by where w.id = $1 and o.enterprise_id is null";
-    let (of, since) = match plan {
-        Plan::Free => (format!("{theirs} and (o.plan = 'free' or o.plan_until < now() or (o.plan = 'trial' and coalesce(o.trial_ends_at, now()) <= now()))"), "date_trunc('month', now())"),
-        Plan::Trial => (format!("{theirs} and o.plan = 'trial'"), "'-infinity'"),
-        _ => (own.to_owned(), "date_trunc('month', now())"),
-    };
-    let v: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select coalesce(sum(cost_micros), 0)::int8 from provider_requests where workspace_id in ({of}) and provider = 'lovecode' and created_at >= {since}")))
-        .bind(ws)
-        .fetch_one(db)
-        .await?;
-    SPENT.insert(ws, (Instant::now(), v));
-    Ok(v)
-}
-
-/// Counts anew the next time it is asked.
-#[cfg(test)]
-pub fn forget(ws: Uuid) {
-    SPENT.remove(&ws);
-}
-
-pub fn add_spent(ws: Uuid, cost: i64) {
-    if let Some(mut s) = SPENT.get_mut(&ws) {
-        s.1 += cost;
-    }
-}
-
 /// Why the workspace can't use this model now, if it can't.
 pub async fn refuses(db: &PgPool, ws: Option<Uuid>, picked: &str, room: Room) -> Result<Option<String>> {
     Ok(ways(db, ws, picked, room).await?.err())
@@ -515,35 +451,19 @@ pub async fn ways(db: &PgPool, ws: Option<Uuid>, picked: &str, room: Room) -> Re
     if let Some(ws) = ws {
         let plan = crate::http::plans::of(db, ws).await.map_err(|e| anyhow::anyhow!("{e}"))?;
         if !o.allows(plan) {
-            return Ok(Err(format!("{} comes with the {} plan. Upgrade in Settings, or pick another model.", o.name, if o.min_plan() == "team" { "Team" } else { "Pro" })));
+            return Ok(Err(format!("{} comes with {}. Upgrade in Settings, or pick another model.", o.name, if o.min_plan() == "team" { "the Team plan" } else { "every paid plan" })));
         }
         o.ways.retain(|w| w.allows(plan));
-        if allowance().on
-            && let Some(why) = used_up(db, ws, plan, room).await?
-        {
-            return Ok(Err(why));
+        if let Some(why) = credits::used_up(db, ws, room).await.map_err(|e| anyhow::anyhow!("{e}"))? {
+            // What costs nothing needs no credits.
+            o.ways.retain(|w| w.priced && w.price_in == 0 && w.price_out == 0);
+            if o.ways.is_empty() {
+                return Ok(Err(why));
+            }
         }
     }
     o.ways.sort_by_key(|w| resting(w.provider));
     Ok(Ok(o.ways))
-}
-
-/// Whether the plan's allowance is finished, and how that is said.
-pub async fn used_up(db: &PgPool, ws: Uuid, plan: Plan, room: Room) -> Result<Option<String>> {
-    let limit = limit(db, ws, plan).await?;
-    let room = match room {
-        Room::New => 0,
-        Room::Task => LEEWAY.max(limit / 2),
-        Room::Terminal => limit / 2,
-    };
-    if spent(db, ws, plan).await? >= limit + room {
-        return Ok(Some(match plan {
-            Plan::Trial => "The trial's included use of lovecode models is finished. Choose the Team plan, or add your own model key in Settings.".into(),
-            Plan::Free => "This month's free use of lovecode models is finished. Upgrade to Pro, or add your own model key in Settings.".into(),
-            _ => "This month's included use of lovecode models is finished. It starts again on the 1st; until then, add your own model key in Settings.".to_owned(),
-        }));
-    }
-    Ok(None)
 }
 
 #[cfg(test)]
@@ -619,6 +539,6 @@ mod tests {
     fn a_model_opens_with_its_plan() {
         let m = model();
         assert!(!m.allows(Plan::Free));
-        assert!(m.allows(Plan::Pro) && m.allows(Plan::Trial) && m.allows(Plan::Enterprise));
+        assert!(m.allows(Plan::Starter) && m.allows(Plan::Pro) && m.allows(Plan::Trial) && m.allows(Plan::Enterprise));
     }
 }

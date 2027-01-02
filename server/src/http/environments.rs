@@ -442,7 +442,7 @@ pub async fn test(State(state): State<AppState>, headers: HeaderMap, Path((owner
     if running {
         return Err(AppError::Conflict("A test of this environment is already running.".into()));
     }
-    let token = super::github_app::token_for_user(&state, auth.user_id).await?.ok_or_else(|| AppError::BadRequest("Connect GitHub first.".into()))?;
+    let token = super::github_app::token_for_repo(&state, auth.user_id, &repo).await?.ok_or_else(|| AppError::BadRequest("Connect GitHub first.".into()))?;
     let run_id = Uuid::now_v7();
     let input = env::setup::Input {
         run_id,
@@ -466,7 +466,7 @@ pub async fn suggest(State(state): State<AppState>, headers: HeaderMap, Path((ow
     let (auth, m) = me(&state, &headers).await?;
     m.require(Perm::RepoEnv)?;
     let repo = repo_of(&state, &m, &owner, &name).await?;
-    let token = super::github_app::token_for_user(&state, auth.user_id).await?.ok_or_else(|| AppError::BadRequest("Connect GitHub first.".into()))?;
+    let token = super::github_app::token_for_repo(&state, auth.user_id, &repo).await?.ok_or_else(|| AppError::BadRequest("Connect GitHub first.".into()))?;
     let http = crate::agent::net_guard::client();
     let (o, n) = repo.split_once('/').unwrap_or((&owner, &name));
     let listing = crate::agent::github::list_contents(http, &token, o, n, "", None).await.map_err(|e| {

@@ -1,5 +1,5 @@
 //! Buying a plan: coupons, the PayPal subscription behind a paid plan, and
-//! paying an invoice of extra hours.
+//! paying an older invoice. Packs of credits are in `credits.rs`.
 //!
 //! What a workspace gets always comes from what PayPal answers when asked
 //! (`sync`), never from the page or from a webhook's body: both only say
@@ -28,19 +28,23 @@ use crate::state::AppState;
 
 /// Days a plan stays after a payment was due, while PayPal tries again.
 const GRACE_DAYS: i64 = 6;
-/// How long an unpaid invoice may be before extra hours stop.
-pub const INVOICE_DAYS: i64 = 14;
-/// The most a Pro plan's extra hours run up in a month, in dollars.
-pub const PRO_CAP: i64 = 50;
-pub const PRO_PER_HOUR: f64 = 0.30;
-
 /// One seat for one period, in cents. The same prices as the pricing page.
 pub fn unit_cents(plan: &str, yearly: bool) -> i64 {
     match (plan, yearly) {
         ("team", false) => super::billing::SEAT_MONTHLY * 100,
         ("team", true) => super::billing::SEAT_YEARLY * 100 * 12,
+        ("starter", false) => 500,
+        ("starter", true) => 4 * 100 * 12,
         (_, false) => 2_400,
         (_, true) => 20 * 100 * 12,
+    }
+}
+
+pub fn plan_name(plan: &str) -> &'static str {
+    match plan {
+        "team" => "Team",
+        "starter" => "Starter",
+        _ => "Pro",
     }
 }
 
@@ -57,7 +61,7 @@ impl Coupon {
     fn words(&self) -> String {
         let what = match self.percent {
             Some(p) => format!("{p}% off"),
-            None => format!("{} free", match self.plan.as_deref() { Some("team") => "Team", Some(_) => "Pro", None => "Your plan" }),
+            None => format!("{} free", self.plan.as_deref().map_or("Your plan", plan_name)),
         };
         match self.months {
             Some(1) => format!("{what} for 1 month"),
@@ -96,7 +100,7 @@ async fn coupon(tx: &mut sqlx::PgConnection, code: &str, user: Uuid, plan: &str)
         max_seats: r.try_get::<i32, _>("max_seats")?.into(),
     };
     if let Some(p) = c.plan.as_deref().filter(|p| *p != plan) {
-        return Err(no_coupon(&format!("That coupon is for the {} plan.", if p == "team" { "Team" } else { "Pro" })));
+        return Err(no_coupon(&format!("That coupon is for the {} plan.", plan_name(p))));
     }
     let used = sqlx::query("select count(*) filter (where user_id <> $2 and (held_until is null or held_until > now())) as others, coalesce(bool_or(user_id = $2 and held_until is null), false) as mine from coupon_uses where coupon_id = $1")
         .bind(id)
@@ -113,7 +117,7 @@ async fn coupon(tx: &mut sqlx::PgConnection, code: &str, user: Uuid, plan: &str)
 }
 
 /// The plan and its payment belong to the owner.
-async fn owner(state: &AppState, headers: &HeaderMap, ws: Uuid) -> AppResult<(perm::Authed, Member)> {
+pub async fn owner(state: &AppState, headers: &HeaderMap, ws: Uuid) -> AppResult<(perm::Authed, Member)> {
     let (auth, m) = reader(state, headers, ws).await?;
     if m.role != BaseRole::Owner {
         return Err(AppError::Forbidden("Only the workspace's owner can change its plan and payment.".into()));
@@ -130,7 +134,7 @@ async fn reader(state: &AppState, headers: &HeaderMap, ws: Uuid) -> AppResult<(p
 }
 
 /// The page a person comes back to from PayPal.
-fn page(state: &AppState, m: &Member, query: &str) -> String {
+pub fn page(state: &AppState, m: &Member, query: &str) -> String {
     let base = &state.config.web_origin;
     if m.kind == Kind::Team { format!("{base}/admin/billing?{query}") } else { format!("{base}/settings?section=billing&{query}") }
 }
@@ -154,16 +158,17 @@ struct Order {
 }
 
 async fn weigh(state: &AppState, m: &Member, b: &Buy) -> AppResult<Order> {
-    let fits = if m.kind == Kind::Team { "team" } else { "pro" };
-    if b.plan != fits {
-        return Err(AppError::BadRequest(if fits == "team" { "A team workspace is on the Team plan." } else { "The Team plan needs a team workspace. Create one first." }.into()));
+    let team = m.kind == Kind::Team;
+    let fits: &[&str] = if team { &["team"] } else { &["starter", "pro"] };
+    if !fits.contains(&b.plan.as_str()) {
+        return Err(AppError::BadRequest(if team { "A team workspace is on the Team plan." } else { "The Team plan needs a team workspace. Create one first." }.into()));
     }
     let yearly = match b.period.as_deref() {
         None | Some("monthly") => false,
         Some("yearly") => true,
         Some(_) => return Err(AppError::BadRequest("period must be monthly or yearly".into())),
     };
-    let seats = if fits == "team" {
+    let seats = if team {
         let now = super::billing::seats(&state.db, m.workspace_id).await?.max(1) as i32;
         let want = b.seats.unwrap_or(now);
         if want < now || want > 1000 {
@@ -173,7 +178,7 @@ async fn weigh(state: &AppState, m: &Member, b: &Buy) -> AppResult<Order> {
     } else {
         1
     };
-    Ok(Order { yearly, seats, unit: unit_cents(fits, yearly) })
+    Ok(Order { yearly, seats, unit: unit_cents(&b.plan, yearly) })
 }
 
 /// POST /workspaces/{id}/billing/quote: the price, with a coupon if given.
@@ -205,16 +210,15 @@ async fn quote(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path
 async fn checkout(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>, Json(b): Json<Buy>) -> AppResult<Json<Value>> {
     let (auth, m) = owner(&state, &headers, ws).await?;
     super::limit::check(&[(&format!("checkout:{}", auth.user_id), 20, std::time::Duration::from_secs(3600))])?;
-    let verified: bool = sqlx::query_scalar("select email_verified_at is not null from users where id = $1").bind(auth.user_id).fetch_one(&state.db).await?;
-    if !verified {
-        return Err(AppError::Detail(axum::http::StatusCode::FORBIDDEN, "verify_email", "Confirm your email address first, so receipts reach you.".into(), json!({})));
-    }
+    confirmed(&state, auth.user_id).await?;
     let o = weigh(&state, &m, &b).await?;
     let mut tx = state.db.begin().await?;
     // One checkout at a time for a workspace.
     sqlx::query("select 1 from workspaces where id = $1 for update").bind(ws).execute(&mut *tx).await?;
-    let live: bool = sqlx::query_scalar("select exists (select 1 from plan_subscriptions where workspace_id = $1 and status in ('active', 'suspended') and env = $2)").bind(ws).bind(paypal::get().map(|p| p.env).unwrap_or_default()).fetch_one(&mut *tx).await?;
-    if live {
+    let live: Vec<String> = sqlx::query_scalar("select plan from plan_subscriptions where workspace_id = $1 and status in ('active', 'suspended') and env = $2").bind(ws).bind(paypal::get().map(|p| p.env).unwrap_or_default()).fetch_all(&mut *tx).await?;
+    // From Starter to Pro: the new plan begins when it is paid, and `sync`
+    // ends the old one then.
+    if live.iter().any(|now| !(now == "starter" && b.plan == "pro")) {
         return Err(AppError::Conflict("This workspace already has a paid plan. Cancel it first to start another.".into()));
     }
     let c = match b.coupon.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
@@ -223,6 +227,10 @@ async fn checkout(State(state): State<AppState>, headers: HeaderMap, Path(ws): P
     };
     if let Some(c) = &c {
         let free = c.percent.is_none();
+        // Nothing replaces the old plan at PayPal then: it would go on being paid.
+        if free && !live.is_empty() {
+            return Err(AppError::Conflict("Cancel the plan you pay for first, then use this coupon. You keep what you paid for.".into()));
+        }
         if free && i64::from(o.seats) > c.max_seats {
             return Err(no_coupon(&format!("That coupon covers up to {} members.", c.max_seats)));
         }
@@ -238,9 +246,10 @@ async fn checkout(State(state): State<AppState>, headers: HeaderMap, Path(ws): P
         .await?;
         if free {
             let until = c.months.and_then(|n| Utc::now().checked_add_months(chrono::Months::new(n as u32)));
-            set_plan(&mut tx, ws, &b.plan, None, until).await?;
+            start_plan(&state, &mut tx, ws, &b.plan, None, until).await?;
             audit::write(&mut *tx, Audit::person(auth.user_id, "billing.coupon_used").workspace(ws).target("coupon", c.id, Some(&c.code)).after(json!({ "plan": b.plan, "until": until })).req(&headers)).await?;
             tx.commit().await?;
+            super::credits::forget(ws);
             super::run_gate::slot_freed();
             return Ok(Json(json!({ "started": true, "until": until })));
         }
@@ -274,25 +283,43 @@ async fn checkout(State(state): State<AppState>, headers: HeaderMap, Path(ws): P
     Ok(Json(json!({ "approveUrl": url })))
 }
 
-/// The plan a workspace is on from now, and until when.
+/// Money only moves for an address that gets the receipt.
+pub async fn confirmed(state: &AppState, user: Uuid) -> AppResult<()> {
+    let verified: bool = sqlx::query_scalar("select email_verified_at is not null from users where id = $1").bind(user).fetch_one(&state.db).await?;
+    if verified { Ok(()) } else { Err(AppError::Detail(axum::http::StatusCode::FORBIDDEN, "verify_email", "Confirm your email address first, so receipts reach you.".into(), json!({}))) }
+}
+
+/// A plan that was just bought: its month begins now, with what the plan
+/// before it left.
+async fn start_plan(state: &AppState, tx: &mut sqlx::PgConnection, ws: Uuid, plan: &str, period: Option<&str>, until: Option<DateTime<Utc>>) -> AppResult<()> {
+    let (left, months) = super::credits::leftover(&state.db, ws).await?;
+    super::credits::give(tx, ws, None, "carried", left, Utc::now() + chrono::Months::new(months), "Left of the plan before").await?;
+    set_plan(tx, ws, plan, period, until).await?;
+    sqlx::query("update workspaces set plan_since = now() where id = $1").bind(ws).execute(tx).await?;
+    Ok(())
+}
+
+/// The plan a workspace is on from now, and until when. Its month begins now
+/// when it is another plan.
 pub async fn set_plan(tx: &mut sqlx::PgConnection, ws: Uuid, plan: &str, period: Option<&str>, until: Option<DateTime<Utc>>) -> AppResult<()> {
-    sqlx::query("update workspaces set plan = $2, billing_period = coalesce($3, billing_period), plan_until = $4, trial_ends_at = case when $2 = 'trial' then trial_ends_at end, updated_at = now() where id = $1")
+    sqlx::query("update workspaces set plan_since = case when plan = $2 then plan_since else now() end, plan = $2, billing_period = coalesce($3, billing_period), plan_until = $4, trial_ends_at = case when $2 = 'trial' then trial_ends_at end, updated_at = now() where id = $1")
         .bind(ws)
         .bind(plan)
         .bind(period)
         .bind(until)
         .execute(tx)
         .await?;
+    super::credits::forget(ws);
     Ok(())
 }
 
 /// Asks PayPal how a subscription stands and makes the workspace match.
 pub async fn sync(state: &AppState, id: Uuid) -> AppResult<String> {
     let pp = paypal::need()?;
-    let r = sqlx::query("select workspace_id, user_id, provider_id, plan, period, coupon_id, status, created_at from plan_subscriptions where id = $1 and env = $2").bind(id).bind(&pp.env).fetch_optional(&state.db).await?;
+    let r = sqlx::query("select workspace_id, user_id, provider_id, plan, period, coupon_id, created_at from plan_subscriptions where id = $1 and env = $2").bind(id).bind(&pp.env).fetch_optional(&state.db).await?;
     let Some(r) = r else { return Err(AppError::NotFound("no such subscription".into())) };
     let Some(theirs) = r.try_get::<Option<String>, _>("provider_id")? else { return Ok("pending".into()) };
-    let (ws, plan, period, before): (Uuid, String, String, String) = (r.try_get("workspace_id")?, r.try_get("plan")?, r.try_get("period")?, r.try_get("status")?);
+    let (ws, plan, period): (Uuid, String, String) = (r.try_get("workspace_id")?, r.try_get("plan")?, r.try_get("period")?);
     let v = pp.subscription(&theirs).await?;
     if v["custom_id"].as_str() != Some(&id.to_string()) {
         return Err(AppError::BadRequest("that payment belongs to something else".into()));
@@ -308,6 +335,7 @@ pub async fn sync(state: &AppState, id: Uuid) -> AppResult<String> {
     let seats: Option<i32> = v["quantity"].as_str().and_then(|q| q.parse().ok()).filter(|q| *q > 0);
     let mut tx = state.db.begin().await?;
     sqlx::query("select 1 from workspaces where id = $1 for update").bind(ws).execute(&mut *tx).await?;
+    let before: String = sqlx::query_scalar("select status from plan_subscriptions where id = $1").bind(id).fetch_one(&mut *tx).await?;
     let paid_until: Option<DateTime<Utc>> = sqlx::query_scalar(
         "update plan_subscriptions set status = $2, seats = coalesce($3, seats), paid_until = case when $2 = 'active' then coalesce($4, paid_until) else paid_until end, updated_at = now() where id = $1 returning paid_until",
     )
@@ -322,7 +350,11 @@ pub async fn sync(state: &AppState, id: Uuid) -> AppResult<String> {
         match status {
             "active" => {
                 let until = paid_until.unwrap_or_else(|| Utc::now() + Duration::days(31)) + Duration::days(GRACE_DAYS);
-                set_plan(&mut tx, ws, &plan, Some(&period), Some(until)).await?;
+                if before == "pending" {
+                    start_plan(state, &mut tx, ws, &plan, Some(&period), Some(until)).await?;
+                } else {
+                    set_plan(&mut tx, ws, &plan, Some(&period), Some(until)).await?;
+                }
                 if let Some(c) = r.try_get::<Option<Uuid>, _>("coupon_id")? {
                     sqlx::query("update coupon_uses set held_until = null where coupon_id = $1 and user_id = $2").bind(c).bind(r.try_get::<Option<Uuid>, _>("user_id")?).execute(&mut *tx).await?;
                 }
@@ -338,6 +370,7 @@ pub async fn sync(state: &AppState, id: Uuid) -> AppResult<String> {
         audit::write(&mut *tx, Audit::system(&format!("billing.subscription_{status}")).workspace(ws).target("subscription", id, None).after(json!({ "plan": plan, "paidUntil": paid_until }))).await?;
     }
     tx.commit().await?;
+    super::credits::forget(ws);
     super::run_gate::slot_freed();
     // Two checkouts finished for one workspace: only the newest goes on.
     if status == "active" {
@@ -351,7 +384,7 @@ pub async fn sync(state: &AppState, id: Uuid) -> AppResult<String> {
     if status != "pending" {
         let from = r.try_get::<DateTime<Utc>, _>("created_at")?.max(Utc::now() - Duration::days(400)) - Duration::days(1);
         for t in pp.transactions(&theirs, from, Utc::now() + Duration::days(1)).await? {
-            keep_payment(state, ws, Some(id), None, &t).await?;
+            keep_payment(state, ws, For::Plan(id), &t).await?;
         }
     }
     if status == "suspended" && before == "active" {
@@ -360,12 +393,25 @@ pub async fn sync(state: &AppState, id: Uuid) -> AppResult<String> {
     Ok(status.into())
 }
 
-async fn keep_payment(state: &AppState, ws: Uuid, sub: Option<Uuid>, invoice: Option<Uuid>, t: &Value) -> AppResult<()> {
+/// What a payment was for.
+#[derive(Clone, Copy)]
+pub enum For {
+    Plan(Uuid),
+    Invoice(Uuid),
+    Pack(Uuid),
+}
+
+pub async fn keep_payment(state: &AppState, ws: Uuid, what: For, t: &Value) -> AppResult<()> {
     let amount = t.pointer("/amount_with_breakdown/gross_amount").unwrap_or(&t["amount"]);
     let (Some(theirs), Some(cents)) = (t["id"].as_str(), amount["value"].as_str().and_then(paypal::cents)) else { return Ok(()) };
     let at: DateTime<Utc> = t["time"].as_str().or(t["create_time"].as_str()).and_then(|t| t.parse().ok()).unwrap_or_else(Utc::now);
+    let (sub, invoice, pack) = match what {
+        For::Plan(id) => (Some(id), None, None),
+        For::Invoice(id) => (None, Some(id), None),
+        For::Pack(id) => (None, None, Some(id)),
+    };
     sqlx::query(
-        "insert into payments (id, workspace_id, subscription_id, invoice_id, provider_id, amount_cents, currency, status, paid_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        "insert into payments (id, workspace_id, subscription_id, invoice_id, provider_id, amount_cents, currency, status, paid_at, pack_id) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          on conflict (provider_id) do update set status = excluded.status",
     )
     .bind(Uuid::now_v7())
@@ -377,6 +423,7 @@ async fn keep_payment(state: &AppState, ws: Uuid, sub: Option<Uuid>, invoice: Op
     .bind(amount["currency_code"].as_str().unwrap_or("USD"))
     .bind(t["status"].as_str().unwrap_or("COMPLETED").to_ascii_lowercase())
     .bind(at)
+    .bind(pack)
     .execute(&state.db)
     .await?;
     Ok(())
@@ -469,7 +516,7 @@ pub async fn status(state: &AppState, ws: Uuid) -> AppResult<Value> {
     .bind(ws)
     .fetch_optional(&state.db)
     .await?;
-    let pays = sqlx::query("select p.amount_cents, p.currency, p.status, p.paid_at, i.number from payments p left join invoices i on i.id = p.invoice_id where p.workspace_id = $1 order by p.paid_at desc limit 24").bind(ws).fetch_all(&state.db).await?;
+    let pays = sqlx::query("select p.amount_cents, p.currency, p.status, p.paid_at, i.number, k.micros from payments p left join invoices i on i.id = p.invoice_id left join credit_packs k on k.id = p.pack_id where p.workspace_id = $1 order by p.paid_at desc limit 24").bind(ws).fetch_all(&state.db).await?;
     let gift: Option<String> = sqlx::query_scalar("select c.code from coupon_uses u join coupons c on c.id = u.coupon_id where u.workspace_id = $1 and u.held_until is null and c.kind = 'free' order by u.created_at desc limit 1").bind(ws).fetch_optional(&state.db).await?;
     let (on, plan): (bool, String) = (paypal::on(), w.try_get("plan")?);
     let mut out = json!({
@@ -479,10 +526,11 @@ pub async fn status(state: &AppState, ws: Uuid) -> AppResult<Value> {
         "trialEndsAt": w.try_get::<Option<DateTime<Utc>>, _>("trial_ends_at")?,
         "testMoney": paypal::get().is_some_and(|p| p.env != "live"),
         "planUntil": w.try_get::<Option<DateTime<Utc>>, _>("plan_until")?,
-        "gift": gift.filter(|_| matches!(plan.as_str(), "pro" | "team")),
+        "gift": gift.filter(|_| matches!(plan.as_str(), "starter" | "pro" | "team")),
         "payments": pays.iter().map(|p| Ok(json!({
             "cents": p.try_get::<i64, _>("amount_cents")?, "currency": p.try_get::<String, _>("currency")?, "status": p.try_get::<String, _>("status")?,
             "at": p.try_get::<DateTime<Utc>, _>("paid_at")?, "invoice": p.try_get::<Option<String>, _>("number")?,
+            "credits": p.try_get::<Option<i64>, _>("micros")?.map(|m| m / super::credits::CREDIT),
         }))).collect::<Result<Vec<_>, sqlx::Error>>()?,
     });
     if let Some(s) = sub {
@@ -521,7 +569,7 @@ async fn pay_invoice(State(state): State<AppState>, headers: HeaderMap, Path((ws
     if r.try_get::<String, _>("status")? != "issued" || total <= 0 {
         return Err(AppError::BadRequest("There is nothing to pay on this invoice.".into()));
     }
-    let v = pp.order(iid, &r.try_get::<String, _>("number")?, total, &page(&state, &m, &format!("invoice={iid}")), &page(&state, &m, "paypal=cancelled")).await?;
+    let v = pp.order(iid, &format!("lovecode invoice {}", r.try_get::<String, _>("number")?), total, &page(&state, &m, &format!("invoice={iid}")), &page(&state, &m, "paypal=cancelled")).await?;
     let (Some(order), Some(url)) = (v["id"].as_str(), paypal::approve_link(&v)) else { return Err(AppError::ServiceUnavailable("PayPal didn't open its page. Try again.".into())) };
     sqlx::query("update invoices set order_id = $2 where id = $1").bind(iid).bind(order).execute(&state.db).await?;
     Ok(Json(json!({ "approveUrl": url })))
@@ -531,39 +579,50 @@ async fn pay_invoice(State(state): State<AppState>, headers: HeaderMap, Path((ws
 /// person agreed to at PayPal.
 async fn invoice_paid(State(state): State<AppState>, headers: HeaderMap, Path((ws, iid)): Path<(Uuid, Uuid)>) -> AppResult<Json<Value>> {
     owner(&state, &headers, ws).await?;
-    let pp = paypal::need()?;
     let r = sqlx::query("select order_id, total_cents, status from invoices where id = $1 and workspace_id = $2").bind(iid).bind(ws).fetch_optional(&state.db).await?;
     let Some(r) = r else { return Err(AppError::NotFound("no such invoice".into())) };
     if r.try_get::<String, _>("status")? == "paid" {
         return Ok(Json(json!({ "paid": true })));
     }
     let Some(order) = r.try_get::<Option<String>, _>("order_id")? else { return Err(AppError::BadRequest("This invoice's payment wasn't started.".into())) };
-    let mut v = pp.get_order(&order).await?;
-    if v["status"] == "APPROVED" {
-        v = pp.capture(&order).await?;
-        if v.pointer("/purchase_units/0/payments/captures/0").is_none() {
-            v = pp.get_order(&order).await?;
-        }
-    }
-    let cap = v.pointer("/purchase_units/0/payments/captures/0").cloned().unwrap_or(Value::Null);
-    let right = cap["custom_id"].as_str().or_else(|| v.pointer("/purchase_units/0/custom_id").and_then(Value::as_str)) == Some(&iid.to_string())
-        && cap["amount"]["currency_code"] == "USD"
-        && cap["amount"]["value"].as_str().and_then(paypal::cents) == Some(i64::from(r.try_get::<i32, _>("total_cents")?));
-    if cap["status"] != "COMPLETED" || !right {
-        return Ok(Json(json!({ "paid": false })));
-    }
-    keep_payment(&state, ws, None, Some(iid), &cap).await?;
+    let Some(cap) = captured(&order, iid, i64::from(r.try_get::<i32, _>("total_cents")?)).await? else { return Ok(Json(json!({ "paid": false }))) };
+    keep_payment(&state, ws, For::Invoice(iid), &cap).await?;
     sqlx::query("update invoices set status = 'paid' where id = $1 and status = 'issued'").bind(iid).execute(&state.db).await?;
     super::run_gate::slot_freed();
     Ok(Json(json!({ "paid": true })))
 }
 
-/// An invoice that has waited too long: no more extra hours until it's paid.
-pub async fn overdue(db: &sqlx::PgPool, ws: Uuid) -> AppResult<bool> {
-    if !paypal::on() {
-        return Ok(false);
+/// Takes the payment a person agreed to, once, and gives it back when it is
+/// whole: for this thing of ours, in dollars, and the full amount.
+pub async fn captured(order: &str, ours: Uuid, cents: i64) -> AppResult<Option<Value>> {
+    let pp = paypal::need()?;
+    let mut v = pp.get_order(order).await?;
+    if v["status"] == "APPROVED" {
+        v = pp.capture(order).await?;
+        if v.pointer("/purchase_units/0/payments/captures/0").is_none() {
+            v = pp.get_order(order).await?;
+        }
     }
-    Ok(sqlx::query_scalar("select exists (select 1 from invoices where workspace_id = $1 and status = 'issued' and extra_cents > 0 and issued_on < (now() - make_interval(days => $2))::date)").bind(ws).bind(INVOICE_DAYS as i32).fetch_one(db).await?)
+    let cap = v.pointer("/purchase_units/0/payments/captures/0").cloned().unwrap_or(Value::Null);
+    let right = cap["custom_id"].as_str().or_else(|| v.pointer("/purchase_units/0/custom_id").and_then(Value::as_str)) == Some(&ours.to_string())
+        && cap["amount"]["currency_code"] == "USD"
+        && cap["amount"]["value"].as_str().and_then(paypal::cents) == Some(cents);
+    Ok((cap["status"] == "COMPLETED" && right).then_some(cap))
+}
+
+/// A payment was given back, or part of one: a pack goes only with all of it,
+/// and PayPal is asked which it was.
+async fn given_back(state: &AppState, res: &Value) -> AppResult<()> {
+    let up = res["links"].as_array().and_then(|l| l.iter().find(|l| l["rel"] == "up")).and_then(|l| l["href"].as_str()).and_then(|h| h.rsplit('/').next());
+    let Some(payment) = up.or(res["id"].as_str()) else { return Ok(()) };
+    let order: Option<String> = sqlx::query_scalar("select k.order_id from payments p join credit_packs k on k.id = p.pack_id where p.provider_id = $1").bind(payment).fetch_optional(&state.db).await?.flatten();
+    if let Some(order) = order {
+        let v = paypal::need()?.get_order(&order).await?;
+        if matches!(v.pointer("/purchase_units/0/payments/captures/0/status").and_then(Value::as_str), Some("REFUNDED" | "REVERSED")) {
+            super::credits::refunded(state, payment).await?;
+        }
+    }
+    Ok(())
 }
 
 /// POST /webhooks/paypal: something changed; look again.
@@ -574,6 +633,9 @@ pub async fn webhook(State(state): State<AppState>, headers: HeaderMap, body: St
     }
     let v: Value = serde_json::from_str(&body).map_err(|_| AppError::BadRequest("not JSON".into()))?;
     let res = &v["resource"];
+    if matches!(v["event_type"].as_str(), Some("PAYMENT.CAPTURE.REFUNDED" | "PAYMENT.CAPTURE.REVERSED")) {
+        given_back(&state, res).await?;
+    }
     let theirs = match v["event_type"].as_str().unwrap_or_default() {
         e if e.starts_with("BILLING.SUBSCRIPTION.") => res["id"].as_str(),
         e if e.starts_with("PAYMENT.SALE.") => res["billing_agreement_id"].as_str(),
@@ -591,7 +653,7 @@ pub async fn webhook(State(state): State<AppState>, headers: HeaderMap, body: St
 /// Ends plans whose time is up, and looks at subscriptions again so a lost
 /// webhook is made good.
 pub async fn tidy(state: &AppState) -> AppResult<()> {
-    sqlx::query("update workspaces set plan = 'free', plan_until = null, updated_at = now() where plan_until < now() and plan in ('pro', 'team') and enterprise_id is null").execute(&state.db).await?;
+    sqlx::query("update workspaces set plan = 'free', plan_until = null, updated_at = now() where plan_until < now() and plan in ('starter', 'pro', 'team') and enterprise_id is null").execute(&state.db).await?;
     if let Some(pp) = paypal::get() {
         let due: Vec<Uuid> = sqlx::query_scalar(
             "select id from plan_subscriptions where env = $1 and provider_id is not null and (
@@ -616,6 +678,10 @@ pub fn spawn_jobs(state: AppState) {
             if let Err(e) = tidy(&state).await {
                 tracing::warn!("plans couldn't be tidied: {e}");
             }
+            if paypal::on() && let Err(e) = super::credits::tidy(&state).await {
+                tracing::warn!("credit packs couldn't be tidied: {e}");
+            }
+            _ = tokio::task::spawn_blocking(crate::agent::browser::tidy).await;
             tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
         }
     });

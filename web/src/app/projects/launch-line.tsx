@@ -31,7 +31,7 @@ export function stepsOf(p: Project, site: Project['site'], asked: boolean, going
       id: 'live',
       label: 'Live at',
       value: going && !site ? 'Going live' : site?.host ?? (site ? 'On the web' : asked ? 'Not live yet' : 'Not known'),
-      note: going ? 'Publishing now' : site?.url ? bare(site.url) : to.length ? `Ready: ${to.map((h) => (h.startsWith('custom:') ? 'your own host' : targetName(h))).join(', ')}` : 'Connect a host',
+      note: going ? 'Publishing now' : site?.url ? bare(site.url) : to.length ? `Ready: ${[...new Set(to.map((h) => (h.startsWith('custom:') ? 'your own host' : targetName(h))))].join(', ')}` : 'Connect a host',
       mark: site ? 'ok' : '',
     },
   ]

@@ -359,12 +359,12 @@ pub async fn preview(State(state): State<AppState>, headers: HeaderMap, Path(kin
         }),
         "budget" => notices::budget(&notices::Budget {
             to, workspace: "Kirana Labs", group: "Payments", month: "December", used: 2496, cap: 3120, runs_out: Some("27 Dec"),
-            details: &[("Top repository", "billing-api · 1,210 h".into()), ("If it reaches 100%", "New tasks wait for an admin".into())],
+            details: &[("Top repository", "billing-api · 1,210 credits".into()), ("If it reaches 100%", "New tasks wait for an admin".into())],
             billing_link: &format!("{web}/admin/billing"), links, workspace_id: None,
         }),
         "receipt" => notices::receipt(&notices::Receipt {
             to, workspace: "Kirana Labs", period: "November", number: "LC-2026-1107", paid_on: "1 December 2026",
-            lines: &[("Team plan · 48 × $40".into(), 192_000), ("Extra hours · 212 × $0.25".into(), 5_300)], tax_cents: 0,
+            lines: &[("Team plan · 48 × $40".into(), 192_000), ("1,500 credits".into(), 2_500)], tax_cents: 0,
             card: "Visa ending 4242", billed_to: "Kirana Labs", pdf_link: "#pdf", invoices_link: &format!("{web}/admin/billing"), links,
         }),
         "deleted" => notices::deleted(to, "24 January", &format!("{web}/login")),

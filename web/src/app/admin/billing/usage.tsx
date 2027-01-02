@@ -1,7 +1,7 @@
-// Hours used in December, by group, person or repository, as stacked daily
+// Credits used this month, by group, person or repository, as stacked daily
 // bars (the rest of the month projected) or as a table.
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
-import { fmt } from '@/app/org/data'
+import { credits, roundStep } from '@/lib/usage'
 import { KitLayer } from '@/app/ui-kit/layer'
 import { Seg } from '@/app/ui-kit/controls'
 import { cx } from '@/app/ui-kit/cx'
@@ -38,7 +38,8 @@ export function Usage({ B, mode }: { B: Budgets; mode: 'filled' | 'loading' | 'e
   const ph = Ht - TOP - BOT
   const pw = W - LEFT - 4
   const tot = Array.from({ length: DAYS }, (_, i) => (i < TODAY ? S.reduce((a, s) => a + s.d[i]!, 0) : S.reduce((a, s) => a + s.v / TODAY, 0)))
-  const mx = Math.max(4, Math.ceil(Math.max(...tot) / 100) * 100)
+  const step = roundStep(Math.max(4, ...tot))
+  const mx = Math.ceil(Math.max(4, ...tot) / step) * step
   const cw = pw / DAYS
   const bw = Math.min(22, cw - 4)
   const y = (v: number) => TOP + ph - (v / mx) * ph
@@ -62,7 +63,7 @@ export function Usage({ B, mode }: { B: Budgets; mode: 'filled' | 'loading' | 'e
     <section className="card mt" aria-labelledby="bil-uT">
       <div className="uh">
         <h3 id="bil-uT">
-          Hours used in {MON[1]}<small>{fresh ? `${MON[1]} 2026` : `${fmt(USED)} hours so far · each bar is one day${TODAY < DAYS ? ` · ${MON[0]} ${TODAY + 1 < DAYS ? `${TODAY + 1} to ${DAYS}` : DAYS} at today’s pace` : ''}`}</small>
+          Credits used in {MON[1]}<small>{fresh ? `${MON[1]} 2026` : `${credits(USED)} so far, one bar a day${TODAY < DAYS ? `, ${MON[0]} ${TODAY + 1 < DAYS ? `${TODAY + 1} to ${DAYS}` : DAYS} at today’s pace` : ''}`}</small>
         </h3>
         {!fresh && (
           <>
@@ -95,8 +96,8 @@ export function Usage({ B, mode }: { B: Budgets; mode: 'filled' | 'loading' | 'e
             <i style={{ width: 60 }} />
             <i style={{ width: 90 }} />
           </div>
-          <b>6 hours so far, all yours</b>
-          <small>Hours show up here day by day as your team hands work to the agents, split by group, person or repository.</small>
+          <b>Nothing used yet</b>
+          <small>Credits show up here day by day as your team hands work to the agents, split by group, person or repository.</small>
         </div>
       ) : view === 'chart' ? (
         <div>
@@ -125,16 +126,16 @@ export function Usage({ B, mode }: { B: Budgets; mode: 'filled' | 'loading' | 'e
             )}
           </div>
           <div className="cw">
-            <svg ref={svg} className="ucsvg" role="img" aria-label={`Hours used per day in ${MON[1]}, stacked`} viewBox={`0 0 ${W} ${Ht}`} onPointerMove={loading ? undefined : move} onPointerLeave={leave}>
+            <svg ref={svg} className="ucsvg" role="img" aria-label={`Credits used per day in ${MON[1]}, stacked`} viewBox={`0 0 ${W} ${Ht}`} onPointerMove={loading ? undefined : move} onPointerLeave={leave}>
               {!loading && (
                 <>
-                  {[0, 1, 2, 3, 4].map((k) => {
-                    const v = (mx / 4) * k
+                  {Array.from({ length: Math.round(mx / step) + 1 }, (_, k) => {
+                    const v = step * k
                     return (
                       <g key={k}>
                         <line className="gl" x1={LEFT} x2={W} y1={y(v) + 0.5} y2={y(v) + 0.5} />
                         <text x={LEFT - 8} y={y(v) + 4} style={{ textAnchor: 'end' }}>
-                          {v}
+                          {credits(v)}
                         </text>
                       </g>
                     )
@@ -182,7 +183,7 @@ export function Usage({ B, mode }: { B: Budgets; mode: 'filled' | 'loading' | 'e
                 <th>{dim === 'group' ? 'Group' : dim === 'person' ? 'Person' : 'Repository'}</th>
                 <th className="hide-s">{dim === 'repo' ? 'Used by' : dim === 'person' ? 'Group' : 'Lead'}</th>
                 <th style={{ width: '30%' }} className="hide-s" />
-                <th className="num">Hours</th>
+                <th className="num">Credits</th>
                 <th className="num">Share</th>
                 <th className="num hide-s">{dim === 'group' ? 'Budget' : 'Tasks'}</th>
               </tr>
@@ -202,8 +203,8 @@ export function Usage({ B, mode }: { B: Budgets; mode: 'filled' | 'loading' | 'e
                   <td className="hide-s">
                     <span className="bar" style={{ width: (s.v / mxv) * 100 + '%', background: s.col }} />
                   </td>
-                  <td className="num">{fmt(s.v)}</td>
-                  <td className="num">{Math.round((s.v / all) * 100)}%</td>
+                  <td className="num">{credits(s.v)}</td>
+                  <td className="num">{Math.round((s.v / Math.max(all, 1e-9)) * 100)}%</td>
                   <td className="num hide-s">{s.extra}</td>
                 </tr>
               ))}
@@ -221,12 +222,12 @@ export function Usage({ B, mode }: { B: Budgets; mode: 'filled' | 'loading' | 'e
               </b>
               <div className="k">
                 {S.map((s) => (
-                  <TipRow key={s.n} col={s.col} n={s.n} v={Math.round(tip.i >= TODAY ? s.v / TODAY : s.d[tip.i]!)} />
+                  <TipRow key={s.n} col={s.col} n={s.n} v={tip.i >= TODAY ? s.v / TODAY : s.d[tip.i]!} />
                 ))}
               </div>
               <div className="tot">
-                <span>Hours that day</span>
-                <span>{fmt(Math.round(tot[tip.i]!))}</span>
+                <span>Credits that day</span>
+                <span>{credits(tot[tip.i]!)}</span>
               </div>
             </div>
           </div>
@@ -241,7 +242,7 @@ function TipRow({ col, n, v }: { col: string; n: string; v: number }) {
     <>
       <i style={{ background: col }} />
       <span>{n}</span>
-      <span>{fmt(v)}</span>
+      <span>{credits(v)}</span>
     </>
   )
 }

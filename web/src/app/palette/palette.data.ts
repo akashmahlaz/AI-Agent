@@ -135,7 +135,7 @@ const RAW_SETTINGS: [string, string, string, string, string, string][] = [
   ['Single sign-on and SCIM', 'Admin console · Security', 'Okta, Google Workspace or Microsoft Entra ID, verified domains', '/admin/sso', 'sso saml okta login domain', 'Owners'],
   ['Agent and repository policies', 'Admin console · Security', 'What agents may change, who may open pull requests', '/admin/policies', 'rules permissions', 'Owners and admins'],
   ['Audit log', 'Admin console · Security', 'Every sign-in, approval and pull request, exportable', '/admin/audit', 'history events', 'Owners and admins'],
-  ['Billing and budgets', 'Admin console · Money', 'Seats, hours per group, invoices', '/admin/billing', 'invoice usage hours money cost seats', 'Owners'],
+  ['Billing and budgets', 'Admin console · Money', 'Plan, credits, budgets per group', '/admin/billing', 'invoice usage credits hours money cost seats', 'Owners'],
   ['Environments', 'Setup', 'Setup commands and base image per repository', '/environments', 'env docker setup', 'Admins and leads'],
   ['Shared secrets', 'Setup', 'Keys more than one project uses, sealed', '/secrets', 'secret env vault key token variable', 'Admins and leads'],
   ['Network allowlist', 'Setup · Environments', 'Domains sandboxes may reach, per repository', '/environments', 'network domain internet allow', 'Owners and admins'],

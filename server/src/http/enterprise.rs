@@ -541,8 +541,6 @@ pub async fn world(State(state): State<AppState>, headers: HeaderMap) -> AppResu
         "select w.id, w.name, w.location, w.plan, w.cost_center, w.email_domain, w.billing_email,
                 (select count(*) from workspace_members x where x.workspace_id = w.id and x.status = 'active') as members,
                 (select coalesce(nullif(u.display_name, ''), u.email) from workspace_members o join users u on u.id = o.user_id where o.workspace_id = w.id and o.role = 'owner') as owner_name,
-                (select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor) / 3600.0)::float8 from runs r
-                  where r.workspace_id = w.id and r.created_at >= date_trunc('month', now()) and r.started_at is not null) as hours,
                 (select mm.role from workspace_members mm where mm.workspace_id = w.id and mm.user_id = $2 and mm.status = 'active') as my_role
            from workspaces w where w.enterprise_id = $1 order by w.created_at",
     )
@@ -653,6 +651,7 @@ pub async fn world(State(state): State<AppState>, headers: HeaderMap) -> AppResu
         let review_weakest = lv.pol.review.values().max_by_key(|v| pos(&REVIEW, v)).cloned().unwrap_or_else(|| "none".into());
         let id: Uuid = r.try_get("id")?;
         let my_role: Option<String> = r.try_get("my_role")?;
+        let has = super::credits::standing(db, id).await?;
         list.push(json!({
             "id": id,
             "n": lv.name,
@@ -661,7 +660,7 @@ pub async fn world(State(state): State<AppState>, headers: HeaderMap) -> AppResu
             "cc": r.try_get::<Option<String>, _>("cost_center")?.unwrap_or_default(),
             "owner": r.try_get::<Option<String>, _>("owner_name")?.unwrap_or_default(),
             "members": r.try_get::<i64, _>("members")?,
-            "hours": r.try_get::<Option<f64>, _>("hours")?.unwrap_or(0.0).round(),
+            "credits": { "used": super::credits::num(has.used + has.pack_used), "limit": super::credits::num(has.limit + has.carried), "left": super::credits::num(has.left()) },
             "you": id == e.member.workspace_id,
             "canOpen": matches!(my_role.as_deref(), Some("owner" | "admin")),
             "groups": groups.remove(&id).unwrap_or_default(),
@@ -759,7 +758,7 @@ pub async fn world(State(state): State<AppState>, headers: HeaderMap) -> AppResu
         })
         .collect::<AppResult<_>>()?;
 
-    let ent_row = sqlx::query("select share_hours, po_number, billing_name, billing_email from enterprises where id = $1").bind(e.id).fetch_one(db).await?;
+    let ent_row = sqlx::query("select po_number, billing_name, billing_email from enterprises where id = $1").bind(e.id).fetch_one(db).await?;
     let current_billing: Option<String> = rows.iter().find(|r| r.try_get::<Uuid, _>("id").ok() == Some(e.member.workspace_id)).and_then(|r| r.try_get("billing_email").ok().flatten());
     let moves = moves_json(db, e.id, 20).await?;
     Ok(Json(json!({
@@ -770,13 +769,12 @@ pub async fn world(State(state): State<AppState>, headers: HeaderMap) -> AppResu
         "repos": repos,
         "groupRepos": group_repos,
         "moves": moves,
-        "share": ent_row.try_get::<bool, _>("share_hours")?,
         "po": ent_row.try_get::<Option<String>, _>("po_number")?,
         "billedTo": {
             "name": ent_row.try_get::<Option<String>, _>("billing_name")?.unwrap_or_else(|| e.name.clone()),
             "email": ent_row.try_get::<Option<String>, _>("billing_email")?.or(current_billing),
         },
-        "rates": { "seat": super::billing::SEAT_MONTHLY, "pool": super::billing::HOURS_PER_SEAT, "extra": super::billing::EXTRA_PER_HOUR },
+        "rates": { "seat": super::billing::SEAT_MONTHLY },
         "syncedAt": Utc::now(),
     })))
 }
@@ -1409,14 +1407,13 @@ pub fn spawn_jobs(state: AppState) {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BillingBody {
-    share_hours: Option<bool>,
     po: Option<String>,
     billing_name: Option<String>,
     billing_email: Option<String>,
 }
 
-/// PATCH /enterprise/billing: sharing unused hours, the purchase order and
-/// who the bill goes to.
+/// PATCH /enterprise/billing: the purchase order and who the bill
+/// goes to.
 pub async fn set_billing(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<BillingBody>) -> AppResult<Json<Value>> {
     let e = ent(&state, &headers).await?;
     if let Some(po) = &b.po {
@@ -1430,20 +1427,18 @@ pub async fn set_billing(State(state): State<AppState>, headers: HeaderMap, Json
             return Err(AppError::BadRequest("Enter an email address.".into()));
         }
     }
-    let before = sqlx::query("select share_hours, po_number, billing_name, billing_email from enterprises where id = $1").bind(e.id).fetch_one(&state.db).await?;
+    let before = sqlx::query("select po_number, billing_name, billing_email from enterprises where id = $1").bind(e.id).fetch_one(&state.db).await?;
     let before = json!({
-        "shareHours": before.try_get::<bool, _>("share_hours")?,
         "po": before.try_get::<Option<String>, _>("po_number")?,
         "billingName": before.try_get::<Option<String>, _>("billing_name")?,
         "billingEmail": before.try_get::<Option<String>, _>("billing_email")?,
     });
     let mut tx = state.db.begin().await?;
     sqlx::query(
-        "update enterprises set share_hours = coalesce($2, share_hours), po_number = coalesce($3, po_number),
-                billing_name = coalesce($4, billing_name), billing_email = coalesce($5, billing_email), updated_at = now() where id = $1",
+        "update enterprises set po_number = coalesce($2, po_number),
+                billing_name = coalesce($3, billing_name), billing_email = coalesce($4, billing_email), updated_at = now() where id = $1",
     )
     .bind(e.id)
-    .bind(b.share_hours)
     .bind(b.po.as_deref().map(str::trim))
     .bind(b.billing_name.as_deref().map(str::trim).filter(|s| !s.is_empty()))
     .bind(b.billing_email.as_deref().map(str::trim))
@@ -1455,7 +1450,7 @@ pub async fn set_billing(State(state): State<AppState>, headers: HeaderMap, Json
             .workspace(e.member.workspace_id)
             .target("enterprise", e.id, Some(&e.name))
             .before(before)
-            .after(json!({ "shareHours": b.share_hours, "po": b.po, "billingName": b.billing_name, "billingEmail": b.billing_email }))
+            .after(json!({ "po": b.po, "billingName": b.billing_name, "billingEmail": b.billing_email }))
             .req(&headers),
     )
     .await?;

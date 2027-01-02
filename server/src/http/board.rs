@@ -1313,7 +1313,7 @@ pub fn summarise_checks(v: &Value) -> Value {
 
 /// Reads one task's pull request from GitHub.
 pub(crate) async fn poll_one(state: &AppState, task: Uuid, owner: Uuid, repo: &str, number: i32) -> anyhow::Result<()> {
-    let Some(token) = super::github_app::token_for_user(state, owner).await.map_err(|e| anyhow::anyhow!("{e}"))? else {
+    let Some(token) = super::github_app::token_for_repo(state, owner, repo).await.map_err(|e| anyhow::anyhow!("{e}"))? else {
         return Ok(());
     };
     let http = crate::agent::net_guard::client();
@@ -1429,16 +1429,12 @@ async fn learn_history(state: &AppState) -> anyhow::Result<()> {
     let ws: Uuid = w.try_get("id")?;
     let owner: Option<Uuid> = w.try_get("created_by")?;
     let Some(owner) = owner else { return Ok(()) };
-    let Some(token) = super::github_app::token_for_user(state, owner).await.map_err(|e| anyhow::anyhow!("{e}"))? else {
-        return Ok(());
-    };
     let repos: Vec<String> = sqlx::query_scalar("select distinct repo from conversations where workspace_id = $1 and repo is not null limit 20")
         .bind(ws)
         .fetch_all(&state.db)
         .await?;
     let http = crate::agent::net_guard::client();
-    let get = |url: String| {
-        let token = token.clone();
+    let get = |url: String, token: String| {
         let http = http.clone();
         async move {
             let r = http
@@ -1454,7 +1450,9 @@ async fn learn_history(state: &AppState) -> anyhow::Result<()> {
         }
     };
     for repo in repos {
-        let Ok(list) = get(format!("https://api.github.com/repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=50")).await else {
+        // Each can be in another account.
+        let Ok(Some(token)) = super::github_app::token_for_repo(state, owner, &repo).await else { continue };
+        let Ok(list) = get(format!("https://api.github.com/repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=50"), token.clone()).await else {
             continue;
         };
         let agents: Vec<i32> = sqlx::query_scalar("select pr_number from conversations where workspace_id = $1 and repo = $2 and pr_number is not null")
@@ -1480,7 +1478,7 @@ async fn learn_history(state: &AppState) -> anyhow::Result<()> {
                 break;
             }
             read += 1;
-            let Ok(full) = get(format!("https://api.github.com/repos/{repo}/pulls/{n}")).await else { continue };
+            let Ok(full) = get(format!("https://api.github.com/repos/{repo}/pulls/{n}"), token.clone()).await else { continue };
             let size = full.get("additions").and_then(Value::as_i64).unwrap_or(0) + full.get("deletions").and_then(Value::as_i64).unwrap_or(0);
             let hours = ((merged - opened).num_seconds().max(0) as f64 / 3600.0).min(40.0);
             sqlx::query("insert into pr_history (workspace_id, repo, number, size, hours, merged_at) values ($1, $2, $3, $4, $5, $6) on conflict do nothing")

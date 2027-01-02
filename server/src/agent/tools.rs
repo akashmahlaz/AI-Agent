@@ -78,6 +78,7 @@ const HOST_EXEC_TOOLS: &[&str] = &[
     "get_background_task_output",
     "kill_background_task",
     "show_preview",
+    "use_browser",
 ];
 
 /// The command an agent asked to run: in the bubblewrap sandbox when there
@@ -230,7 +231,7 @@ impl AgentContext {
 /// finds one, which saves their tokens on every step of every task.
 const CORE_TOOLS: &[&str] = &[
     "read_file", "edit_file", "write_file", "apply_patch", "list_dir", "search", "tool_search", "exec",
-    "publish_changes", "spawn_subagent", "try_in_parallel", "web_search", "web_fetch", "spawn_background_task", "show_preview", "deploy_app", "start_app",
+    "publish_changes", "spawn_subagent", "try_in_parallel", "web_search", "web_fetch", "spawn_background_task", "show_preview", "use_browser", "deploy_app", "start_app",
 ];
 
 /// Tools that go with one just used: a background task brings the tools
@@ -271,6 +272,9 @@ pub fn tool_definitions(_channel: &str) -> Vec<Value> {
     let mut defs = all_tool_definitions();
     if super::sandbox::available() {
         defs.push(super::preview::tool_definition());
+        if super::browser::available() {
+            defs.push(super::browser::tool_definition());
+        }
         defs.push(super::hosts::tool_definition());
         defs.push(super::template::tool_definition());
         defs.push(super::hosts::domains::tool_definition());
@@ -313,7 +317,8 @@ fn all_tool_definitions() -> Vec<Value> {
                 "properties": {
                     "title": { "type": "string", "description": "Commit message. Short and in the imperative, like 'Fix login redirect'." },
                     "push": { "type": "boolean", "description": "Also push to the branch this task works on. Only when the person asked for a push." },
-                    "to_base": { "type": "boolean", "description": "For a task with its own branch: push to the branch it started from instead (like 'push to main'). Only when the person named that branch." }
+                    "to_base": { "type": "boolean", "description": "For a task with its own branch: push to the branch it started from instead (like 'push to main'). Only when the person named that branch." },
+                    "repo": { "type": "string", "description": "One of the task's other repositories, as owner/name. Leave out for the main one." }
                 }
             }),
         ),
@@ -775,6 +780,7 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         "get_background_task_output" => get_background_task_output(ctx, input).await,
         "kill_background_task" => kill_background_task(ctx, input).await,
         "show_preview" => super::preview::tool(ctx, input).await,
+        "use_browser" => super::browser::tool(ctx, input).await,
         "deploy_app" => super::hosts::tool(ctx, input).await,
         "start_app" => super::template::tool(ctx, input).await,
         "site_domain" => super::hosts::domains::tool(ctx, input).await,
@@ -1158,6 +1164,8 @@ async fn publish_changes(ctx: &AgentContext, input: &Value) -> Result<Value> {
         push: bool,
         #[serde(default)]
         to_base: bool,
+        #[serde(default)]
+        repo: Option<String>,
     }
     let args: Args = serde_json::from_value(input.clone())?;
     // A service account can start and follow tasks, never push.
@@ -1173,6 +1181,10 @@ async fn publish_changes(ctx: &AgentContext, input: &Value) -> Result<Value> {
     let title = args.title.trim();
     if title.is_empty() || title.len() > 200 {
         bail!("title must be 1 to 200 characters");
+    }
+    if let Some(other) = args.repo.as_deref().map(str::trim).filter(|r| !r.is_empty() && !ctx.repo.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(r))) {
+        let team = in_a_team(ctx, conversation_id).await?;
+        return super::also::publish(ctx, conversation_id, other, title, args.push || args.to_base, team).await;
     }
     let task = super::publish::load(&ctx.db, conversation_id, ctx.user_id)
         .await?
@@ -1190,7 +1202,7 @@ async fn publish_changes(ctx: &AgentContext, input: &Value) -> Result<Value> {
     }
     // Nothing reaches GitHub until the person opens the pull request from
     // the review page; that push makes the same branch checks.
-    let (on, commits) = super::git::commit_local(ctx.workspace.root(), task.work.as_deref(), title).await?;
+    let (on, commits) = super::git::commit_local(ctx.workspace.root(), ctx.workspace.root(), task.work.as_deref(), title).await?;
     if commits == 0 {
         bail!("nothing to commit: there are no changes on top of the base branch");
     }
@@ -1893,7 +1905,7 @@ mod github_write_tests {
             .find(|d| d.pointer("/function/name").and_then(Value::as_str) == Some("publish_changes"))
             .unwrap();
         let props = publish.pointer("/function/parameters/properties").unwrap().as_object().unwrap();
-        assert_eq!(props.keys().collect::<Vec<_>>(), vec!["push", "title", "to_base"]);
+        assert_eq!(props.keys().collect::<Vec<_>>(), vec!["push", "repo", "title", "to_base"]);
     }
 
     #[tokio::test]

@@ -372,7 +372,6 @@ export function Machine({
   onVersion: (tool: string, version: string) => void;
   onDockerfile?: (path: string) => void;
 }) {
-  const z = SIZES.find((s) => s.id === env.mach)!;
   const docker = env.image === "docker";
   return (
     <section className="blk" aria-labelledby="h-img">
@@ -461,9 +460,8 @@ export function Machine({
           <div className="rl">
             <b>Machine size</b>
             <small>
-              A one-hour task on this size uses {z.x === 0.5 ? "half a" : z.x}{" "}
-              workspace hour{z.x > 1 ? "s" : ""}. Bigger machines finish builds
-              faster, not thinking.
+              Bigger machines finish builds and tests faster, not thinking. The
+              size doesn't change what a task costs.
             </small>
           </div>
           <div
@@ -482,11 +480,6 @@ export function Machine({
                   onChange={() => onSize(s.id)}
                 />
                 <b>{s.n}</b>
-                <small>
-                  {s.x === 1
-                    ? "Counts 1 workspace hour per hour"
-                    : `Counts ${s.x}× workspace hours`}
-                </small>
                 <span className="cpu">
                   {Array.from({ length: s.c }, (_, i) => (
                     <i key={i} />

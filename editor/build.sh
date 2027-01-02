@@ -21,8 +21,8 @@ LIB="core/target/$TARGET/release/liblovecore.a"
 echo "2/5 The bridge (UniFFI)"
 rm -rf mac/build
 mkdir -p mac/build/gen mac/build/headers
-cargo run --release --manifest-path core/Cargo.toml --features uniffi/cli --bin uniffi-bindgen-swift -- \
-  "$LIB" mac/build/gen --swift-sources --headers --modulemap --module-name lovecoreFFI --modulemap-filename module.modulemap
+(cd core && cargo run --release --manifest-path Cargo.toml --features uniffi/cli --bin uniffi-bindgen-swift -- \
+  "target/$TARGET/release/liblovecore.a" ../mac/build/gen --swift-sources --headers --modulemap --module-name lovecoreFFI --modulemap-filename module.modulemap)
 cp mac/build/gen/lovecore.swift mac/Sources/Lovecore/lovecore.swift
 cp mac/build/gen/lovecoreFFI.h mac/build/gen/module.modulemap mac/build/headers/
 xcodebuild -create-xcframework -library "$LIB" -headers mac/build/headers -output mac/build/lovecoreFFI.xcframework >/dev/null

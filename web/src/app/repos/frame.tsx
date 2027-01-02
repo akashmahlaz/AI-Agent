@@ -374,7 +374,7 @@ function ConnectDialog({
           aria-label="Search repositories to connect"
         />
         <div className="radios">
-          {avail.map(([n, d, l]) => (
+          {avail.slice(0, 40).map(([n, d, l]) => (
             <label key={n} className="radio">
               <input
                 type="radio"
@@ -396,6 +396,7 @@ function ConnectDialog({
               </span>
             </label>
           ))}
+          {avail.length > 40 && <span className="hint">{avail.length - 40} more. Type a few letters to find yours.</span>}
           {words && !avail.length && <span className="hint">No repository matches “{find.trim()}”.</span>}
         </div>
         {err && <span className="err">Pick a repository to connect.</span>}

@@ -37,7 +37,7 @@ async fn access(state: &AppState, headers: &HeaderMap, owner: &str, name: &str) 
         return Err(AppError::BadRequest("repo must look like owner/name".into()));
     }
     perm::repo_allowed(state, &m, &repo).await?;
-    let token = super::github_app::token_for_user(state, auth.user_id).await?.ok_or_else(|| AppError::BadRequest("Connect GitHub first.".into()))?;
+    let token = super::github_app::token_for_repo(state, auth.user_id, &repo).await?.ok_or_else(|| AppError::BadRequest("Connect GitHub first.".into()))?;
     Ok((m, repo, token))
 }
 

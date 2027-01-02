@@ -151,7 +151,7 @@ export interface InboxItem {
 export const INBOX: InboxItem[] = [
   { id: 'deploy', icon: 'pol', title: 'Nikhil Rao wants to change deploy files', time: '6m', yes: ['Approve', "Approved. Nikhil's task is starting."], no: ['Decline', 'Declined. Nikhil will see why.'] },
   { id: 'review', icon: 'rev', title: 'Daniel Okafor asked for your review', time: '20m', yes: ['Review later', 'Added to your review queue for the office.'], no: ['Pass to Meera', 'Asked Meera to review instead.'] },
-  { id: 'budget', icon: 'bud', title: 'Payments is at 80% of December hours', time: '3d', yes: ['Add 300 hours', 'Payments can use 300 more hours this month.'], no: ['Dismiss', "Alert dismissed. You'll hear again at 100%."] },
+  { id: 'budget', icon: 'bud', title: 'Payments is at 80% of its credits', time: '3d', yes: ['Add 500 credits', 'Payments can use 500 more credits this month.'], no: ['Dismiss', "Alert dismissed. You'll hear again at 100%."] },
 ]
 
 /* 7 settings */

@@ -14,7 +14,7 @@ export interface ApiEntWs {
   cc: string
   owner: string
   members: number
-  hours: number
+  credits: { used: number; limit: number; left: number }
   you: boolean
   canOpen: boolean
   groups: { id: string; n: string }[]
@@ -45,10 +45,9 @@ export interface ApiWorld {
   repos: MovingRepo[]
   groupRepos: Record<string, string[]>
   moves: ApiMove[]
-  share: boolean
   po: string | null
   billedTo: { name: string; email: string | null }
-  rates: { seat: number; pool: number; extra: number }
+  rates: { seat: number }
   syncedAt: string
 }
 
@@ -70,7 +69,8 @@ export function toWorld(a: ApiWorld): World {
       c: 'wc' + q,
       owner: w.owner,
       members: w.members,
-      hours: w.hours,
+      credits: w.credits.used,
+      limit: w.credits.limit,
       cc: w.cc,
       you: w.you,
       groups: w.groups.map((g) => g.n),
@@ -83,7 +83,6 @@ export function toWorld(a: ApiWorld): World {
   return {
     wss,
     modes: Object.fromEntries(a.rules.map((r) => [r.k, r.mode])) as Record<RuleKey, Mode>,
-    share: a.share,
     // An owner can't move until they hand the workspace on.
     people: a.people.filter((p) => !p.owner).map((p) => ({ id: p.id, n: p.n, ws: p.ws as WsId, g: p.g, running: p.running })),
     repos: a.repos.map((r) => ({ ...r, ws: r.ws as WsId })),
@@ -108,7 +107,7 @@ export interface UndoItem {
 export const resetDrift = (items?: { ws: string; rule: RuleKey }[]) => send<{ undo: UndoItem[] }>('POST', '/enterprise/drift/reset', { items })
 export const restoreDrift = (items: UndoItem[]) => send<{ restored: number }>('POST', '/enterprise/drift/restore', { items })
 export const setRuleMode = (k: RuleKey, mode: Mode) => send<{ before: { mode: Mode } }>('PATCH', `/enterprise/policies/${k}`, { mode })
-export const setBilling = (b: { shareHours?: boolean; po?: string }) => send<{ ok: true }>('PATCH', '/enterprise/billing', b)
+export const setBilling = (b: { po?: string }) => send<{ ok: true }>('PATCH', '/enterprise/billing', b)
 export const setCostCenter = (ws: string, costCenter: string) => send<{ cc: string }>('PATCH', `/enterprise/workspaces/${ws}`, { costCenter })
 
 export const createMove = (b: { kind: MoveKind; id: string; from: string; to: string; group?: string; when: 'now' | 'next_bill' }) =>

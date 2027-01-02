@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Row, postgres::PgRow};
 use uuid::Uuid;
 
-use super::{Fail, ask, base, http, key, label, ours, vercel};
+use super::{Fail, ask, base, http, key, label, ours, there, vercel};
 use crate::http::projects;
 
 const MOST: i64 = 10;
@@ -50,7 +50,12 @@ fn shown(r: &PgRow) -> Value {
 
 /// The host whose site gets the domain: where it went live last.
 pub async fn host_of(db: &PgPool, project: Uuid) -> sqlx::Result<Option<String>> {
-    sqlx::query_scalar("select host from deploys where project_id = $1 and state = 'live' order by created_at desc limit 1").bind(project).fetch_optional(db).await
+    Ok(place_of(db, project).await?.map(|p| p.0))
+}
+
+/// The same, with the account there.
+async fn place_of(db: &PgPool, project: Uuid) -> sqlx::Result<Option<(String, Option<Uuid>)>> {
+    sqlx::query_as("select host, account from deploys where project_id = $1 and state = 'live' order by created_at desc limit 1").bind(project).fetch_optional(db).await
 }
 
 /// Why no domain can be connected to it now; None: one can.
@@ -69,14 +74,14 @@ pub async fn add(db: &PgPool, project: &projects::Ref, user: Uuid, given: &str) 
     if let Some(no) = why_not(db, project.id).await? {
         bail!(no);
     }
-    let host = host_of(db, project.id).await?.context("Publish the app first.")?;
+    let (host, account) = place_of(db, project.id).await?.context("Publish the app first.")?;
     let n: i64 = sqlx::query_scalar("select count(*) from project_domains where project_id = $1 and name <> $2").bind(project.id).bind(&name).fetch_one(db).await?;
     if n >= MOST {
         bail!("A project has at most {MOST} domains.");
     }
     let token = format!("lovecode-{}", Uuid::new_v4().simple());
     let records = if host == "vercel" {
-        vercel_records(db, project.workspace, project.id, &name, true).await.map_err(|f| anyhow::anyhow!(f.why))?.1
+        vercel_records(db, project.workspace, project.id, account, &name, true).await.map_err(|f| anyhow::anyhow!(f.why))?.1
     } else {
         let address: String = sqlx::query_scalar("select address from sites where project_id = $1").bind(project.id).fetch_one(db).await?;
         let place = ours::place().context("This server hosts no sites.")?;
@@ -88,10 +93,10 @@ pub async fn add(db: &PgPool, project: &projects::Ref, user: Uuid, given: &str) 
         json!([point, { "type": "TXT", "name": format!("_lovecode.{name}"), "value": token }])
     };
     sqlx::query(
-        "insert into project_domains (id, workspace_id, project_id, host, name, token, records, created_by) values ($1, $2, $3, $4, $5, $6, $7, $8)
+        "insert into project_domains (id, workspace_id, project_id, host, name, token, records, created_by, account) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          on conflict (project_id, name) do update set checked_at = null, problem = null,
-           host = excluded.host, records = case when project_domains.host = excluded.host and excluded.host = 'lovecode' then project_domains.records else excluded.records end,
-           state = case when project_domains.host = excluded.host then project_domains.state else 'waiting' end",
+           host = excluded.host, account = excluded.account, records = case when project_domains.host = excluded.host and excluded.host = 'lovecode' then project_domains.records else excluded.records end,
+           state = case when project_domains.host = excluded.host and project_domains.account is not distinct from excluded.account then project_domains.state else 'waiting' end",
     )
     .bind(Uuid::now_v7())
     .bind(project.workspace)
@@ -101,6 +106,7 @@ pub async fn add(db: &PgPool, project: &projects::Ref, user: Uuid, given: &str) 
     .bind(token)
     .bind(records)
     .bind(user)
+    .bind(account)
     .execute(db)
     .await?;
     one(db, project.id, &name).await
@@ -136,7 +142,7 @@ async fn check(db: &PgPool, id: Uuid) -> Result<()> {
     let Some(r) = r else { return Ok(()) };
     let (project, name, host): (Uuid, String, String) = (r.get("project_id"), r.get("name"), r.get("host"));
     let looked = if host == "vercel" {
-        vercel_records(db, r.get("workspace_id"), project, &name, false).await
+        vercel_records(db, r.get("workspace_id"), project, r.get("account"), &name, false).await
     } else {
         ours_ready(db, project, &name, r.get("token")).await.map(|problem| (problem, r.get("records")))
     };
@@ -189,24 +195,31 @@ async fn ours_ready(db: &PgPool, project: Uuid, name: &str, token: String) -> Re
 }
 
 /// Vercel's side: whether it is live there, and the records it wants.
-async fn vercel_records(db: &PgPool, workspace: Uuid, project: Uuid, name: &str, add: bool) -> Result<(Option<String>, Value), Fail> {
-    let key = key(db, workspace, "vercel").await?;
-    let remote: Value = sqlx::query_scalar("select remote from project_hosts where project_id = $1 and host = 'vercel'").bind(project).fetch_optional(db).await?.unwrap_or(Value::Null);
+async fn vercel_records(db: &PgPool, workspace: Uuid, project: Uuid, account: Option<Uuid>, name: &str, add: bool) -> Result<(Option<String>, Value), Fail> {
+    let key = key(db, workspace, "vercel", account).await?;
+    let remote = there(db, project, "vercel", account).await?.unwrap_or(Value::Null);
     let id = urlencoding::encode(remote["projectId"].as_str().ok_or("Publish it on Vercel first.")?).into_owned();
     let at = format!("/v9/projects/{id}/domains/{name}");
     if add {
-        match ask(vercel::call(&key, Method::POST, &format!("/v10/projects/{id}/domains")).json(&json!({ "name": name })), "Vercel").await {
+        match ask(vercel::call(&key, Method::POST, &format!("/v10/projects/{id}/domains")).await?.json(&json!({ "name": name })), "Vercel").await {
             Ok(_) => {}
-            // Already on this project is fine; on another one isn't.
-            Err(f) if ask(vercel::call(&key, Method::GET, &at), "Vercel").await.is_err() => return Err(f),
-            Err(_) => {}
+            Err(f) => {
+                // Already on this project is fine; on another one isn't.
+                let here = match vercel::call(&key, Method::GET, &at).await {
+                    Ok(r) => ask(r, "Vercel").await.is_ok(),
+                    Err(_) => false,
+                };
+                if !here {
+                    return Err(f);
+                }
+            }
         }
-    } else {
+    } else if let Ok(r) = vercel::call(&key, Method::POST, &format!("{at}/verify")).await {
         // Refused until the record is there; the answer below says which.
-        let _ = ask(vercel::call(&key, Method::POST, &format!("{at}/verify")), "Vercel").await;
+        let _ = ask(r, "Vercel").await;
     }
-    let d = ask(vercel::call(&key, Method::GET, &at), "Vercel").await?;
-    let c = ask(vercel::call(&key, Method::GET, &format!("/v6/domains/{name}/config")), "Vercel").await?;
+    let d = ask(vercel::call(&key, Method::GET, &at).await?, "Vercel").await?;
+    let c = ask(vercel::call(&key, Method::GET, &format!("/v6/domains/{name}/config")).await?, "Vercel").await?;
     let best = |k: &str| c[k].as_array().and_then(|a| a.iter().min_by_key(|r| r["rank"].as_u64().unwrap_or(u64::MAX))).map(|r| r["value"].clone());
     let mut records = Vec::new();
     match if root(name) { best("recommendedIPv4").and_then(|v| v[0].as_str().map(str::to_owned)).map(|v| ("A", v)) } else { best("recommendedCNAME").and_then(|v| v.as_str().map(str::to_owned)).map(|v| ("CNAME", v)) } {
@@ -226,11 +239,15 @@ async fn vercel_records(db: &PgPool, workspace: Uuid, project: Uuid, name: &str,
 }
 
 pub async fn remove(db: &PgPool, project: &projects::Ref, name: &str) -> Result<()> {
-    let host: String = sqlx::query_scalar("select host from project_domains where project_id = $1 and name = $2").bind(project.id).bind(name).fetch_optional(db).await?.context("This project has no such domain.")?;
+    let (host, account): (String, Option<Uuid>) = sqlx::query_as("select host, account from project_domains where project_id = $1 and name = $2").bind(project.id).bind(name).fetch_optional(db).await?.context("This project has no such domain.")?;
     if host == "vercel" {
-        let remote: Option<Value> = sqlx::query_scalar("select remote from project_hosts where project_id = $1 and host = 'vercel'").bind(project.id).fetch_optional(db).await?;
-        if let (Ok(k), Some(id)) = (key(db, project.workspace, "vercel").await, remote.as_ref().and_then(|r| r["projectId"].as_str())) {
-            match ask(vercel::call(&k, Method::DELETE, &format!("/v9/projects/{}/domains/{name}", urlencoding::encode(id))), "Vercel").await {
+        let remote = there(db, project.id, "vercel", account).await?;
+        if let (Ok(k), Some(id)) = (key(db, project.workspace, "vercel", account).await, remote.as_ref().and_then(|r| r["projectId"].as_str())) {
+            let req = match vercel::call(&k, Method::DELETE, &format!("/v9/projects/{}/domains/{name}", urlencoding::encode(id))).await {
+                Ok(r) => r,
+                Err(f) => bail!(f.why),
+            };
+            match ask(req, "Vercel").await {
                 Err(f) if !f.missing() => bail!(f.why),
                 _ => {}
             }
@@ -243,17 +260,17 @@ pub async fn remove(db: &PgPool, project: &projects::Ref, name: &str) -> Result<
 
 /// The address people see for a site on a host: the project's own domain
 /// there when it has one.
-pub async fn front(db: &PgPool, project: Uuid, host: &str, url: &str) -> sqlx::Result<String> {
-    let own: Option<String> = sqlx::query_scalar("select name from project_domains where project_id = $1 and host = $2 and state = 'live' order by created_at limit 1").bind(project).bind(host).fetch_optional(db).await?;
+pub async fn front(db: &PgPool, project: Uuid, host: &str, account: Option<Uuid>, url: &str) -> sqlx::Result<String> {
+    let own: Option<String> = sqlx::query_scalar("select name from project_domains where project_id = $1 and host = $2 and (account is null or account = $3) and state = 'live' order by created_at limit 1").bind(project).bind(host).bind(account).fetch_optional(db).await?;
     Ok(own.map_or_else(|| url.to_owned(), |n| format!("https://{n}")))
 }
 
 /// A domain or an address changed: so may where the project is live.
 pub async fn refresh(db: &PgPool, project: Uuid) -> sqlx::Result<()> {
-    let last = sqlx::query("select host, url from deploys where project_id = $1 and state = 'live' and url is not null order by created_at desc limit 1").bind(project).fetch_optional(db).await?;
+    let last = sqlx::query("select host, account, url from deploys where project_id = $1 and state = 'live' and url is not null order by created_at desc limit 1").bind(project).fetch_optional(db).await?;
     let Some(r) = last else { return Ok(()) };
     let host: String = r.get("host");
-    let url = front(db, project, &host, r.get("url")).await?;
+    let url = front(db, project, &host, r.get("account"), r.get("url")).await?;
     // Not over a newer site that GitHub told of.
     sqlx::query("update projects set site_url = $2 where id = $1 and site_host = $3").bind(project).bind(url).bind(label(&host)).execute(db).await?;
     Ok(())

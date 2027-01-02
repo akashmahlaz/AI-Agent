@@ -4,8 +4,8 @@ import { Bones } from '@/components/boot'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
-import { githubReposQuery, type GithubRepo } from '@/lib/queries'
-import { chooseRepos, connectGitHub } from '@/lib/github'
+import { githubQuery, githubReposQuery, type GithubRepo } from '@/lib/queries'
+import { addGitHub, chooseRepos, connectGitHub } from '@/lib/github'
 import { ago } from '@/lib/time'
 
 export const REPO_RE = /^[\w.-]+\/[\w.-]+$/
@@ -41,13 +41,27 @@ function rank(r: GithubRepo, q: string) {
   return r.description?.toLowerCase().includes(q) ? 4 : 9
 }
 
-export function RepoList({ value, manageUrl, onPick }: { value: string; manageUrl?: string | null; onPick: (r: string) => void }) {
+/** How many a task may have (agent/also.rs). */
+const MOST = 5
+
+/** The first one picked is the one the task works on: its branches, its pull
+ * request. More can be added beside it. */
+export function RepoList({ value, onChange, onDone }: { value: string[]; onChange: (r: string[]) => void; onDone: () => void }) {
+  const main = value[0]
+  /** A press on a name: take it, or give it back. */
+  const onPick = (r: string) => {
+    if (value.includes(r)) return onChange(value.filter((x) => x !== r))
+    onChange([r, ...value.slice(1)])
+    onDone()
+  }
   const [q, setQ] = useState('')
   const [seen, setSeen] = useState<Seen>('all')
   const [shown, setShown] = useState(STEP)
   // The server shows the list it kept and reads a newer one meanwhile.
   const { data, isLoading, error, refetch } = useQuery({ ...githubReposQuery, refetchInterval: (s) => (s.state.data?.refreshing ? 2000 : false) })
 
+  const gh = useQuery(githubQuery).data
+  const accounts = (gh?.accounts ?? []).filter((a) => a.manageUrl)
   const all = data?.repos ?? []
   const query = q.trim().toLowerCase()
   const secret = all.filter((r) => r.private).length
@@ -67,8 +81,10 @@ export function RepoList({ value, manageUrl, onPick }: { value: string; manageUr
     const [owner, name] = r.full_name.split('/')
     const at = r.active_at ?? r.pushed_at
     const tasks = r.tasks ? `${r.tasks} ${r.tasks === 1 ? 'task' : 'tasks'} here` : ''
+    const on = value.includes(r.full_name)
     return (
-      <button key={r.full_name} type="button" className={rich ? 'opt two rich' : 'opt two'} role="option" aria-selected={r.full_name === value} title={r.description || r.full_name} onClick={() => onPick(r.full_name)}>
+      <div key={r.full_name} className="orow" role="presentation">
+      <button type="button" className={rich ? 'opt two rich' : 'opt two'} role="option" aria-selected={on} title={on ? `Remove ${r.full_name}` : r.description || r.full_name} onClick={() => onPick(r.full_name)}>
         <span className="tw">
           <span>
             {owners > 1 && <i>{owner}/</i>}
@@ -89,20 +105,47 @@ export function RepoList({ value, manageUrl, onPick }: { value: string; manageUr
             {tasks && <span className="mine">{tasks}</span>}
           </small>
         </span>
-        {r.full_name === value ? <Ic.Check className="ck" /> : <em>{r.private ? 'Private' : 'Public'}</em>}
+        {on ? <Ic.Check className="ck" /> : <em>{r.private ? 'Private' : 'Public'}</em>}
       </button>
+      {main && !on && value.length < MOST && (
+        <button type="button" className="add" aria-label={`Add ${r.full_name} beside ${main}`} title={`Add it beside ${main.split('/')[1]}`} onClick={() => onChange([...value, r.full_name])}>
+          <Ic.Plus s={14} />
+        </button>
+      )}
+      </div>
     )
   }
 
   return (
     <>
+      {main && (
+        <div className="picked" role="group" aria-label="Picked">
+          {value.map((r, i) => (
+            <div key={r}>
+              <span title={r}>
+                {r}
+                <small>{i === 0 ? (value.length > 1 ? 'Works here' : '') : 'Beside it'}</small>
+              </span>
+              {i > 0 && (
+                <button type="button" onClick={() => onChange([r, ...value.filter((x) => x !== r)])}>
+                  Work here
+                </button>
+              )}
+              <button type="button" aria-label={`Remove ${r}`} title="Remove" onClick={() => onChange(value.filter((x) => x !== r))}>
+                <Ic.Close />
+              </button>
+            </div>
+          ))}
+          <p>{value.length >= MOST ? `A task can have ${MOST} repositories.` : value.length > 1 ? 'Branches and the pull request are for the first. The agent can read and change the others too.' : 'Press + to add more repositories to this task.'}</p>
+        </div>
+      )}
       <input
         value={q}
         onChange={(e) => (setQ(e.target.value), setShown(STEP))}
         onKeyDown={(e) => {
           if (e.key !== 'Enter') return
           e.preventDefault()
-          if (list[0]) onPick(list[0].full_name)
+          if (list[0]) value.includes(list[0].full_name) ? onDone() : onPick(list[0].full_name)
           else if (REPO_RE.test(q.trim())) onPick(q.trim())
         }}
         placeholder={all.length > 20 ? `Find in ${all.length} repositories` : 'Find a repository'}
@@ -143,18 +186,17 @@ export function RepoList({ value, manageUrl, onPick }: { value: string; manageUr
         )}
       </div>
       <hr />
-      {value && (
-        <button type="button" className="opt" onClick={() => onPick('')}>
-          <span>Work without a repository</span>
+      {/* A few by name; more than that are in Settings. */}
+      {accounts.slice(0, 3).map((a) => (
+        <button key={a.installationId} type="button" className="opt create" onClick={() => chooseRepos(a.manageUrl!)}>
+          <Ic.Sliders s={14} />
+          <span>Choose repositories of @{a.login}</span>
+          {a.problem && <small>{a.problem}</small>}
         </button>
-      )}
-      <button
-        type="button"
-        className="opt create"
-        onClick={() => (manageUrl ? chooseRepos(manageUrl) : void connectGitHub())}
-      >
+      ))}
+      <button type="button" className="opt create" onClick={() => void (gh?.accounts?.length ? addGitHub() : connectGitHub())}>
         <Ic.Plus s={14} />
-        Connect more repositories on GitHub
+        {gh?.accounts?.length ? 'Add another GitHub account' : 'Connect GitHub'}
       </button>
     </>
   )

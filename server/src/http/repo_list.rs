@@ -145,23 +145,65 @@ async fn read(state: &AppState, user: Uuid, now: bool) -> AppResult<Arc<Listing>
     Ok(list)
 }
 
+/// What every linked account gives, read side by side. One that fails leaves
+/// the others; only when none answers is it an error.
 async fn fetch(state: &AppState, user: Uuid) -> AppResult<Listing> {
-    if let Some(installation) = github_app::installation_of(&state.db, user).await? {
+    let accounts = github_app::linked(&state.db, user).await?;
+    if accounts.is_empty() {
+        return match github_app::token_for_user(state, user).await? {
+            Some(token) => pages(&API.to_string(), "/user/repos?sort=pushed", &token).await.map(|l| Listing { personal: true, ..l }),
+            None => Ok(Listing::default()),
+        };
+    }
+    let lists = futures::future::join_all(accounts.iter().map(|a| async move {
         // As the person: an organisation's installation can hold repositories
         // that they can't open. Who linked before their token was kept gets
         // the installation's.
-        return match github_app::user_token_in(&state.db, user).await? {
-            Some((_, token)) => pages(&API.to_string(), &format!("/user/installations/{installation}/repositories"), &token).await.map(|l| Listing { personal: true, ..l }),
+        match github_app::user_token_in(&state.db, user, Some(&a.login)).await? {
+            Some((_, token)) => pages(&API.to_string(), &format!("/user/installations/{}/repositories", a.id), &token).await.map(|l| Listing { personal: true, ..l }),
             None => {
-                let Some(token) = github_app::token_for_user(state, user).await? else { return Ok(Listing::default()) };
+                let Some(token) = github_app::token_for_account_in(&state.db, user, Some(&a.login)).await? else { return Ok(Listing::default()) };
                 pages(&API.to_string(), "/installation/repositories", &token).await
             }
-        };
+        }
+    }))
+    .await;
+    together(lists)
+}
+
+/// Several accounts' lists as one.
+fn together(lists: Vec<AppResult<Listing>>) -> AppResult<Listing> {
+    let mut all = Listing { personal: true, ..Listing::default() };
+    let (mut any, mut failed) = (false, None);
+    for l in lists {
+        match l {
+            Ok(l) => {
+                any = true;
+                all.repos.extend(l.repos);
+                all.personal &= l.personal;
+                // "all" only when it is so everywhere.
+                if all.selection.as_deref() != Some("selected") {
+                    all.selection = l.selection;
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "could not read one GitHub account's repositories");
+                failed = Some(e);
+            }
+        }
     }
-    match github_app::token_for_user(state, user).await? {
-        Some(token) => pages(&API.to_string(), "/user/repos?sort=pushed", &token).await.map(|l| Listing { personal: true, ..l }),
-        None => Ok(Listing::default()),
+    if let (false, Some(e)) = (any, failed) {
+        return Err(e);
     }
+    tidy(&mut all.repos);
+    Ok(all)
+}
+
+fn tidy(repos: &mut Vec<Repo>) {
+    repos.sort_by(|a, b| a.archived.cmp(&b.archived).then_with(|| b.pushed_at.cmp(&a.pushed_at)));
+    // A push between two pages can move one from the next page to this one.
+    let mut seen = std::collections::HashSet::new();
+    repos.retain(|r| seen.insert(r.full_name.clone()));
 }
 
 /// Every page of a list of repositories: the first, then the others together.
@@ -178,10 +220,7 @@ async fn pages(api: &str, path: &str, token: &str) -> AppResult<Listing> {
         repos.extend(more.into_iter().flatten());
         next = to + 1;
     }
-    repos.sort_by(|a, b| a.archived.cmp(&b.archived).then_with(|| b.pushed_at.cmp(&a.pushed_at)));
-    // A push between two pages can move one from the next page to this one.
-    let mut seen = std::collections::HashSet::new();
-    repos.retain(|r| seen.insert(r.full_name.clone()));
+    tidy(&mut repos);
     Ok(Listing { repos, selection, personal: false })
 }
 
@@ -221,11 +260,8 @@ pub async fn may_open(state: &AppState, user: Uuid, repo: &str) -> AppResult<boo
     if kept(user, KEEP).is_some_and(|l| l.personal && l.repos.iter().any(|r| r.full_name.eq_ignore_ascii_case(repo))) {
         return Ok(true);
     }
-    if github_app::installation_of(&state.db, user).await?.is_none() {
-        return Ok(true);
-    }
-    // Linked before their token was kept: as it was.
-    let Some((_, token)) = github_app::user_token_in(&state.db, user).await? else { return Ok(true) };
+    // No app, or linked before their token was kept: as it was.
+    let Some((_, token)) = github_app::user_token_in(&state.db, user, Some(repo)).await? else { return Ok(true) };
     match get(&format!("{API}/repos/{repo}"), &token).await {
         Err(AppError::Forbidden(_)) => Ok(false),
         // GitHub is down or busy: the work itself will say so.
@@ -335,5 +371,19 @@ mod tests {
         let (d, names) = branch_names(&at, "kirana/web", "t", None).await.unwrap();
         assert_eq!((d.as_str(), names.len(), names[0].as_str()), ("trunk", 130, "trunk"));
         assert_eq!(names.iter().filter(|n| *n == "trunk").count(), 1);
+    }
+
+    #[test]
+    fn several_accounts_make_one_list() {
+        let list = |names: &[(&str, &str)], sel: &str| Listing {
+            repos: names.iter().map(|(n, at)| serde_json::from_value(json!({ "full_name": n, "pushed_at": at })).unwrap()).collect(),
+            selection: Some(sel.into()),
+            personal: true,
+        };
+        let down = || Err(AppError::ServiceUnavailable("down".into()));
+        let l = together(vec![Ok(list(&[("asha/a", "2026-01-01")], "selected")), down(), Ok(list(&[("kirana/b", "2026-02-01"), ("asha/a", "2026-01-01")], "all"))]).unwrap();
+        assert_eq!(l.repos.iter().map(|r| r.full_name.as_str()).collect::<Vec<_>>(), ["kirana/b", "asha/a"]);
+        assert_eq!(l.selection.as_deref(), Some("selected"));
+        assert!(together(vec![down(), down()]).is_err());
     }
 }

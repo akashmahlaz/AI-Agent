@@ -45,7 +45,7 @@ pub async fn profile(State(state): State<AppState>, headers: HeaderMap, Query(q)
     if let Some(hit) = CACHE.get(&key).filter(|e| e.0.elapsed() < Duration::from_secs(600)) {
         return Ok(Json(hit.1.clone()));
     }
-    let Some(token) = super::github_app::token_for_user(&state, auth.user_id).await? else {
+    let Some(token) = super::github_app::token_for_repo(&state, auth.user_id, repo).await? else {
         return Err(AppError::BadRequest("GitHub is not connected".into()));
     };
     let get = |path: String| {

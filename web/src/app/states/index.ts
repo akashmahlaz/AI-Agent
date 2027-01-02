@@ -4,9 +4,9 @@
 // for the design's colours. The gallery at /states shows them all.
 import type { ComponentType } from 'react'
 import { ConflictState } from './conflict'
+import { CreditsState } from './credits'
 import { FailedState } from './failed'
 import { GithubState } from './github'
-import { HoursState } from './hours'
 import { MaintState } from './maint'
 import { NoReposState } from './no-repos'
 import { NoTasksState } from './no-tasks'
@@ -21,13 +21,13 @@ import { ViewerState } from './viewer'
 export { StatesRoot } from './root'
 export type { StateProps } from './parts'
 export {
-  ConflictState, FailedState, GithubState, HoursState, MaintState, NoReposState, NoTasksState, OfflineState, PolicyState, ProviderState, RateState,
+  ConflictState, FailedState, GithubState, CreditsState, MaintState, NoReposState, NoTasksState, OfflineState, PolicyState, ProviderState, RateState,
   SearchState, ViewerState,
 }
 
 export type StateKind = 'err' | 'limit' | 'conn' | 'access' | 'empty'
 export type StateId =
-  | 'failed' | 'conflict' | 'hours' | 'provider' | 'rate' | 'github' | 'offline' | 'maint' | 'policy' | 'viewer' | 'notasks' | 'norepos' | 'search'
+  | 'failed' | 'conflict' | 'credits' | 'provider' | 'rate' | 'github' | 'offline' | 'maint' | 'policy' | 'viewer' | 'notasks' | 'norepos' | 'search'
 
 export interface StateEntry {
   id: StateId
@@ -42,7 +42,7 @@ export const STATE_GROUPS: [StateKind, StateEntry[]][] = [
     { id: 'conflict', label: 'Conflict', Component: ConflictState },
   ]],
   ['limit', [
-    { id: 'hours', label: 'Out of hours', Component: HoursState },
+    { id: 'credits', label: 'Out of credits', Component: CreditsState },
     { id: 'provider', label: 'Provider', Component: ProviderState },
     { id: 'rate', label: 'Rate limited', Component: RateState },
   ]],

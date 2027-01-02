@@ -6,13 +6,13 @@ import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Ic from '@/components/icons'
 import { Gl } from '@/app/integrations/glyphs'
-import { bare, projectsApi, said } from '@/app/projects/data'
+import { bare, projectsApi } from '@/app/projects/data'
 import { MiniLine } from '@/app/projects/launch-line'
 import { Need } from '@/app/projects/needs'
 import { useMenu } from '@/app/use-menu'
 import { ago } from '@/lib/time'
 import { ConnectHost } from './connect-host'
-import { HOST_NAME, askedToOpen, backToPublish, fixPrompt, hostsApi, publishAfter, publishQuery, targetName, type HostId, type Publishing, type Target } from './data'
+import { FILES_ONLY, HOST_NAME, askedToOpen, backToPublish, filesPrompt, fixPrompt, hostsApi, kindOf, publishAfter, publishQuery, targetName, type HostId, type Publishing, type Target } from './data'
 
 const DomainDialog = lazy(() => import('./domain-dialog'))
 
@@ -100,11 +100,16 @@ function Panel({ id, d, busy, picked, onPick, onAsk, onOpen }: {
   const left = (d.values ?? []).filter((v) => v.left)
   const filled = left.filter((v) => values[v.name])
   const name = typed ?? d.project!.name
-  // Every host is listed; one that isn't connected yet is connected from here.
-  const more = d.canConnect ? d.hosts.filter((h) => !h.connected && !d.choices.includes(h.id) && (!d.needsServer || h.id === 'vercel')).map((h) => h.id) : []
-  const all: Target[] = [...d.choices, ...more]
-  const host = all.find((h) => h === picked) ?? all[0]
-  const connected = !!host && d.choices.includes(host)
+  // Every connected host is listed, also one that can't run this app: it says
+  // so, rather than look as if it was never connected.
+  const cannot = d.cannot ?? []
+  const all: Target[] = [...d.choices, ...cannot]
+  const more = d.hosts.filter((h) => !h.connected)
+  // Back from a host's page with one more account there: the newest is theirs.
+  const fresh = d.hosts.find((h) => h.id === picked)?.accounts?.at(-1)?.target
+  const host = all.find((h) => h === picked) ?? all.find((h) => h === fresh) ?? all[0]
+  const fits = !!host && d.choices.includes(host)
+  const named = host ? (host === 'hook' ? 'your host' : targetName(host, d.customHosts)) : ''
   const first = !d.used.length && !d.repo
   const publish = useMutation({
     mutationFn: async () => {
@@ -118,119 +123,167 @@ function Panel({ id, d, busy, picked, onPick, onAsk, onOpen }: {
   })
   const l = d.last
   const building = l?.state === 'building'
+  const account = (h: Target) => d.hosts.find((x) => x.id === kindOf(h))?.accounts?.find((a) => a.target === h)
   const about = (h: Target) => {
-    if (h === 'lovecode') return 'Free address, nothing to connect'
+    if (h === 'lovecode') return 'A free address, nothing to connect'
     if (h === 'hook') return 'Builds what is on GitHub'
-    const it = d.hosts.find((x) => x.id === h)
-    if (it?.attention) return 'Needs to be connected again'
-    return it ? (it.connected ? (it.account ?? 'Connected') : 'Not connected yet') : 'Your own host'
+    return account(h)?.name ?? (h.startsWith('custom:') ? 'Your own host' : (d.hosts.find((x) => x.id === kindOf(h))?.account ?? 'Connected'))
   }
+  const live = d.site?.url
   return (
-    <div className="pop" role="dialog" aria-label="Publish">
+    <div className="pop ship" role="dialog" aria-label="Publish">
       <MiniLine project={d.project!.id} left={left.length} live={!!d.site || l?.state === 'live'} />
-      {l && (
-        <div className="shipline">
-          {building ? <span className="spin" /> : <span className={l.state === 'failed' ? 'shipdot no' : 'shipdot ok'} />}
-          <span>{building ? l.step || 'Publishing' : l.state === 'failed' ? `${l.host} deploy failed` : l.state === 'sent' ? `Your host was told to build it, ${said(ago(l.at))}` : `Live on ${l.host}, ${said(ago(l.at))}`}</span>
-          {l.log && (building || l.state === 'failed') && (
-            <a href={l.log} target="_blank" rel="noreferrer">
-              Log
-            </a>
+      {(l || live) && (
+        <div className={`shipnow ${l?.state ?? 'live'}`} role="status">
+          <div className="shipline">
+            {building ? <span className="spin" /> : <span className={l?.state === 'failed' ? 'shipdot no' : 'shipdot ok'} />}
+            <b>{!l ? 'Live' : building ? (l.step || 'Publishing') : l.state === 'failed' ? `Not published to ${l.host}` : l.state === 'sent' ? 'Your host is building it' : `Live on ${l.host}`}</b>
+            <small>{l && ago(l.at)}</small>
+            {l?.log && (building || l.state === 'failed') && (
+              <a href={l.log} target="_blank" rel="noreferrer">
+                Log
+              </a>
+            )}
+          </div>
+          {building && <i className="shipbar" aria-hidden />}
+          {l?.state === 'failed' && l.error && <p className="say bad">{l.error}</p>}
+          {l?.state === 'failed' && d.canPublish && (
+            <button type="button" className="btn ink wide" disabled={busy} onClick={() => onAsk(fixPrompt(l.host, d.agentPublishes))}>
+              {d.agentPublishes ? 'Let the agent fix and publish it' : 'Let the agent fix it'}
+            </button>
+          )}
+          {live && (
+            <div className="shipline at">
+              <a href={live} target="_blank" rel="noreferrer">
+                {bare(live)}
+              </a>
+              {l?.state === 'failed' && <small>still up</small>}
+              <CopyUrl url={live} />
+              <a href={live} target="_blank" rel="noreferrer">
+                Visit
+              </a>
+            </div>
+          )}
+          {l?.state === 'live' && (l.hostId === 'lovecode' || kindOf(l.hostId) === 'vercel') && d.canPublish && (
+            <button type="button" className="shiplink" onClick={() => onOpen('domain')}>
+              {l.url && live && bare(l.url) !== bare(live) ? 'Domains' : l.hostId === 'lovecode' ? 'Change the address or use your own domain' : 'Use your own domain'}
+            </button>
           )}
         </div>
       )}
-      {l?.state === 'failed' && l.error && <p className="say bad">{l.error}</p>}
-      {d.site?.url && (
-        <div className="shipline">
-          <Ic.Globe />
-          <span>{bare(d.site.url)}</span>
-          <CopyUrl url={d.site.url} />
-          <a href={d.site.url} target="_blank" rel="noreferrer">
-            Visit
-          </a>
-        </div>
-      )}
-      {l?.state === 'live' && (l.hostId === 'lovecode' || l.hostId === 'vercel') && d.canPublish && (
-        <button type="button" className="opt" onClick={() => onOpen('domain')}>
-          <Ic.Link />
-          <span>{l.url && d.site?.url && bare(l.url) !== bare(d.site.url) ? 'Domains' : l.hostId === 'lovecode' ? 'Address and own domain' : 'Use your own domain'}</span>
-        </button>
-      )}
-      {l && !building && d.canPublish && <hr />}
       {!d.canPublish ? (
         !l && <p className="say">Only the person who started this task can publish it.</p>
-      ) : building ? null : !host ? (
-        <p className="say">{d.needsServer ? 'This app has its own server, so it needs a host that runs one, like Vercel.' : 'No host is connected yet.'} A workspace admin connects it under Integrations.</p>
+      ) : building ? (
+        <p className="say">You can close this and go on. The button shows when it is live.</p>
       ) : (
         <>
-          {l?.state === 'failed' && (
-            <div className="gh">
-              <button type="button" className="btn ink wide" disabled={busy} onClick={() => onAsk(fixPrompt(l.host, d.agentPublishes))}>
-                {d.agentPublishes ? 'Let the agent fix and publish it' : 'Let the agent fix it'}
-              </button>
-            </div>
-          )}
           {first && (
-            <div className="gh">
-              <label className="nm">
-                <span>Name</span>
-                <input value={name} maxLength={60} aria-label="The site’s name" onChange={(e) => setTyped(e.target.value)} />
-              </label>
-              <p className="say">Its web address is made from this.</p>
+            <label className="nm">
+              <span>Name</span>
+              <input value={name} maxLength={60} aria-label="The site’s name. Its web address is made from it." onChange={(e) => setTyped(e.target.value)} />
+            </label>
+          )}
+          {all.length > 0 && (
+            <>
+              <div className="lab" id={`to-${id}`}>
+                {l ? 'Publish the latest to' : 'Publish to'}
+              </div>
+              <div className="hosts" role="radiogroup" aria-labelledby={`to-${id}`}>
+                {all.map((h) => {
+                  const bad = !!account(h)?.attention
+                  return (
+                    <button type="button" key={h} role="radio" aria-checked={h === host} className="opt to" onClick={() => onPick(h)}>
+                      <HostMark of={h} />
+                      <span>
+                        {h === 'hook' ? 'Your host’s deploy hook' : targetName(h, d.customHosts)}
+                        <small>{about(h)}</small>
+                      </span>
+                      <em className={bad ? 'warn' : cannot.includes(h) ? '' : 'ok'}>{bad ? 'Connect again' : cannot.includes(h) ? 'Files only' : h === 'lovecode' ? 'Ready' : 'Connected'}</em>
+                      <s aria-hidden />
+                    </button>
+                  )
+                })}
+              </div>
+            </>
+          )}
+          {d.canConnect && (
+            <>
+              <div className="lab">{all.length ? 'Or connect another' : 'Connect a host to publish'}</div>
+              <div className="tiles">
+                {more.map((h) => (
+                  <button type="button" key={h.id} className="tile" onClick={() => onOpen(h.id)}>
+                    <HostMark of={h.id} />
+                    {h.name}
+                    <small>{d.needsServer && FILES_ONLY.includes(h.id) ? 'Files only' : 'Connect'}</small>
+                  </button>
+                ))}
+                <button type="button" className="tile" title="Any host or server with a deploy address: Railway, Render, Coolify, your own" onClick={() => onOpen('custom')}>
+                  <HostMark of="hook" />
+                  Your own
+                  <small>Any host</small>
+                </button>
+              </div>
+            </>
+          )}
+          {!all.length && !d.canConnect && <p className="say">No host is connected yet. A workspace admin connects one under Integrations.</p>}
+          {host && !fits && (
+            <div className="gh end">
+              <p className="say">
+                {named} is connected, but it only serves files and this app has its own server. {d.choices.length || d.hosts.some((h) => h.id === 'vercel' && !h.connected) ? 'Vercel or a host of your own can run it. Or the agent can see whether the app works without its server.' : 'The agent can see whether the app works without its server.'}
+              </p>
+              <button type="button" className="btn ink wide" disabled={busy} onClick={() => onAsk(filesPrompt(named, d.agentPublishes))}>
+                Ask the agent to fit it to {named}
+              </button>
             </div>
           )}
-          <div className="lab" id={`to-${id}`}>
-            {l ? 'Publish the latest to' : 'Publish to'}
-          </div>
-          <div role="radiogroup" aria-labelledby={`to-${id}`}>
-            {all.map((h) => (
-              <button type="button" key={h} role="radio" aria-checked={h === host} className={h === host ? 'opt to on' : 'opt to'} onClick={() => onPick(h)}>
-                {GLYPH[h] ? <Gl id={GLYPH[h]} /> : h === 'lovecode' ? <span className="gl"><Ic.Globe /></span> : <Gl id="wh" />}
-                <span>
-                  {h === 'hook' ? 'Your host’s deploy hook' : targetName(h, d.customHosts)}
-                  <small>{about(h)}</small>
-                </span>
-                {h === host && <Ic.Check className="ck" />}
-              </button>
-            ))}
-          </div>
-          <div className="gh end">
-            {connected && left.length > 0 && (
-              <>
-                <p className="say">{canLive ? `The app reads ${left.length === 1 ? 'this' : 'these'}. Without ${left.length === 1 ? 'it' : 'them'}, that part won’t work on the site.` : `${left.map((v) => v.name).join(', ')} ${left.length === 1 ? 'has' : 'have'} no live value yet. A workspace admin can add ${left.length === 1 ? 'it' : 'them'}.`}</p>
-                {canLive && (
-                  <div className="lneeds">
-                    {left.map((v) => (
-                      <Need key={v.name} project={d.project!.id} v={v} canShare={!!d.canShare} typed={values[v.name] ?? ''} onType={(x) => setValues((o) => ({ ...o, [v.name]: x }))} onChanged={() => void qc.invalidateQueries({ queryKey: ['publish', id] })} />
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
-            {connected ? (
-              <button type="button" className={l?.state === 'failed' || filled.length < left.length ? 'btn wide' : 'btn ink wide'} disabled={busy || publish.isPending || (first && !name.trim())} onClick={() => publish.mutate()}>
-                {publish.isPending ? 'Starting…' : filled.length < left.length ? `Publish without ${left.length - filled.length === 1 ? left.find((v) => !values[v.name])!.name : `${left.length - filled.length} of them`}` : filled.length ? 'Save and publish' : l?.state === 'failed' ? 'Publish again' : 'Publish'}
-              </button>
-            ) : (
-              <button type="button" className="btn ink wide" onClick={() => onOpen(host as HostId)}>
-                Connect {HOST_NAME[host as HostId]}
-              </button>
-            )}
-            {publish.error && <p className="say bad">{publish.error.message}</p>}
-            <p className="say">{busy ? 'Ready as soon as the agent finishes.' : !connected ? 'Once, for all your projects. Then you publish from here, or ask the agent to.' : l ? 'You can also just ask the agent to publish it.' : 'Anyone with the link can open it.'}</p>
-          </div>
+          {host && fits && (
+            <div className="gh end">
+              {left.length > 0 && (
+                <>
+                  <p className="say">{canLive ? `The app reads ${left.length === 1 ? 'this' : 'these'}. Without ${left.length === 1 ? 'it' : 'them'}, that part won’t work on the site.` : `${left.map((v) => v.name).join(', ')} ${left.length === 1 ? 'has' : 'have'} no live value yet. A workspace admin can add ${left.length === 1 ? 'it' : 'them'}.`}</p>
+                  {canLive && (
+                    <div className="lneeds">
+                      {left.map((v) => (
+                        <Need key={v.name} project={d.project!.id} v={v} canShare={!!d.canShare} typed={values[v.name] ?? ''} onType={(x) => setValues((o) => ({ ...o, [v.name]: x }))} onChanged={() => void qc.invalidateQueries({ queryKey: ['publish', id] })} />
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+              {account(host)?.attention ? (
+                <>
+                  <p className="say bad">{account(host)!.attention}</p>
+                  {d.canConnect ? (
+                    <button type="button" className="btn ink wide" onClick={() => onOpen(kindOf(host) as HostId)}>
+                      Connect {HOST_NAME[kindOf(host) as HostId]} again
+                    </button>
+                  ) : (
+                    <p className="say">A workspace admin can connect it again.</p>
+                  )}
+                </>
+              ) : (
+                <button type="button" className={l?.state === 'failed' || filled.length < left.length ? 'btn wide' : 'btn ink wide'} disabled={busy || publish.isPending || (first && !name.trim())} onClick={() => publish.mutate()}>
+                  {publish.isPending ? 'Starting…' : filled.length < left.length ? `Publish without ${left.length - filled.length === 1 ? left.find((v) => !values[v.name])!.name : `${left.length - filled.length} of them`}` : `${filled.length ? 'Save and publish' : l?.state === 'failed' ? 'Try again' : l ? 'Publish the latest' : 'Publish'} ${l?.state === 'failed' ? 'on' : 'to'} ${named}`}
+                </button>
+              )}
+              {publish.error && <p className="say bad">{publish.error.message}</p>}
+              <p className="say">{busy ? 'Ready as soon as the agent finishes.' : l ? 'You can also just ask the agent to publish it.' : 'Anyone with the link can open it.'}</p>
+            </div>
+          )}
           {d.canConnect && (
             <div className="foot">
-              <button type="button" onClick={() => onOpen('custom')}>
-                Add another host
-              </button>
-              <Link to="/integrations" search={{ open: 'hosting' }}>Manage hosts</Link>
+              <Link to="/integrations" search={{ open: 'hosting' }}>Manage hosts and accounts</Link>
             </div>
           )}
         </>
       )}
     </div>
   )
+}
+
+const HostMark = ({ of }: { of: Target }) => {
+  const g = GLYPH[kindOf(of) as Target]
+  return g ? <Gl id={g} /> : of === 'lovecode' ? <span className="gl"><Ic.Globe /></span> : <Gl id="wh" />
 }
 
 function CopyUrl({ url }: { url: string }) {

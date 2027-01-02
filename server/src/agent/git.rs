@@ -150,11 +150,11 @@ pub async fn resume_branch(root: &Path, repo: &str, token: &str, work: &str, bas
 /// (the agent's `publish_changes`): on the task's own branch, or on the one
 /// it started from while it has none. Returns that branch and how many
 /// commits it has on top of GitHub's.
-pub async fn commit_local(root: &Path, branch: Option<&str>, message: &str) -> Result<(String, u64)> {
+pub async fn commit_local(root: &Path, cwd: &Path, branch: Option<&str>, message: &str) -> Result<(String, u64)> {
     if !sandbox::available() {
         bail!("committing needs the sandbox, which is not available on this server");
     }
-    if !root.join(".git").exists() {
+    if !cwd.join(".git").exists() {
         bail!("this conversation has no repository checked out");
     }
     let q = |s: &str| shell_words::quote(s).into_owned();
@@ -169,7 +169,7 @@ pub async fn commit_local(root: &Path, branch: Option<&str>, message: &str) -> R
         br = q(branch.unwrap_or("")),
         msg = q(message),
     );
-    let out = timeout(Duration::from_secs(120), sandbox::shell(&script, root, root).output())
+    let out = timeout(Duration::from_secs(120), sandbox::shell(&script, root, cwd).output())
         .await
         .map_err(|_| anyhow!("committing timed out"))?
         .context("running the commit step")?;
@@ -182,15 +182,16 @@ pub async fn commit_local(root: &Path, branch: Option<&str>, message: &str) -> R
 }
 
 /// Returns the branch the work started from and the commit that was pushed.
-pub async fn publish(root: &Path, repo: &str, token: &str, branch: &str, message: &str) -> Result<(String, String)> {
-    commit_and_push(root, repo, token, branch, None, message).await
+/// `cwd` is the checkout: the workspace `root`, or a folder in it.
+pub async fn publish(root: &Path, cwd: &Path, repo: &str, token: &str, branch: &str, message: &str) -> Result<(String, String)> {
+    commit_and_push(root, cwd, repo, token, branch, None, message).await
 }
 
 /// Commits the work and pushes it straight to `base`, the branch the task
 /// started from. Never with force: GitHub refuses it when `base` has moved.
 /// Afterwards the checkout counts from the new `base`.
 pub async fn publish_to_base(root: &Path, repo: &str, token: &str, branch: &str, base: &str, message: &str) -> Result<String> {
-    let (_, sha) = commit_and_push(root, repo, token, branch, Some(base), message).await?;
+    let (_, sha) = commit_and_push(root, root, repo, token, branch, Some(base), message).await?;
     let q = shell_words::quote(base).into_owned();
     let script = format!("git update-ref refs/remotes/origin/{q} {sha} && git update-ref refs/heads/{q} {sha}");
     let out = timeout(Duration::from_secs(30), sandbox::shell(&script, root, root).output()).await;
@@ -200,11 +201,11 @@ pub async fn publish_to_base(root: &Path, repo: &str, token: &str, branch: &str,
     Ok(sha)
 }
 
-async fn commit_and_push(root: &Path, repo: &str, token: &str, branch: &str, to_base: Option<&str>, message: &str) -> Result<(String, String)> {
+async fn commit_and_push(root: &Path, cwd: &Path, repo: &str, token: &str, branch: &str, to_base: Option<&str>, message: &str) -> Result<(String, String)> {
     if !sandbox::available() {
         bail!("publishing needs the sandbox, which is not available on this server");
     }
-    if !root.join(".git").exists() {
+    if !cwd.join(".git").exists() {
         bail!("this conversation has no repository checked out");
     }
 
@@ -224,9 +225,11 @@ async fn commit_and_push(root: &Path, repo: &str, token: &str, branch: &str, to_
          echo \"$base\"",
         br = q(branch),
         msg = q(message),
-        bundle = BUNDLE,
+        // In the main checkout whatever the repository: the server reads
+        // it back from there, past no folder the agent could have swapped.
+        bundle = q(&root.join(BUNDLE).to_string_lossy()),
     );
-    let out = timeout(Duration::from_secs(120), sandbox::shell(&script, root, root).output())
+    let out = timeout(Duration::from_secs(120), sandbox::shell(&script, root, cwd).output())
         .await
         .map_err(|_| anyhow!("committing timed out"))?
         .context("running the commit step")?;
@@ -478,7 +481,7 @@ mod tests {
         git(&ws, &["branch", "evil"]);
         std::fs::write(ws.join("b.txt"), "new\n").unwrap();
 
-        let started = publish(&ws, "o/r", "token", "lovecode/abc12345", "Add b").await.unwrap();
+        let started = publish(&ws, &ws, "o/r", "token", "lovecode/abc12345", "Add b").await.unwrap();
         assert_eq!(started.0, "main");
         let heads = git(&bare, &["for-each-ref", "--format=%(refname)", "refs/heads"]);
         assert_eq!(heads.lines().collect::<Vec<_>>(), vec!["refs/heads/lovecode/abc12345", "refs/heads/main"]);
@@ -490,7 +493,18 @@ mod tests {
         std::fs::remove_dir_all(&ws).ok();
         std::fs::create_dir_all(&ws).unwrap();
         ensure_checkout(&ws, "o/r", None, "token").await.unwrap();
-        assert!(publish(&ws, "o/r", "token", "lovecode/other", "Nothing").await.is_err());
+        assert!(publish(&ws, &ws, "o/r", "token", "lovecode/other", "Nothing").await.is_err());
+
+        // Another repository beside it: its changes go to its own branch, and
+        // the main one doesn't see them.
+        super::super::also::make_room(&ws).unwrap();
+        let beside = ws.join(".lovecode/repos/r");
+        ensure_checkout(&beside, "o/r", None, "token").await.unwrap();
+        std::fs::write(beside.join("c.txt"), "beside\n").unwrap();
+        assert_eq!(git(&ws, &["status", "--porcelain"]), "");
+        assert_eq!(commit_local(&ws, &beside, Some("lc/beside"), "Add c").await.unwrap(), ("lc/beside".to_owned(), 1));
+        publish(&ws, &beside, "o/r", "token", "lc/beside", "Add c").await.unwrap();
+        assert!(git(&bare, &["ls-tree", "--name-only", "refs/heads/lc/beside"]).contains("c.txt"));
         REMOTE.with(|r| *r.borrow_mut() = None);
         std::fs::remove_dir_all(dir).ok();
     }
@@ -527,7 +541,7 @@ mod tests {
         assert!(ws.join("app/.env").exists(), "the workspace keeps its own secrets");
 
         std::fs::write(ws.join("app/index.html"), "hello\n").unwrap();
-        assert_eq!(publish(&ws, "o/r", "token", "lovecode/next1234", "Say hello").await.unwrap().0, "main");
+        assert_eq!(publish(&ws, &ws, "o/r", "token", "lovecode/next1234", "Say hello").await.unwrap().0, "main");
         assert_eq!(git(&bare, &["show", "lovecode/next1234:app/index.html"]), "hello");
         assert_eq!(git(&bare, &["show", "main:app/index.html"]), "hi");
 
@@ -584,7 +598,7 @@ mod tests {
 
         ensure_checkout(&ws, "o/r", Some("main"), "token").await.unwrap();
         std::fs::write(ws.join("a.txt"), "three").unwrap();
-        assert_eq!(commit_local(&ws, None, "Three").await.unwrap(), ("main".to_owned(), 1));
+        assert_eq!(commit_local(&ws, &ws, None, "Three").await.unwrap(), ("main".to_owned(), 1));
         assert_eq!(git(&ws, &["branch", "--show-current"]), "main");
         // Committed on a local main, and still the task's change.
         assert_eq!(crate::agent::team::diffstat(&ws).await.unwrap().len(), 1);
@@ -595,8 +609,8 @@ mod tests {
 
         // Now a pull request, then the files are cleared away.
         std::fs::write(ws.join("b.txt"), "new").unwrap();
-        commit_local(&ws, None, "New").await.unwrap();
-        publish(&ws, "o/r", "token", "lc/abc12345", "New").await.unwrap();
+        commit_local(&ws, &ws, None, "New").await.unwrap();
+        publish(&ws, &ws, "o/r", "token", "lc/abc12345", "New").await.unwrap();
         assert_eq!(git(&bare, &["rev-parse", "main"]), sha, "a pull request leaves main alone");
         let again = dir.join("again");
         std::fs::create_dir_all(&again).unwrap();
@@ -606,8 +620,8 @@ mod tests {
         assert!(resume_branch(&again, "o/r", "token", "lc/abc12345", "main").await.unwrap());
         assert_eq!(std::fs::read_to_string(again.join("b.txt")).unwrap(), "new");
         std::fs::write(again.join("c.txt"), "more").unwrap();
-        assert_eq!(commit_local(&again, Some("lc/abc12345"), "More").await.unwrap().1, 2);
-        publish(&again, "o/r", "token", "lc/abc12345", "More").await.unwrap();
+        assert_eq!(commit_local(&again, &again, Some("lc/abc12345"), "More").await.unwrap().1, 2);
+        publish(&again, &again, "o/r", "token", "lc/abc12345", "More").await.unwrap();
         assert_eq!(git(&bare, &["ls-tree", "--name-only", "lc/abc12345"]), "a.txt\nb.txt\nc.txt");
 
         // A picked branch with an odd but ordinary name works the same.

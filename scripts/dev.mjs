@@ -15,7 +15,7 @@ const root = join(import.meta.dirname, '..')
 const server = join(root, 'server')
 const web = join(root, 'web')
 const onlyServer = process.argv.includes('--server')
-const apiPort = Number((process.env.LOVECODE_API_BIND ?? '127.0.0.1:8080').split(':').pop())
+const wanted = Number((process.env.LOVECODE_API_BIND ?? '127.0.0.1:8080').split(':').pop())
 
 // The page is always the one on 3000: a built copy on 8080 would be an old one.
 const env = { ...process.env, LOVECODE_WEB_DIR: '' }
@@ -29,15 +29,16 @@ const taken = (port, host) =>
     s.once('connect', () => (s.destroy(), done(true))).once('error', () => done(false))
   })
 
-for (const port of onlyServer ? [apiPort] : [apiPort, 3000]) {
-  if ((await taken(port, '127.0.0.1')) || (await taken(port, '::1'))) {
-    say(`port ${port} is in use. Stop what runs there (Ctrl-C in its terminal), then start this again.`)
-    process.exit(1)
-  }
+const busy = async (port) => (await taken(port, '127.0.0.1')) || (await taken(port, '::1'))
+
+if (!onlyServer && (await busy(3000))) {
+  say('port 3000 is in use. Stop what runs there (Ctrl-C in its terminal), then start this again.')
+  process.exit(1)
 }
 
 let api = null
 let page = null
+let port = 0
 let building = false
 let again = false
 let leaving = false
@@ -66,7 +67,17 @@ async function refresh() {
     if (await build()) {
       if (again || leaving) continue
       await stop(api)
-      api = spawn(join(server, 'target/debug/server'), { cwd: server, env, stdio: 'inherit' })
+      // Another server may have taken the port: this one moves over, and the
+      // page goes with it, so it never talks to somebody's older code.
+      let free = wanted
+      while (await busy(free)) free++
+      if (free !== wanted) say(`port ${wanted} belongs to another server, so this one uses ${free}`)
+      api = spawn(join(server, 'target/debug/server'), { cwd: server, env: { ...env, LOVECODE_API_BIND: `127.0.0.1:${free}` }, stdio: 'inherit' })
+      if (!onlyServer && free !== port) {
+        await stop(page)
+        page = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'dev'], { cwd: web, env: { ...process.env, VITE_API_URL: `http://127.0.0.1:${free}` }, stdio: 'inherit' })
+      }
+      port = free
       const mine = api
       mine.once('exit', (code) => {
         if (mine === api && !leaving && code) say(`the server stopped (code ${code}). It starts again after the next change.`)
@@ -93,6 +104,5 @@ async function leave() {
 }
 process.on('SIGINT', leave).on('SIGTERM', leave).on('SIGHUP', leave)
 
-if (!onlyServer) page = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'dev'], { cwd: web, env: process.env, stdio: 'inherit' })
 await refresh()
 if (!onlyServer) say('open http://localhost:3000')

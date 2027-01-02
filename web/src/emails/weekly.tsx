@@ -136,7 +136,7 @@ Kirana Labs · week of 14 December
 
   Merged ............... 64
   Median to PR ......... 38 min
-  Hours used ........... 2,310 of 12,000
+  Credits used ......... 23,100 of 120,000
 
   Mon 11  Tue 14  Wed 9  Thu 16  Fri 12  Sat 1  Sun 1
 

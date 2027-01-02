@@ -24,3 +24,24 @@ What the agent then types shows as it types (`server/src/agent/live.rs`): what h
 - OJ has no package installer. Where there is no npm, the agent writes with the packages that are here, and a repository with other packages can't show its preview.
 - A running app takes 400 to 600 MB, much like with Vite on Node.
 - OJ can't build an app that has Nitro in its config yet, so `npm run build` stays with Vite.
+
+## The agent's browser
+
+`use_browser` (server/src/agent/browser.rs) opens the same running app in a real
+Chrome that the server starts, outside the agent's shell. The agent presses,
+types and reads the page as text with a number on every control; the person sees
+a picture in the chat. One stays open per task between looks.
+
+- Linux: Chrome is part of the kit (`ops/kit.sh`), and runs inside the agents'
+  sandbox. `ops/ai-agent/vm-install.sh` installs the system libraries and fonts.
+- A Mac: the installed Chrome.
+- All it loads goes through the server's proxy: `http://localhost` is the task's
+  app, other addresses must be public. This computer's own ports stay closed.
+- Pictures are kept for a month.
+
+## Several repositories in one task
+
+The first is the task's own: its branches, pull request, Undo and Changes. Up to
+four more are checked out beside it in `.lovecode/repos/<name>`. The agent reads
+and changes them, and commits there with `publish_changes` and `repo`; a push
+goes to a branch of its own in that repository.

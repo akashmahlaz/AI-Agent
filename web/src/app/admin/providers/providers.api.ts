@@ -12,7 +12,7 @@ const P2: Record<string, ProvId> = { anthropic: 'an', openai: 'oa', google: 'go'
 export const PROV_ID: Record<ProvId, string> = { an: 'anthropic', oa: 'openai', go: 'google', kh: 'endpoint' }
 const AT: Record<string, BudgetAction> = { next: BUDGET_ACTIONS[0], pause: BUDGET_ACTIONS[1], warn: BUDGET_ACTIONS[2] }
 export const AT_ID = (a: BudgetAction) => (a === BUDGET_ACTIONS[1] ? 'pause' : a === BUDGET_ACTIONS[2] ? 'warn' : 'next')
-export const ALL_FAIL = { pause: 'Pause tasks and tell whoever started them', hours: 'Use the hours included in the Team plan' } as const
+export const ALL_FAIL = { pause: 'Pause tasks and tell whoever started them', hours: 'Go on with our models, on the plan’s credits' } as const
 
 export interface ApiKey {
   id: string

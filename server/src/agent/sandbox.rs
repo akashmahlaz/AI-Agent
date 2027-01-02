@@ -82,6 +82,8 @@ fn base_args() -> Vec<&'static str> {
         "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
         "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
         "--ro-bind-try", "/etc/ssl", "/etc/ssl",
+        // Where the fonts are, for a browser.
+        "--ro-bind-try", "/etc/fonts", "/etc/fonts",
         "--proc", "/proc",
         "--dev", "/dev",
         "--tmpfs", "/tmp",

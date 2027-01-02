@@ -59,6 +59,9 @@ pub struct RunRequest {
     /// conversation. Later runs in the conversation reuse its checkout.
     #[serde(default)]
     pub repo: Option<String>,
+    /// More repositories for a new task, checked out beside `repo`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_repos: Vec<String>,
     /// Branch to check out; the repository's default branch if absent.
     #[serde(default)]
     pub branch: Option<String>,

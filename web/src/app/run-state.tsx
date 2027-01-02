@@ -297,7 +297,7 @@ export function RunStateCard({ conversationId, busy, wait, onRun }: { conversati
             )
           }
         >
-          {!card.resolved && <Kept>No agent started, and no hours were used.</Kept>}
+          {!card.resolved && <Kept>No agent started, and no credits were used.</Kept>}
         </StateCard>
       )
       break

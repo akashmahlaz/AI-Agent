@@ -5,6 +5,7 @@ import { route } from '@/app/org/routes'
 import { cx } from '@/app/ui-kit/cx'
 import type { Integration } from './integrations.data'
 import { Gl } from './glyphs'
+import { GitHubAccounts } from '@/app/github-accounts'
 
 // The manage sheet: a panel from the right with what crosses over between
 // the agents and the tool (each permission a line you can cut),
@@ -142,6 +143,12 @@ export function Sheet({
                 </button>
               </div>
             )}
+            {x.id === 'github' && (
+              <div className="blk" style={{ gap: 8 }}>
+                <span className="lab2">Accounts</span>
+                <GitHubAccounts c={{ card: 'card', row: 'row', rl: 'rl', rc: 'rc', btn: 'btn sm', red: 'red', foot: 'cfoot' }} />
+              </div>
+            )}
             <div className="blk" style={{ gap: 8 }}>
               <span className="lab2">
                 What crosses over
@@ -231,7 +238,7 @@ export function Sheet({
           </div>
           <div className="sft">
             <button type="button" className="btn red" onClick={onDisconnect}>
-              Disconnect
+              {x.id === 'github' ? 'Disconnect GitHub' : 'Disconnect'}
             </button>
             <span className="sp" />
             {dirty && (

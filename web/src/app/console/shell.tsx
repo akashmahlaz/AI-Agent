@@ -13,6 +13,7 @@ import { Svg } from '@/app/settings/icons'
 
 const PAGES: [to: string, label: string, icon: ReactNode][] = [
   ['/console', 'Overview', <path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5" />],
+  ['/console/usage', 'Usage', <><path d="M8 2a6 6 0 106 6H8z" /><path d="M10.5 2.4A6 6 0 0113.6 5.5h-3.1z" /></>],
   ['/console/people', 'People', <><circle cx="8" cy="5.4" r="2.6" /><path d="M3 13.5c.6-2.8 2.6-4.2 5-4.2s4.4 1.4 5 4.2" /></>],
   ['/console/teams', 'Teams', <><circle cx="5.5" cy="6" r="2.2" /><circle cx="11" cy="6.5" r="1.8" /><path d="M1.8 13c.5-2.2 2-3.2 3.7-3.2S8.7 10.8 9.2 13M9.6 9.8c1.9-.4 3.9.4 4.6 3.2" /></>],
   ['/console/coupons', 'Coupons', <><path d="M2 5.5a1.5 1.5 0 011.5-1.5h9A1.5 1.5 0 0114 5.5V7a1 1 0 000 2v1.5a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 012 10.5V9a1 1 0 000-2z" /><path d="M9.5 4.5v1.3M9.5 7.4v1.3M9.5 10.2v1.3" /></>],

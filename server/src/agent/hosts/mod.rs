@@ -51,13 +51,23 @@ pub fn custom_id(host: &str) -> Option<Uuid> {
     host.strip_prefix("custom:").and_then(|s| Uuid::parse_str(s).ok())
 }
 
+/// What comes before the account or the id: `vercel:<account>` is on `vercel`.
+fn kind(target: &str) -> &str {
+    target.split(':').next().unwrap_or(target)
+}
+
+/// Whether an app with its own server runs there; the others only serve files.
+pub fn runs_servers(target: &str) -> bool {
+    matches!(kind(target), "vercel" | "hook" | "custom")
+}
+
 pub fn label(host: &str) -> &'static str {
-    match host {
+    match kind(host) {
         "lovecode" => "lovecode",
         "vercel" => "Vercel",
         "netlify" => "Netlify",
         "aws" => "AWS",
-        h if h.starts_with("custom:") => "Custom host",
+        "custom" => "Custom host",
         _ => "Deploy hook",
     }
 }
@@ -207,6 +217,8 @@ struct Site {
     workspace: Uuid,
     project: Uuid,
     host: String,
+    /// Which of the workspace's accounts there.
+    account: Option<Uuid>,
     name: String,
     /// What the project is on this host since an earlier deploy.
     remote: Value,
@@ -222,14 +234,15 @@ impl Site {
     /// later doesn't make another one next time.
     async fn remember(&self, remote: Value) -> Result<Value, Fail> {
         sqlx::query(
-            "insert into project_hosts (id, workspace_id, project_id, host, remote) values ($1, $2, $3, $4, $5)
-             on conflict (project_id, host) do update set remote = excluded.remote, updated_at = now()",
+            "insert into project_hosts (id, workspace_id, project_id, host, remote, account) values ($1, $2, $3, $4, $5, $6)
+             on conflict (project_id, host, coalesce(account, '00000000-0000-0000-0000-000000000000'::uuid)) do update set remote = excluded.remote, updated_at = now()",
         )
         .bind(Uuid::now_v7())
         .bind(self.workspace)
         .bind(self.project)
         .bind(&self.host)
         .bind(&remote)
+        .bind(self.account)
         .execute(&self.db)
         .await?;
         Ok(remote)
@@ -271,10 +284,21 @@ async fn look(host: &str, key: &Value, deploy: &Value) -> Result<Option<String>,
 
 // ---------- connecting ----------
 
-/// Asks the host whose key this is. Gives what to seal and the account's name.
+/// An account at a host, as the host says.
+pub struct Account {
+    /// What to seal.
+    pub key: Value,
+    pub name: String,
+    /// The host's own id of it: the same account is never connected twice.
+    pub identity: String,
+    /// What it was called here before its identity was kept.
+    pub once: Option<String>,
+}
+
+/// Asks the host whose key this is.
 /// `workspace` is what an AWS role asks for (its external id), so a role made
 /// for one workspace can't be used from another.
-pub async fn check(host: &str, given: &Value, workspace: Uuid) -> Result<(Value, String), Fail> {
+pub async fn check(host: &str, given: &Value, workspace: Uuid) -> Result<Account, Fail> {
     let text = |k: &str| given[k].as_str().map(str::trim).unwrap_or_default();
     let bad = |s: &str| s.len() < 8 || s.len() > 500 || s.chars().any(|c| c.is_whitespace() || !c.is_ascii());
     match host {
@@ -310,14 +334,67 @@ pub async fn check(host: &str, given: &Value, workspace: Uuid) -> Result<(Value,
     }
 }
 
-async fn key(db: &PgPool, workspace: Uuid, host: &str) -> Result<Value, Fail> {
+async fn key(db: &PgPool, workspace: Uuid, host: &str, account: Option<Uuid>) -> Result<Value, Fail> {
     if host == "lovecode" {
         return Ok(Value::Null);
     }
-    let sealed: Option<String> = sqlx::query_scalar("select token_ciphertext from workspace_integrations where workspace_id = $1 and provider = $2").bind(workspace).bind(host).fetch_optional(db).await?.flatten();
+    let sealed: Option<String> = sqlx::query_scalar("select token_ciphertext from host_accounts where workspace_id = $1 and host = $2 and ($3::uuid is null or id = $3) and token_ciphertext is not null order by connected_at limit 1")
+        .bind(workspace)
+        .bind(host)
+        .bind(account)
+        .fetch_optional(db)
+        .await?
+        .flatten();
     let sealed = sealed.ok_or_else(|| format!("Connect {} first.", label(host)))?;
     let plain = kms::open(db, &sealed).await.map_err(|_| Fail::from(format!("The key for {} couldn’t be opened. Connect it again.", label(host))))?;
     serde_json::from_str(&plain).map_err(|_| format!("Connect {} again.", label(host)).into())
+}
+
+/// What a project is in one account of a host. From before accounts were kept
+/// apart it is without one.
+async fn there(db: &PgPool, project: Uuid, host: &str, account: Option<Uuid>) -> sqlx::Result<Option<Value>> {
+    sqlx::query_scalar("select remote from project_hosts where project_id = $1 and host = $2 and (account = $3 or account is null) order by account nulls last limit 1").bind(project).bind(host).bind(account).fetch_optional(db).await
+}
+
+/// The workspace's accounts by what stands for each in [`choices`].
+pub async fn names(db: &PgPool, workspace: Uuid) -> sqlx::Result<std::collections::BTreeMap<String, String>> {
+    Ok(sqlx::query_as::<_, (String, String)>(
+        "select case when count(*) over (partition by host) = 1 then host else host || ':' || id::text end, name from host_accounts where workspace_id = $1 and token_ciphertext is not null",
+    )
+    .bind(workspace)
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .collect())
+}
+
+/// The host and the account a target means. A host's name alone is its only
+/// account, or of several the one this project went to last.
+async fn resolve(db: &PgPool, workspace: Uuid, project: Uuid, target: &str) -> Result<(String, Option<Uuid>)> {
+    let host = kind(target);
+    if !HOSTS.contains(&host) {
+        return Ok((target.to_owned(), None));
+    }
+    let all: Vec<(Uuid, String, bool)> = sqlx::query_as(
+        "select a.id, a.name, d.last is not null from host_accounts a
+           left join lateral (select max(created_at) as last from deploys where project_id = $3 and account = a.id) d on true
+          where a.workspace_id = $1 and a.host = $2 and a.token_ciphertext is not null order by d.last desc nulls last, a.connected_at",
+    )
+    .bind(workspace)
+    .bind(host)
+    .bind(project)
+    .fetch_all(db)
+    .await?;
+    let found = match target.split_once(':') {
+        Some((_, id)) => all.iter().find(|a| a.0.to_string() == id),
+        None if all.len() > 1 && !all[0].2 => {
+            let list: Vec<String> = all.iter().map(|a| format!("{host}:{} = {}", a.0, a.1)).collect();
+            bail!("Several {} accounts are connected ({}). Pick one.", label(host), list.join(", "))
+        }
+        None => all.first(),
+    };
+    let found = found.with_context(|| format!("Connect {} first.", label(host)))?;
+    Ok((host.to_owned(), Some(found.0)))
 }
 
 /// Where a project can go: the hosts it used first, then the connected ones,
@@ -325,8 +402,9 @@ async fn key(db: &PgPool, workspace: Uuid, host: &str) -> Result<Value, Fail> {
 pub async fn choices(db: &PgPool, workspace: Uuid, project: Option<Uuid>) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
         "select host from (
-           select i.provider as host, (select max(d.created_at) from deploys d where d.project_id = $2 and d.host = i.provider) as used
-             from workspace_integrations i where i.workspace_id = $1 and i.provider = any($3) and i.token_ciphertext is not null
+           select case when count(*) over (partition by a.host) = 1 then a.host else a.host || ':' || a.id::text end as host,
+                  (select max(d.created_at) from deploys d where d.project_id = $2 and d.host = a.host and (d.account = a.id or d.account is null)) as used
+             from host_accounts a where a.workspace_id = $1 and a.host = any($3) and a.token_ciphertext is not null
            union all
            select 'custom:' || c.id::text as host, coalesce((select max(d.created_at) from deploys d where d.project_id = $2 and d.host = 'custom:' || c.id::text), c.updated_at) as used
              from custom_hosts c where c.workspace_id = $1 and (c.project_id is null or c.project_id = $2)
@@ -357,7 +435,7 @@ pub async fn set_hook(db: &PgPool, workspace: Uuid, project: Uuid, url: Option<&
     let sealed = kms::seal(db, workspace, url).await?;
     sqlx::query(
         "insert into project_hosts (id, workspace_id, project_id, host, hook_ciphertext) values ($1, $2, $3, 'hook', $4)
-         on conflict (project_id, host) do update set hook_ciphertext = excluded.hook_ciphertext, updated_at = now()",
+         on conflict (project_id, host, coalesce(account, '00000000-0000-0000-0000-000000000000'::uuid)) do update set hook_ciphertext = excluded.hook_ciphertext, updated_at = now()",
     )
     .bind(Uuid::now_v7())
     .bind(workspace)
@@ -376,6 +454,7 @@ pub struct Start {
     pub task: Uuid,
     pub user: Uuid,
     pub by_agent: bool,
+    /// One of [`choices`].
     pub host: String,
     pub title: String,
     /// What the person or the agent calls it now.
@@ -389,6 +468,8 @@ pub async fn start(mut s: Start) -> Result<Uuid> {
     s.project.name = projects::settle_name(&s.db, &s.project, &s.root, s.name.take().as_deref()).await?;
     let db = &s.db;
     pick_up(db, s.project.id).await?;
+    let account;
+    (s.host, account) = resolve(db, s.project.workspace, s.project.id, &s.host).await?;
     if s.host == "hook" && s.project.repo.is_none() {
         bail!("A deploy hook makes its host build from a repository. Put the code on GitHub first.");
     }
@@ -402,7 +483,7 @@ pub async fn start(mut s: Start) -> Result<Uuid> {
         }
     };
     let id = Uuid::now_v7();
-    let made = sqlx::query("insert into deploys (id, workspace_id, project_id, conversation_id, user_id, by_agent, title, host, step) values ($1, $2, $3, $4, $5, $6, $7, $8, 'Getting ready') on conflict do nothing")
+    let made = sqlx::query("insert into deploys (id, workspace_id, project_id, conversation_id, user_id, by_agent, title, host, account, step) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Getting ready') on conflict do nothing")
         .bind(id)
         .bind(s.project.workspace)
         .bind(s.project.id)
@@ -411,6 +492,7 @@ pub async fn start(mut s: Start) -> Result<Uuid> {
         .bind(s.by_agent)
         .bind(s.title.chars().take(200).collect::<String>())
         .bind(&s.host)
+        .bind(account)
         .execute(db)
         .await?;
     if made.rows_affected() == 0 {
@@ -422,9 +504,9 @@ pub async fn start(mut s: Start) -> Result<Uuid> {
         let done = match (app, custom) {
             (None, Some(cid)) => custom_hook(&db, workspace, cid, id).await,
             (None, None) => hook(&db, s.project.id).await,
-            (Some(app), _) => beating(&db, id, work(s, app, id)).await,
+            (Some(app), _) => beating(&db, id, work(s, account, app, id)).await,
         };
-        finish(&db, id, workspace, &host, done).await;
+        finish(&db, id, &host, done).await;
     });
     Ok(id)
 }
@@ -447,9 +529,9 @@ async fn step(db: &PgPool, id: Uuid, text: &str) {
     let _ = sqlx::query("update deploys set step = $2, updated_at = now() where id = $1").bind(id).bind(text).execute(db).await;
 }
 
-async fn work(s: Start, app: pack::App, id: Uuid) -> Result<Option<String>, Fail> {
+async fn work(s: Start, account: Option<Uuid>, app: pack::App, id: Uuid) -> Result<Option<String>, Fail> {
     let db = s.db;
-    let key = key(&db, s.project.workspace, &s.host).await?;
+    let key = key(&db, s.project.workspace, &s.host, account).await?;
     let live = live_secrets(&db, s.project.id).await?;
     let given = Use { workspace: s.project.workspace, kind: uses::Kind::Publish, task: Some(s.task), deploy: Some(id), user: Some(s.user), repo: s.project.repo.as_deref() };
     uses::note(&db, given, &live).await.map_err(|e| {
@@ -457,13 +539,14 @@ async fn work(s: Start, app: pack::App, id: Uuid) -> Result<Option<String>, Fail
         Fail::from("Something went wrong here. Publish again.")
     })?;
     redact::register(id, live.iter().map(|(_, v)| v.clone()).chain(["token", "secretAccessKey", "sessionToken"].iter().filter_map(|k| key[*k].as_str().map(str::to_owned))));
-    let remote: Option<Value> = sqlx::query_scalar("select remote from project_hosts where project_id = $1 and host = $2").bind(s.project.id).bind(&s.host).fetch_optional(&db).await?;
+    let remote: Option<Value> = there(&db, s.project.id, &s.host, account).await?;
     let site = Site {
         db: db.clone(),
         deploy: id,
         workspace: s.project.workspace,
         project: s.project.id,
         host: s.host,
+        account,
         name: s.project.name,
         remote: remote.unwrap_or(Value::Null),
         root: s.root,
@@ -543,7 +626,7 @@ async fn custom_hook(db: &PgPool, workspace: Uuid, custom_id: Uuid, deploy_id: U
     }
 }
 
-async fn finish(db: &PgPool, id: Uuid, workspace: Uuid, host: &str, done: Result<Option<String>, Fail>) {
+async fn finish(db: &PgPool, id: Uuid, host: &str, done: Result<Option<String>, Fail>) {
     let url = done.as_ref().ok().cloned().flatten().filter(|u| u.starts_with("https://") || cfg!(debug_assertions));
     let (state, why, log) = match &done {
         Ok(Some(_)) => ("live", None, None),
@@ -551,7 +634,7 @@ async fn finish(db: &PgPool, id: Uuid, workspace: Uuid, host: &str, done: Result
         Err(f) => ("failed", Some(redact::text(Some(id), &f.why).into_owned()), Some(redact::text(Some(id), &f.log).into_owned()).filter(|l| !l.is_empty())),
     };
     redact::forget(id);
-    let saved = sqlx::query_scalar::<_, Uuid>("update deploys set state = $2, step = '', url = $3, error = $4, log = $5, updated_at = now(), finished_at = now() where id = $1 returning project_id")
+    let saved = sqlx::query_as::<_, (Uuid, Option<Uuid>)>("update deploys set state = $2, step = '', url = $3, error = $4, log = $5, updated_at = now(), finished_at = now() where id = $1 returning project_id, account")
         .bind(id)
         .bind(state)
         .bind(&url)
@@ -559,9 +642,10 @@ async fn finish(db: &PgPool, id: Uuid, workspace: Uuid, host: &str, done: Result
         .bind(&log)
         .fetch_one(db)
         .await;
+    let account = saved.as_ref().ok().and_then(|s| s.1);
     match saved {
-        Ok(project) if url.is_some() => {
-            let url = domains::front(db, project, host, url.as_deref().unwrap_or_default()).await.ok();
+        Ok((project, _)) if url.is_some() => {
+            let url = domains::front(db, project, host, account, url.as_deref().unwrap_or_default()).await.ok();
             let _ = sqlx::query("update projects set site_url = $2, site_host = $3 where id = $1").bind(project).bind(&url).bind(label(host)).execute(db).await;
         }
         Ok(_) => {}
@@ -570,7 +654,7 @@ async fn finish(db: &PgPool, id: Uuid, workspace: Uuid, host: &str, done: Result
     if let Err(f) = done {
         tracing::info!(deploy = %id, host, "a deploy failed");
         if f.key_refused() {
-            let _ = sqlx::query("update workspace_integrations set status = 'attention', attention_reason = $3, updated_at = now() where workspace_id = $1 and provider = $2").bind(workspace).bind(host).bind(&why).execute(db).await;
+            let _ = sqlx::query("update host_accounts set status = 'attention', attention_reason = $2, updated_at = now() where id = $1").bind(account).bind(&why).execute(db).await;
         }
     }
 }
@@ -578,21 +662,21 @@ async fn finish(db: &PgPool, id: Uuid, workspace: Uuid, host: &str, done: Result
 /// Deploys whose server stopped are followed again from here; ones that
 /// hadn't reached the host yet are over.
 pub async fn pick_up(db: &PgPool, project: Uuid) -> Result<()> {
-    let left = sqlx::query("update deploys set updated_at = now() where project_id = $1 and state = 'building' and updated_at < now() - make_interval(secs => $2) returning id, workspace_id, host, remote")
+    let left = sqlx::query("update deploys set updated_at = now() where project_id = $1 and state = 'building' and updated_at < now() - make_interval(secs => $2) returning id, workspace_id, host, account, remote")
         .bind(project)
         .bind(f64::from(QUIET))
         .fetch_all(db)
         .await?;
     for r in left {
-        let (id, ws, host, remote): (Uuid, Uuid, String, Value) = (r.get("id"), r.get("workspace_id"), r.get("host"), r.get("remote"));
+        let (id, ws, host, account, remote): (Uuid, Uuid, String, Option<Uuid>, Value) = (r.get("id"), r.get("workspace_id"), r.get("host"), r.get("account"), r.get("remote"));
         if remote["id"].is_null() {
-            finish(db, id, ws, &host, Err("It was interrupted before it reached the host. Publish again.".into())).await;
+            finish(db, id, &host, Err("It was interrupted before it reached the host. Publish again.".into())).await;
             continue;
         }
         let db = db.clone();
         tokio::spawn(async move {
-            let done = beating(&db, id, async { follow(&host, &key(&db, ws, &host).await?, &remote).await }).await;
-            finish(&db, id, ws, &host, done).await;
+            let done = beating(&db, id, async { follow(&host, &key(&db, ws, &host, account).await?, &remote).await }).await;
+            finish(&db, id, &host, done).await;
         });
     }
     Ok(())
@@ -618,19 +702,19 @@ async fn live_secrets(db: &PgPool, project: Uuid) -> Result<Vec<(String, String)
 /// The project's deploys made here, the newest first.
 pub async fn recent(db: &PgPool, project: Uuid, most: i64) -> Result<Vec<Value>> {
     pick_up(db, project).await?;
-    let rows = sqlx::query("select d.*, coalesce(u.display_name, u.email) as who from deploys d left join users u on u.id = d.user_id where d.project_id = $1 order by d.created_at desc limit $2").bind(project).bind(most).fetch_all(db).await?;
+    let rows = sqlx::query("select d.*, a.name as account_name, coalesce(u.display_name, u.email) as who from deploys d left join host_accounts a on a.id = d.account left join users u on u.id = d.user_id where d.project_id = $1 order by d.created_at desc limit $2").bind(project).bind(most).fetch_all(db).await?;
     Ok(rows.iter().map(shown).collect())
 }
 
 pub async fn one(db: &PgPool, id: Uuid) -> Result<Value> {
-    Ok(shown(&sqlx::query("select d.*, null::text as who from deploys d where d.id = $1").bind(id).fetch_one(db).await?))
+    Ok(shown(&sqlx::query("select d.*, a.name as account_name, null::text as who from deploys d left join host_accounts a on a.id = d.account where d.id = $1").bind(id).fetch_one(db).await?))
 }
 
 fn shown(r: &PgRow) -> Value {
     let host: String = r.get("host");
     let log: Option<String> = r.get("log");
     json!({
-        "id": r.get::<Uuid, _>("id"), "host": label(&host), "hostId": host, "state": r.get::<String, _>("state"), "step": r.get::<String, _>("step"),
+        "id": r.get::<Uuid, _>("id"), "host": label(&host), "hostId": host, "account": r.get::<Option<String>, _>("account_name"), "accountId": r.get::<Option<Uuid>, _>("account"), "state": r.get::<String, _>("state"), "step": r.get::<String, _>("step"),
         "title": r.get::<String, _>("title"), "url": r.get::<Option<String>, _>("url"), "log": r.get::<Option<String>, _>("log_url"),
         "error": r.get::<Option<String>, _>("error"), "output": log.map(|l| tail(&l, 6000)),
         "at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"), "task": r.get::<Option<Uuid>, _>("conversation_id"),
@@ -688,7 +772,7 @@ pub fn tool_definition() -> Value {
         "parameters": {
             "type": "object",
             "properties": {
-                "host": { "type": "string", "description": "Only if the person named one: lovecode, vercel, netlify, aws, hook, or a custom host id (custom:<uuid>). Default: where this project was published last, or the one that is connected, or lovecode." },
+                "host": { "type": "string", "description": "Only if the person named one: lovecode, vercel, netlify, aws, hook, or an id that status_only gives: one of several accounts (vercel:<uuid>) or a custom host (custom:<uuid>). Default: where this project was published last, or the one that is connected, or lovecode." },
                 "name": { "type": "string", "description": "The app's short name, as its visitors know it (\"Ravi Chai\"). The free address is made from it the first time. Default: the page's title." },
                 "status_only": { "type": "boolean" }
             }
@@ -703,7 +787,7 @@ pub async fn tool(ctx: &AgentContext, input: &Value) -> Result<Value> {
     if input["status_only"] == true {
         let site = projects::site(&ctx.db, project.id).await?;
         let without = crate::http::launch::left(&ctx.db, &project, ctx.workspace.root()).await?;
-        return Ok(json!({ "connected": hosts, "site": site, "deploys": recent(&ctx.db, project.id, 5).await?, "noLiveValue": without }));
+        return Ok(json!({ "connected": hosts, "accounts": names(&ctx.db, project.workspace).await?, "site": site, "deploys": recent(&ctx.db, project.id, 5).await?, "noLiveValue": without }));
     }
     if project.team {
         bail!("In a team workspace a person publishes, with the Publish button at the top of the task. Tell them it is ready.");
@@ -712,7 +796,7 @@ pub async fn tool(ctx: &AgentContext, input: &Value) -> Result<Value> {
         bail!("The person hasn't asked to put this live. Tell them it is ready and that the Publish button at the top of the task does it.");
     }
     let host = match input["host"].as_str() {
-        Some(h) if hosts.iter().any(|x| x == h) => h.to_owned(),
+        Some(h) if hosts.iter().any(|x| x == h || (HOSTS.contains(&h) && kind(x) == h)) => h.to_owned(),
         Some("lovecode") => bail!("This server doesn't host sites itself. Tell the person to connect Vercel, Netlify or AWS with the Publish button."),
         Some(h) if HOSTS.contains(&h) || h == "hook" => {
             return Ok(json!({
@@ -734,7 +818,7 @@ pub async fn tool(ctx: &AgentContext, input: &Value) -> Result<Value> {
             // connected; an app with a server can't go to a host of files.
             let root = ctx.workspace.root().to_path_buf();
             let files = tokio::task::spawn_blocking(move || pack::app(&root).is_none_or(|a| a.is_files(&root))).await?;
-            let fits: Vec<String> = hosts.iter().filter(|h| files || matches!(h.as_str(), "vercel" | "hook") || h.starts_with("custom:")).cloned().collect();
+            let fits: Vec<String> = hosts.iter().filter(|h| files || runs_servers(h)).cloned().collect();
             let theirs: Vec<String> = fits.iter().filter(|h| used || *h != "lovecode").cloned().collect();
             match if theirs.is_empty() { fits.as_slice() } else { theirs.as_slice() } {
                 [] if !files => {
@@ -757,7 +841,11 @@ pub async fn tool(ctx: &AgentContext, input: &Value) -> Result<Value> {
                 }
                 [one] => one.clone(),
                 [first, ..] if used => first.clone(),
-                many => bail!("Several hosts are connected ({}). Ask the person which one.", many.join(", ")),
+                many => {
+                    let names = names(&ctx.db, project.workspace).await?;
+                    let list: Vec<String> = many.iter().map(|t| names.get(t).map_or_else(|| t.clone(), |n| format!("{t} = {n}"))).collect();
+                    bail!("Several hosts are connected ({}). Ask the person which one.", list.join(", "))
+                }
             }
         }
     };

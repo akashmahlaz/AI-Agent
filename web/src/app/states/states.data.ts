@@ -1,17 +1,17 @@
 // Sample content for the states (site/states.html). When the real chat flow
 // uses these components, these become the task's own data.
 
-/** Hours used per group when the workspace pool ran out: name, hours, colour. */
+/** Credits used per group when they ran out: name, credits, colour. */
 export const POOL_GROUPS: [string, number, string][] = [
-  ['Payments', 3120, '#ff9b73'],
-  ['Storefront', 2640, '#ff8fb8'],
-  ['Platform', 2410, '#8fa6ff'],
-  ['Mobile', 1780, '#6ee0a0'],
-  ['Data', 1350, '#c7a6ff'],
-  ['Security', 700, '#ffc37a'],
+  ['Payments', 31200, '#ff9b73'],
+  ['Storefront', 26400, '#ff8fb8'],
+  ['Platform', 24100, '#8fa6ff'],
+  ['Mobile', 17800, '#6ee0a0'],
+  ['Data', 13500, '#c7a6ff'],
+  ['Security', 7000, '#ffc37a'],
 ]
 
-/** Tasks shown as resumed once extra hours are on. */
+/** Tasks shown as resumed once credits are added. */
 export const RESUMED = ['Fix the flaky login test', 'Add UPI payments at checkout', 'Upgrade to React 19']
 
 /** No tasks yet: the four steps of each idea. */

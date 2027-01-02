@@ -1,11 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Dialog, Switch, Tag, useToast } from '@/app/ui-kit'
-import { day, post, put, say, type Coupon } from './api'
+import { day, PLAN, post, put, say, type Coupon } from './api'
 import { Actions, Failed, Head, Skeleton, useRead } from './bits'
 
 const what = (c: Pick<Coupon, 'kind' | 'percent' | 'months' | 'plan'>) => {
-  const plan = c.plan === 'pro' ? 'Pro' : c.plan === 'team' ? 'Team' : 'Pro or Team'
+  const plan = c.plan ? PLAN[c.plan] : 'Any plan'
   const time = c.months ? `for ${c.months} month${c.months === 1 ? '' : 's'}` : 'with no end'
   return c.kind === 'free' ? `${plan} free ${time}` : `${c.percent}% off ${plan} ${time}`
 }
@@ -113,7 +113,7 @@ export function CouponsPage() {
 
 function NewCoupon({ onClose, toast }: { onClose: () => void; toast: (t: string) => void }) {
   const qc = useQueryClient()
-  const [f, setF] = useState({ code: '', kind: 'free' as 'free' | 'percent', percent: '50', months: '3', plan: 'pro' as '' | 'pro' | 'team', maxUses: '1', maxSeats: '5', last: '', note: '' })
+  const [f, setF] = useState({ code: '', kind: 'free' as 'free' | 'percent', percent: '50', months: '3', plan: 'pro' as '' | 'starter' | 'pro' | 'team', maxUses: '1', maxSeats: '5', last: '', note: '' })
   const set = (v: Partial<typeof f>) => setF((o) => ({ ...o, ...v }))
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -172,9 +172,10 @@ function NewCoupon({ onClose, toast }: { onClose: () => void; toast: (t: string)
         <div className="fld">
           <label htmlFor="cc-plan">Plan</label>
           <select id="cc-plan" className="sel" value={f.plan} onChange={(e) => set({ plan: e.target.value as 'pro' })}>
+            <option value="starter">Starter</option>
             <option value="pro">Pro</option>
             <option value="team">Team</option>
-            <option value="">Either</option>
+            <option value="">Any of them</option>
           </select>
         </div>
         {f.kind === 'percent' && (
@@ -191,7 +192,7 @@ function NewCoupon({ onClose, toast }: { onClose: () => void; toast: (t: string)
           <label htmlFor="cc-uses">People who can use it</label>
           <input id="cc-uses" className="inp" type="number" min={1} placeholder="Any number" value={f.maxUses} onChange={(e) => set({ maxUses: e.target.value })} />
         </div>
-        {f.kind === 'free' && f.plan !== 'pro' && (
+        {f.kind === 'free' && (f.plan === '' || f.plan === 'team') && (
           <div className="fld">
             <label htmlFor="cc-seats">Members covered in a team</label>
             <input id="cc-seats" className="inp" type="number" min={1} max={1000} value={f.maxSeats} onChange={(e) => set({ maxSeats: e.target.value })} />

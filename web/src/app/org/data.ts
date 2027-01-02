@@ -3,6 +3,8 @@
 // Nothing here comes from the server yet. When it does, replace these
 // exports with queries of the same shape and the pages keep working.
 
+import { PLANS } from '@/lib/plans'
+
 export type GroupId = 'payments' | 'storefront' | 'platform' | 'mobile' | 'data' | 'security'
 
 export interface Group {
@@ -77,10 +79,9 @@ export const WORKSPACE = {
 /** The other workspace in the switcher: the person's own. */
 export const PERSONAL = { id: 'personal', name: 'Personal', plan: 'Pro', note: 'just you' }
 
-/** Team plan prices: $40 a member a month, 250 pooled hours each, extra hours $0.25. */
-export const PRICE = 40
-export const POOL = 250
-export const EXTRA = 0.25
+/** Team: $40 a member a month, and the credits each of them adds for everyone. */
+export const PRICE = PLANS.team.m
+export const POOL = PLANS.team.credits
 /** Unread items in the team inbox (the sidebar's badge). */
 export const INBOX_UNREAD = 3
 
@@ -187,9 +188,8 @@ export const INVITES: Invite[] = [
   { e: 'lena.h@kirana.example', role: 'Member', groups: ['mobile'], by: 'Akashdeep', sent: 'Dec 12', st: 'expired', exp: 'Expired Dec 19' },
 ]
 
-/** Agent hours the whole workspace used this month, and its pool. */
-export const HOURS_USED = MEMBERS.reduce((a, m) => a + m.hrs, 0)
-export const HOURS_POOL = MEMBERS.length * POOL
+/** Credits the sample workspace used this month: ten for each agent hour. */
+export const CREDITS_USED = MEMBERS.reduce((a, m) => a + m.hrs * 10, 0)
 
 /** A group's share of this month's hours (people in two groups count half in each). */
 export const groupHours = (g: GroupId) =>

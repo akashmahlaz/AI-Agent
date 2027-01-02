@@ -1,13 +1,14 @@
 // The composer's chips: repository, branch (pick one or create a new one
 // from the base), and the model with its effort.
 import { Bones } from '@/components/boot'
-import { Fragment, useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import * as Ic from '@/components/icons'
-import { baseModel, githubBranchesQuery, githubReposQuery, providersQuery, type OurModel } from '@/lib/queries'
+import { baseModel, githubBranchesQuery, githubReposQuery, providersQuery } from '@/lib/queries'
 import { connectGitHub } from '@/lib/github'
 import { modelSupportsReasoning, type ReasoningLevel } from '@/lib/reasoning'
+import { ModelList } from './model-list'
 import { REPO_RE, RepoList } from './repo-list'
 import { useMenu } from './use-menu'
 
@@ -18,28 +19,7 @@ export { REPO_RE }
 const BRANCH_RE = /^(?![-/])(?!@$)(?!.*(\.\.|\/\/|\/\.|\.\/))(?!\.)[\w./@+#=,-]{1,200}(?<![/.])(?<!\.lock)$/
 export const EFFORT: Record<ReasoningLevel, string> = { none: 'Fast', auto: 'Medium effort', high: 'High effort' }
 
-/** How many of one shelf show when there are hundreds. */
-const MANY = 40
-const SHELVES = [
-  ['frontier', 'Frontier'],
-  ['best', 'Best'],
-  ['fast', 'Fast'],
-] as const
-
 const check = <Ic.Check className="ck" />
-
-type Way = NonNullable<OurModel['providers']>[number]
-const usd = (n: number) => `$${+(n / 1e6).toFixed(n < 100_000 ? 3 : 2)}`
-/** "$2 / $10": for a million tokens in, and out. */
-const price = (w?: Way) => (w?.priceIn == null || w.priceOut == null ? '' : w.priceIn + w.priceOut === 0 ? 'Free' : `${usd(w.priceIn)} / ${usd(w.priceOut)}`)
-const secs = (ms: number) => `${(ms / 1000).toFixed(ms < 9950 ? 1 : 0)}s`
-/** What an agent would pay: it reads far more than it writes. */
-const weight = (w: Way) => (w.priceIn == null || w.priceOut == null ? Infinity : w.priceIn * 4 + w.priceOut)
-interface Row {
-  m: OurModel
-  w?: Way
-  id: string
-}
 
 /** A chip that opens a popover above it. */
 function Picker(props: {
@@ -48,6 +28,8 @@ function Picker(props: {
   className?: string
   popClass?: string
   role?: 'listbox' | 'menu' | 'dialog'
+  /** A small × on the chip that takes the choice back. */
+  clear?: { label: string; onClear: () => void }
   children: (close: () => void) => ReactNode
 }) {
   const menu = useMenu()
@@ -71,7 +53,7 @@ function Picker(props: {
     return () => window.removeEventListener('resize', fit)
   }, [menu.open, menu.ref, right])
   return (
-    <div className="cw" ref={menu.ref} onKeyDown={menu.onKeyDown}>
+    <div className={props.clear ? 'cw clears' : 'cw'} ref={menu.ref} onKeyDown={menu.onKeyDown}>
       <button
         type="button"
         className={'chip' + (props.className ? ' ' + props.className : '')}
@@ -82,6 +64,11 @@ function Picker(props: {
       >
         {props.chip}
       </button>
+      {props.clear && (
+        <button type="button" className="clear" aria-label={props.clear.label} title={props.clear.label} onClick={() => (menu.setOpen(false), props.clear!.onClear())}>
+          <Ic.Close />
+        </button>
+      )}
       {menu.open && (
         <div className={'pop' + (props.popClass ? ' ' + props.popClass : '') + (room.below ? ' below' : '')} style={{ '--room': `${room.px}px`, '--shift': `${room.shift}px` } as CSSProperties} role={props.role ?? 'listbox'} aria-label={props.label}>
           {props.children(() => menu.setOpen(false))}
@@ -111,23 +98,27 @@ export function ConnectGitHub({ app }: { app: boolean }) {
   )
 }
 
-export function RepoChip({ value, onChange, manageUrl }: { value: string; onChange: (v: string) => void; manageUrl?: string | null }) {
+const nameOf = (repo: string) => repo.split('/')[1] ?? repo
+
+/** The repository of a new task, and the ones beside it. */
+export function RepoChip({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
   // Read before it is opened, so it opens with everything in it.
   const client = useQueryClient()
   useEffect(() => void client.prefetchQuery(githubReposQuery), [client])
   return (
     <Picker
       popClass="wide"
-      label={value ? `Repository ${value}` : 'Choose a repository'}
+      label={value.length ? `Repositories: ${value.join(', ')}` : 'Choose a repository'}
+      clear={value.length ? { label: value.length > 1 ? 'Work without these repositories' : `Work without ${nameOf(value[0]!)}`, onClear: () => onChange([]) } : undefined}
       chip={
         <>
           <Ic.GitHub />
-          <b>{value ? value.split('/')[1] : 'Choose repository'}</b>
-          <Ic.ChevD />
+          <b>{value[0] ? nameOf(value[0]) : 'Choose repository'}</b>
+          {value.length > 1 ? <span className="plus">+{value.length - 1}</span> : !value.length && <Ic.ChevD />}
         </>
       }
     >
-      {(close) => <RepoList value={value} manageUrl={manageUrl} onPick={(r) => (onChange(r), close())} />}
+      {(close) => <RepoList value={value} onChange={onChange} onDone={close} />}
     </Picker>
   )
 }
@@ -219,7 +210,7 @@ function BranchList({ repo, from, work, onPick }: { repo: string; from: string; 
 }
 
 /** The open task's repository or branch: set when the task started. */
-export function FixedChip({ kind, value, repo }: { kind: 'repo' | 'branch'; value: string; repo: string }) {
+export function FixedChip({ kind, value, repo, also = [] }: { kind: 'repo' | 'branch'; value: string; repo: string; also?: string[] }) {
   return (
     <Picker
       label={kind === 'repo' ? `Repository ${value}` : `Branch ${value}`}
@@ -227,7 +218,8 @@ export function FixedChip({ kind, value, repo }: { kind: 'repo' | 'branch'; valu
       chip={
         <>
           {kind === 'repo' ? <Ic.GitHub /> : <Ic.Branch />}
-          <b className={kind === 'branch' ? 'mono' : undefined}>{kind === 'repo' ? value.split('/')[1] : value}</b>
+          <b className={kind === 'branch' ? 'mono' : undefined}>{kind === 'repo' ? nameOf(value) : value}</b>
+          {also.length > 0 && <span className="plus">+{also.length}</span>}
           <Ic.ChevD />
         </>
       }
@@ -239,6 +231,12 @@ export function FixedChip({ kind, value, repo }: { kind: 'repo' | 'branch'; valu
             <span>{kind === 'repo' ? repo : value}</span>
             {check}
           </div>
+          {also.length > 0 && <div className="lab">With these beside it</div>}
+          {also.map((r) => (
+            <div key={r} className="opt">
+              <span>{r}</span>
+            </div>
+          ))}
           <hr />
           <Link to="/chat" className="opt create" onClick={close}>
             <Ic.Plus s={14} />
@@ -261,62 +259,8 @@ export function EffortChip(props: {
 }) {
   const thinks = !!props.chosenModel && modelSupportsReasoning(props.chosenModel)
   const offer = useQuery(providersQuery).data
-  const [find, setFind] = useState('')
-  const [everything, setEverything] = useState(false)
-  const words = find.trim().toLowerCase().split(/\s+/)
-  const fits = (m: string) => words.every((w) => m.toLowerCase().includes(w))
-  const ours = offer?.lovecode
-  const team = offer?.workspace ?? []
-  // There may be several ways to one model: `lovecode/x@code` is one of them.
-  const plain = baseModel(props.model)
-  const short = (m: string) => ours?.models.find((o) => o.id === baseModel(m))?.name ?? m.slice(m.indexOf('/') + 1)
-  const own = props.models.filter((m) => !m.startsWith('lovecode/') && !team.some((t) => t.id === m))
+  const short = (m: string) => offer?.lovecode?.models.find((o) => o.id === baseModel(m))?.name ?? offer?.modelTiers?.[m]?.name ?? m.slice(m.lastIndexOf('/') + 1)
   if (props.models.length === 0) return null
-  const searching = !!find.trim()
-  // A model stands once for every way there is to it. People choose by price
-  // and speed; the way that is asked first carries the model's own id.
-  const rows: Row[] = (ours?.models ?? [])
-    .filter((m) => (searching ? fits(`${m.name} ${m.id.split('@')[0]} ${m.description}`) : everything || m.known !== false || m.id === plain))
-    .flatMap((m): Row[] => (m.providers?.length ? m.providers.map((w) => ({ m, w, id: m.providers!.length > 1 ? w.id : m.id })) : [{ m, id: m.id }]))
-  // One picked before by its model alone is the way asked first.
-  const at = rows.some((r) => r.id === props.model) ? props.model : (rows.find((r) => r.m.id === plain)?.id ?? '')
-  const hidden = searching || everything ? 0 : (ours?.models.length ?? 0) - new Set(rows.map((r) => r.m.id)).size
-  const cost = (r: Row) => (r.m.locked ? Number.MAX_VALUE : r.w ? weight(r.w) : Infinity)
-  const shelves = SHELVES.map(([tier, title]) => ({
-    title,
-    rows: rows.filter((r) => (r.m.tier ?? 'best') === tier).sort((a, b) => (cost(a) === cost(b) ? 0 : cost(a) - cost(b)) || (a.w?.firstMs ?? 1e9) - (b.w?.firstMs ?? 1e9)),
-  })).filter((g) => g.rows.length > 0)
-  const mine = own.filter(fits)
-  const teams = team.filter((m) => fits(`${m.id} ${m.from}`))
-  const option = (m: string, note: string) => (
-    <button key={m} type="button" className="opt" role="menuitemradio" aria-checked={plain === m} onClick={() => props.onModel(m)}>
-      <span>{short(m)}</span>
-      {plain === m ? check : <small>{note}</small>}
-    </button>
-  )
-  const oursRow = ({ m, w, id }: Row) =>
-    m.locked ? (
-      <Link key={id} to="/settings" search={{ section: 'billing' }} className="opt mrow">
-        <span style={{ opacity: 0.55 }}>{m.name}</span>
-        <small>needs {m.minPlan === 'team' ? 'Team' : 'Pro'}</small>
-      </Link>
-    ) : (
-      <button
-        key={id}
-        type="button"
-        className="opt mrow"
-        role="menuitemradio"
-        aria-checked={at === id}
-        title={w?.perSecond ? `${m.name}: about ${w.perSecond} tokens a second` : m.description || undefined}
-        aria-label={[m.name, w?.firstMs != null && `starts in ${secs(w.firstMs)}`, w && price(w) && `${price(w)} for a million tokens in and out`].filter(Boolean).join(', ')}
-        onClick={() => props.onModel(id)}
-      >
-        <span>{m.name}</span>
-        <i className="lat">{w?.firstMs != null ? secs(w.firstMs) : ''}</i>
-        <i className="usd">{price(w)}</i>
-        {at === id ? check : <i className="ck" />}
-      </button>
-    )
   return (
     <Picker
       label="Model and effort"
@@ -325,9 +269,7 @@ export function EffortChip(props: {
       role="menu"
       chip={
         <>
-          <span>
-            {props.model ? short(props.model) : 'Auto'}
-          </span>
+          <span>{props.model ? short(props.model) : 'Auto'}</span>
           {thinks && (
             <>
               <span className="ef" style={{ opacity: 0.5 }}>
@@ -342,59 +284,18 @@ export function EffortChip(props: {
     >
       {() => (
         <>
-          {props.models.length > 8 ? <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a model" aria-label="Find a model" autoFocus /> : <div className="lab">Model</div>}
-          <div className="list">
-            {!find.trim() && (
-              <button type="button" className="opt" role="menuitemradio" aria-checked={!props.model} onClick={() => props.onModel('')}>
-                <span>Auto</span>
-                {!props.model ? check : <small>your default</small>}
-              </button>
-            )}
-            {shelves.map((g, n) => (
-              <Fragment key={g.title}>
-                <div className={'lab shelf' + (n ? '' : ' first')}>
-                  <span>{g.title}</span>
-                  {n === 0 && (
-                    <>
-                      <span className="lat" title="How soon the first word comes, from the last week's requests">
-                        First word
-                      </span>
-                      <span className="usd" title="Dollars for a million tokens in, and out">
-                        1M in / out
-                      </span>
-                    </>
-                  )}
-                </div>
-                {g.rows.slice(0, searching || everything ? MANY : undefined).map(oursRow)}
-                {(searching || everything) && g.rows.length > MANY && <div className="lab">{g.rows.length - MANY} more. Type a name to find one.</div>}
-              </Fragment>
-            ))}
-            {hidden > 0 && (
-              <button type="button" className="opt create" onClick={() => setEverything(true)}>
-                Show {hidden} more {hidden === 1 ? 'model' : 'models'}
-              </button>
-            )}
-            {teams.length > 0 && (
-              <>
-                <div className="lab">Your workspace</div>
-                {teams.map((m) => option(m.id, m.from))}
-              </>
-            )}
-            {mine.length > 0 && (!!ours?.models.length || team.length > 0) && <div className="lab">Your own keys</div>}
-            {mine.slice(0, MANY).map((m) => option(m, m.slice(0, m.indexOf('/'))))}
-            {!shelves.length && !teams.length && !mine.length && <div className="lab">No model has that in its name.</div>}
-          </div>
+          <ModelList offer={offer} models={props.models} model={props.model} chosen={props.chosenModel} short={short} onModel={props.onModel} />
           {thinks && (
-            <>
-              <hr />
-              <div className="lab">Effort</div>
-              {(['none', 'auto', 'high'] as const).map((l) => (
-                <button key={l} type="button" className="opt" role="menuitemradio" aria-checked={props.level === l} onClick={() => props.onLevel(l)}>
-                  <span>{EFFORT[l]}</span>
-                  {props.level === l && check}
-                </button>
-              ))}
-            </>
+            <div className="effortbar">
+              <span id="effort-l">Effort</span>
+              <div role="radiogroup" aria-labelledby="effort-l">
+                {(['none', 'auto', 'high'] as const).map((l) => (
+                  <button key={l} type="button" role="radio" aria-checked={props.level === l} onClick={() => props.onLevel(l)}>
+                    {EFFORT[l].replace(' effort', '')}
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
         </>
       )}

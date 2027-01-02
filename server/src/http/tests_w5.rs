@@ -1188,6 +1188,9 @@ async fn stand_in_hosts() -> std::sync::Arc<std::sync::Mutex<Vec<(String, Value)
             let here = format!("http://{}", parts.headers["host"].to_str().unwrap());
             let ok = |v: Value| Json(v).into_response();
             match what.as_str() {
+                // A second person there, without a team.
+                "GET /vercel/v2/user" if auth.contains("second") => ok(json!({ "user": { "id": "u_2", "username": "asha" } })),
+                "GET /vercel/v2/teams" if auth.contains("second") => ok(json!({ "teams": [] })),
                 "GET /vercel/v2/user" => ok(json!({ "user": { "username": "dev", "defaultTeamId": "team_1" } })),
                 "GET /vercel/v2/teams" => ok(json!({ "teams": [{ "id": "team_0", "name": "Other" }, { "id": "team_1", "name": "Dev's projects" }] })),
                 // The name is taken by another project of theirs, once.
@@ -1210,7 +1213,8 @@ async fn stand_in_hosts() -> std::sync::Arc<std::sync::Mutex<Vec<(String, Value)
                 "GET /vercel/v9/projects/prj_1/domains/shop.chai.com" if asked == 0 => ok(json!({ "verified": false, "verification": [{ "type": "TXT", "domain": "_vercel.chai.com", "value": "vc-1" }] })),
                 "GET /vercel/v9/projects/prj_1/domains/shop.chai.com" => ok(json!({ "verified": true })),
                 "GET /vercel/v6/domains/shop.chai.com/config" => ok(json!({ "misconfigured": asked == 0, "recommendedCNAME": [{ "rank": 2, "value": "b.vercel-dns.com" }, { "rank": 1, "value": "a.vercel-dns.com" }] })),
-                "POST /vercel/v2/oauth/access_token" if v.as_str().is_some_and(|f| f.contains("code=good")) => ok(json!({ "access_token": "vcp_from_oauth_1", "team_id": "team_1", "installation_id": "icfg_1" })),
+                "POST /vercel/v2/oauth/access_token" if auth.starts_with("Basic ") && v.as_str().is_some_and(|f| f.contains("grant_type=client_credentials")) => ok(json!({ "access_token": "vcp_short_1", "token_type": "Bearer", "expires_in": 3600, "team_id": "team_1", "installation_id": "icfg_1" })),
+                "POST /vercel/v2/oauth/access_token" if v.as_str().is_some_and(|f| f.contains("code=good")) => ok(json!({ "access_token": "vcp_from_oauth_1", "expires_in": 3600, "team_id": "team_1", "installation_id": "icfg_1" })),
                 "GET /vercel/v2/teams/team_1" => ok(json!({ "name": "Dev's projects" })),
                 "GET /dns" => {
                     let q: std::collections::HashMap<String, String> = url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes()).into_owned().collect();
@@ -1332,7 +1336,7 @@ async fn projects_go_live_on_a_connected_host() {
     assert!(connect(&p.token, "vercel", json!({ "token": "wrong-token-1" })).await.unwrap_err().to_string().contains("didn’t accept this key"));
     let Json(c) = connect(&p.token, "vercel", json!({ "token": "vcp_the_token_1" })).await.unwrap();
     assert_eq!(c["account"], "Dev's projects");
-    let sealed: String = sqlx::query_scalar("select token_ciphertext from workspace_integrations where connected_by = $1").bind(p.id).fetch_one(&st.db).await.unwrap();
+    let sealed: String = sqlx::query_scalar("select token_ciphertext from host_accounts where connected_by = $1").bind(p.id).fetch_one(&st.db).await.unwrap();
     assert!(!sealed.contains("vcp_the_token_1"));
     let Json(l) = hosts::list(State(st.clone()), h(&p.token)).await.unwrap();
     assert!(!l.to_string().contains("vcp_the") && l["hosts"][0]["connected"] == true);
@@ -1368,6 +1372,24 @@ async fn projects_go_live_on_a_connected_host() {
         assert_eq!(of("POST /vercel/v2/files"), [json!("<h1>Chai</h1>")]);
     }
 
+    // The agent looks at it in its own browser; the app starts by itself.
+    if crate::agent::browser::available() && crate::agent::sandbox::can_run_apps() {
+        let w = crate::agent::tools::Workspace::new(root.clone()).unwrap();
+        let mut c = crate::agent::tools::AgentContext::new(w, reqwest::Client::new(), None, "coding".into(), p.id, st.db.clone());
+        c.conversation_id = Some(id);
+        let r = crate::agent::tools::dispatch(&c, "use_browser", &json!({ "path": "/", "size": "phone" })).await.unwrap();
+        assert!(r["page"].as_str().unwrap().contains("# Chai") && r["size"] == "phone", "{r}");
+        let shot = format!(".{}", r["picture"].as_str().unwrap().replace("/local-uploads", "/local_uploads"));
+        assert!(std::fs::read(&shot).unwrap().starts_with(&[0xff, 0xd8]));
+        std::fs::remove_dir_all(std::path::Path::new(&shot).parent().unwrap()).unwrap();
+        assert!(crate::agent::browser::told(&r).unwrap().contains("phone size"));
+        // It stays where it is for the next look.
+        let r = crate::agent::tools::dispatch(&c, "use_browser", &json!({ "steps": [{ "do": "press", "on": "Buy" }] })).await.unwrap();
+        assert!(r["stopped"].as_str().unwrap().contains("there is no \"Buy\""), "{r}");
+        crate::agent::browser::stop_all();
+        crate::agent::preview::stop(id);
+    }
+
     // The agent: only with the person's words, and it gets the log.
     let ctx = {
         let w = crate::agent::tools::Workspace::new(root.clone()).unwrap();
@@ -1387,6 +1409,15 @@ async fn projects_go_live_on_a_connected_host() {
     assert_eq!(projects::site(&st.db, project).await.unwrap()["url"], "https://chai.vercel.app");
 
     connect(&p.token, "netlify", json!({ "token": "nfp_the_token_1" })).await.unwrap();
+    // An app with a server of its own: Netlify is still shown as connected,
+    // with why it can't take this one.
+    let pkg = root.join("package.json");
+    std::fs::write(&pkg, r#"{"scripts":{"start":"node server.js"},"dependencies":{"express":"5"}}"#).unwrap();
+    std::fs::rename(root.join("index.html"), root.join("kept")).unwrap();
+    let Json(v) = show().await.unwrap();
+    assert!(v["needsServer"] == true && v["cannot"].as_array().unwrap().contains(&json!("netlify")) && v["choices"].as_array().unwrap().contains(&json!("vercel")), "{v}");
+    std::fs::rename(root.join("kept"), root.join("index.html")).unwrap();
+    std::fs::remove_file(&pkg).unwrap();
     publish(&p.token, "netlify").await.unwrap();
     assert_eq!(ended().await["url"], "https://chai.netlify.app");
     assert!(connect(&p.token, "aws", json!({ "accessKeyId": "AKIDEXAMPLE", "secretAccessKey": "a-secret-key-1", "region": "x/y" })).await.is_err());
@@ -1469,6 +1500,33 @@ async fn projects_go_live_on_a_connected_host() {
     assert_eq!((&v["domains"][0]["records"][0]["value"], &v["domains"][0]["host"]), (&json!("a.vercel-dns.com"), &json!("Vercel")), "{v}");
     assert_eq!(look().await["domains"][0]["state"], "live");
 
+    // The same account again is the same one, with the newer key; another one
+    // stands next to it, and each is picked by its own name.
+    let again = connect(&p.token, "vercel", json!({ "token": "vcp_the_token_9" })).await.unwrap().0;
+    assert_eq!((&again["already"], &again["account"]), (&json!(true), &json!("Dev's projects")));
+    let second = connect(&p.token, "vercel", json!({ "token": "vcp_second_token" })).await.unwrap().0;
+    assert_eq!((&second["already"], &second["account"]), (&json!(false), &json!("asha")));
+    let listed = hosts::list(State(st.clone()), h(&p.token)).await.unwrap().0;
+    let accounts = listed["hosts"][0]["accounts"].as_array().unwrap().clone();
+    assert_eq!(accounts.iter().map(|a| a["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Dev's projects", "asha"]);
+    let places = show().await.unwrap().0["choices"].as_array().unwrap().clone();
+    assert!(accounts.iter().all(|a| places.contains(&a["target"])) && !places.contains(&json!("vercel")), "{places:?}");
+    // By the host's name alone it goes where the project went before.
+    publish(&p.token, "vercel").await.unwrap();
+    assert_eq!(ended().await["account"], "Dev's projects");
+    publish(&p.token, accounts[1]["target"].as_str().unwrap()).await.unwrap();
+    assert_eq!(ended().await["account"], "asha");
+    let kept: i64 = sqlx::query_scalar("select count(*) from project_hosts where project_id = $1 and host = 'vercel'").bind(project).fetch_one(&st.db).await.unwrap();
+    assert_eq!(kept, 2, "a project of its own in each account");
+    assert!(publish(&p.token, &format!("vercel:{}", Uuid::now_v7())).await.is_err());
+    // One goes; the other stays, and has the plain name again.
+    let one = serde_json::from_value(json!({ "account": accounts[1]["id"] })).unwrap();
+    hosts::disconnect(State(st.clone()), h(&p.token), Path("vercel".into()), axum::extract::Query(one)).await.unwrap();
+    assert!(show().await.unwrap().0["choices"].as_array().unwrap().contains(&json!("vercel")));
+    // A host of their own, which an older rule in the database refused.
+    let own = hosts::create_custom(State(st.clone()), h(&p.token), body(json!({ "name": "Box", "url": "https://example.com/hook" }))).await.unwrap().0;
+    sqlx::query("insert into deploys (id, workspace_id, project_id, host, state) select $1, workspace_id, id, $3, 'failed' from projects where id = $2").bind(Uuid::now_v7()).bind(project).bind(own["target"].as_str().unwrap()).execute(&st.db).await.unwrap();
+
     // A deploy whose server went away before it reached the host is over.
     sqlx::query("insert into deploys (id, workspace_id, project_id, host, updated_at) select $1, workspace_id, id, 'vercel', now() - interval '5 minutes' from projects where id = $2").bind(Uuid::now_v7()).bind(project).execute(&st.db).await.unwrap();
     assert!(show().await.unwrap().0["last"]["error"].as_str().unwrap().contains("interrupted"));
@@ -1486,7 +1544,7 @@ async fn projects_go_live_on_a_connected_host() {
     }
     assert!(connect(&p.token, "aws", json!({ "account": "12", "region": "ap-south-1" })).await.unwrap_err().to_string().contains("12 digits"));
 
-    hosts::disconnect(State(st.clone()), h(&p.token), Path("vercel".into())).await.unwrap();
+    hosts::disconnect(State(st.clone()), h(&p.token), Path("vercel".into()), axum::extract::Query(Default::default())).await.unwrap();
     let finish = |t: &str, c: &str, s: &str| hosts::vercel_finish(State(st.clone()), h(t), Json(serde_json::from_value(json!({ "code": c, "state": s })).unwrap()));
     let connected = async || hosts::list(State(st.clone()), h(&p.token)).await.unwrap().0["hosts"][0]["connected"] == true;
     assert!(finish(&p.token, "good", "x.y").await.is_err());
@@ -1498,7 +1556,8 @@ async fn projects_go_live_on_a_connected_host() {
         assert!(!connected().await);
         assert_eq!(finish(&p.token, "good", &sealed).await.unwrap().0["back"], "/integrations");
         assert!(connected().await);
-        hosts::disconnect(State(st.clone()), h(&p.token), Path("vercel".into())).await.unwrap();
+        assert!(seen.lock().unwrap().iter().any(|(what, body)| what == "POST /vercel/v2/oauth/access_token" && body.as_str().is_some_and(|f| f.contains("grant_type=client_credentials"))));
+        hosts::disconnect(State(st.clone()), h(&p.token), Path("vercel".into()), axum::extract::Query(Default::default())).await.unwrap();
     }
     assert!(!show().await.unwrap().0["choices"].as_array().unwrap().contains(&json!("vercel")));
     std::fs::remove_dir_all(root).ok();

@@ -2,7 +2,7 @@
 //!
 //!   GET    /hosts                               the hosts and which are connected
 //!   PUT    /hosts/{host}                        connect: the key is checked with the host, then sealed
-//!   DELETE /hosts/{host}                        forget its key; sites stay live
+//!   DELETE /hosts/{host}?account=…              forget one account's key, or all of that host's; sites stay live
 //!   GET    /agent/conversations/{id}/publish    what publishing this task would do, and its last deploy
 //!   POST   /agent/conversations/{id}/publish    {host}
 //!   PUT    /projects/{id}/hook                  {url}: a deploy hook of any other host
@@ -25,7 +25,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::Row;
+use sqlx::{Row, postgres::PgRow};
 use uuid::Uuid;
 
 use super::{
@@ -69,8 +69,8 @@ fn known(host: &str) -> AppResult<()> {
 /// The hosts, without anything of their keys.
 async fn all(state: &AppState, workspace: Uuid) -> AppResult<Vec<Value>> {
     let rows = sqlx::query(
-        "select i.provider, i.status, i.attention_reason, i.config->>'name' as name, i.connected_at, coalesce(u.display_name, u.email) as by
-           from workspace_integrations i left join users u on u.id = i.connected_by where i.workspace_id = $1 and i.token_ciphertext is not null",
+        "select i.id, i.host, i.status, i.attention_reason, i.name, i.connected_at, coalesce(u.display_name, u.email) as by
+           from host_accounts i left join users u on u.id = i.connected_by where i.workspace_id = $1 and i.token_ciphertext is not null order by i.connected_at, i.id",
     )
     .bind(workspace)
     .fetch_all(&state.db)
@@ -78,17 +78,32 @@ async fn all(state: &AppState, workspace: Uuid) -> AppResult<Vec<Value>> {
     Ok(hosts::HOSTS
         .iter()
         .map(|h| {
-            let r = rows.iter().find(|r| r.get::<String, _>("provider") == *h);
+            let rows: Vec<_> = rows.iter().filter(|r| r.get::<String, _>("host") == *h).collect();
+            let why = |r: &PgRow| (r.get::<String, _>("status") == "attention").then(|| r.get::<Option<String>, _>("attention_reason")).flatten();
+            let accounts: Vec<Value> = rows
+                .iter()
+                .map(|r| {
+                    let id: Uuid = r.get("id");
+                    json!({
+                        "id": id, "name": r.get::<String, _>("name"), "by": r.get::<Option<String>, _>("by"),
+                        "at": r.get::<chrono::DateTime<chrono::Utc>, _>("connected_at"), "attention": why(r),
+                        // What stands for it where a project is published.
+                        "target": if rows.len() == 1 { (*h).to_owned() } else { format!("{h}:{id}") },
+                    })
+                })
+                .collect();
+            let r = rows.first();
             json!({
                 // Connecting without a key to copy: Vercel/Netlify OAuth, or the link
                 // that makes a role in their AWS account.
                 "oauth": (*h == "vercel" && vercel_app().is_some()) || (*h == "netlify" && netlify_app().is_some()),
                 "roleLink": if *h == "aws" { hosts::role_link(&workspace.to_string()) } else { None },
                 "id": h, "name": hosts::label(h), "connected": r.is_some(),
-                "account": r.and_then(|r| r.get::<Option<String>, _>("name")),
+                "accounts": accounts,
+                "account": r.map(|r| r.get::<String, _>("name")),
                 "by": r.and_then(|r| r.get::<Option<String>, _>("by")),
                 "at": r.map(|r| r.get::<chrono::DateTime<chrono::Utc>, _>("connected_at")),
-                "attention": r.filter(|r| r.get::<String, _>("status") == "attention").map(|r| r.get::<Option<String>, _>("attention_reason")),
+                "attention": rows.iter().find_map(|r| why(r)),
             })
         })
         .collect())
@@ -289,29 +304,49 @@ pub async fn connect(State(state): State<AppState>, headers: HeaderMap, Path(hos
     let m = perm::current(&state, &auth).await?;
     m.require_admin()?;
     known(&host)?;
-    let (key, name) = hosts::check(&host, &given, m.workspace_id).await.map_err(|f| {
+    let found = hosts::check(&host, &given, m.workspace_id).await.map_err(|f| {
         AppError::BadRequest(if f.key_refused() { format!("{} didn’t accept this key. Check that you copied all of it and that it hasn’t expired. ({})", hosts::label(&host), f.why) } else { f.why })
     })?;
-    save(&state, m.workspace_id, auth.user_id, &host, &key, &name).await?;
-    audit::write(&state.db, Audit::person(auth.user_id, "integration.connected").workspace(m.workspace_id).target_named("integration", &host).after(json!({ "account": name })).req(&headers)).await?;
-    Ok(Json(json!({ "ok": true, "account": name })))
+    let already = save(&state, m.workspace_id, auth.user_id, &host, &found).await?;
+    audit::write(&state.db, Audit::person(auth.user_id, "integration.connected").workspace(m.workspace_id).target_named("integration", &host).after(json!({ "account": found.name })).req(&headers)).await?;
+    Ok(Json(json!({ "ok": true, "account": found.name, "already": already })))
 }
 
-async fn save(state: &AppState, workspace: Uuid, user: Uuid, host: &str, key: &Value, name: &str) -> AppResult<()> {
-    let sealed = kms::seal(&state.db, workspace, &key.to_string()).await.map_err(internal)?;
+/// Keeps an account, its key sealed. True: it was connected already, and has
+/// the newer key now.
+async fn save(state: &AppState, workspace: Uuid, user: Uuid, host: &str, found: &hosts::Account) -> AppResult<bool> {
+    let sealed = kms::seal(&state.db, workspace, &found.key.to_string()).await.map_err(internal)?;
+    let mut tx = state.db.begin().await?;
+    // One from before the host's own id was kept is known by its name.
     sqlx::query(
-        "insert into workspace_integrations (workspace_id, provider, config, token_ciphertext, connected_by) values ($1, $2, $3, $4, $5)
-         on conflict (workspace_id, provider) do update set config = excluded.config, token_ciphertext = excluded.token_ciphertext, connected_by = excluded.connected_by,
-           status = 'connected', attention_reason = null, connected_at = now(), updated_at = now()",
+        "update host_accounts a set identity = $3 where a.workspace_id = $1 and a.host = $2 and a.identity = 'before' and a.name in ($4, $5)
+            and not exists (select 1 from host_accounts b where b.workspace_id = $1 and b.host = $2 and b.identity = $3)",
     )
     .bind(workspace)
     .bind(host)
-    .bind(json!({ "name": name }))
+    .bind(&found.identity)
+    .bind(&found.name)
+    .bind(found.once.as_deref().unwrap_or(&found.name))
+    .execute(&mut *tx)
+    .await?;
+    let already: bool = sqlx::query_scalar("select exists(select 1 from host_accounts where workspace_id = $1 and host = $2 and identity = $3 and token_ciphertext is not null)").bind(workspace).bind(host).bind(&found.identity).fetch_one(&mut *tx).await?;
+    sqlx::query(
+        "insert into host_accounts (id, workspace_id, host, identity, name, token_ciphertext, connected_by) values ($1, $2, $3, $4, $5, $6, $7)
+         on conflict (workspace_id, host, identity) do update set name = excluded.name, token_ciphertext = excluded.token_ciphertext, connected_by = excluded.connected_by,
+           status = 'connected', attention_reason = null, updated_at = now(),
+           connected_at = case when host_accounts.token_ciphertext is null then now() else host_accounts.connected_at end",
+    )
+    .bind(Uuid::now_v7())
+    .bind(workspace)
+    .bind(host)
+    .bind(&found.identity)
+    .bind(&found.name)
     .bind(sealed)
     .bind(user)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    tx.commit().await?;
+    Ok(already)
 }
 
 // ---------- Vercel, without a key to copy ----------
@@ -400,10 +435,10 @@ pub async fn vercel_finish(State(state): State<AppState>, headers: HeaderMap, Js
     }
     perm::member(&state.db, b.workspace, b.user).await?.require_admin()?;
     let redirect = format!("{}/auth/oauth/vercel/callback", state.config.oauth_redirect_base.trim_end_matches('/'));
-    let (key, name) = hosts::vercel_exchange(&app.id, &app.secret, &q.code, &redirect).await.map_err(|f| AppError::BadRequest(f.why))?;
-    save(&state, b.workspace, b.user, "vercel", &key, &name).await?;
-    audit::write(&state.db, Audit::person(b.user, "integration.connected").workspace(b.workspace).target_named("integration", "vercel").after(json!({ "account": name })).req(&headers)).await?;
-    Ok(Json(json!({ "back": b.back })))
+    let found = hosts::vercel_exchange(&app.id, &app.secret, &q.code, &redirect).await.map_err(|f| AppError::BadRequest(f.why))?;
+    let already = save(&state, b.workspace, b.user, "vercel", &found).await?;
+    audit::write(&state.db, Audit::person(b.user, "integration.connected").workspace(b.workspace).target_named("integration", "vercel").after(json!({ "account": found.name })).req(&headers)).await?;
+    Ok(Json(json!({ "back": b.back, "account": found.name, "already": already })))
 }
 
 // ---------- Netlify, without a key to copy ----------
@@ -452,10 +487,10 @@ pub async fn netlify_finish(State(state): State<AppState>, headers: HeaderMap, J
     }
     perm::member(&state.db, b.workspace, b.user).await?.require_admin()?;
     let redirect = format!("{}/auth/oauth/netlify/callback", state.config.oauth_redirect_base.trim_end_matches('/'));
-    let (key, name) = hosts::netlify_exchange(&app.id, &app.secret, &q.code, &redirect).await.map_err(|f| AppError::BadRequest(f.why))?;
-    save(&state, b.workspace, b.user, "netlify", &key, &name).await?;
-    audit::write(&state.db, Audit::person(b.user, "integration.connected").workspace(b.workspace).target_named("integration", "netlify").after(json!({ "account": name })).req(&headers)).await?;
-    Ok(Json(json!({ "back": b.back })))
+    let found = hosts::netlify_exchange(&app.id, &app.secret, &q.code, &redirect).await.map_err(|f| AppError::BadRequest(f.why))?;
+    let already = save(&state, b.workspace, b.user, "netlify", &found).await?;
+    audit::write(&state.db, Audit::person(b.user, "integration.connected").workspace(b.workspace).target_named("integration", "netlify").after(json!({ "account": found.name })).req(&headers)).await?;
+    Ok(Json(json!({ "back": b.back, "account": found.name, "already": already })))
 }
 
 // ---------- domains and the site's own address ----------
@@ -527,13 +562,26 @@ pub async fn take_down(State(state): State<AppState>, headers: HeaderMap, Path(i
     all_domains(&state, id, true).await
 }
 
-pub async fn disconnect(State(state): State<AppState>, headers: HeaderMap, Path(host): Path<String>) -> AppResult<Json<Value>> {
+#[derive(Deserialize, Default)]
+pub struct One {
+    /// One account of several; without it, all of them.
+    #[serde(default)]
+    pub account: Option<Uuid>,
+}
+
+pub async fn disconnect(State(state): State<AppState>, headers: HeaderMap, Path(host): Path<String>, Query(q): Query<One>) -> AppResult<Json<Value>> {
     let auth = perm::authed(&state, &headers).await?;
     let m = perm::current(&state, &auth).await?;
     m.require_admin()?;
     known(&host)?;
-    sqlx::query("delete from workspace_integrations where workspace_id = $1 and provider = $2").bind(m.workspace_id).bind(&host).execute(&state.db).await?;
-    audit::write(&state.db, Audit::person(auth.user_id, "integration.disconnected").workspace(m.workspace_id).target_named("integration", &host).req(&headers)).await?;
+    // The row stays without its key: the same account finds its projects again.
+    let gone: Vec<String> = sqlx::query_scalar("update host_accounts set token_ciphertext = null, status = 'connected', attention_reason = null, updated_at = now() where workspace_id = $1 and host = $2 and ($3::uuid is null or id = $3) and token_ciphertext is not null returning name")
+        .bind(m.workspace_id)
+        .bind(&host)
+        .bind(q.account)
+        .fetch_all(&state.db)
+        .await?;
+    audit::write(&state.db, Audit::person(auth.user_id, "integration.disconnected").workspace(m.workspace_id).target_named("integration", &host).before(json!({ "accounts": gone })).req(&headers)).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -556,8 +604,10 @@ pub async fn show(State(state): State<AppState>, headers: HeaderMap, Path(id): P
     let names = |live: bool| values.iter().filter(|v| if live { !v["live"].is_null() } else { v["left"] == true }).map(|v| v["name"].clone()).collect::<Vec<_>>();
     let secrets = json!({ "live": names(true), "missing": names(false) });
     let choices = hosts::choices(&state.db, p.workspace, Some(p.id)).await.map_err(internal)?;
-    // An app with its own server can't go where only files are served.
-    let (choices, never): (Vec<String>, Vec<String>) = choices.into_iter().partition(|h| files || matches!(h.as_str(), "vercel" | "hook") || h.starts_with("custom:"));
+    // An app with its own server can't go where only files are served. Those
+    // are told apart, not left out: a connected host that isn't shown looks
+    // like one that got lost.
+    let (choices, never): (Vec<String>, Vec<String>) = choices.into_iter().partition(|h| files || hosts::runs_servers(h));
     let place = projects::find(&state, &auth, &task.member, p.id).await.ok();
     let used: Vec<String> = sqlx::query_scalar("select distinct host from deploys where project_id = $1").bind(p.id).fetch_all(&state.db).await?;
     Ok(Json(json!({
@@ -569,7 +619,8 @@ pub async fn show(State(state): State<AppState>, headers: HeaderMap, Path(id): P
         "hosts": all(&state, p.workspace).await?,
         "customHosts": custom_rows(&state, p.workspace, Some(p.id)).await?,
         "choices": choices,
-        "needsServer": !files && !never.is_empty(),
+        "cannot": never,
+        "needsServer": !files,
         "used": used,
         "site": projects::site(&state.db, p.id).await?,
         "last": deploys.first(),
@@ -610,7 +661,7 @@ pub async fn publish(State(state): State<AppState>, headers: HeaderMap, Path(id)
     if busy {
         return Err(AppError::Conflict("The agent is still working on this task. Publish once it has finished.".into()));
     }
-    if !hosts::choices(&state.db, project.workspace, Some(project.id)).await.map_err(internal)?.contains(&b.host) {
+    if !hosts::choices(&state.db, project.workspace, Some(project.id)).await.map_err(internal)?.iter().any(|c| *c == b.host || c.split(':').next() == Some(b.host.as_str())) {
         return Err(AppError::BadRequest("Connect this host first.".into()));
     }
     let root = super::agent::workspace_path_for(&state, &task.owner_id, &id, None)?;

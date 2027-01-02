@@ -1,3 +1,4 @@
+import { PLANS, TRIAL_CREDITS } from '@/lib/plans'
 import { NAME } from '@/lib/brand'
 import { Logo } from '@/components/logo'
 import { cx } from '@/app/ui-kit/cx'
@@ -161,7 +162,7 @@ export function Art(p: ArtProps) {
               <span className="hm">
                 <span>
                   {p.planOn
-                    ? `${n0(p.seats * (p.trial ? 0 : 250) || 500)} hours in the shared pool`
+                    ? `${n0(p.trial ? TRIAL_CREDITS : p.seats * PLANS.team.credits)} credits to share`
                     : `${p.seats} ${p.seats > 1 ? 'seats' : 'seat'} · no plan yet`}
                 </span>
                 <span className="bar">

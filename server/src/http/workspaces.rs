@@ -1673,8 +1673,6 @@ pub async fn enterprise(State(state): State<AppState>, headers: HeaderMap) -> Ap
                 (select count(*) from (select repo from workspace_repos where workspace_id = w.id
                                         union select gr.repo from group_repos gr join groups g on g.id = gr.group_id where g.workspace_id = w.id) r) as repos,
                 (select coalesce(u.display_name, u.email) from workspace_members o join users u on u.id = o.user_id where o.workspace_id = w.id and o.role = 'owner') as owner_name,
-                (select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor) / 3600.0)::float8 from runs r
-                  where r.workspace_id = w.id and r.created_at >= date_trunc('month', now()) and r.started_at is not null) as hours,
                 (select mm.role from workspace_members mm where mm.workspace_id = w.id and mm.user_id = $3 and mm.status = 'active') as my_role
            from workspaces w
           where ($1::uuid is not null and w.enterprise_id = $1) or w.id = $2
@@ -1685,28 +1683,27 @@ pub async fn enterprise(State(state): State<AppState>, headers: HeaderMap) -> Ap
     .bind(auth.user_id)
     .fetch_all(&state.db)
     .await?;
-    let list = rows
-        .iter()
-        .map(|r| {
-            let id: Uuid = r.try_get("id")?;
-            let my_role: Option<String> = r.try_get("my_role")?;
-            Ok(json!({
-                "id": id,
-                "name": r.try_get::<String, _>("name")?,
-                "slug": r.try_get::<Option<String>, _>("slug")?,
-                "location": r.try_get::<Option<String>, _>("location")?,
-                "plan": r.try_get::<String, _>("plan")?,
-                "members": r.try_get::<i64, _>("members")?,
-                "groups": r.try_get::<i64, _>("groups")?,
-                "repos": r.try_get::<i64, _>("repos")?,
-                "ownerName": r.try_get::<Option<String>, _>("owner_name")?,
-                "hours": r.try_get::<Option<f64>, _>("hours")?.unwrap_or(0.0).round(),
-                "current": id == m.workspace_id,
-                "myRole": my_role,
-                "canOpen": matches!(my_role.as_deref(), Some("owner" | "admin")),
-            }))
-        })
-        .collect::<AppResult<Vec<_>>>()?;
+    let mut list = Vec::with_capacity(rows.len());
+    for r in &rows {
+        let id: Uuid = r.try_get("id")?;
+        let my_role: Option<String> = r.try_get("my_role")?;
+        let has = super::credits::standing(&state.db, id).await?;
+        list.push(json!({
+            "id": id,
+            "name": r.try_get::<String, _>("name")?,
+            "slug": r.try_get::<Option<String>, _>("slug")?,
+            "location": r.try_get::<Option<String>, _>("location")?,
+            "plan": r.try_get::<String, _>("plan")?,
+            "members": r.try_get::<i64, _>("members")?,
+            "groups": r.try_get::<i64, _>("groups")?,
+            "repos": r.try_get::<i64, _>("repos")?,
+            "ownerName": r.try_get::<Option<String>, _>("owner_name")?,
+            "credits": super::credits::num(has.used + has.pack_used),
+            "current": id == m.workspace_id,
+            "myRole": my_role,
+            "canOpen": matches!(my_role.as_deref(), Some("owner" | "admin")),
+        }));
+    }
     Ok(Json(json!({ "enterprise": eid.map(|id| json!({ "id": id, "name": ename })), "workspaces": list })))
 }
 

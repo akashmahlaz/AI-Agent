@@ -98,13 +98,15 @@ function Choices({ id, name: suggested, busy, onDone }: { id: string; name: stri
   const [typed, setTyped] = useState<string | null>(null)
   const name = typed ?? suggested
   const [open, setOpen] = useState(false)
+  /** The GitHub account it goes to; the first one until they pick. */
+  const [owner, setOwner] = useState('')
   const [created, setCreated] = useState<{ repo: string; url: string } | null>(null)
   // They are making the repository on GitHub's page; the code follows by itself.
   const [making, setMaking] = useState<{ repo: string; url: string } | null>(() => keptMaking(id))
   const gh = useQuery(githubQuery)
   const zip = useMutation({ mutationFn: () => download(id, suggested), onSuccess: onDone })
   const put = useMutation({
-    mutationFn: (existing: boolean) => post<{ repo: string; url: string }>(`/agent/conversations/${id}/repository`, { name: making?.repo ?? name.trim(), private: !open, existing }),
+    mutationFn: (existing: boolean) => post<{ repo: string; url: string }>(`/agent/conversations/${id}/repository`, { name: making?.repo ?? (owner && !name.includes('/') ? `${owner}/${name.trim()}` : name.trim()), private: !open, existing }),
     onSuccess: (res) => {
       keepMaking(null)
       setCreated({ repo: res.repo, url: res.url })
@@ -237,7 +239,17 @@ function Choices({ id, name: suggested, busy, onDone }: { id: string; name: stri
           }}
         >
           <label className="nm">
-            <span>{gh.data?.login ? `${gh.data.login} /` : 'Name'}</span>
+            {(gh.data?.accounts?.length ?? 0) > 1 ? (
+              <select aria-label="GitHub account" value={owner || gh.data!.login!} onChange={(e) => (setOwner(e.target.value), put.reset())}>
+                {gh.data!.accounts!.map((a) => (
+                  <option key={a.login} value={a.login}>
+                    {a.login} /
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span>{gh.data?.login ? `${gh.data.login} /` : 'Name'}</span>
+            )}
             <input
               value={name}
               aria-label="Repository name"

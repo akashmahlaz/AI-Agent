@@ -262,8 +262,8 @@ export function InviteDialog({
           <Info />
           <span>
             {n
-              ? `Nothing is charged when you send. Each of the ${n} who accept${n === 1 ? 's' : ''} adds a prorated $${pr} for the rest of ${month}, then $${PRICE} a month, and 250 hours to the shared pool (${(cur * POOL).toLocaleString()} \u2192 ${((cur + p + n) * POOL).toLocaleString()} if all ${p ? 'pending and new ' : ''}invites are accepted).`
-              : `Nothing is charged when you send. Each person who accepts adds a prorated $${pr} for the rest of ${month} and 250 hours to the shared pool.`}
+              ? `Nothing is charged when you send. Each of the ${n} who accept${n === 1 ? 's' : ''} adds a prorated $${pr} for the rest of ${month}, then $${PRICE} a month, and ${POOL.toLocaleString('en-US')} credits a month for everyone to share.`
+              : `Nothing is charged when you send. Each person who accepts adds a prorated $${pr} for the rest of ${month} and ${POOL.toLocaleString('en-US')} credits a month for everyone to share.`}
           </span>
         </div>
       </div>

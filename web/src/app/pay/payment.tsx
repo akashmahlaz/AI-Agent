@@ -3,24 +3,27 @@ import './pay.css'
 // Buying, seeing and cancelling a workspace's plan. PayPal takes the money on
 // its own page; what the workspace has is always what the server says after
 // asking PayPal. A free coupon starts a plan here, with no PayPal at all.
+// Credits are added on top of any plan, paid once.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '@/lib/api'
 import { dropPlan, peekPlan, type PlanIntent } from '@/lib/plan-intent'
+import { PACKS, PER_DOLLAR, PLANS, type PaidPlan, type PlanFacts } from '@/lib/plans'
+import { credits, creditsOf } from '@/lib/usage'
 import { Dialog, Seg, Tag } from '@/app/ui-kit'
-import { cancel, checkout, errText, invoicePaid, longDay, payQuery, quote, refresh, setSeats, usd, type Pay, type Quote } from './api'
+import { buyCredits, cancel, checkout, creditsPaid, errText, invoicePaid, longDay, payQuery, quote, refresh, setSeats, usd, type Pay, type Quote } from './api'
 
 type Toast = (text: string) => void
-const NAMES: Record<string, string> = { free: 'Free', pro: 'Pro', trial: 'Team trial', team: 'Team', enterprise: 'Enterprise' }
+const NAMES: Record<string, string> = { free: 'Free', starter: 'Starter', pro: 'Pro', trial: 'Team trial', team: 'Team', enterprise: 'Enterprise' }
 const PAID: Record<string, string> = { completed: 'Paid', refunded: 'Refunded', partially_refunded: 'Partly refunded', pending: 'Pending', declined: 'Declined' }
 
 /** What PayPal's page sent the person back with, read once and taken out of the address. */
 const back = (() => {
   if (typeof location === 'undefined') return null
   const q = new URLSearchParams(location.search)
-  const b = { paypal: q.get('paypal'), invoice: q.get('invoice') }
-  return b.paypal || b.invoice ? b : null
+  const b = { paypal: q.get('paypal'), invoice: q.get('invoice'), credits: q.get('credits') }
+  return b.paypal || b.invoice || b.credits ? b : null
 })()
 let returned = back
 
@@ -30,7 +33,7 @@ export function Payment({ ws, team, owner, members, toast }: { ws: string; team:
   const [checking, setChecking] = useState(!!returned && returned.paypal !== 'cancelled')
   // A plan picked on the pricing page: chosen here once, then forgotten.
   const [intent] = useState(peekPlan)
-  const fresh = () => Promise.all([['billing-plan', ws], ['billing', ws], ['billing-summary', ws], ['workspaces'], ['workspace', ws], ['providers']].map((queryKey) => qc.invalidateQueries({ queryKey })))
+  const fresh = () => Promise.all([['billing-plan', ws], ['billing', ws], ['billing-summary', ws], ['workspaces'], ['workspace', ws], ['providers'], ['credits']].map((queryKey) => qc.invalidateQueries({ queryKey })))
 
   const once = useRef(false)
   useEffect(() => {
@@ -39,12 +42,19 @@ export function Payment({ ws, team, owner, members, toast }: { ws: string; team:
     const r = returned
     returned = null
     const url = new URL(location.href)
-    for (const k of ['paypal', 'invoice', 'subscription_id', 'ba_token', 'token', 'PayerID']) url.searchParams.delete(k)
+    for (const k of ['paypal', 'invoice', 'credits', 'subscription_id', 'ba_token', 'token', 'PayerID']) url.searchParams.delete(k)
     history.replaceState(history.state, '', url)
     if (r.paypal === 'cancelled') return toast('Nothing was charged.')
     void (async () => {
       try {
-        if (r.invoice) {
+        if (r.credits) {
+          let got = await creditsPaid(ws, r.credits)
+          for (let i = 0; i < 4 && !got.paid; i++) {
+            await new Promise((res) => setTimeout(res, 2000))
+            got = await creditsPaid(ws, r.credits)
+          }
+          toast(got.paid ? `Credits added: you have ${credits(got.credits.left)} now. Thank you.` : 'PayPal hasn’t confirmed the payment yet. Your credits come by themselves when it does.')
+        } else if (r.invoice) {
           const { paid } = await invoicePaid(ws, r.invoice)
           toast(paid ? 'Invoice paid. Thank you.' : 'The payment didn’t finish. Nothing was charged.')
         } else {
@@ -91,10 +101,19 @@ export function Payment({ ws, team, owner, members, toast }: { ws: string; team:
   const settled = p.current === 'enterprise'
   // On a free coupon there is nothing to buy until its last month.
   const giftRuns = !!p.gift && (!p.planUntil || Date.parse(p.planUntil) - Date.now() > 30 * 86_400_000)
+  // From Starter a person can move up without cancelling first.
+  const offer: PaidPlan[] = giftRuns || settled ? [] : paying ? (p.plan === 'starter' && p.status === 'active' ? ['pro'] : []) : team ? ['team'] : ['starter', 'pro']
   return (
     <div className="pay">
       <Now p={p} ws={ws} owner={owner} members={members} toast={toast} fresh={fresh} />
-      {!paying && !settled && !giftRuns && (owner ? <Choose p={p} ws={ws} team={team} members={members} toast={toast} fresh={fresh} intent={team ? null : intent} /> : <p className="hint">Only the workspace’s owner can change its plan.</p>)}
+      {!owner ? (
+        <p className="hint">Only the workspace’s owner can change its plan or add credits.</p>
+      ) : (
+        <>
+          {offer.length > 0 && <Choose key={offer.join()} offer={offer} p={p} ws={ws} members={members} toast={toast} fresh={fresh} intent={team ? null : intent} />}
+          <AddCredits ws={ws} ready={p.status !== 'not_set_up'} />
+        </>
+      )}
       {p.payments.length > 0 && (
         <div className="card">
           <table className="tbl">
@@ -110,7 +129,7 @@ export function Payment({ ws, team, owner, members, toast }: { ws: string; team:
               {p.payments.map((x, i) => (
                 <tr key={i}>
                   <td>{longDay(x.at)}</td>
-                  <td>{x.invoice ?? 'Plan'}</td>
+                  <td>{x.credits ? creditsOf(x.credits) : (x.invoice ?? 'Plan')}</td>
                   <td>
                     <Tag tone={x.status === 'completed' ? 'ok' : undefined}>{PAID[x.status] ?? x.status}</Tag>
                   </td>
@@ -197,7 +216,7 @@ function Now({ p, ws, owner, members, toast, fresh }: { p: Pay; ws: string; owne
         open={ask === 'cancel'}
         onClose={() => (setAsk(null), setErr(''))}
         title="Cancel your plan?"
-        sub={p.paidUntil ? `You keep it until ${longDay(p.paidUntil)}. After that you’re on Free: tasks, projects and code stay, with fewer hours a month.` : 'After what is paid for ends, you’re on Free. Tasks, projects and code stay.'}
+        sub={p.paidUntil ? `You keep it until ${longDay(p.paidUntil)}. After that you’re on Free: tasks, projects and code stay, and so do credits you bought.` : 'After what is paid for ends, you’re on Free. Tasks, projects, code and credits you bought stay.'}
         actions={
           <>
             <button className="btn" value="cancel">
@@ -250,9 +269,49 @@ function Now({ p, ws, owner, members, toast, fresh }: { p: Pay; ws: string; owne
   )
 }
 
-/** Choosing a plan: how often to pay, seats for a team, a coupon, and the price. */
-function Choose({ p, ws, team, members, toast, fresh, intent }: { p: Pay; ws: string; team: boolean; members: number; toast: Toast; fresh: () => Promise<unknown>; intent: PlanIntent | null }) {
-  const plan = team ? 'team' : 'pro'
+/** Credits on top of the plan, paid once. */
+function AddCredits({ ws, ready }: { ws: string; ready: boolean }) {
+  const [busy, setBusy] = useState(0)
+  const [err, setErr] = useState('')
+  const buy = async (dollars: number) => {
+    setBusy(dollars)
+    setErr('')
+    try {
+      await buyCredits(ws, dollars)
+    } catch (e) {
+      setErr(errText(e))
+      setBusy(0)
+    }
+  }
+  return (
+    <div className="card buy" id="add-credits">
+      <div className="rl">
+        <b>Add credits</b>
+        <small>{ready ? 'Paid once. Used after your plan’s credits, and good for 12 months. Waiting tasks go on right away.' : 'Credits go on sale soon.'}</small>
+      </div>
+      <div className="packs">
+        {PACKS.map((d) => (
+          <button key={d} type="button" className="btn" disabled={!ready || busy > 0} onClick={() => void buy(d)}>
+            {busy === d && <span className="spin" />}
+            {credits(d * PER_DOLLAR)} credits <span>{usd(d * 100)}</span>
+          </button>
+        ))}
+      </div>
+      {err && <span className="bad" role="alert">{err}</span>}
+    </div>
+  )
+}
+
+const brings = (k: PaidPlan) => {
+  const P: PlanFacts = PLANS[k]
+  return P.perMember ? `${credits(P.credits)} credits a month and ${P.tasks} tasks at once for each member. Credits are shared.` : `${credits(P.credits)} credits a month, ${P.tasks} tasks at once`
+}
+
+/** Choosing a plan: which one, how often to pay, seats for a team, a coupon, and the price. */
+function Choose({ offer, p, ws, members, toast, fresh, intent }: { offer: PaidPlan[]; p: Pay; ws: string; members: number; toast: Toast; fresh: () => Promise<unknown>; intent: PlanIntent | null }) {
+  const [plan, setPlan] = useState<PaidPlan>(intent && offer.includes(intent.plan) ? intent.plan : offer[0]!)
+  const team = plan === 'team'
+  const moving = p.status === 'active'
   const least = Math.max(1, members)
   const [period, setPeriod] = useState<'monthly' | 'yearly'>(intent?.period ?? 'monthly')
   const [seats, setSeatsText] = useState(String(least))
@@ -292,7 +351,7 @@ function Choose({ p, ws, team, members, toast, fresh, intent }: { p: Pay; ws: st
       on = false
       clearTimeout(t)
     }
-  }, [ws, period, count, coupon, seatsOk]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ws, plan, period, count, coupon, seatsOk]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const apply = async () => {
     const code = typed.trim()
@@ -326,12 +385,32 @@ function Choose({ p, ws, team, members, toast, fresh, intent }: { p: Pay; ws: st
   return (
     <div className="card" id="choose-plan">
       <div className="buy">
-        <div className="rl">
-          <b>{team ? (p.current === 'trial' ? 'Keep Team after the trial' : 'Team') : 'Pro'}</b>
-          <small>{team ? '250 workspace hours a member, pooled, and 6 tasks at once for each member.' : '150 workspace hours a month, 3 tasks at once, and more of lovecode’s own models.'}</small>
-        </div>
+        {offer.length > 1 ? (
+          <div className="offer" role="radiogroup" aria-label="Plan">
+            {offer.map((k) => (
+              <label key={k}>
+                <input type="radio" name="pay-plan" checked={plan === k} onChange={() => setPlan(k)} />
+                <span>
+                  <b>{PLANS[k].name}</b>
+                  <small>{brings(k)}</small>
+                </span>
+                <span>
+                  ${period === 'yearly' ? PLANS[k].y : PLANS[k].m} <small>a month</small>
+                </span>
+              </label>
+            ))}
+          </div>
+        ) : (
+          <div className="rl">
+            <b>{moving ? `Move to ${PLANS[plan].name}` : team && p.current === 'trial' ? 'Keep Team after the trial' : PLANS[plan].name}</b>
+            <small>
+              {brings(plan)}
+              {moving && '. It starts when it is paid; Starter ends then, and the credits it has left stay for another month.'}
+            </small>
+          </div>
+        )}
         <div className="pick">
-          <Seg label="Pay" options={[['monthly', 'Monthly'], ['yearly', team ? 'Yearly, 20% less' : 'Yearly, 2 months free']]} value={period} onChange={setPeriod} />
+          <Seg label="Pay" options={[['monthly', 'Monthly'], ['yearly', plan === 'pro' ? 'Yearly, 2 months free' : 'Yearly, 20% less']]} value={period} onChange={setPeriod} />
           {team && (
             <div className="fld">
               <label htmlFor="pay-seats">Seats</label>

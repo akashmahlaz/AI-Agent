@@ -384,23 +384,23 @@ pub struct Budget<'a> {
     pub cap: i64,
     /// "27 Dec": when the month's pace reaches 100%, if before the month ends.
     pub runs_out: Option<&'a str>,
-    /// (label, value) lines: top repository, most hours, what happens at 100%.
+    /// (label, value) lines: top repository, what happens at 100%.
     pub details: &'a [(&'a str, String)],
     pub billing_link: &'a str,
     pub links: Links<'a>,
     pub workspace_id: Option<Uuid>,
 }
 
-/// "Payments has used 80% of its December hours".
+/// "Payments has used 80% of its December credits".
 pub fn budget(g: &Budget) -> Email {
     let pct = if g.cap > 0 { ((g.used as f64 / g.cap as f64) * 100.0).round() as i64 } else { 100 };
     let shown = pct.clamp(0, 100);
-    let subject = format!("{} has used {pct}% of its {} hours", g.group, g.month);
-    let headline = format!("{} has used {pct}% of its hours for {}", g.group, g.month);
+    let subject = format!("{} has used {pct}% of its {} credits", g.group, g.month);
+    let headline = format!("{} has used {pct}% of its credits for {}", g.group, g.month);
     let lead = if pct >= 100 {
-        format!("{} of the {} hours set aside for the group. New tasks wait for an admin; running tasks carry on.", thousands(g.used), thousands(g.cap))
+        format!("{} of the {} credits set aside for the group. New tasks wait for an admin; running tasks carry on.", thousands(g.used), thousands(g.cap))
     } else {
-        format!("{} of the {} hours set aside for the group. Nothing stops yet, and running tasks carry on.", thousands(g.used), thousands(g.cap))
+        format!("{} of the {} credits set aside for the group. Nothing stops yet, and running tasks carry on.", thousands(g.used), thousands(g.cap))
     };
     let meter = format!(
         "<div style=\"margin:-10px 0 0;height:26px;font:500 11.5px {MONO};color:{INK};white-space:nowrap\"><span style=\"display:inline-block;margin-left:{shown}%;transform:translateX(-50%)\">Today · {pct}%</span></div>\
@@ -415,7 +415,7 @@ pub fn budget(g: &Budget) -> Email {
         "{}{}{meter}{axis}{details}{}{}{}",
         h2(&headline, "margin-bottom:10px"),
         p(&esc(&lead), false, ""),
-        p("You can raise the group's share or move hours from a quieter group.", false, ""),
+        p("You can raise the group's share or move credits from a quieter group.", false, ""),
         btn(g.billing_link, "Adjust the budget"),
         btn2(g.billing_link, "See usage")
     );
@@ -435,7 +435,7 @@ pub fn budget(g: &Budget) -> Email {
     }
     text.push_str(&format!("\n\nAdjust the budget:\n{}", g.billing_link));
     text.push_str(&text_foot(&g.links));
-    let preview = format!("{} of {} hours.{}", thousands(g.used), thousands(g.cap), if pct >= 100 { " New tasks wait for an admin." } else { " Nothing stops yet." });
+    let preview = format!("{} of {} credits.{}", thousands(g.used), thousands(g.cap), if pct >= 100 { " New tasks wait for an admin." } else { " Nothing stops yet." });
     with_unsub(email("budget", g.to, subject, &preview, body, text, g.workspace_id), &g.links)
 }
 
@@ -572,12 +572,12 @@ mod tests {
         assert!(h.contains("38 min") && h.contains("of 12,000 used") && h.contains("2,310 h") && h.contains("21 merged"));
         assert!(h.contains("3 tasks are waiting on a reviewer") && h.contains("the oldest for 2 days"));
         assert!(!h.contains("She ") && !h.contains("He "));
-        let details = [("Top repository", "billing-api · 1,210 h".to_owned())];
+        let details = [("Top repository", "billing-api: 1,210 credits".to_owned())];
         let g = budget(&Budget {
             to: "o@b.example", workspace: "Kirana Labs", group: "Payments", month: "December", used: 2496, cap: 3120, runs_out: Some("27 Dec"),
             details: &details, billing_link: "https://app.example/admin/billing", links: links(), workspace_id: None,
         });
-        assert_eq!(g.subject, "Payments has used 80% of its December hours");
+        assert_eq!(g.subject, "Payments has used 80% of its December credits");
         assert!(g.html.as_deref().unwrap().contains("Today · 80%"));
         let lines = vec![("Team plan · 48 × $40".to_owned(), 192_000), ("Extra hours · 212 × $0.25".to_owned(), 5_300)];
         let r = receipt(&Receipt {

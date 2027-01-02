@@ -122,7 +122,7 @@ pub async fn get(State(state): State<AppState>, headers: HeaderMap, Path(id): Pa
     };
     // GitHub's side. A part it doesn't answer (or doesn't allow) is left out.
     let (mut checks, mut deploy, mut site) = (Value::Null, Value::Null, Value::Null);
-    if let Ok(Some(token)) = github_app::token_for_user(&state, task.owner_id).await {
+    if let Ok(Some(token)) = github_app::token_for_repo(&state, task.owner_id, &repo).await {
         let http = net_guard::client();
         let ask = async {
             let (list, runs, status) = tokio::join!(

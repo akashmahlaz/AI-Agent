@@ -155,7 +155,7 @@ export const Replay = forwardRef<
                   which isn't on the allowlist.{" "}
                 </>
               ) : null}
-              No agent started, and no hours were used.
+              No agent started, and no credits were used.
             </span>
             {foot.host && (
               <button type="button" className="btn sm" onClick={onFix}>

@@ -1,35 +1,9 @@
 import { Link } from '@tanstack/react-router'
 import type { Overview as Data } from './api'
 import { cost, usd } from './api'
-import { Failed, Head, Skeleton, useRead } from './bits'
+import { Days, Failed, Head, Skeleton, useRead } from './bits'
 
 const n = (v: number) => v.toLocaleString('en-US')
-const short = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-
-/** One measure over the last 30 days, a column a day. */
-function Days({ title, days }: { title: string; days: [string, number][] }) {
-  const top = Math.max(1, ...days.map((d) => d[1]))
-  const total = days.reduce((a, d) => a + d[1], 0)
-  return (
-    <section className="card plot">
-      <h2>
-        {title}
-        <small>
-          {n(total)} in 30 days · most in a day {n(Math.max(...days.map((d) => d[1])))}
-        </small>
-      </h2>
-      <div className="cols" role="img" aria-label={`${title}, last 30 days: ${days.map(([d, v]) => `${short(d)} ${v}`).join(', ')}`}>
-        {days.map(([d, v]) => (
-          <i key={d} title={`${short(d)}: ${n(v)}`} style={{ '--h': v ? `max(3px, ${(v / top) * 100}%)` : '0px' } as never} />
-        ))}
-      </div>
-      <div className="ax" aria-hidden="true">
-        <span>{short(days[0]![0])}</span>
-        <span>Today</span>
-      </div>
-    </section>
-  )
-}
 
 export function OverviewPage() {
   const q = useRead<Data>('/platform/overview')
@@ -55,7 +29,9 @@ export function OverviewPage() {
             <div>
               <span>Received this month</span>
               <b>{usd(d.takenCents)}</b>
-              <small>lovecode models cost {cost(d.modelCostMicros)}</small>
+              <small>
+                lovecode models cost {cost(d.modelCostMicros)} · <Link to="/console/usage">who used it</Link>
+              </small>
             </div>
             <div>
               <span>Tasks today</span>

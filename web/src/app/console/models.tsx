@@ -2,24 +2,13 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Dialog, Switch, Tag, useToast } from '@/app/ui-kit'
 import { providersQuery } from '@/lib/queries'
-import { cost, drop, PLAN, post, put, say, when, type ApiStyle, type Brought, type Model, type Models, type Provider, type Shelf } from './api'
+import { cost, drop, PLAN, post, put, say, type Model, type Models, type Provider, type Shelf } from './api'
 import { Actions, Failed, Head, Pages, Skeleton, useRead } from './bits'
+import { ProviderDialog, Providers } from './providers'
 
-/** Addresses people use most; any other one works too. */
-const KNOWN: [name: string, url: string, style: ApiStyle][] = [
-  ['OpenRouter', 'https://openrouter.ai/api/v1', 'openai'],
-  ['OpenAI', 'https://api.openai.com/v1', 'responses'],
-  ['Anthropic', 'https://api.anthropic.com/v1', 'anthropic'],
-  ['Google', 'https://generativelanguage.googleapis.com/v1beta/openai', 'openai'],
-  ['DeepSeek', 'https://api.deepseek.com/v1', 'openai'],
-  ['Moonshot', 'https://api.moonshot.ai/v1', 'openai'],
-  ['Z.ai', 'https://api.z.ai/api/paas/v4', 'openai'],
-  ['Groq', 'https://api.groq.com/openai/v1', 'openai'],
-]
 const SIZE = 25
 /** Where a model stands in people's list. */
 const SHELF: Record<Shelf, string> = { frontier: 'Frontier', best: 'Best', fast: 'Fast' }
-const STYLE: Record<ApiStyle, string> = { openai: 'OpenAI chat completions', responses: 'OpenAI responses', anthropic: 'Anthropic messages' }
 
 export function ModelsPage() {
   const q = useRead<Models>('/platform/models')
@@ -33,8 +22,6 @@ export function ModelsPage() {
   const [busy, setBusy] = useState(false)
   const [node, toast] = useToast()
   const d = q.data
-  /** What of a provider reaches people now. */
-  const live = (p: Provider) => d?.models.filter((m) => m.providerId === p.id && m.enabled && m.listed).length ?? 0
   const from = (m: Model) => d?.providers.find((p) => p.id === m.providerId)?.name ?? ''
   const words = find.trim().toLowerCase().split(/\s+/)
   const hits = (d?.models ?? []).filter((m) => m.listed && words.every((w) => `${m.name} ${m.model} ${m.description} ${from(m)}`.toLowerCase().includes(w)))
@@ -61,6 +48,7 @@ export function ModelsPage() {
       toast(say(e))
     }
   }
+  const remove = (p: Provider) => setGone({ path: `/platform/providers/${p.id}`, name: p.name, text: 'Its key and all its models are removed, for everyone at once. To take it away only for a while, pause it instead.' })
   const attempt = async (m: Model) => {
     setTries((t) => ({ ...t, [m.id]: { say: 'Asking it…' } }))
     try {
@@ -75,44 +63,10 @@ export function ModelsPage() {
       <Head title="lovecode models">Add a provider with its key, and everyone can use all its models at once, on the web and in the terminal. You pay the provider. A model that two of them have shows once, with both names; people can leave the choice to lovecode or pick one. Nobody ever sees a key.</Head>
       {q.isError && !d ? <Failed q={q} /> : !d ? <Skeleton /> : (
         <>
+          <Providers d={d} change={change} onEdit={setProv} onRemove={remove} />
           <section className="blk">
             <h2>
-              Providers<span className="sp" />
-              <button type="button" className="btn sm" onClick={() => setProv('new')}>
-                Add provider
-              </button>
-            </h2>
-            <div className="card">
-              {!d.providers.length && <div className="empty">No provider yet, so people need a key of their own. Add one with its API key.</div>}
-              {d.providers.map((p) => (
-                <div key={p.id} className={p.enabled ? 'row' : 'row off'}>
-                  <div className="rl">
-                    <b>{p.name}</b>
-                    <small>
-                      {live(p)} {live(p) === 1 ? 'model' : 'models'}, {p.syncedAt && !p.syncError ? `read ${when(p.syncedAt)}` : p.baseUrl}
-                    </small>
-                    {p.syncError && <small className="warn">Its models couldn’t be read: {p.syncError}</small>}
-                  </div>
-                  <div className="rc">
-                    <button type="button" className="btn sm" disabled={busy} onClick={() => (setBusy(true), void change(() => post(`/platform/providers/${p.id}/sync`, {}), `${p.name} is up to date`).finally(() => setBusy(false)))}>
-                      Read again
-                    </button>
-                    <button type="button" className="btn sm" onClick={() => setProv(p)}>
-                      Edit
-                    </button>
-                    <Switch
-                      checked={p.enabled}
-                      onChange={(enabled) => void change(() => put(`/platform/providers/${p.id}`, { name: p.name, baseUrl: p.baseUrl, apiStyle: p.apiStyle, authHeader: p.authHeader, enabled }), enabled ? `${p.name} is on` : `${p.name} is off, with its models`)}
-                      label={`${p.name} is on`}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-          <section className="blk">
-            <h2>
-              Used this month<small>What the providers charge you. Nobody is stopped at a limit for now.</small>
+              Used this month<small>What the providers charge you, by the plan of who asked.</small>
             </h2>
             <div className="card scrollx">
               {!d.usage.length ? <div className="empty">Nobody has used a model this month.</div> : (
@@ -239,7 +193,6 @@ export function ModelsPage() {
           p={prov === 'new' ? null : prov}
           onClose={() => setProv(null)}
           onSaved={async (t) => (await fresh(), toast(t))}
-          onRemove={(p) => (setProv(null), setGone({ path: `/platform/providers/${p.id}`, name: p.name, text: 'Its key and all its models are removed. Tasks using them stop with a message.' }))}
         />
       )}
       {model && d && (
@@ -267,102 +220,6 @@ export function ModelsPage() {
       />
       {node}
     </>
-  )
-}
-
-function ProviderDialog({ p, onClose, onSaved, onRemove }: { p: Provider | null; onClose: () => void; onSaved: (t: string) => Promise<void>; onRemove: (p: Provider) => void }) {
-  const [f, setF] = useState({ name: p?.name ?? KNOWN[0]![0], baseUrl: p?.baseUrl ?? KNOWN[0]![1], apiStyle: p?.apiStyle ?? KNOWN[0]![2], authHeader: p?.authHeader ?? '', apiKey: '' })
-  const set = (v: Partial<typeof f>) => setF((o) => ({ ...o, ...v }))
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState('')
-  // One we know needs only its key.
-  const known = !p && KNOWN.some((k) => k[1] === f.baseUrl)
-  const save = async () => {
-    setBusy(true)
-    setErr('')
-    const body = { ...f, authHeader: f.authHeader || null, apiKey: f.apiKey || null }
-    try {
-      const r = p ? await put<Brought>(`/platform/providers/${p.id}`, body) : await post<Brought>('/platform/providers', body)
-      const n = r.models
-      await onSaved(r.why ? `${f.name} is saved, but its models couldn’t be read. ${r.why}` : n ? `${f.name}: everyone can use its ${n} ${n === 1 ? 'model' : 'models'} now` : 'Provider saved')
-      onClose()
-    } catch (e) {
-      setErr(say(e))
-      setBusy(false)
-    }
-  }
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={p ? `Edit ${p.name}` : 'Add provider'}
-      sub={p ? undefined : 'The key is tried first. Then all its models are there for everyone, with the provider’s own prices.'}
-      left={p && <button type="button" className="btn sm red" onClick={() => onRemove(p)}>Remove</button>}
-      actions={<Actions busy={busy} ok={p ? 'Save' : 'Add provider'} />}
-      onSubmit={(v) => {
-        if (v !== 'ok') return
-        void save()
-        return false
-      }}
-    >
-      {!p && (
-        <div className="fld">
-          <label htmlFor="pv-known">Provider</label>
-          <select
-            id="pv-known"
-            className="sel"
-            value={KNOWN.findIndex((k) => k[1] === f.baseUrl)}
-            onChange={(e) => {
-              const k = KNOWN[Number(e.target.value)]
-              set(k ? { name: k[0], baseUrl: k[1], apiStyle: k[2] } : { name: '', baseUrl: '' })
-            }}
-          >
-            <option value={-1}>Another one</option>
-            {KNOWN.map((k, i) => (
-              <option key={k[0]} value={i}>
-                {k[0]}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-      {!known && (
-        <>
-          <div className="grid2">
-            <div className="fld">
-              <label htmlFor="pv-name">Name</label>
-              <input id="pv-name" className="inp" required maxLength={60} value={f.name} onChange={(e) => set({ name: e.target.value })} />
-            </div>
-            <div className="fld">
-              <label htmlFor="pv-style">Speaks</label>
-              <select id="pv-style" className="sel" value={f.apiStyle} onChange={(e) => set({ apiStyle: e.target.value as ApiStyle })}>
-                {(Object.keys(STYLE) as ApiStyle[]).map((s) => (
-                  <option key={s} value={s}>
-                    {STYLE[s]}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <div className="fld">
-            <label htmlFor="pv-url">Address</label>
-            <input id="pv-url" className="inp mono" type="url" required placeholder="https://api.example.com/v1" value={f.baseUrl} onChange={(e) => set({ baseUrl: e.target.value })} />
-          </div>
-        </>
-      )}
-      <div className="fld">
-        <label htmlFor="pv-key">API key</label>
-        <input id="pv-key" className="inp mono" type="password" autoComplete="off" required={!p} placeholder={p ? 'Leave empty to keep the saved key' : ''} value={f.apiKey} onChange={(e) => set({ apiKey: e.target.value })} />
-        <span className="hint">Stored encrypted, and never shown again.</span>
-      </div>
-      {!known && (
-          <div className="fld">
-            <label htmlFor="pv-head">Key header, if it isn’t Authorization</label>
-            <input id="pv-head" className="inp mono" placeholder="Authorization" value={f.authHeader} onChange={(e) => set({ authHeader: e.target.value })} />
-          </div>
-      )}
-      {err && <div className="errbox" role="alert">{err}</div>}
-    </Dialog>
   )
 }
 

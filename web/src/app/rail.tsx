@@ -20,9 +20,7 @@ export function Rail({ onShow }: { onShow: () => void }) {
   const { id } = useParams({ strict: false }) as { id?: string }
   const palette = usePalette()
   const { groups } = useTaskGroups()
-  const running = groups.find((g) => g.kind === 'running')?.items ?? []
-  const ready = groups.find((g) => g.kind === 'ready')?.items ?? []
-  const live = [...running, ...ready]
+  const live = groups.flatMap((g) => (g.kind === 'earlier' ? [] : g.items))
   const more = live.length - SHOWN
   return (
     <nav className="rail" aria-label="Tasks at a glance">
@@ -40,7 +38,7 @@ export function Rail({ onShow }: { onShow: () => void }) {
       </Link>
       {live.length > 0 && <hr />}
       {live.slice(0, SHOWN).map((t) => {
-        const state = t.kind === 'running' ? (t.c.taskState === 'needs_you' ? 'needs you' : 'running') : 'ready for review'
+        const state = t.kind === 'needs' ? 'needs you' : t.kind === 'running' ? 'running' : 'ready for review'
         return (
           <Link
             key={t.c._id}

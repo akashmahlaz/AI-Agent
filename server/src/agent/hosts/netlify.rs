@@ -5,21 +5,22 @@ use futures::{StreamExt, TryStreamExt, stream};
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{Fail, Going, Site, ask, base, http, sha1, slug};
+use super::{Account, Fail, Going, Site, ask, base, http, sha1, slug};
 
 fn call(key: &Value, method: Method, path: &str) -> reqwest::RequestBuilder {
     http().request(method, format!("{}/api/v1{path}", base("netlify"))).bearer_auth(key["token"].as_str().unwrap_or_default())
 }
 
-pub async fn check(token: &str) -> Result<(Value, String), Fail> {
+pub async fn check(token: &str) -> Result<Account, Fail> {
     let key = json!({ "token": token });
     let me = ask(call(&key, Method::GET, "/user"), "Netlify").await?;
     let name = ["full_name", "email"].iter().find_map(|k| me[*k].as_str().filter(|s| !s.is_empty())).unwrap_or("Netlify account").to_owned();
-    Ok((key, name))
+    let identity = me["id"].as_str().unwrap_or(&name).to_owned();
+    Ok(Account { key, name, identity, once: None })
 }
 
 /// Exchanges a Netlify OAuth authorization code for an access token, then verifies it.
-pub async fn exchange(id: &str, secret: &str, code: &str, redirect: &str) -> Result<(Value, String), Fail> {
+pub async fn exchange(id: &str, secret: &str, code: &str, redirect: &str) -> Result<Account, Fail> {
     let res = ask(
         http()
             .post(format!("{}/oauth/token", base("netlify")))

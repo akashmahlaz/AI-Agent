@@ -1405,10 +1405,10 @@ pub async fn decide(state: &AppState, id: Uuid, by: Uuid, approve: bool) -> AppR
         .bind(until)
         .execute(&state.db)
         .await?;
-    // A budget's yes adds hours for the rest of the month.
+    // A budget's yes adds credits for the rest of the month.
     if kind == "budget" && final_state == Some("approved") {
         if let Some(g) = a.try_get::<Option<Uuid>, _>("group_id")? {
-            super::billing::grant_hours(state, ws, g, super::billing::APPROVE_HOURS, by).await?;
+            super::billing::grant_credits(state, ws, g, super::billing::APPROVE_CREDITS, by).await?;
         }
     }
     // Everyone else's copy of the request is done once it's decided.

@@ -333,6 +333,20 @@ pub async fn ask(at: &At<'_>) -> Result<Vec<Found>, Fault> {
     if all.is_empty() { Err(Fault::Other("The provider names no model that can use tools, which agents need.".into())) } else { Ok(all) }
 }
 
+/// A model's own name, whoever serves it: `deepseek-ai/DeepSeek-V4` and
+/// `deepseek/deepseek-v4` are one.
+pub fn plain(id: &str) -> String {
+    id.rsplit('/').next().unwrap_or(id).to_lowercase()
+}
+
+/// What models usually cost, by [`plain`] name, from OpenRouter's open list:
+/// for providers that name no price.
+pub async fn usual_prices() -> HashMap<String, Price> {
+    let get = async { super::net_guard::client().get("https://openrouter.ai/api/v1/models").timeout(Duration::from_secs(20)).send().await?.error_for_status()?.json::<Value>().await };
+    let Ok(v) = get.await else { return HashMap::new() };
+    read(&v, None).into_iter().filter(|f| !f.id.contains(':')).filter_map(|f| Some((plain(&f.id), f.price?))).collect()
+}
+
 /* ---------- keeping ---------- */
 
 /// "Sonnet 5.6 (fast)" as `sonnet-5.6-fast`.

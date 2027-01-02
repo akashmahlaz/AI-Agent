@@ -1,12 +1,12 @@
 // State the settings sections share: the workspace and its members, your
-// API keys (from the server), the plan (sample until billing exists) and
-// the toast.
+// API keys (from the server), the plan and the toast.
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, getUser } from '@/lib/api'
 import { ago, invitesQuery, membersQuery, workspacesQuery, type ApiInvite, type ApiMember } from '@/app/org/api'
 import { useToast } from '@/app/review/toast'
-import { PLANS, PERIODS, SECTION_NAMES, sum, type ApiKey, type Member, type PlanName, type Role, type Scope } from './settings.data'
+import { PLANS } from '@/lib/plans'
+import { SECTION_NAMES, type ApiKey, type Member, type Role, type Scope } from './settings.data'
 import type { SectionId } from './settings.data'
 import { useDialog } from './dialog'
 import s from './settings.module.css'
@@ -26,8 +26,7 @@ function useStoreValue(toast: (t: string) => void, dialog: ReturnType<typeof use
   const invitesQ = useQuery({ ...invitesQuery(wsId), enabled: lead, retry: 0 })
   const meRow: Member = { n: me, m: email, r: current ? ROLE_NAME[current.role] : 'Owner', a: 'Now', g: '', id: user?.id }
   const members: Member[] = team && membersQ.data ? toMembers(membersQ.data, invitesQ.data ?? [], user?.id) : [meRow]
-  // The workspace's own plan (switching plans waits for payments).
-  const plan: PlanName = planOf(current?.plan, team)
+  const plan = planOf(current?.plan, team)
   const [paused, setPaused] = useState(false)
   // Your API keys in this workspace (personal tokens), with the page's own marks.
   const keysQ = useQuery({
@@ -38,11 +37,6 @@ function useStoreValue(toast: (t: string) => void, dialog: ReturnType<typeof use
   const [marks, setMarks] = useState<Record<string, { confirm?: boolean; gone?: boolean }>>({})
   const keys: (ApiKey & { id: string; confirm?: boolean; gone?: boolean })[] = (keysQ.data ?? []).map((t) => ({ ...toKey(t), ...marks[t.id] }))
   const billed = lead && membersQ.data ? members.filter((u) => !u.pending).length : (current?.members ?? 1)
-  const P = PLANS[plan]
-  const includedHours = P.perMember ? P.hrs * billed : P.hrs
-  const monthlyCost = P.perMember ? P.m * billed : P.m
-  const usageQ = useQuery({ queryKey: ['usage', new Date().toISOString().slice(0, 7)], queryFn: () => api<{ days: number[] }>(`/me/usage?month=${new Date().toISOString().slice(0, 7)}`), retry: 0 })
-  const used = usageQ.data ? sum(usageQ.data.days) : import.meta.env.DEV ? sum(PERIODS.dec.data) : 0
   return {
     user,
     me,
@@ -58,9 +52,6 @@ function useStoreValue(toast: (t: string) => void, dialog: ReturnType<typeof use
     refetchMembers: () => Promise.all([membersQ.refetch(), invitesQ.refetch()]),
     plan,
     billed,
-    includedHours,
-    monthlyCost,
-    used,
     paused,
     setPaused,
     keys,
@@ -72,8 +63,8 @@ function useStoreValue(toast: (t: string) => void, dialog: ReturnType<typeof use
   }
 }
 
-/** The page's plan name from the workspace's plan key. */
-const planOf = (p: string | undefined, team: boolean): PlanName => (p === 'free' ? 'Free' : p === 'pro' ? 'Pro' : p === 'team' || p === 'trial' || team ? 'Team' : 'Pro')
+/** Whose prices and credits hold: a trial and a company's are the team's. */
+const planOf = (p: string | undefined, team: boolean): keyof typeof PLANS => (p && p in PLANS ? (p as keyof typeof PLANS) : team ? 'team' : 'free')
 
 const ROLE_NAME = { owner: 'Owner', admin: 'Admin', member: 'Member', viewer: 'Viewer' } as const satisfies Record<string, Role>
 const GROUPS = ['g2', 'g3', 'g4', 'g5']

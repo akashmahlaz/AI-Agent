@@ -307,7 +307,7 @@ export function Preview({ r, loading, onRun, onCompose, onNavigate, tasks, onSha
         ) : r.ws === 'team' ? (
           <div className="pv-box">
             <span className="l">6 groups · 6 repositories</span>
-            <span className="l">1,180 of 12,000 hours used this month</span>
+            <span className="l">82,540 of 120,000 credits used this month</span>
           </div>
         ) : (
           <div className="pv-box">Your own tasks and repositories. Nothing here is shared with your team workspaces.</div>

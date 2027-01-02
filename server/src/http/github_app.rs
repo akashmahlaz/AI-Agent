@@ -9,9 +9,13 @@
 //! code, and that on to the web app, which finishes signed in with `POST
 //! /integrations/github/finish`. The server trades the code for a user token,
 //! asks GitHub which installations of this app the user can reach (an
-//! `installation_id` in a URL can be forged), and stores one, with the token
+//! `installation_id` in a URL can be forged), and keeps them, with the token
 //! sealed. With no installation yet, the browser goes on to install the app;
 //! GitHub then returns the same way.
+//!
+//! A person can link as many GitHub accounts and organisations as they like:
+//! one `oauth_accounts` row each. Work on a repository goes through the
+//! installation in its owner's account ([`pick`]).
 
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
@@ -52,7 +56,9 @@ pub(crate) fn http() -> &'static reqwest::Client {
 /// The GitHub App's settings, when all of them are configured.
 pub struct AppConfig {
     pub app_id: String,
-    pub slug: String,
+    /// The app's name in GitHub's addresses, as the server was told. GitHub's
+    /// own word comes first ([`slug`]): renaming the app changes it.
+    slug: Option<String>,
     pub client_id: String,
     pub client_secret: String,
     key: aws_lc_rs::signature::RsaKeyPair,
@@ -61,15 +67,14 @@ pub struct AppConfig {
 pub fn app_config() -> Option<&'static AppConfig> {
     static CONFIG: std::sync::LazyLock<Option<AppConfig>> = std::sync::LazyLock::new(|| {
         let var = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
-        let (app_id, slug, client_id, client_secret, pem) = (
+        let (app_id, client_id, client_secret, pem) = (
             var("LOVECODE_GITHUB_APP_ID")?,
-            var("LOVECODE_GITHUB_APP_SLUG")?,
             var("GITHUB_CLIENT_ID")?,
             var("GITHUB_CLIENT_SECRET")?,
             var("LOVECODE_GITHUB_APP_PRIVATE_KEY")?,
         );
         match parse_private_key(&pem) {
-            Ok(key) => Some(AppConfig { app_id, slug, client_id, client_secret, key }),
+            Ok(key) => Some(AppConfig { app_id, slug: var("LOVECODE_GITHUB_APP_SLUG"), client_id, client_secret, key }),
             Err(err) => {
                 tracing::error!(error = %err, "LOVECODE_GITHUB_APP_PRIVATE_KEY could not be read; GitHub App disabled");
                 None
@@ -171,34 +176,103 @@ async fn scoped_token(cfg: &AppConfig, installation_id: i64, repo: Option<&str>)
     Ok(minted.token)
 }
 
-/// The user's linked installation, if any: (installation id, account login).
-async fn linked_installation(db: &PgPool, user_id: Uuid) -> AppResult<Option<(i64, Option<String>)>> {
-    let row = sqlx::query(
-        "select provider_account_id, scopes from oauth_accounts
-             where user_id = $1 and provider = 'github_app' order by updated_at desc limit 1",
-    )
-    .bind(user_id)
-    .fetch_optional(db)
-    .await?;
-    Ok(row.and_then(|r| {
-        let account: String = r.try_get("provider_account_id").ok()?;
-        let id = account.split(':').next()?.parse().ok()?;
-        let scopes: Vec<String> = r.try_get("scopes").unwrap_or_default();
-        Some((id, scopes.into_iter().next()))
-    }))
+/// The app's name in GitHub's addresses, asked of GitHub: it changes when the
+/// app is renamed there, and links made with the old one are not found.
+async fn slug(cfg: &AppConfig) -> Option<String> {
+    static KEPT: tokio::sync::Mutex<Option<(std::time::Instant, String)>> = tokio::sync::Mutex::const_new(None);
+    let mut kept = KEPT.lock().await;
+    if let Some((_, s)) = kept.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(600)) {
+        return Some(s.clone());
+    }
+    let asked = async { github_get(&app_jwt(cfg)?, "/app").await };
+    match tokio::time::timeout(Duration::from_secs(5), asked).await {
+        Ok(Ok(v)) => {
+            if let Some(s) = v["slug"].as_str() {
+                *kept = Some((std::time::Instant::now(), s.to_owned()));
+            }
+        }
+        Ok(Err(e)) => tracing::warn!(error = %e, "could not ask GitHub for the app's name"),
+        Err(_) => tracing::warn!("GitHub took too long to say the app's name"),
+    }
+    kept.as_ref().map(|(_, s)| s.clone()).or_else(|| cfg.slug.clone())
 }
 
-/// The token for the user's GitHub work: a fresh installation token when the
-/// app is linked, else a token linked the older way (kept so existing
-/// accounts keep working).
+/// Where people install the app, or change what it may reach.
+async fn install_url(cfg: &AppConfig, signed: Option<&str>) -> AppResult<String> {
+    let slug = slug(cfg).await.ok_or_else(|| AppError::ServiceUnavailable("GitHub didn't answer. Try again in a minute.".into()))?;
+    let state = signed.map(|s| format!("?state={}", urlencoding::encode(s))).unwrap_or_default();
+    Ok(format!("{WEB}/apps/{slug}/installations/new{state}"))
+}
+
+/// What GitHub says about an installation, kept for a few minutes. Null: the
+/// app isn't there any more. None: GitHub didn't answer.
+async fn about(cfg: &AppConfig, installation: i64) -> Option<Value> {
+    static KEPT: std::sync::LazyLock<dashmap::DashMap<i64, (std::time::Instant, Value)>> = std::sync::LazyLock::new(Default::default);
+    if let Some(k) = KEPT.get(&installation).filter(|k| k.0.elapsed() < Duration::from_secs(300)) {
+        return Some(k.1.clone());
+    }
+    let jwt = app_jwt(cfg).ok()?;
+    let asked = http().get(format!("{API}/app/installations/{installation}")).header(header::ACCEPT, "application/vnd.github+json").bearer_auth(jwt).timeout(Duration::from_secs(5)).send().await.ok()?;
+    let v: Value = match asked.status().as_u16() {
+        200 => asked.json().await.ok()?,
+        404 => Value::Null,
+        _ => return None,
+    };
+    KEPT.insert(installation, (std::time::Instant::now(), v.clone()));
+    Some(v)
+}
+
+/// One GitHub account or organisation a person linked.
+#[derive(Clone, Debug)]
+pub(crate) struct Linked {
+    row: Uuid,
+    pub id: i64,
+    pub login: String,
+    /// Which GitHub person linked it: they share one token.
+    person: Option<String>,
+}
+
+/// Every account the person linked, the first one first.
+pub(crate) async fn linked(db: &PgPool, user_id: Uuid) -> AppResult<Vec<Linked>> {
+    if app_config().is_none() {
+        return Ok(vec![]);
+    }
+    let rows = sqlx::query("select id, provider_account_id, scopes, person from oauth_accounts where user_id = $1 and provider = 'github_app' order by created_at, id").bind(user_id).fetch_all(db).await?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| {
+            let account: String = r.try_get("provider_account_id").ok()?;
+            let scopes: Vec<String> = r.try_get("scopes").unwrap_or_default();
+            Some(Linked {
+                row: r.try_get("id").ok()?,
+                id: account.split(':').next()?.parse().ok()?,
+                login: scopes.into_iter().next().unwrap_or_default(),
+                person: r.try_get("person").ok().flatten(),
+            })
+        })
+        .collect())
+}
+
+/// The account a repository (`owner/name`), or an owner, is in. One nobody
+/// linked goes to the first, which may still reach it.
+fn pick<'a>(all: &'a [Linked], of: Option<&str>) -> Option<&'a Linked> {
+    let owner = of.and_then(|o| o.split('/').next()).unwrap_or_default();
+    all.iter().find(|l| l.login.eq_ignore_ascii_case(owner)).or(all.first())
+}
+
+/// The token for the user's GitHub work in general: a fresh installation token
+/// of their first account when the app is linked, else a token linked the
+/// older way (kept so existing accounts keep working). Work on a repository
+/// takes [`token_for_repo`]: it can be in another account.
 pub async fn token_for_user(state: &AppState, user_id: Uuid) -> AppResult<Option<String>> {
-    token_for_user_in(&state.db, user_id).await
+    token_for_account_in(&state.db, user_id, None).await
 }
 
-/// [`token_for_user`], for the agent's tools, which have only the database.
-pub async fn token_for_user_in(db: &PgPool, user_id: Uuid) -> AppResult<Option<String>> {
-    if let (Some(cfg), Some((installation, _))) = (app_config(), linked_installation(db, user_id).await?) {
-        return installation_token(cfg, installation).await.map(Some);
+/// The token for work in one account (its name, or a repository in it), for
+/// the agent's tools, which have only the database.
+pub async fn token_for_account_in(db: &PgPool, user_id: Uuid, of: Option<&str>) -> AppResult<Option<String>> {
+    if let (Some(cfg), Some(l)) = (app_config(), pick(&linked(db, user_id).await?, of)) {
+        return installation_token(cfg, l.id).await.map(Some);
     }
     let row = sqlx::query(
         "select access_token_ciphertext from oauth_accounts
@@ -222,12 +296,12 @@ pub async fn token_for_repo(state: &AppState, user_id: Uuid, repo: &str) -> AppR
 /// [`token_for_repo`], for the agent's tools, which have only the database.
 pub async fn token_for_repo_in(db: &PgPool, user_id: Uuid, repo: &str) -> AppResult<Option<String>> {
     let name = repo.rsplit('/').next().unwrap_or(repo);
-    if let (Some(cfg), Some((installation, _))) = (app_config(), linked_installation(db, user_id).await?) {
+    if let (Some(cfg), Some(l)) = (app_config(), pick(&linked(db, user_id).await?, Some(repo))) {
         if !name.is_empty() {
-            return scoped_token(cfg, installation, Some(name)).await.map(Some);
+            return scoped_token(cfg, l.id, Some(name)).await.map(Some);
         }
     }
-    token_for_user_in(db, user_id).await
+    token_for_account_in(db, user_id, Some(repo)).await
 }
 
 /// Whether the user has GitHub linked, and through what.
@@ -238,28 +312,55 @@ pub async fn status(state: &AppState, user_id: Uuid) -> AppResult<Value> {
 /// [`status`], for the agent's tools, which have only the database.
 pub async fn status_in(db: &PgPool, user_id: Uuid) -> AppResult<Value> {
     let configured = app_config().is_some();
-    if let Some((installation, login)) = linked_installation(db, user_id).await? {
+    let all = linked(db, user_id).await?;
+    if let (Some(cfg), false) = (app_config(), all.is_empty()) {
+        let (more, facts) = tokio::join!(install_url(cfg, None), futures::future::join_all(all.iter().map(|l| about(cfg, l.id))));
+        let more = more.ok();
+        let mut accounts = Vec::new();
+        for (l, v) in all.iter().zip(facts) {
+            let gone = v.as_ref().is_some_and(Value::is_null);
+            let v = v.unwrap_or_default();
+            // They renamed the account on GitHub.
+            let login = v["account"]["login"].as_str().unwrap_or(&l.login);
+            if login != l.login {
+                sqlx::query("update oauth_accounts set scopes = $2 where id = $1").bind(l.row).bind(vec![login]).execute(db).await?;
+            }
+            accounts.push(json!({
+                "installationId": l.id, "login": login,
+                "organization": v["account"]["type"] == "Organization",
+                "avatar": v["account"]["avatar_url"],
+                // "all" or "selected": what they chose on GitHub.
+                "selection": v["repository_selection"],
+                "manageUrl": v["html_url"].as_str().map(str::to_owned).or_else(|| more.clone()),
+                "problem": if gone { Some("The app was removed on GitHub.") } else if !v["suspended_at"].is_null() { Some("The app is suspended on GitHub.") } else { None },
+            }));
+        }
         return Ok(json!({
-            "connected": configured,
-            "app": configured,
-            "login": login,
-            "installationId": installation,
-            "manageUrl": app_config().map(|c| format!("https://github.com/apps/{}/installations/new", c.slug)),
+            "connected": true,
+            "app": true,
+            // The first account, for places that show one.
+            "login": accounts[0]["login"],
+            "installationId": accounts[0]["installationId"],
+            "manageUrl": if accounts.len() == 1 { accounts[0]["manageUrl"].clone() } else { json!(more) },
+            "accounts": accounts,
         }));
     }
     let legacy = sqlx::query_scalar::<_, i64>("select count(*) from oauth_accounts where user_id = $1 and provider = 'github'")
         .bind(user_id)
         .fetch_one(db)
         .await?;
-    Ok(json!({ "connected": legacy > 0, "app": configured }))
+    Ok(json!({ "connected": legacy > 0, "app": configured, "accounts": [] }))
 }
 
-/// The installation of the app the person linked, if the app is set up.
-pub(crate) async fn installation_of(db: &PgPool, user_id: Uuid) -> AppResult<Option<i64>> {
-    if app_config().is_none() {
-        return Ok(None);
-    }
-    Ok(linked_installation(db, user_id).await?.map(|(id, _)| id))
+/// Forgets one linked account, or all of them. Gives the names of those left
+/// out; nothing changes on GitHub.
+pub async fn unlink(db: &PgPool, user_id: Uuid, installation: Option<i64>) -> AppResult<Vec<String>> {
+    let gone: Vec<Vec<String>> = match installation {
+        Some(i) => sqlx::query_scalar("delete from oauth_accounts where user_id = $1 and provider = 'github_app' and provider_account_id = $2 returning scopes").bind(user_id).bind(format!("{i}:{user_id}")).fetch_all(db).await?,
+        None => sqlx::query_scalar("delete from oauth_accounts where user_id = $1 and provider in ('github', 'github_app') returning scopes").bind(user_id).fetch_all(db).await?,
+    };
+    super::repo_list::forget(user_id);
+    Ok(gone.into_iter().filter_map(|s| s.into_iter().next()).collect())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -272,6 +373,9 @@ struct LinkState {
     /// The page they started from.
     #[serde(default)]
     back: Option<String>,
+    /// They have GitHub and are adding another account.
+    #[serde(default)]
+    add: bool,
 }
 
 pub(super) fn sign(secret: &str, payload: &[u8]) -> AppResult<String> {
@@ -280,13 +384,14 @@ pub(super) fn sign(secret: &str, payload: &[u8]) -> AppResult<String> {
     Ok(Base64UrlUnpadded::encode_string(&mac.finalize().into_bytes()))
 }
 
-fn encode_state(secret: &str, user_id: Option<Uuid>, back: Option<String>) -> AppResult<String> {
+fn encode_state(secret: &str, user_id: Option<Uuid>, back: Option<String>, add: bool) -> AppResult<String> {
     let payload = LinkState {
         user_id,
         // Installing the app can take a few minutes of choosing repositories.
         exp: Utc::now().timestamp() + 30 * 60,
         nonce: Uuid::new_v4().simple().to_string(),
         back,
+        add,
     };
     let json = serde_json::to_vec(&payload).map_err(|_| AppError::Internal("internal error".into()))?;
     let b64 = Base64UrlUnpadded::encode_string(&json);
@@ -326,28 +431,32 @@ fn not_configured() -> AppError {
 
 /// Where to send the browser to link GitHub to `user_id`'s account, and the
 /// page to come back to.
-pub fn start(state: &AppState, user_id: Uuid, back: Option<String>) -> AppResult<String> {
+pub fn start(state: &AppState, user_id: Uuid, back: Option<String>, add: bool) -> AppResult<String> {
     let back = back.filter(|b| b.starts_with('/') && !b.starts_with("//") && !b.contains('\\') && b.len() < 500);
-    authorize(state, &encode_state(&state.config.jwt_secret, Some(user_id), back)?)
+    authorize(state, &encode_state(&state.config.jwt_secret, Some(user_id), back, add)?, add)
 }
 
 /// GET /auth/oauth/github/login: sign in, or sign up, with GitHub. The cookie
 /// ties GitHub's answer to this browser, as nobody is signed in yet.
 pub async fn login(State(state): State<AppState>) -> AppResult<(HeaderMap, Redirect)> {
-    let signed = encode_state(&state.config.jwt_secret, None, None)?;
+    let signed = encode_state(&state.config.jwt_secret, None, None, false)?;
     let mut headers = HeaderMap::new();
     headers.insert(header::SET_COOKIE, link_cookie(&signed, 30 * 60, state.config.cookie_secure)?);
-    Ok((headers, Redirect::temporary(&authorize(&state, &signed)?)))
+    Ok((headers, Redirect::temporary(&authorize(&state, &signed, false)?)))
 }
 
-fn authorize(state: &AppState, signed: &str) -> AppResult<String> {
+fn authorize(state: &AppState, signed: &str, choose: bool) -> AppResult<String> {
     let cfg = app_config().ok_or_else(not_configured)?;
     let redirect = format!("{}/auth/oauth/github/callback", state.config.oauth_redirect_base.trim_end_matches('/'));
-    let url = reqwest::Url::parse_with_params(
+    let mut url = reqwest::Url::parse_with_params(
         &format!("{WEB}/login/oauth/authorize"),
         &[("client_id", cfg.client_id.as_str()), ("redirect_uri", redirect.as_str()), ("state", signed)],
     )
     .map_err(|_| AppError::Internal("internal error".into()))?;
+    if choose {
+        // Otherwise GitHub goes on with whoever is signed in there.
+        url.query_pairs_mut().append_pair("prompt", "select_account");
+    }
     Ok(url.to_string())
 }
 
@@ -355,12 +464,15 @@ fn authorize(state: &AppState, signed: &str) -> AppResult<String> {
 pub struct ConnectQuery {
     #[serde(default)]
     back: Option<String>,
+    /// Adding another account to the ones they have.
+    #[serde(default)]
+    add: bool,
 }
 
 /// GET /integrations/github/connect
 pub async fn connect_url(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<ConnectQuery>) -> AppResult<Json<Value>> {
     let user_id = super::perm::authed(&state, &headers).await?.user_id;
-    Ok(Json(json!({ "url": start(&state, user_id, q.back)? })))
+    Ok(Json(json!({ "url": start(&state, user_id, q.back, q.add)? })))
 }
 
 #[derive(Deserialize)]
@@ -450,8 +562,9 @@ pub async fn callback(
     )
     .await?;
     let Some((user_id, url)) = signed_in else { return done(&format!("{web}/login?github=exists")) };
-    // With the app not installed yet, they connect it from the chat.
-    link(&state, &headers, user_id, &got, None).await?;
+    // With the app not installed yet, they connect it from the chat. Signing
+    // in never brings back an account they took out.
+    link(&state, &headers, user_id, &got, &id.to_string(), None, false).await?;
     done(&url)
 }
 
@@ -485,97 +598,130 @@ pub async fn finish(State(state): State<AppState>, headers: HeaderMap, Json(b): 
         let verified: Vec<String> = v.as_array().into_iter().flatten().filter(|e| e["verified"].as_bool() == Some(true)).filter_map(|e| e["email"].as_str().map(str::to_owned)).collect();
         super::auth::confirm_by_github(&state.db, user_id, &verified).await?;
     }
+    let person = github_get(user_token, "/user").await?["id"].as_i64().unwrap_or_default().to_string();
+    let wanted: Option<i64> = b.installation.parse().ok();
     let back = began.back.unwrap_or_else(|| "/chat".into());
-    match link(&state, &headers, user_id, &got, b.installation.parse().ok()).await? {
-        Some(login) => Ok(Json(json!({ "back": back, "login": login }))),
-        // Not installed yet: they install it, and GitHub comes back once more.
-        None => Ok(Json(json!({ "install": format!("https://github.com/apps/{}/installations/new?state={}", cfg.slug, urlencoding::encode(&b.state)) }))),
+    let done = link(&state, &headers, user_id, &got, &person, wanted, true).await?;
+    // Not installed yet, or nothing new to add: they install it in an account,
+    // and GitHub comes back once more.
+    if done.added.is_empty() && (done.had.is_empty() || (began.add && wanted.is_none())) {
+        return Ok(Json(json!({ "back": back, "already": done.had, "install": install_url(cfg, Some(&b.state)).await? })));
     }
+    Ok(Json(json!({ "back": back, "login": done.added.first().or(done.had.first()), "added": done.added, "already": done.had })))
 }
 
-/// Keeps the person's installation of the app, and gives the account it is
-/// in. None: the app isn't installed anywhere they can reach.
-async fn link(state: &AppState, headers: &HeaderMap, user_id: Uuid, got: &Exchanged, wanted: Option<i64>) -> AppResult<Option<String>> {
+/// What came of linking: the accounts that are new, and the ones they had.
+#[derive(Default)]
+struct Done {
+    added: Vec<String>,
+    had: Vec<String>,
+}
+
+/// Which installations to add, of those GitHub says this person reaches:
+/// the one they just installed, or else every one they haven't got.
+fn to_add(list: &[(i64, String)], before: &[i64], wanted: Option<i64>, more: bool) -> Vec<(i64, String)> {
+    if !before.is_empty() && !more {
+        return vec![];
+    }
+    let wanted = wanted.filter(|w| !before.is_empty() && list.iter().any(|(id, _)| id == w));
+    list.iter().filter(|(id, _)| !before.contains(id) && wanted.is_none_or(|w| w == *id)).cloned().collect()
+}
+
+/// Keeps the installations of the app that this GitHub person reaches, next to
+/// the ones linked before. `more`: they asked for it, and didn't just sign in.
+async fn link(state: &AppState, headers: &HeaderMap, user_id: Uuid, got: &Exchanged, person: &str, wanted: Option<i64>, more: bool) -> AppResult<Done> {
     let user_token = got.access_token.as_deref().unwrap_or_default();
     // Only installations GitHub says this user can reach count.
-    let installs: Value = http()
-        .get(format!("{API}/user/installations?per_page=100"))
-        .header(header::ACCEPT, "application/vnd.github+json")
-        .bearer_auth(user_token)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| AppError::ServiceUnavailable(format!("github installations: {e}")))?
-        .json()
-        .await
-        .map_err(|e| AppError::ServiceUnavailable(format!("github installations: {e}")))?;
-    let list: Vec<(i64, String)> = installs
-        .get("installations")
-        .and_then(Value::as_array)
+    let installs = github_get(user_token, "/user/installations?per_page=100").await?;
+    let list: Vec<(i64, String)> = installs["installations"]
+        .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|i| {
-            let id = i.get("id")?.as_i64()?;
-            let login = i.pointer("/account/login").and_then(Value::as_str).unwrap_or_default().to_owned();
-            Some((id, login))
-        })
+        .filter_map(|i| Some((i["id"].as_i64()?, i["account"]["login"].as_str().unwrap_or_default().to_owned())))
         .collect();
-    let before = linked_installation(&state.db, user_id).await?.map(|(id, _)| id);
-    // The one they just installed, else the one they had.
-    let pick = [wanted, before].into_iter().flatten().find_map(|w| list.iter().find(|(id, _)| *id == w));
-    let Some((installation, login)) = pick.or(list.first()).cloned() else { return Ok(None) };
+    let before = linked(&state.db, user_id).await?;
+    let ids: Vec<i64> = before.iter().map(|l| l.id).collect();
+    let add = to_add(&list, &ids, wanted, more);
+    let had: Vec<String> = list.iter().filter(|(id, _)| ids.contains(id)).map(|(_, l)| l.clone()).collect();
 
-    let mut tx = state.db.begin().await?;
-    sqlx::query("delete from oauth_accounts where user_id = $1 and provider in ('github_app', 'github')")
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "insert into oauth_accounts (id, user_id, provider, provider_account_id, scopes, access_token_ciphertext, refresh_token_ciphertext, expires_at)
-             values ($1, $2, 'github_app', $3, $4, $5, $6, $7)",
-    )
-    .bind(Uuid::now_v7())
-    .bind(user_id)
-    // One row per user, so two people on one organisation's install don't
-    // overwrite each other.
-    .bind(format!("{installation}:{user_id}"))
-    .bind(vec![login.clone()])
     // The person's own GitHub token, sealed: it makes repositories in their
     // account, and lets them take one away from the app from Settings.
-    .bind(crate::tools::encrypt_token(user_token).ok())
-    .bind(got.refresh_token.as_deref().and_then(|t| crate::tools::encrypt_token(t).ok()))
-    .bind(got.expires_in.map(|s| Utc::now() + chrono::Duration::seconds(s)))
-    .execute(&mut *tx)
-    .await?;
-    super::audit::write(&mut *tx, super::audit::Audit::person(user_id, "integration.github_connected").target_named("integration", "github").after(json!({ "installation": installation, "login": login })).req(headers)).await?;
+    let access = crate::tools::encrypt_token(user_token).ok();
+    let refresh = got.refresh_token.as_deref().and_then(|t| crate::tools::encrypt_token(t).ok());
+    let expires = got.expires_in.map(|s| Utc::now() + chrono::Duration::seconds(s));
+    let mut tx = state.db.begin().await?;
+    for l in &before {
+        let here = list.iter().any(|(id, _)| *id == l.id);
+        if l.person.as_deref() == Some(person) && !here {
+            // They don't reach it any more, or the app was removed there.
+            sqlx::query("delete from oauth_accounts where id = $1").bind(l.row).execute(&mut *tx).await?;
+        } else if here && l.person.as_deref().is_none_or(|p| p == person) {
+            sqlx::query("update oauth_accounts set person = $2, access_token_ciphertext = $3, refresh_token_ciphertext = $4, expires_at = $5, updated_at = now() where id = $1")
+                .bind(l.row)
+                .bind(person)
+                .bind(&access)
+                .bind(&refresh)
+                .bind(expires)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    if !list.is_empty() {
+        // A token from before the app does less than the app.
+        sqlx::query("delete from oauth_accounts where user_id = $1 and provider = 'github'").bind(user_id).execute(&mut *tx).await?;
+    }
+    for (installation, login) in &add {
+        sqlx::query(
+            "insert into oauth_accounts (id, user_id, provider, provider_account_id, scopes, person, access_token_ciphertext, refresh_token_ciphertext, expires_at)
+                 values ($1, $2, 'github_app', $3, $4, $5, $6, $7, $8)
+                 on conflict (provider, provider_account_id) do nothing",
+        )
+        .bind(Uuid::now_v7())
+        .bind(user_id)
+        // With the user in it, so two people on one organisation's install
+        // don't overwrite each other.
+        .bind(format!("{installation}:{user_id}"))
+        .bind(vec![login])
+        .bind(person)
+        .bind(&access)
+        .bind(&refresh)
+        .bind(expires)
+        .execute(&mut *tx)
+        .await?;
+        super::audit::write(&mut *tx, super::audit::Audit::person(user_id, "integration.github_connected").target_named("integration", "github").after(json!({ "installation": installation, "login": login })).req(headers)).await?;
+    }
     tx.commit().await?;
     super::repo_list::forget(user_id);
-    super::run_states::github_back(state, user_id).await;
-    Ok(Some(login))
+    if !list.is_empty() {
+        super::run_states::github_back(state, user_id).await;
+    }
+    Ok(Done { added: add.into_iter().map(|a| a.1).collect(), had })
 }
 
-/// Whether the person's installation lets the app make repositories.
-pub(crate) async fn may_create(db: &PgPool, user_id: Uuid) -> bool {
-    let (Some(cfg), Ok(Some((installation, _)))) = (app_config(), linked_installation(db, user_id).await) else { return false };
-    let Ok(jwt) = app_jwt(cfg) else { return false };
-    github_get(&jwt, &format!("/app/installations/{installation}")).await.is_ok_and(|v: Value| v["permissions"]["administration"] == "write")
+/// Whether the app may make repositories in an account (its name).
+pub(crate) async fn may_create(db: &PgPool, user_id: Uuid, owner: &str) -> bool {
+    let (Some(cfg), Ok(all)) = (app_config(), linked(db, user_id).await) else { return false };
+    let Some(l) = pick(&all, Some(owner)) else { return false };
+    about(cfg, l.id).await.is_some_and(|v| v["permissions"]["administration"] == "write")
 }
 
-/// The person's own GitHub token for the linked installation, refreshed
-/// when it has expired: (installation, token). None: they linked before
+/// The person's own GitHub token for the account `of` is in (an owner, or a
+/// repository), refreshed when it has expired: (installation, token). None: they linked before
 /// tokens were kept, or the refresh was refused; they connect again.
-pub(crate) async fn user_token_in(db: &PgPool, user_id: Uuid) -> AppResult<Option<(i64, String)>> {
+pub(crate) async fn user_token_in(db: &PgPool, user_id: Uuid, of: Option<&str>) -> AppResult<Option<(i64, String)>> {
     // A refresh token works once: two at the same time would lose the link.
     static ONE: std::sync::LazyLock<dashmap::DashMap<Uuid, std::sync::Arc<tokio::sync::Mutex<()>>>> = std::sync::LazyLock::new(Default::default);
     let Some(cfg) = app_config() else { return Ok(None) };
     let lock = ONE.entry(user_id).or_default().clone();
     let _one = lock.lock().await;
-    let row = sqlx::query("select id, provider_account_id, access_token_ciphertext, refresh_token_ciphertext, expires_at from oauth_accounts where user_id = $1 and provider = 'github_app' order by updated_at desc limit 1")
-        .bind(user_id)
+    let all = linked(db, user_id).await?;
+    let Some(l) = pick(&all, of) else { return Ok(None) };
+    let row = sqlx::query("select access_token_ciphertext, refresh_token_ciphertext, expires_at from oauth_accounts where id = $1")
+        .bind(l.row)
         .fetch_optional(db)
         .await?;
     let Some(r) = row else { return Ok(None) };
-    let installation: i64 = r.try_get::<String, _>("provider_account_id")?.split(':').next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let installation = l.id;
     let open = |v: Option<String>| v.and_then(|t| crate::tools::decrypt_token(&t).ok());
     let token = open(r.try_get("access_token_ciphertext")?);
     let expires: Option<chrono::DateTime<Utc>> = r.try_get("expires_at")?;
@@ -600,18 +746,17 @@ pub(crate) async fn user_token_in(db: &PgPool, user_id: Uuid) -> AppResult<Optio
         .await
         .map_err(|e| AppError::ServiceUnavailable(format!("github oauth: {e}")))?;
     let Some(fresh) = got.access_token else { return Ok(None) };
-    sqlx::query("update oauth_accounts set access_token_ciphertext = $2, refresh_token_ciphertext = coalesce($3, refresh_token_ciphertext), expires_at = $4, updated_at = now() where id = $1")
-        .bind(r.try_get::<Uuid, _>("id")?)
+    sqlx::query("update oauth_accounts set access_token_ciphertext = $2, refresh_token_ciphertext = coalesce($3, refresh_token_ciphertext), expires_at = $4, updated_at = now() where id = $1 or (user_id = $5 and provider = 'github_app' and person = $6)")
+        .bind(l.row)
         .bind(crate::tools::encrypt_token(&fresh).ok())
         .bind(got.refresh_token.as_deref().and_then(|t| crate::tools::encrypt_token(t).ok()))
         .bind(got.expires_in.map(|s| Utc::now() + chrono::Duration::seconds(s)))
+        // The same GitHub person's other accounts: the old token is used up.
+        .bind(user_id)
+        .bind(&l.person)
         .execute(db)
         .await?;
     Ok(Some((installation, fresh)))
-}
-
-async fn user_token(state: &AppState, user_id: Uuid) -> AppResult<Option<(i64, String)>> {
-    user_token_in(&state.db, user_id).await
 }
 
 /// Best-effort: grants a "selected repositories" GitHub App installation access
@@ -634,7 +779,7 @@ pub(crate) async fn add_repo_to_installation(installation: i64, user_token: &str
 /// their own token and an installation set to selected repositories.
 pub async fn remove_repo(state: &AppState, user_id: Uuid, repo: &str) -> AppResult<()> {
     let Some(cfg) = app_config() else { return Err(AppError::BadRequest("The GitHub App isn't set up on this server yet.".into())) };
-    let Some((installation, token)) = user_token(state, user_id).await? else {
+    let Some((installation, token)) = user_token_in(&state.db, user_id, Some(repo)).await? else {
         return Err(AppError::Conflict("Connect GitHub again so we can change the app's repositories for you.".into()));
     };
     // The repository's id, read through the app.
@@ -700,7 +845,7 @@ mod tests {
         let key = parse_private_key(&pem.replace('\n', "\\n")).unwrap();
         assert!(parse_private_key(&Base64::encode_string(pem.as_bytes())).is_ok());
         let public = key.public_key().as_ref().to_vec();
-        let cfg = AppConfig { app_id: "123".into(), slug: "s".into(), client_id: "c".into(), client_secret: "x".into(), key };
+        let cfg = AppConfig { app_id: "123".into(), slug: None, client_id: "c".into(), client_secret: "x".into(), key };
         let jwt = app_jwt(&cfg).unwrap();
         let (input, sig) = jwt.rsplit_once('.').unwrap();
         let sig = Base64UrlUnpadded::decode_vec(sig).unwrap();
@@ -713,14 +858,41 @@ mod tests {
     #[test]
     fn link_state_round_trips_and_rejects_tampering() {
         let id = Uuid::now_v7();
-        let s = encode_state("secret", Some(id), Some("/projects".into())).unwrap();
+        let s = encode_state("secret", Some(id), Some("/projects".into()), true).unwrap();
         let got = decode_state("secret", &s).unwrap();
-        assert_eq!((got.user_id, got.back.as_deref()), (Some(id), Some("/projects")));
+        assert_eq!((got.user_id, got.back.as_deref(), got.add), (Some(id), Some("/projects"), true));
         // Signing in with GitHub carries no user yet.
-        let s2 = encode_state("secret", None, None).unwrap();
+        let s2 = encode_state("secret", None, None, false).unwrap();
         assert_eq!(decode_state("secret", &s2).unwrap().user_id, None);
         assert!(decode_state("other", &s).is_none());
         let (b, sig) = s.split_once('.').unwrap();
         assert!(decode_state("secret", &format!("{b}x.{sig}")).is_none());
+    }
+
+    #[test]
+    fn each_repository_goes_through_its_owners_account() {
+        let l = |id, login: &str| Linked { row: Uuid::nil(), id, login: login.into(), person: None };
+        let all = [l(1, "asha"), l(2, "Kirana-Labs")];
+        assert_eq!(pick(&all, Some("kirana-labs/web")).unwrap().id, 2);
+        assert_eq!(pick(&all, Some("kirana-labs")).unwrap().id, 2);
+        assert_eq!(pick(&all, Some("someone/else")).unwrap().id, 1);
+        assert_eq!(pick(&all, None).unwrap().id, 1);
+        assert!(pick(&[], Some("asha/web")).is_none());
+    }
+
+    #[test]
+    fn connecting_adds_what_is_new_and_signing_in_adds_nothing() {
+        let list = [(1, "asha".to_owned()), (2, "kirana".to_owned()), (3, "dukaan".to_owned())];
+        let ids = |v: Vec<(i64, String)>| v.into_iter().map(|x| x.0).collect::<Vec<_>>();
+        // The first time, everything they reach.
+        assert_eq!(ids(to_add(&list, &[], None, false)), [1, 2, 3]);
+        assert_eq!(ids(to_add(&list, &[], Some(2), true)), [1, 2, 3]);
+        // Later, what they just installed, or what they haven't got.
+        assert_eq!(ids(to_add(&list, &[1], Some(2), true)), [2]);
+        assert_eq!(ids(to_add(&list, &[1], None, true)), [2, 3]);
+        assert_eq!(ids(to_add(&list, &[1, 2, 3], Some(2), true)), [] as [i64; 0]);
+        // A number that GitHub doesn't confirm is nobody's.
+        assert_eq!(ids(to_add(&list, &[1], Some(99), true)), [2, 3]);
+        assert_eq!(ids(to_add(&list, &[1], None, false)), [] as [i64; 0]);
     }
 }

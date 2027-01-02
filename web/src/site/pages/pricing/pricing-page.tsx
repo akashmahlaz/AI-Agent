@@ -11,7 +11,7 @@ import './pricing.css'
 export function PricingPage() {
   const root = useRef<HTMLElement>(null)
   useReveal(root)
-  const [yearly, setYearly] = useState(true)
+  const [yearly, setYearly] = useState(false)
   return (
     <main className="pg-price" ref={root}>
       <section className="atmos pagehead" style={{ paddingBottom: 0 }}>
@@ -20,12 +20,12 @@ export function PricingPage() {
             <b />
             Pricing
           </span>
-          <h1 className="h1" style={{ margin: '24px auto 0', maxWidth: '13ch' }}>
-            Pay for the team, not the tokens
+          <h1 className="h1" style={{ margin: '24px auto 0', maxWidth: '14ch' }}>
+            Start at $5. Never a surprise bill.
           </h1>
           <p className="lead">
-            Start with the models we include, or bring your own keys and pay your provider directly, with no markup from us. We charge for the agent and
-            the private workspaces it works in.
+            A plan brings credits for our models, and each task takes exactly what it cost. When credits run out your work is kept, and nothing is charged
+            later.
           </p>
           <BillingToggle yearly={yearly} onChange={setYearly} />
         </div>

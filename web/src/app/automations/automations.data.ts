@@ -173,7 +173,7 @@ export const TEMPLATES: Record<'new' | 'label' | 'ci' | 'cron', { st: Draft; ins
   },
 }
 
-export const STATS = { runs: 41, skipped: 9, prs: 17, people: 9, hours: '23.4', pool: '12,000' }
+export const STATS = { runs: 41, skipped: 9, prs: 17, people: 9, left: '37,460' }
 
 /** Capitalises the first letter. */
 export const cap = (s: string) => s.replace(/^./, (c) => c.toUpperCase())

@@ -964,11 +964,12 @@ struct DomAuditOutcome {
 }
 
 /// Chrome or Chromium on this computer.
-fn browser() -> Option<PathBuf> {
+pub(super) fn browser() -> Option<PathBuf> {
     let known = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"];
     std::env::var_os("CHROME_BIN")
         .map(PathBuf::from)
         .into_iter()
+        .chain(super::sandbox::kit().map(|k| k.join("chrome/chrome-headless-shell")))
         .chain(known.iter().map(PathBuf::from))
         .chain(std::env::var_os("PATH").iter().flat_map(std::env::split_paths).flat_map(|d| ["google-chrome", "chromium", "chromium-browser", "chrome-headless-shell"].map(|n| d.join(n))))
         .find(|p| p.is_file())

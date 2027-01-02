@@ -65,6 +65,8 @@ export interface Integration {
   hook?: boolean
   /** An app goes live there (app/hosts). */
   host?: HostId
+  /** The accounts connected there, by name. */
+  accounts?: string[]
   notify?: boolean
 }
 

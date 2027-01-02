@@ -2,6 +2,7 @@
 // page's own shapes, and the calls behind every change. Server ids become
 // the page's small numbers (`uid` keeps the real one); the workspace's
 // members join the approver menu and its repositories the repository menu.
+import type { Credits } from '@/lib/usage'
 import { api, post } from '@/lib/api'
 import { ANY, APPR, EV, PR_BRANCH, REPO_CHOICES, type AgentSet, type ApproverId, type Automation, type Draft, type RunResult, type TrigId } from './automations.data'
 
@@ -36,7 +37,7 @@ interface ApiAuto {
 }
 export interface AutosResponse {
   automations: ApiAuto[]
-  stats: { runs: number; skipped: number; prs: number; people: number; hours: number; pool: number }
+  stats: { runs: number; skipped: number; prs: number; people: number; credits: Credits }
   approvers: { id: string; name: string; role: string; group: string | null }[]
   canEdit: boolean
   mention: string

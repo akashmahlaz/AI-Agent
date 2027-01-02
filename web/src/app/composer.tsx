@@ -66,8 +66,9 @@ export interface ComposerProps {
   onLevel: (l: ReasoningLevel) => void
   /** The open task: its repository and branch are fixed. */
   conversation?: ConversationDetail
-  newRepo: string
-  onNewRepo: (repo: string) => void
+  /** For a new task: the repository it works on, then those beside it. */
+  repos: string[]
+  onRepos: (repos: string[]) => void
   base: string
   workBranch: string
   onBranch: (b: string, created: boolean) => void
@@ -249,15 +250,15 @@ export function Composer(props: ComposerProps) {
         {c ? (
           c.repo && (
             <>
-              <FixedChip kind="repo" value={c.repo} repo={c.repo} />
+              <FixedChip kind="repo" value={c.repo} repo={c.repo} also={c.alsoRepos} />
               {chatBranch && <FixedChip kind="branch" value={chatBranch} repo={c.repo} />}
             </>
           )
         ) : ghLoading ? null : gh?.connected ? (
           <>
-            <RepoChip value={props.newRepo} onChange={props.onNewRepo} manageUrl={gh.manageUrl} />
-            {REPO_RE.test(props.newRepo) && (
-              <BranchChip key={props.newRepo} repo={props.newRepo} base={props.base} work={props.workBranch} onPick={props.onBranch} />
+            <RepoChip value={props.repos} onChange={props.onRepos} />
+            {props.repos[0] && REPO_RE.test(props.repos[0]) && (
+              <BranchChip key={props.repos[0]} repo={props.repos[0]} base={props.base} work={props.workBranch} onPick={props.onBranch} />
             )}
           </>
         ) : (

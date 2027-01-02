@@ -204,6 +204,11 @@ export const terms: LegalDoc = {
         },
         {
           p: [
+            'Use of our own models is paid with credits. Each request takes the credits its model costs us, and a plan brings a set number every month, or once for a trial. Credits a paid plan leaves unused stay for one more month. Credits you buy can be used for 12 months. When credits run out, tasks wait until there are more; we never charge you afterwards for use. Credits have no cash value and can’t be passed to another account.',
+          ],
+        },
+        {
+          p: [
             'We may change our prices. We will tell you at least 30 days before a price change affects you, and the new price applies from your next renewal. If you do not agree, you can cancel before the renewal.',
           ],
         },

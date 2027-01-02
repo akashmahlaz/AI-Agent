@@ -3,6 +3,8 @@
 //! it with 14 days to undo. Owners only for the danger zone; usage needs the
 //! usage permission.
 
+use std::collections::HashMap;
+
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -15,6 +17,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
+
+use super::credits::num;
 
 use super::{
     audit::{self, Audit},
@@ -228,9 +232,9 @@ pub fn month_range(m: &str) -> Option<(NaiveDate, NaiveDate)> {
     Some((first, next))
 }
 
-/// GET /me/usage?month=YYYY-MM: the current workspace's agent time per day
-/// (hours a run was working), tasks, pull requests, tokens, and the hours
-/// split by repository and by agent. From the runs themselves.
+/// GET /me/usage?month=YYYY-MM: the credits the current workspace used, by
+/// day, repository and agent, and the tasks that used most. Also its tasks,
+/// pull requests, tokens and the hours its agents worked.
 pub async fn usage(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<UsageQuery>) -> AppResult<Json<Value>> {
     let auth = perm::authed(&state, &headers).await?;
     let m = perm::current(&state, &auth).await?;
@@ -239,57 +243,64 @@ pub async fn usage(State(state): State<AppState>, headers: HeaderMap, Query(q): 
     let (first, next) = month_range(&month).ok_or_else(|| AppError::BadRequest("month looks like 2026-12".into()))?;
     let (from, to) = (first.and_hms_opt(0, 0, 0).unwrap().and_utc(), next.and_hms_opt(0, 0, 0).unwrap().and_utc());
     let rows = sqlx::query(
-        "select (r.started_at at time zone 'utc')::date as day, coalesce(c.repo, '') as repo, coalesce(a.name, 'lovecode') as agent,
-                sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor)::float8 / 3600 as hours
-           from runs r join conversations c on c.id = r.conversation_id
-                left join agents a on a.workspace_id = r.workspace_id and a.key = r.agent_key and not a.builtin
-          where r.workspace_id = $1 and r.created_at >= $2 and r.created_at < $3 and r.started_at is not null
-          group by 1, 2, 3",
+        "select (p.created_at at time zone 'utc')::date as day, coalesce(c.repo, '') as repo, coalesce(a.name, 'lovecode') as agent, c.id, c.title, sum(p.cost_micros)::int8 as micros
+           from provider_requests p left join runs r on r.id = p.run_id left join conversations c on c.id = r.conversation_id
+                left join agents a on a.workspace_id = p.workspace_id and a.key = r.agent_key and not a.builtin
+          where p.workspace_id = $1 and p.provider = 'lovecode' and p.cost_micros > 0 and p.created_at >= $2 and p.created_at < $3
+          group by 1, 2, 3, 4, 5",
     )
     .bind(m.workspace_id)
     .bind(from)
     .bind(to)
-    .fetch_all(&state.db)
-    .await?;
+    .fetch_all(&state.db);
     let counts = sqlx::query(
-        "select count(distinct r.conversation_id) as tasks,
+        "select (select count(distinct r.conversation_id) from runs r where r.workspace_id = $1 and r.created_at >= $2 and r.created_at < $3) as tasks,
                 (select count(*) from conversations c where c.workspace_id = $1 and c.pr_number is not null and c.created_at >= $2 and c.created_at < $3) as prs,
-                coalesce((select sum((e.payload->'data'->>'totalTokens')::int8) from runs r2 join run_events e on e.run_id = r2.id
-                           where r2.workspace_id = $1 and r2.created_at >= $2 and r2.created_at < $3 and e.event_type = 'usage'), 0)::int8 as tokens
-           from runs r where r.workspace_id = $1 and r.created_at >= $2 and r.created_at < $3",
+                (select coalesce(sum(prompt_tokens + completion_tokens), 0)::int8 from provider_requests where workspace_id = $1 and created_at >= $2 and created_at < $3) as tokens,
+                (select coalesce(sum(extract(epoch from coalesce(completed_at, now()) - started_at) - paused_ms / 1000.0), 0)::float8 / 3600
+                   from runs where workspace_id = $1 and parent_run_id is null and started_at >= $2 and started_at < $3) as hours",
     )
     .bind(m.workspace_id)
     .bind(from)
     .bind(to)
-    .fetch_one(&state.db)
-    .await?;
+    .fetch_one(&state.db);
+    let (rows, counts) = tokio::try_join!(rows, counts)?;
     let today = Utc::now().date_naive();
     let last = if today >= first && today < next { today.day() } else { (next - chrono::Days::new(1)).day() };
-    let mut days = vec![0f64; if today < first { 0 } else { last as usize }];
-    let mut by_repo: std::collections::BTreeMap<String, f64> = Default::default();
-    let mut by_agent: std::collections::BTreeMap<String, f64> = Default::default();
+    let mut days = vec![0i64; if today < first { 0 } else { last as usize }];
+    let (mut by_repo, mut by_agent, mut by_task): (HashMap<String, i64>, HashMap<String, i64>, HashMap<Option<Uuid>, (String, i64)>) = Default::default();
     for r in rows {
-        let day: NaiveDate = r.try_get("day")?;
-        let h: f64 = r.try_get::<Option<f64>, _>("hours")?.unwrap_or(0.0).max(0.0);
-        if let Some(d) = days.get_mut(day.day0() as usize) {
-            *d += h;
+        let n: i64 = r.try_get("micros")?;
+        if let Some(d) = days.get_mut(r.try_get::<NaiveDate, _>("day")?.day0() as usize) {
+            *d += n;
         }
         let repo: String = r.try_get("repo")?;
-        *by_repo.entry(repo.rsplit('/').next().unwrap_or(&repo).to_owned()).or_default() += h;
-        *by_agent.entry(r.try_get("agent")?).or_default() += h;
+        if !repo.is_empty() {
+            *by_repo.entry(repo.rsplit('/').next().unwrap_or(&repo).to_owned()).or_default() += n;
+        }
+        *by_agent.entry(r.try_get("agent")?).or_default() += n;
+        // What `love` and deleted tasks used has no task to name.
+        let title = r.try_get::<Option<String>, _>("title")?.unwrap_or_else(|| "The terminal, and deleted tasks".into());
+        by_task.entry(r.try_get("id")?).or_insert_with(|| (title, 0)).1 += n;
     }
-    let round = |v: f64| (v * 10.0).round() / 10.0;
-    let mut repos: Vec<(String, f64)> = by_repo.into_iter().filter(|(k, _)| !k.is_empty()).collect();
-    repos.sort_by(|a, b| b.1.total_cmp(&a.1));
+    fn most<T, U: Ord>(v: impl IntoIterator<Item = T>, by: impl Fn(&T) -> U) -> Vec<T> {
+        let mut v: Vec<T> = v.into_iter().collect();
+        v.sort_by_key(|x| std::cmp::Reverse(by(x)));
+        v.truncate(8);
+        v
+    }
+    let pairs = |m: HashMap<String, i64>| most(m, |x| x.1).into_iter().map(|(k, v)| json!([k, num(v)])).collect::<Vec<_>>();
     Ok(Json(json!({
         "month": month,
-        "days": days.iter().map(|d| round(*d)).collect::<Vec<_>>(),
+        "days": days.iter().map(|d| num(*d)).collect::<Vec<_>>(),
         "daysInMonth": (next - first).num_days(),
         "tasks": counts.try_get::<i64, _>("tasks")?,
         "prs": counts.try_get::<i64, _>("prs")?,
         "tokens": counts.try_get::<i64, _>("tokens")?,
-        "byRepo": repos.into_iter().take(8).map(|(k, v)| json!([k, round(v)])).collect::<Vec<_>>(),
-        "byAgent": by_agent.into_iter().map(|(k, v)| json!([k, round(v)])).collect::<Vec<_>>(),
+        "hours": (counts.try_get::<f64, _>("hours")? * 10.0).round() / 10.0,
+        "byRepo": pairs(by_repo),
+        "byAgent": pairs(by_agent),
+        "byTask": most(by_task, |t| t.1.1).into_iter().map(|(id, (title, n))| json!({ "id": id, "title": title, "credits": num(n) })).collect::<Vec<_>>(),
     })))
 }
 

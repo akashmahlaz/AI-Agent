@@ -263,7 +263,7 @@ pub async fn deploys(State(state): State<AppState>, headers: HeaderMap, Path(id)
     let went_live = |list: &[Value]| list.iter().filter(|d| d["production"] == true && d["state"] == "live").filter_map(when).max();
     // The site is where it went live last.
     if let Some(d) = ours.iter().find(|d| d["state"] == "live").filter(|_| went_live(&ours) > went_live(&theirs)) {
-        let url = hosts::domains::front(&state.db, id, d["hostId"].as_str().unwrap_or_default(), d["url"].as_str().unwrap_or_default()).await?;
+        let url = hosts::domains::front(&state.db, id, d["hostId"].as_str().unwrap_or_default(), d["accountId"].as_str().and_then(|a| a.parse().ok()), d["url"].as_str().unwrap_or_default()).await?;
         out["site"] = json!({ "url": url, "host": d["host"] });
     }
     if out["site"] != p.site && !out["site"].is_null() {

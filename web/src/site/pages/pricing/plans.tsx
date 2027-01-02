@@ -66,7 +66,7 @@ const Check = () => (
 
 function PlanCard({ plan, yearly }: { plan: Plan; yearly: boolean }) {
   return (
-    <article className={plan.hot ? 'plan hot' : 'plan'}>
+    <article className={plan.hot ? 'plan hot' : plan.price ? 'plan' : 'plan ent'}>
       <div className="nm">
         <b>{plan.name}</b>
         {plan.hot && (
@@ -109,7 +109,6 @@ function PlanCard({ plan, yearly }: { plan: Plan; yearly: boolean }) {
           {plan.cta.label}
         </Link>
       )}
-      <p className="team-row">{plan.teamLabel}</p>
       <ul>
         {plan.leadIn && <li className="lead-in">{plan.leadIn}</li>}
         {plan.features.map((f) => (
@@ -139,7 +138,7 @@ export function Plans({ yearly }: { yearly: boolean }) {
             <circle cx="5.5" cy="10.5" r="3" />
             <path d="M7.7 8.3L14 2M11.5 4.5l1.5 1.5" />
           </svg>
-          Every plan includes some use of our own models. Bring your own keys too: your provider bills you, and we never add a markup.
+          Tasks on your own model keys take no credits. Your provider bills you, and we never add a markup.
         </p>
       </div>
     </>

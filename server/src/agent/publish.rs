@@ -157,7 +157,7 @@ pub async fn push(
         }
         work = free.ok_or_else(|| anyhow!("`{wanted}` and the names after it are all taken on GitHub"))?;
     }
-    let (started_from, sha) = git::publish(root, &task.repo, token, &work, message).await?;
+    let (started_from, sha) = git::publish(root, root, &task.repo, token, &work, message).await?;
     sqlx::query(
         "update conversations set work_branch = $2,
              work_branch_pushed_at = coalesce(work_branch_pushed_at, now()), updated_at = now()

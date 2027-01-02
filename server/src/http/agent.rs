@@ -112,6 +112,21 @@ pub(crate) async fn start_run(
         Some(_) => return Err(AppError::BadRequest("repo must look like owner/name".into())),
         None => None,
     };
+    let mut also: Vec<String> = Vec::new();
+    for r in payload.also_repos.iter().map(|r| r.trim()).filter(|r| !r.is_empty()) {
+        if !valid_repo(r) {
+            return Err(AppError::BadRequest("each repository must look like owner/name".into()));
+        }
+        if !also.iter().chain(&new_repo).any(|o| o.eq_ignore_ascii_case(r)) {
+            also.push(r.to_owned());
+        }
+    }
+    if new_repo.is_none() && !also.is_empty() {
+        return Err(AppError::BadRequest("pick the repository the task works on first".into()));
+    }
+    if also.len() > crate::agent::also::MOST {
+        return Err(AppError::BadRequest(format!("a task can have up to {} repositories", crate::agent::also::MOST + 1)));
+    }
     let branch = match payload.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
         Some(b) if crate::agent::publish::valid_branch(b) => Some(b.to_owned()),
         Some(_) => return Err(AppError::BadRequest("invalid branch name".into())),
@@ -164,7 +179,7 @@ pub(crate) async fn start_run(
         None => {
             let member = super::perm::current(&state, auth).await?;
             member.require(super::perm::Perm::TaskStart)?;
-            if let Some(r) = &new_repo {
+            for r in new_repo.iter().chain(&also) {
                 super::perm::repo_allowed(&state, &member, r).await?;
             }
             let ws_id = member.workspace_id;
@@ -199,6 +214,7 @@ pub(crate) async fn start_run(
             .bind(ws_id)
             .execute(&state.db)
             .await?;
+            crate::agent::also::keep(&state.db, id, &also).await?;
             (id, new_repo, branch, work_branch)
         }
     };
@@ -210,6 +226,11 @@ pub(crate) async fn start_run(
     if let Some(r) = &repo {
         if !super::perm::repo_in(&allowed_repos, r) {
             return Err(AppError::Forbidden(format!("none of your groups can open {r}; an admin can add it to one")));
+        }
+        for a in crate::agent::also::of(&state.db, conversation_id).await? {
+            if !super::perm::repo_in(&allowed_repos, &a.repo) {
+                return Err(AppError::Forbidden(format!("none of your groups can open {}; an admin can add it to one", a.repo)));
+            }
         }
     }
     // Who works it: the main agent, or the workspace's own agent the person

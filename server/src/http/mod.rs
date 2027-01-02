@@ -10,9 +10,11 @@ pub(crate) mod audit_read;
 mod auth;
 pub(crate) mod billing;
 pub(crate) mod checkout;
+pub(crate) mod credits;
 pub(crate) mod compliance;
 mod codex;
 mod console;
+mod consumption;
 mod conversations;
 mod designs;
 pub mod dev_account;
@@ -41,7 +43,7 @@ mod run_states;
 mod files;
 mod forms;
 pub(crate) mod limit;
-mod github_app;
+pub(crate) mod github_app;
 mod health;
 mod integrations;
 mod invites;
@@ -51,6 +53,7 @@ mod meta;
 pub(crate) mod pull_request;
 mod repo_list;
 mod repo_profile;
+pub mod own_models;
 pub(crate) mod paypal;
 pub(crate) mod perm;
 pub(crate) mod plans;
@@ -364,7 +367,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/logs", get(admin::logs))
         .route("/admin/agents", get(admin::agents))
         .route("/admin/agents/{id}", patch(admin::update_agent).delete(admin::delete_agent))
-        .route("/providers", get(settings::providers).post(settings::update_provider))
+        .route("/providers", get(settings::providers).post(settings::update_provider).delete(settings::delete_all_providers))
         .route("/providers/{provider}/profiles/{profile_id}", delete(settings::delete_provider_profile))
         .route("/persona", get(settings::persona).put(settings::save_persona))
         .route("/memory", get(settings::memory))
@@ -382,7 +385,9 @@ pub fn router(state: AppState) -> Router {
         .merge(billing::routes())
         .merge(plans::routes())
         .merge(checkout::routes())
+        .merge(credits::routes())
         .merge(console::routes())
+        .merge(consumption::routes())
         .merge(site::routes())
         .merge(models::routes())
         .merge(compliance::routes())

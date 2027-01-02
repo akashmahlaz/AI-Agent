@@ -189,7 +189,7 @@ impl PayPal {
         };
         let body = json!({
             "product_id": product,
-            "name": format!("lovecode {}{}", if p.plan == "team" { "Team" } else { "Pro" }, if p.offer.is_some() { " (coupon)" } else { "" }),
+            "name": format!("lovecode {}{}", super::checkout::plan_name(p.plan), if p.offer.is_some() { " (coupon)" } else { "" }),
             "status": "ACTIVE",
             "billing_cycles": p.cycles(),
             "payment_preferences": { "auto_bill_outstanding": true, "payment_failure_threshold": 2 },
@@ -236,10 +236,10 @@ impl PayPal {
         Ok(v["transactions"].as_array().cloned().unwrap_or_default())
     }
 
-    pub async fn order(&self, ours: Uuid, number: &str, cents: i64, back: &str, cancel: &str) -> AppResult<Value> {
+    pub async fn order(&self, ours: Uuid, what: &str, cents: i64, back: &str, cancel: &str) -> AppResult<Value> {
         let body = json!({
             "intent": "CAPTURE",
-            "purchase_units": [{ "custom_id": ours.to_string(), "description": format!("lovecode invoice {number}"), "amount": { "currency_code": "USD", "value": money(cents) } }],
+            "purchase_units": [{ "custom_id": ours.to_string(), "description": what, "amount": { "currency_code": "USD", "value": money(cents) } }],
             "application_context": { "brand_name": "lovecode", "shipping_preference": "NO_SHIPPING", "user_action": "PAY_NOW", "return_url": back, "cancel_url": cancel },
         });
         self.call(reqwest::Method::POST, "/v2/checkout/orders", Some(body.to_string()), None).await

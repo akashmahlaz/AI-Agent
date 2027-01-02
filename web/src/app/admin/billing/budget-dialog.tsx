@@ -1,16 +1,16 @@
-// Edit one group's budget: monthly hours, alerts and what happens at the budget.
+// Edit one group's budget: credits a month, alerts and what happens at the budget.
 import { useState } from 'react'
-import { fmt } from '@/app/org/data'
+import { credits } from '@/lib/usage'
 import { Dialog } from '@/app/ui-kit/dialog'
 import { cx } from '@/app/ui-kit/cx'
-import { G2, POOLH, RULES, type BGroup, type Budget, type Budgets, type Rule } from './billing.data'
+import { G2, PLAN, RULES, type BGroup, type Budget, type Budgets, type Rule } from './billing.data'
 
 export function BudgetDialog({ g, B, onClose, onSave }: { g: BGroup; B: Budgets; onClose: () => void; onSave: (b: Budget) => void }) {
-  const [hours, setHours] = useState(String(B[g.id].budget))
+  const [text, setText] = useState(String(B[g.id].budget))
   const [alerts, setAlerts] = useState<number[]>(B[g.id].alerts)
   const [rule, setRule] = useState<Rule>(B[g.id].rule)
   const [err, setErr] = useState('')
-  const v = +hours
+  const v = +text
   const others = G2.filter((x) => x.id !== g.id).reduce((a, x) => a + B[x.id].budget, 0)
   const sum = others + (v || 0)
   return (
@@ -19,7 +19,7 @@ export function BudgetDialog({ g, B, onClose, onSave }: { g: BGroup; B: Budgets;
       onClose={onClose}
       noValidate
       title={`${g.n} budget`}
-      sub={`${g.n} has used ${fmt(g.used)} hours this month. ${g.lead} leads it.`}
+      sub={`${g.n} has used ${credits(g.used)} credits this month. ${g.lead} leads it.`}
       left="Saved in the audit log."
       actions={
         <>
@@ -33,12 +33,12 @@ export function BudgetDialog({ g, B, onClose, onSave }: { g: BGroup; B: Budgets;
       }
       onSubmit={(value) => {
         if (value !== 'ok') return
-        if (hours === '' || !Number.isFinite(v) || v < 50) {
-          setErr('Set at least 50 hours. To stop a group\u2019s tasks entirely, use Policies.')
+        if (text === '' || !Number.isFinite(v) || v < 100) {
+          setErr('Set at least 100 credits. To stop a group\u2019s tasks entirely, use Policies.')
           return false
         }
-        if (v > POOLH * 2) {
-          setErr(`That\u2019s more than twice the whole pool. Use ${fmt(POOLH * 2)} hours or less.`)
+        if (v > Math.max(PLAN, 100) * 10) {
+          setErr(`That\u2019s more than ten times what the plan brings. Use ${credits(Math.max(PLAN, 100) * 10)} credits or fewer.`)
           return false
         }
         onSave({ budget: v, alerts: [50, 80, 100].filter((a) => alerts.includes(a)), rule })
@@ -47,21 +47,21 @@ export function BudgetDialog({ g, B, onClose, onSave }: { g: BGroup; B: Budgets;
       <div className="fld">
         <label htmlFor="bil-bH">Monthly budget</label>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <input className={cx('inp mono', err && 'bad')} id="bil-bH" type="number" min="0" step="50" style={{ width: 140 }} value={hours} onChange={(e) => setHours(e.target.value)} />
-          <span style={{ color: 'var(--soft)' }}>hours</span>
+          <input className={cx('inp mono', err && 'bad')} id="bil-bH" type="number" min="0" step="100" style={{ width: 140 }} value={text} onChange={(e) => setText(e.target.value)} />
+          <span style={{ color: 'var(--soft)' }}>credits</span>
           <span className="muted" style={{ fontSize: 12.5 }}>
-            {v ? `${Math.round((v / POOLH) * 100)}% of the pool` : ''}
+            {v && PLAN ? `${Math.round((v / PLAN) * 100)}% of the plan’s` : ''}
           </span>
         </div>
         <span className="hint">
           {!v ? (
             ''
           ) : v < g.used ? (
-            <span style={{ color: 'var(--warn)' }}>Below the {fmt(g.used)} hours already used. The rule below applies right away.</span>
-          ) : sum > POOLH ? (
-            `Budgets now add up to ${fmt(sum)} hours, more than the ${fmt(POOLH)} pooled. That’s allowed. Hours past the pool bill at $0.25.`
+            <span style={{ color: 'var(--warn)' }}>Below the {credits(g.used)} credits already used. The rule below applies right away.</span>
+          ) : sum > PLAN ? (
+            `The budgets add up to ${credits(sum)} credits, more than the ${credits(PLAN)} the plan brings. That’s allowed: add credits if they run out.`
           ) : (
-            `All budgets add up to ${fmt(sum)} of ${fmt(POOLH)} hours. ${fmt(POOLH - sum)} stay shared.`
+            `All budgets add up to ${credits(sum)} of ${credits(PLAN)} credits. ${credits(PLAN - sum)} stay shared.`
           )}
         </span>
         {err && <span className="err">{err}</span>}
@@ -82,7 +82,7 @@ export function BudgetDialog({ g, B, onClose, onSave }: { g: BGroup; B: Budgets;
             </label>
           ))}
         </div>
-        <span className="hint">Alerts go to the group lead, admins and #eng-budget in Slack.</span>
+        <span className="hint">Alerts go to the group lead and the admins.</span>
       </div>
       <div className="fld">
         <span className="lb">When the group reaches its budget</span>

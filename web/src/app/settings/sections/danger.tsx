@@ -206,7 +206,7 @@ export function Danger() {
         <div className={s.row}>
           <div className={s.rl}>
             <b>Disconnect GitHub</b>
-            <small>Agents lose access to every repository right away. Open pull requests stay on GitHub.</small>
+            <small>Every connected account at once. Agents lose access to every repository right away; open pull requests stay on GitHub. One account alone is under GitHub.</small>
           </div>
           <div className={s.rc}>
             <button type="button" className={cx(s.btn, s.red)} disabled={!gh?.connected || disconnect.isPending} onClick={() => void disconnectGitHub()}>

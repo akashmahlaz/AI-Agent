@@ -3,6 +3,7 @@ import { SetupFrame, SetupTop } from '@/app/setup-nav/setup-nav'
 import './automations.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { credits } from '@/lib/usage'
 import { useWorkspaces } from '@/app/org/workspace'
 import { groupsQuery } from '@/app/org/api'
 import { getUser } from '@/lib/api'
@@ -310,9 +311,9 @@ export function AutomationsPage() {
           </b>
         </div>
         <div className="stat">
-          <small>Workspace hours used</small>
+          <small>Credits left</small>
           <b>
-            {aq.data ? aq.data.stats.hours.toLocaleString('en-US') : import.meta.env.DEV ? STATS.hours : '—'} <span>of {aq.data ? aq.data.stats.pool.toLocaleString('en-US') : import.meta.env.DEV ? STATS.pool : '—'}</span>
+            {aq.data ? credits(aq.data.stats.credits.left) : import.meta.env.DEV ? STATS.left : '—'} <span>for every task in the workspace</span>
           </b>
         </div>
       </div>

@@ -12,6 +12,7 @@ import * as Ic from '@/components/icons'
 import { api, getUser, signOut } from '@/lib/api'
 import { splitDiff } from '@/lib/diff'
 import { conversationQuery, conversationsQuery, meQuery, runsQuery, TASKS_AT_ONCE, type Conversation, type ConversationDetail, type RunLog } from '@/lib/queries'
+import { creditsOf, creditsQuery, shortDay } from '@/lib/usage'
 import { ago } from '@/lib/time'
 import { findPr, type PrInfo } from './reply'
 import { changesQuery, type Changes } from './changes'
@@ -25,7 +26,7 @@ const ACTIVE = new Set(['queued', 'running'])
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 // Billing is not wired to the server yet: the plan line is the design's.
 
-type Kind = 'running' | 'ready' | 'earlier'
+type Kind = 'needs' | 'running' | 'ready' | 'earlier'
 
 interface Item {
   c: Conversation
@@ -35,7 +36,7 @@ interface Item {
   counts?: { added: number; removed: number; created: number } | null
 }
 
-/** The person's tasks as Running, Ready for review and Earlier. */
+/** The person's tasks as Needs you, Running, Ready for review and Earlier. */
 export function useTaskGroups() {
   // The server sends the list newest first; search filters it in memory,
   // so typing never hits the server.
@@ -84,7 +85,7 @@ export function useTaskGroups() {
   })
 
   const groups = useMemo(() => {
-    const g: Record<Kind, Item[]> = { running: [], ready: [], earlier: [] }
+    const g: Record<Kind, Item[]> = { needs: [], running: [], ready: [], earlier: [] }
     for (const c of list) {
       const run = latestRun.get(c._id)
       const detail = details.get(c._id)
@@ -101,6 +102,7 @@ export function useTaskGroups() {
             }
           : null
         : undefined
+      // Needs you: it asked something, or stopped and waits for a person.
       // Running: a run is going. Ready for review: a repository task whose
       // work hasn't become a pull request, unless it is known to have no
       // changes. Earlier: everything else.
@@ -108,9 +110,9 @@ export function useTaskGroups() {
       // GitHub); tasks from before that fall back to what is known here.
       const st = c.taskState
       const kind: Kind =
-        run && ACTIVE.has(run.status)
-          ? 'running'
-          : st === 'running' || st === 'needs_you'
+        st === 'needs_you' && run?.status !== 'running' && run?.status !== 'queued'
+          ? 'needs'
+          : st === 'running' || (run && ACTIVE.has(run.status))
             ? 'running'
             : st === 'ready_for_review' || st === 'pr_open'
               ? 'ready'
@@ -123,6 +125,7 @@ export function useTaskGroups() {
       g[kind].push({ c, kind, run, pr, counts: counts ?? known })
     }
     return [
+      { label: 'Needs you', kind: 'needs' as const, items: g.needs },
       { label: 'Running', kind: 'running' as const, items: g.running },
       { label: 'Ready for review', kind: 'ready' as const, items: g.ready },
       { label: 'Earlier', kind: 'earlier' as const, items: g.earlier },
@@ -244,13 +247,33 @@ export function Sidebar({ onClose, onCollapse }: { onClose: () => void; onCollap
           Confirm your email address
         </Link>
       )}
+      <CreditsChip onNavigate={onClose} />
       <Me line={team ? teamLine : planLine} />
     </>
   )
 }
 
+/** Credits left and how long they last, on the way to Settings, Usage. */
+function CreditsChip({ onNavigate }: { onNavigate: () => void }) {
+  const { data: c } = useQuery(creditsQuery)
+  if (!c?.on) return null
+  const out = c.left <= 0
+  return (
+    <Link to="/settings" search={{ section: 'usage' }} className={'crd-chip' + (out ? ' out' : c.percent >= 80 ? ' warn' : '')} onClick={onNavigate}>
+      <span>
+        <b>{out ? 'No credits left' : `${creditsOf(c.left)} left`}</b>
+        <small>{!out && c.runsOut ? `until ~${shortDay(c.runsOut)}` : c.resets ? `new on ${shortDay(c.resets)}` : ''}</small>
+      </span>
+      <i aria-hidden>
+        <i style={{ width: `${c.percent}%` }} />
+      </i>
+    </Link>
+  )
+}
+
 function TaskIcon({ it }: { it: Item }) {
   if (it.kind === 'running') return <span className="spin" role="img" aria-label="Running" />
+  if (it.kind === 'needs') return <span className="dotg need" role="img" aria-label="Needs you" />
   if (it.kind === 'ready') return <span className="dotg" role="img" aria-label="Ready for review" />
   if (it.pr || it.c.taskState === 'merged') return <Ic.Merged className="merged" />
   return it.c.repo ? <Ic.Branch className="lead" /> : <Ic.Bubble className="lead" />

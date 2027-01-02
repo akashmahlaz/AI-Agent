@@ -27,9 +27,11 @@ cargo run -- make-admin you@example.com    # the platform's first admin
 | `LOVECODE_PREVIEW_DOMAIN` | `localhost` when `LOVECODE_WEB_ORIGIN` is local, else no previews | The domain running apps are shown on, each at `p-<token>.<domain>`. Needs a wildcard DNS record and certificate that lead to this server. Use a different domain from the site's: these apps run code people and agents wrote. |
 | `LOVECODE_SITES_DOMAIN` | `localhost` when `LOVECODE_WEB_ORIGIN` is local, else no hosting | The domain published sites live on, each at `<address>.<domain>`. Needs a wildcard DNS record and certificate that lead to this server, and must not be the app's own domain or a parent of it. |
 | `LOVECODE_SITES_IP` | unset | This server's public IPv4 address, for people's own domains without a subdomain (`chai.com` can't have a CNAME record). |
-| `VERCEL_INTEGRATION_SLUG`, `VERCEL_CLIENT_ID`, `VERCEL_CLIENT_SECRET` | unset | A Vercel integration, so people connect Vercel with one press instead of a token. Its redirect URL is `<LOVECODE_OAUTH_REDIRECT_BASE>/auth/oauth/vercel/callback`; it needs read and write on deployments, projects, all project environment variables and domains, and read on team and user, with long-lived keys. |
+| `VERCEL_INTEGRATION_SLUG`, `VERCEL_CLIENT_ID`, `VERCEL_CLIENT_SECRET` | unset | A Vercel integration, so people connect Vercel with one press instead of a token. Its redirect URL is `<LOVECODE_OAUTH_REDIRECT_BASE>/auth/oauth/vercel/callback`; it needs read and write on deployments, projects, all project environment variables and domains, and read on team and user. Its short-lived tokens are requested as needed and kept only in memory. |
 | `NETLIFY_CLIENT_ID`, `NETLIFY_CLIENT_SECRET` | unset | A Netlify OAuth app, so people connect Netlify with one press instead of pasting a token. Its redirect URL is `<LOVECODE_OAUTH_REDIRECT_BASE>/auth/oauth/netlify/callback`. |
 | `LOVECODE_AWS_TEMPLATE_URL` | unset | The public S3 address of `aws/lovecode-deploy.yaml`. With `LOVECODE_AWS_ACCOUNT_ID` and the server's own AWS credentials, people connect AWS by making a role instead of pasting a key. |
+| `LOVECODE_BROWSER_MAX` | 4 | Browsers agents look at pages with, open at once. Each takes about 300 MB; an unused one closes after 3 minutes. |
+| `CHROME_BIN` | found by itself | The Chrome they use: the kit's, else the computer's. |
 | `LOVECODE_PREVIEW_MAX` | 20 | Apps shown at once on this server. One person has at most 3; an unused one stops after 30 minutes. |
 | `LOVECODE_HOST_EXEC` | off | `1` runs shell commands directly on the host when there is no sandbox. Keep it off on any shared server. Child processes always start with an empty environment. |
 | `LOVECODE_GIT_REMOTE_BASE` | `https://github.com` | Where coding chats clone from and push to. Only for tests with a local remote. |
@@ -83,7 +85,7 @@ Users connect GitHub by installing your GitHub App on the repositories they
 choose; nobody pastes a token. Set all five, or the Connect GitHub button
 says the app isn't set up:
 
-- `LOVECODE_GITHUB_APP_ID`, `LOVECODE_GITHUB_APP_SLUG` (the name in its URL)
+- `LOVECODE_GITHUB_APP_ID`, `LOVECODE_GITHUB_APP_SLUG` (the name in its URL; only used when GitHub can't be asked for it)
 - `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` (from the app's page)
 - `LOVECODE_GITHUB_APP_PRIVATE_KEY`: the app's private key, as PEM or the
   whole PEM base64-encoded

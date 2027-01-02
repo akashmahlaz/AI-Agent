@@ -37,7 +37,7 @@ export function HomeScreen({ ref, badge, onGo, onTab }: { ref?: Ref<HomeHandle>;
           <br />
           <span style={{ color: 'var(--faint)' }}>6 are moving on their own.</span>
         </div>
-        <div className={s.sub}>Kirana Labs · 9,410 workspace hours left in December</div>
+        <div className={s.sub}>Kirana Labs · 37,460 credits left</div>
         <div className={s.sect}>Needs you</div>
         <div className={s.need}>
           <div className={s.tx}>

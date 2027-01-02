@@ -105,7 +105,7 @@ pub async fn providers(
 ) -> AppResult<Json<serde_json::Value>> {
     let user_id = require_user(&state, &headers).await?;
     let rows = sqlx::query(
-        "select id, provider, models, default_model, base_url, updated_at from provider_profiles where user_id = $1 order by updated_at desc",
+        "select id, provider, models, default_model, base_url, updated_at, api_style, auth_header, tier_models, model_facts from provider_profiles where user_id = $1 order by updated_at desc",
     )
     .bind(user_id)
     .fetch_all(&state.db)
@@ -128,6 +128,9 @@ pub async fn providers(
                 "models": models.as_array().cloned().unwrap_or_default(),
                 "defaultModel": default_model,
                 "updatedAt": updated_at,
+                "apiStyle": row.try_get::<Option<String>, _>("api_style")?,
+                "authHeader": row.try_get::<Option<String>, _>("auth_header")?,
+                "tierModels": row.try_get::<Option<serde_json::Value>, _>("tier_models")?,
             }))
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
@@ -137,6 +140,24 @@ pub async fn providers(
     let ours = ours_json(&state, ws).await?;
     // What the workspace's admin connected for everyone in it.
     let shared = crate::agent::relay::shared(&state.db, ws, Some(user_id)).await.map_err(|e| AppError::Internal(format!("{e:#}")))?;
+    // The list says of these what it says of lovecode's own: a name, a
+    // price, a speed and a shelf.
+    super::own_models::learn_soon(&state.db, user_id);
+    let mut model_tiers = serde_json::Map::new();
+    if !rows.is_empty() || !shared.is_empty() {
+        let speeds = super::own_models::speeds(&state.db, ws).await?;
+        let mut by: std::collections::HashMap<&str, Vec<String>> = Default::default();
+        for m in &shared {
+            by.entry(&m.provider).or_default().push(m.model.clone());
+        }
+        for (provider, models) in by {
+            model_tiers.extend(super::own_models::describe(provider, &models, &serde_json::Value::Null, &speeds));
+        }
+        for row in &rows {
+            let models: Vec<String> = serde_json::from_value(row.try_get("models")?).unwrap_or_default();
+            model_tiers.extend(super::own_models::describe(row.try_get("provider")?, &models, &row.try_get("model_facts")?, &speeds));
+        }
+    }
     let shared: Vec<_> = shared.iter().map(|m| json!({ "id": format!("{}/{}", m.provider, m.model), "from": m.label })).collect();
     // The person's own pick, then what lovecode offers, then their first model.
     let chosen: Option<String> = sqlx::query_scalar("select default_model from users where id = $1").bind(user_id).fetch_one(&state.db).await?;
@@ -164,6 +185,7 @@ pub async fn providers(
     Ok(Json(json!({
         "providers": [],
         "profiles": profiles,
+        "modelTiers": model_tiers,
         "lovecode": ours,
         "workspace": shared,
         "defaultModel": default_model,
@@ -180,8 +202,7 @@ async fn ours_json(state: &AppState, ws: Uuid) -> AppResult<serde_json::Value> {
         return Ok(json!({ "models": [], "defaultModel": null }));
     }
     let plan = super::plans::of(&state.db, ws).await?;
-    let bad = |e: anyhow::Error| AppError::Internal(format!("{e:#}"));
-    let (limit, used) = (ours::limit(&state.db, ws, plan).await.map_err(bad)?, ours::spent(&state.db, ws, plan).await.map_err(bad)?);
+    let s = super::credits::standing(&state.db, ws).await?;
     let shelves = crate::agent::tiers::shelves(&all);
     Ok(json!({
         "models": all.iter().zip(shelves).map(|(m, (tier, why, known))| json!({
@@ -203,7 +224,7 @@ async fn ours_json(state: &AppState, ws: Uuid) -> AppResult<serde_json::Value> {
             }).collect::<Vec<_>>() } else { vec![] },
         })).collect::<Vec<_>>(),
         "defaultModel": ours::default_for(plan),
-        "usedPercent": ours::percent(used, limit).round(), "usedMicros": used, "limited": ours::allowance().on,
+        "usedPercent": s.percent().round(), "usedMicros": s.used + s.pack_used, "limited": ours::allowance().on,
     }))
 }
 
@@ -363,6 +384,7 @@ pub async fn update_provider(
                      base_url = excluded.base_url,
                      models = excluded.models,
                      default_model = coalesce(provider_profiles.default_model, excluded.default_model),
+                     facts_at = null,
                      updated_at = now()
              returning id, provider, models, default_model, updated_at",
     )
@@ -384,6 +406,14 @@ pub async fn update_provider(
             .bind(&tiers)
             .execute(&state.db)
             .await?;
+    }
+
+    // Their names and prices, for the list that opens next. It goes on
+    // without them when the provider is slow.
+    if !cfg!(test) {
+        let db = state.db.clone();
+        let learnt = tokio::spawn(async move { super::own_models::learn(&db, user_id).await });
+        _ = tokio::time::timeout(std::time::Duration::from_secs(6), learnt).await;
     }
 
     let profile_id: Uuid = row.try_get("id")?;
@@ -465,11 +495,6 @@ pub async fn delete_provider_profile(
     Path((provider, _profile_id)): Path<(String, String)>,
 ) -> AppResult<Json<serde_json::Value>> {
     let user_id = require_user(&state, &headers).await?;
-    // The agents need one provider to think with.
-    let others: i64 = sqlx::query_scalar("select count(*) from provider_profiles where user_id = $1 and provider <> $2").bind(user_id).bind(&provider).fetch_one(&state.db).await?;
-    if others == 0 {
-        return Err(AppError::Conflict("Keep at least one provider connected".into()));
-    }
     sqlx::query("delete from provider_profiles where user_id = $1 and provider = $2")
         .bind(user_id)
         .bind(&provider)
@@ -477,6 +502,16 @@ pub async fn delete_provider_profile(
         .await?;
     audit::write(&state.db, Audit::person(user_id, "provider.removed").target_named("provider", &provider).req(&headers)).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// DELETE /providers: every key of this person's, at once.
+pub async fn delete_all_providers(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<serde_json::Value>> {
+    let user_id = require_user(&state, &headers).await?;
+    let gone: Vec<String> = sqlx::query_scalar("delete from provider_profiles where user_id = $1 returning provider").bind(user_id).fetch_all(&state.db).await?;
+    for provider in &gone {
+        audit::write(&state.db, Audit::person(user_id, "provider.removed").target_named("provider", provider).req(&headers)).await?;
+    }
+    Ok(Json(json!({ "ok": true, "removed": gone.len() })))
 }
 
 /// A user's own endpoint receives their key and is called by the server, so

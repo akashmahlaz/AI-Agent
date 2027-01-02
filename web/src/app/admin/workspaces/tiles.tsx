@@ -1,7 +1,8 @@
-// The four tiles over the enterprise account: people, hours, spend, drift.
-import { EXTRA, fmt, money, PRICE } from '@/app/org/data'
+// The four tiles over the enterprise account: people, credits, spend, drift.
+import { money } from '@/app/org/data'
+import { credits } from '@/lib/usage'
 import { cx } from '@/app/ui-kit/cx'
-import { dirOf, looser, MONTH, NEXT_BILL, poolOf, RULES, spendOf, totals, wsDrifting, type Workspace } from './workspaces.data'
+import { dirOf, looser, MONTH, NEXT_BILL, limitOf, RULES, spendOf, totals, wsDrifting, type Workspace } from './workspaces.data'
 
 /** Ten small dots, one per company rule, raised or lowered by drift. */
 export function MiniTicks({ list }: { list: Workspace[] }) {
@@ -14,11 +15,11 @@ export function MiniTicks({ list }: { list: Workspace[] }) {
   )
 }
 
-export function Tiles({ wss, share, onGo, unknownDrift }: { wss: Workspace[]; share: boolean; onGo: (sec: 'top' | 'drift' | 'bill') => void; /** Live: drift between workspaces isn't compared yet. */ unknownDrift?: boolean }) {
-  const T = totals(wss, share)
+export function Tiles({ wss, onGo, unknownDrift }: { wss: Workspace[]; onGo: (sec: 'top' | 'drift' | 'bill') => void; /** Live: drift between workspaces isn't compared yet. */ unknownDrift?: boolean }) {
+  const T = totals(wss)
   const L = looser(wss)
   const largest = wss.reduce((a, w) => (w.members > a.members ? w : a), wss[0]!)
-  const over = wss.map((w, i) => ({ w, x: T.extraEach[i]! })).sort((a, b) => b.x - a.x)[0]
+  const over = wss.filter((w) => w.credits > limitOf(w))
   const go = (sec: 'top' | 'bill') => (e: React.MouseEvent) => {
     e.preventDefault()
     onGo(sec)
@@ -38,24 +39,24 @@ export function Tiles({ wss, share, onGo, unknownDrift }: { wss: Workspace[]; sh
         <span>{largest.n} has {largest.members}, the largest</span>
       </a>
       <a className="tile" href="#bill" onClick={go('bill')}>
-        <small>Workspace hours · {MONTH}</small>
+        <small>Credits used in {MONTH}</small>
         <b>
-          {fmt(T.hrs)} <em>of {fmt(T.pool)}</em>
+          {credits(T.credits)} <em>of {credits(T.limit)}</em>
         </b>
         <div className="split" aria-hidden>
           {wss.map((w) => (
-            <i key={w.id} className={w.c} style={{ flexGrow: w.hours }} />
+            <i key={w.id} className={w.c} style={{ flexGrow: w.credits }} />
           ))}
-          <i style={{ flexGrow: T.pool - T.hrs, background: 'var(--line)' }} />
+          <i style={{ flexGrow: Math.max(0, T.limit - T.credits), background: 'var(--line)' }} />
         </div>
-        <span>{share ? 'Shared across workspaces · no extra hours' : over && over.x > 0 ? `${over.w.n} is ${fmt(over.x)} hours over its pool` : 'Every workspace is inside its pool'}</span>
+        <span>{over.length ? `${over.map((w) => w.n).join(', ')} used all of theirs` : 'Every workspace has some left'}</span>
       </a>
       <a className="tile" href="#bill" onClick={go('bill')}>
         <small>Spend this month</small>
         <b>{money(T.total)}</b>
         <div className="split" aria-hidden>
-          {wss.map((w, i) => (
-            <i key={w.id} className={w.c} style={{ flexGrow: spendOf(w, i, T, share) }} />
+          {wss.map((w) => (
+            <i key={w.id} className={w.c} style={{ flexGrow: spendOf(w) }} />
           ))}
         </div>
         <span>One invoice on {NEXT_BILL}</span>
@@ -106,15 +107,15 @@ export const TilesOne = ({ w }: { w?: Workspace }) => (
       <span>All in {w ? w.n : 'Kirana Labs'}</span>
     </div>
     <div className="tile">
-      <small>Workspace hours · {MONTH}</small>
+      <small>Credits used in {MONTH}</small>
       <b>
-        {w ? fmt(w.hours) : '8,254'} <em>of {w ? fmt(poolOf(w)) : '12,000'}</em>
+        {w ? credits(w.credits) : '82,540'} <em>of {w ? credits(limitOf(w)) : '120,000'}</em>
       </b>
-      <span>{w && w.hours > poolOf(w) ? `${fmt(w.hours - poolOf(w))} extra hours` : 'No extra hours'}</span>
+      <span>Shared by everyone in it</span>
     </div>
     <div className="tile">
       <small>Spend this month</small>
-      <b>{w ? money(w.members * PRICE + Math.max(0, w.hours - poolOf(w)) * EXTRA) : '$1,920'}</b>
+      <b>{w ? money(spendOf(w)) : '$1,920'}</b>
       <span>One invoice on {NEXT_BILL}</span>
     </div>
     <div className="tile drift ok">

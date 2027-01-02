@@ -12,7 +12,6 @@
 .pg-billing .form2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .pg-billing .form2 .full{grid-column:1/-1}
 .pg-billing .num{font-variant-numeric:tabular-nums}
-.pg-billing .alertbar{margin-bottom:18px}
 
 
 /* summary tiles */
@@ -24,10 +23,6 @@
 .pg-billing .tile b em{font-style:normal;font-size:14px;color:var(--faint);letter-spacing:0;font-weight:400}
 .pg-billing .tile .ln{font-size:12.5px;color:var(--soft)}
 .pg-billing .tile .ln a,.pg-billing .tile .ln button{text-decoration:underline;text-underline-offset:3px;color:var(--ink)}
-.pg-billing .tile.inv{isolation:isolate;overflow:hidden}
-.pg-billing .tile.inv::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--glow);opacity:.28}
-.pg-billing .split{display:grid;grid-template-columns:1fr auto;gap:2px 12px;font-size:12.5px;color:var(--soft);margin-top:8px}
-.pg-billing .split span:nth-child(even){font-family:var(--mono);font-size:12px;color:var(--ink);text-align:right}
 .pg-billing .meter{position:relative;height:6px;border-radius:6px;background:var(--line);margin:10px 0 6px}
 .pg-billing .meter i{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:var(--ink);transition:width .8s cubic-bezier(.2,.7,.2,1)}
 .pg-billing .meter i.proj{background:repeating-linear-gradient(90deg,var(--faint) 0 3px,transparent 3px 6px);opacity:.6;height:2px;top:2px}
@@ -125,25 +120,8 @@
 .pg-billing-layer .tip .tot{border-top:1px solid var(--line);margin-top:6px;padding-top:6px;display:flex;justify-content:space-between;color:var(--faint)}
 
 
-/* extra hours, invoices, contacts */
+/* contacts */
 
-.pg-billing .cols2{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
-.pg-billing .xh{padding:14px 18px}
-.pg-billing .xh p{color:var(--soft);font-size:13px;margin-top:4px}
-.pg-billing .xcsvg{display:block;width:100%;height:120px;margin-top:10px}
-.pg-billing .xcsvg text{font:11px var(--mono);fill:var(--faint)}
-.pg-billing .xcsvg text.v{fill:var(--ink);font-weight:500}
-.pg-billing .pm{display:flex;align-items:center;gap:14px}
-.pg-billing .cardart{width:46px;height:32px;border-radius:7px;background:linear-gradient(135deg,#2b2f45,#4d5a8a);display:grid;place-items:end start;padding:4px 6px;color:#fff;font:600 9px var(--sans);letter-spacing:.06em;flex:none}
-.pg-billing .inv-r{cursor:pointer}
-.pg-billing .inv-r:hover td{background:var(--hover)}
-.pg-billing .doc{border:1px solid var(--line);border-radius:12px;padding:18px;font-size:13px;display:grid;gap:14px;background:var(--bg)}
-.pg-billing .doc .hd{display:flex;justify-content:space-between;gap:12px}
-.pg-billing .doc .hd b{font-weight:500;font-size:15px}
-.pg-billing .doc table{width:100%;border-collapse:collapse}
-.pg-billing .doc td{padding:6px 0;border-bottom:1px solid var(--line)}
-.pg-billing .doc td:last-child{text-align:right;font-family:var(--mono);font-size:12.5px}
-.pg-billing .doc tr.t td{font-weight:500;border-bottom:0;padding-top:10px}
 .pg-billing .contacts{display:flex;flex-direction:column;gap:6px}
 .pg-billing .ct{display:flex;align-items:center;gap:10px;font-size:13.5px}
 .pg-billing .ct .mono{flex:1}
@@ -157,7 +135,7 @@
 .pg-billing .newbox small{color:var(--faint);max-width:52ch}
 
 @container (max-width:1100px){.pg-billing .tiles{grid-template-columns:1fr 1fr}.pg-billing .lane{grid-template-columns:150px minmax(0,1fr) 260px}}
-@container (max-width:900px){.pg-billing .cols2{grid-template-columns:1fr}.pg-billing .runner{align-items:flex-start}.pg-billing .simf{grid-template-columns:1fr}.pg-billing .simf>div+div{border-left:0;border-top:1px solid var(--line)}}
+@container (max-width:900px){.pg-billing .runner{align-items:flex-start}.pg-billing .simf{grid-template-columns:1fr}.pg-billing .simf>div+div{border-left:0;border-top:1px solid var(--line)}}
 @container (max-width:760px){.pg-billing .lane{grid-template-columns:1fr auto;gap:6px 12px}.pg-billing .lane .trk{grid-column:1/-1;order:3}.pg-billing .lane .st{grid-column:1/-1;order:4}}
 @container (max-width:640px){
   .pg-billing .tiles{grid-template-columns:1fr}

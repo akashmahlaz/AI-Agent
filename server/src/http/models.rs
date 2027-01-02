@@ -95,14 +95,13 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Js
     for m in relay::shared(&state.db, g.workspace_id, g.account.is_none().then_some(g.user_id)).await.map_err(bad)? {
         mine.push(json!({ "id": format!("{SHARED}{}/{}", m.provider, m.model), "object": "model", "owned_by": "workspace", "display_name": m.model, "description": format!("From {}", m.label), "default": false }));
     }
-    let (limit, used) = (ours::limit(&state.db, g.workspace_id, plan).await.map_err(bad)?, ours::spent(&state.db, g.workspace_id, plan).await.map_err(bad)?);
+    let s = super::credits::standing(&state.db, g.workspace_id).await?;
     let workspace: Option<String> = sqlx::query_scalar("select name from workspaces where id = $1").bind(g.workspace_id).fetch_optional(&state.db).await?;
-    // A trial's use doesn't begin again.
-    let resets: Option<chrono::NaiveDate> = if plan == super::plans::Plan::Trial { None } else { Some(sqlx::query_scalar("select (date_trunc('month', now()) + interval '1 month')::date").fetch_one(&state.db).await?) };
     let locked: Vec<Value> = all.iter().filter(|m| !m.allows(plan)).map(|m| json!({ "name": m.name, "plan": m.min_plan() })).collect();
     let account = json!({
-        "workspace": workspace, "plan": plan.key(), "planName": plan.name(), "resetsOn": resets, "locked": locked,
-        "usedPercent": ours::percent(used, limit).floor(), "usedMicros": used, "limited": ours::allowance().on,
+        "workspace": workspace, "plan": plan.key(), "planName": plan.name(), "resetsOn": s.resets.map(|d| d.date_naive()), "locked": locked,
+        "usedPercent": s.percent().floor(), "usedMicros": s.used + s.pack_used, "limited": ours::allowance().on,
+        "creditsLeft": super::credits::num(s.left()),
     });
     Ok(Json(json!({ "object": "list", "data": mine, "account": account })))
 }

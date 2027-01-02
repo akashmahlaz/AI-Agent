@@ -309,6 +309,8 @@ export function createRun(body: {
   reasoning_level?: string
   /** owner/name: check the repo out for a new coding chat. */
   repo?: string
+  /** More repositories for a new chat, checked out beside `repo`. */
+  also_repos?: string[]
   /** Branch the new chat starts from (the repo's default if absent). */
   branch?: string
   /** New branch for the chat's work, made from `branch` when it publishes. */

@@ -626,19 +626,18 @@ pub async fn weekly_for(state: &AppState, ws: Uuid, name: &str, end: DateTime<Ut
 }
 
 // ---------------------------------------------------------------------------
-// Budget alerts (called by hour metering)
+// Budget alerts (billing calls this)
 // ---------------------------------------------------------------------------
 
 /// Tells the workspace's owners and admins once when a group passes 80% of
-/// its monthly hours, and once more at 100%. Hour metering (policies and
-/// billing) calls this after each
-/// run with the group's hours so far this month; it costs one insert that
+/// its monthly credits, and once more at 100%. Billing calls this after each
+/// run with the group's credits so far this month; it costs one insert that
 /// does nothing when no line was crossed. Returns whether an alert went out.
-pub async fn budget_alert(state: &AppState, ws: Uuid, group: Uuid, used_hours: i64, cap_hours: i64) -> Result<bool> {
-    if cap_hours <= 0 {
+pub async fn budget_alert(state: &AppState, ws: Uuid, group: Uuid, used: i64, cap: i64) -> Result<bool> {
+    if cap <= 0 {
         return Ok(false);
     }
-    let pct = used_hours * 100 / cap_hours;
+    let pct = used * 100 / cap;
     let threshold = if pct >= 100 {
         100
     } else if pct >= 80 {
@@ -667,19 +666,19 @@ pub async fn budget_alert(state: &AppState, ws: Uuid, group: Uuid, used_hours: i
     let Some(g) = g else { return Ok(false) };
     let (gname, wname): (String, String) = (g.get("name"), g.get("ws"));
     let top = sqlx::query(
-        "select c.repo, (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor) / 3600)::float8 as h from runs r join conversations c on c.id = r.conversation_id
-          where c.workspace_id = $1 and c.group_id = $2 and r.started_at >= date_trunc('month', now()) and c.repo is not null group by 1 order by 2 desc limit 1",
+        "select c.repo, sum(p.cost_micros)::int8 as n from provider_requests p join runs r on r.id = p.run_id join conversations c on c.id = r.conversation_id
+          where p.workspace_id = $1 and p.provider = 'lovecode' and c.group_id = $2 and p.created_at >= date_trunc('month', now()) and c.repo is not null group by 1 order by 2 desc limit 1",
     )
     .bind(ws)
     .bind(group)
     .fetch_optional(&state.db)
     .await?;
-    let runs_out = runs_out_on(month, now.day(), used_hours, cap_hours);
+    let runs_out = runs_out_on(month, now.day(), used, cap);
     let mut details: Vec<(&str, String)> = Vec::new();
     if let Some(t) = &top {
         let repo: String = t.get("repo");
-        let h: f64 = t.get::<Option<f64>, _>("h").unwrap_or(0.0);
-        details.push(("Top repository", format!("{} · {} h", repo.rsplit('/').next().unwrap_or(&repo), h.round() as i64)));
+        let n: i64 = t.get::<Option<i64>, _>("n").unwrap_or(0);
+        details.push(("Top repository", format!("{}: {} credits", repo.rsplit('/').next().unwrap_or(&repo), crate::http::credits::whole(n))));
     }
     details.push(("If it reaches 100%", "New tasks wait for an admin".into()));
     let people = sqlx::query(
@@ -699,7 +698,7 @@ pub async fn budget_alert(state: &AppState, ws: Uuid, group: Uuid, used_hours: i
             user,
             &prefs,
             Event::Limit,
-            json!({ "title": format!("{gname} has used {pct}% of its hours"), "body": format!("{used_hours} of {cap_hours} hours for {month_name}."), "url": "/admin/billing", "tag": format!("budget-{group}-{threshold}") }),
+            json!({ "title": format!("{gname} has used {pct}% of its credits"), "body": format!("{used} of {cap} credits for {month_name}."), "url": "/admin/billing", "tag": format!("budget-{group}-{threshold}") }),
         )
         .await;
         if !prefs.wants(Event::Limit, Channel::Email) {
@@ -713,8 +712,8 @@ pub async fn budget_alert(state: &AppState, ws: Uuid, group: Uuid, used_hours: i
             workspace: &wname,
             group: &gname,
             month: &month_name,
-            used: used_hours,
-            cap: cap_hours,
+            used,
+            cap,
             runs_out: runs_out.as_deref(),
             details: &details,
             billing_link: &format!("{web}/admin/billing"),

@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpStream, UnixListener, UnixStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::{TcpStream, UnixListener};
 use tokio::sync::mpsc;
 
 /// The hidden first argument that starts the relay instead of the server.
@@ -65,11 +65,47 @@ impl Proxy {
                 let (list, t, refusals) = (list.clone(), t.clone(), refusals.clone());
                 tokio::spawn(async move {
                     let _place = place;
-                    let _ = serve(conn, &list, &t, &refusals).await;
+                    let _ = serve(conn, &list, None, &t, &refusals).await;
                 });
             }
         });
         Ok(Proxy { socket, traffic, task })
+    }
+
+    /// The way out of a task's browser (agent/browser.rs): the hosts on the
+    /// list, and the task's own app as `http://localhost`. Where there is no
+    /// relay it listens on a port of this computer, which comes back.
+    pub fn for_browser(socket: PathBuf, allowlist: Vec<String>, task: uuid::Uuid) -> std::io::Result<(Proxy, Option<u16>)> {
+        let traffic = Arc::new(Mutex::new(Traffic::default()));
+        let (list, t) = (Arc::new(allowlist), traffic.clone());
+        let (refusals, _) = mpsc::unbounded_channel();
+        let room = Arc::new(tokio::sync::Semaphore::new(MOST));
+        macro_rules! listen {
+            ($listener:expr) => {
+                tokio::spawn(async move {
+                    while let Ok((conn, _)) = $listener.accept().await {
+                        let Ok(place) = room.clone().acquire_owned().await else { break };
+                        let (list, t, refusals) = (list.clone(), t.clone(), refusals.clone());
+                        tokio::spawn(async move {
+                            let _place = place;
+                            let _ = serve(conn, &list, Some(task), &t, &refusals).await;
+                        });
+                    }
+                })
+            };
+        }
+        let (task, port) = if cfg!(target_os = "macos") {
+            let l = std::net::TcpListener::bind("127.0.0.1:0")?;
+            l.set_nonblocking(true)?;
+            let port = l.local_addr()?.port();
+            let l = tokio::net::TcpListener::from_std(l)?;
+            (listen!(l), Some(port))
+        } else {
+            let _ = std::fs::remove_file(&socket);
+            let l = UnixListener::bind(&socket)?;
+            (listen!(l), None)
+        };
+        Ok((Proxy { socket, traffic, task }, port))
     }
 
     pub fn traffic(&self) -> Traffic {
@@ -105,7 +141,7 @@ fn note(t: &Mutex<Traffic>, host: &str, ok: bool, refusals: &mpsc::UnboundedSend
 }
 
 /// Reads the request head; answers one CONNECT.
-async fn serve(mut conn: UnixStream, list: &[String], t: &Mutex<Traffic>, refusals: &mpsc::UnboundedSender<String>) -> std::io::Result<()> {
+async fn serve(mut conn: impl AsyncRead + AsyncWrite + Unpin, list: &[String], app: Option<uuid::Uuid>, t: &Mutex<Traffic>, refusals: &mpsc::UnboundedSender<String>) -> std::io::Result<()> {
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 1024];
     let head_end = loop {
@@ -132,6 +168,22 @@ async fn serve(mut conn: UnixStream, list: &[String], t: &Mutex<Traffic>, refusa
         (None, Some((h, p))) if method == "CONNECT" => (h.trim_matches(['[', ']']).to_ascii_lowercase(), p.parse::<u16>().unwrap_or(0)),
         _ => (String::new(), 0),
     };
+    // The agent's browser: `localhost` is the app its task runs.
+    if let (Some(task), "localhost" | "127.0.0.1") = (app, host.as_str()) {
+        let door = match crate::agent::preview::of(task).filter(|_| port == 80) {
+            Some(p) => p.connect().await.ok(),
+            None => None,
+        };
+        let Some(mut up) = door else {
+            return conn.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        };
+        match &plain {
+            Some(u) => up.write_all(onward(&head, u).as_bytes()).await?,
+            None => conn.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?,
+        }
+        up.write_all(&buf[head_end..]).await?;
+        return tokio::io::copy_bidirectional(&mut conn, &mut up).await.map(|_| ());
+    }
     // Mail straight from here would only ever be spam.
     let port_ok = if any { !matches!(port, 0 | 25) } else { port == 443 && plain.is_none() };
     if host.is_empty() || !port_ok || !allowed(list, &host) {
@@ -306,6 +358,7 @@ pub fn socket_path(dir: &Path, id: uuid::Uuid) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::net::UnixStream;
 
     /// The preview's way in: connections to the server's socket reach the
     /// app's port through the relay.

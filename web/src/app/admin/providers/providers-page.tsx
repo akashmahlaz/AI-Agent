@@ -41,7 +41,7 @@ export type Mode = (typeof STATES)[number][0]
 const calm = () => [logLine('Now', '23 tasks running on company keys. All four providers are answering.')]
 const LOGS: Record<Exclude<Mode, 'loading'>, () => LogLine[]> = {
   filled: calm,
-  empty: () => [logLine('Now', 'No company keys yet. Tasks run on the hours included in your Team plan.')],
+  empty: () => [logLine('Now', 'No company keys yet. Tasks run on our models, with the Team plan’s credits.')],
   error: () => [
     logLine('13:48:02.114', 'Anthropic · production returned 429: credit balance too low.', 'r'),
     logLine('13:48:03.920', 'Handed over 15 to OpenAI · shared, 3 to Google · data team, 1 to your company endpoint.'),
@@ -143,7 +143,7 @@ export function ProvidersPage() {
     setWho(d.keys[0]?.id ?? '')
     place(placeAll(d.keys, d.failed))
     const n = live.tasks.filter((t) => t.key).length
-    setLog([logLine('Now', d.keys.length ? `${n} tasks running on company keys. ${d.failed.length ? `${d.failed.length} of ${d.keys.length} providers aren’t answering.` : `All ${d.keys.length === 1 ? 'of them' : d.keys.length + ' providers'} are answering.`}` : 'No company keys yet. Tasks run on the hours included in your Team plan.')])
+    setLog([logLine('Now', d.keys.length ? `${n} tasks running on company keys. ${d.failed.length ? `${d.failed.length} of ${d.keys.length} providers aren’t answering.` : `All ${d.keys.length === 1 ? 'of them' : d.keys.length + ' providers'} are answering.`}` : 'No company keys yet. Tasks run on our models, with the Team plan’s credits.')])
     setNote(true)
     loaded.current = true
     return () => applySample()
@@ -341,13 +341,13 @@ export function ProvidersPage() {
   const tiles: [string, string, string][] = live
     ? [
         ['Spent this month', keys.length ? money(sp) : '$0', keys.length ? (bud ? `of ${money(bud)} in budgets · ${Math.round((sp / bud) * 100)}%` : 'No budgets set') : 'No company keys yet'],
-        ['Requests this month', fmt(live.tiles.requests), keys.length ? `${new Date().toLocaleDateString('en-US', { month: 'short' })} 1 to today` : 'Tasks use included hours'],
+        ['Requests this month', fmt(live.tiles.requests), keys.length ? `${new Date().toLocaleDateString('en-US', { month: 'short' })} 1 to today` : 'Tasks use the plan’s credits'],
         ['Hand-overs this month', String(live.tiles.handovers), keys.length ? (live.tiles.longestPauseMs ? `Longest pause ${(live.tiles.longestPauseMs / 1000).toFixed(1)} s · none restarted` : 'None restarted') : 'Nothing to hand over yet'],
         ['Running on company keys', String(running), keys.length ? `${pinnedN} pinned to your endpoint` : ''],
       ]
     : [
     ['Spent this month', keys.length ? money(sp) : '$0', keys.length ? `of ${money(bud)} in budgets · ${Math.round((sp / bud) * 100)}%` : 'No company keys yet'],
-    ['Requests this month', fmt(req), keys.length ? 'Dec 1 to today' : 'Tasks use included hours'],
+    ['Requests this month', fmt(req), keys.length ? 'Dec 1 to today' : 'Tasks use the plan’s credits'],
     ['Hand-overs this month', keys.length ? (mode === 'error' ? '4' : '3') : '0', keys.length ? 'Longest pause 2.1 s · none restarted' : 'Nothing to hand over yet'],
     ['Running on company keys', keys.length ? '23' : '0', keys.length ? '4 pinned to your endpoint' : ''],
       ]
@@ -537,7 +537,7 @@ export function ProvidersPage() {
                 }}
               >
                 <option>Pause tasks and tell whoever started them</option>
-                <option>Use the hours included in the Team plan</option>
+                <option>{ALL_FAIL.hours}</option>
               </select>
             </div>
           </div>

@@ -1,3 +1,4 @@
+pub mod also;
 pub mod anthropic;
 pub mod catalog;
 pub mod checks;
@@ -21,6 +22,7 @@ pub mod net_guard;
 pub mod openai;
 pub mod ours;
 pub mod tiers;
+pub mod browser;
 pub mod preview;
 pub mod prompt;
 pub mod publish;

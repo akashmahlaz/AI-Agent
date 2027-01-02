@@ -1,8 +1,11 @@
 //! Which shelf of the model list a model stands on: the strongest, the ones
 //! for most work, or the quick and cheap ones. An admin's word counts first
-//! (`platform_models.tier`); else the model's own price, its measured speed
-//! and its place in its maker's line say it. Every shelf comes with the
+//! (`platform_models.tier`); else the model's own price and its place in its
+//! maker's line say it, never its speed: that changes by the hour, and the
+//! model people start on would change with it. Every shelf comes with the
 //! reason it was chosen, so an admin can see why a model stands there.
+
+use std::collections::HashMap;
 
 use super::ours::Offer;
 
@@ -20,8 +23,6 @@ const STRONG: [&str; 8] = ["opus", "fable", "mythos", "ultra", "max", "heavy", "
 /// one of the dear ones, and up to here one of the cheap ones.
 const DEAR: i64 = 14_000_000;
 const CHEAP: i64 = 1_500_000;
-/// Measured first word at or under this many milliseconds is fast.
-const FAST_MS: i64 = 2_000;
 
 fn words(id: &str) -> Vec<String> {
     let id = id.rsplit('/').next().unwrap_or(id).to_lowercase();
@@ -76,15 +77,40 @@ fn read(id: &str) -> Read {
 /// anybody searches: the newest of each line of a family people know, once,
 /// and everything an admin put on a shelf.
 pub fn shelves(all: &[Offer]) -> Vec<(&'static str, &'static str, bool)> {
-    let read: Vec<Read> = all.iter().map(|o| read(&o.ways[0].model)).collect();
+    let items: Vec<Item> = all
+        .iter()
+        .map(|o| Item {
+            model: &o.ways[0].model,
+            said: o.ways.iter().find_map(|w| [FRONTIER, BEST, FAST].into_iter().find(|t| w.tier.as_deref() == Some(*t))),
+            out: o.ways.iter().filter(|w| w.priced).map(|w| w.price_out).min(),
+        })
+        .collect();
+    stand(&items)
+}
+
+/// What a shelf is chosen by: the model's name, an admin's word, and the
+/// price of a million tokens out.
+pub struct Item<'a> {
+    pub model: &'a str,
+    pub said: Option<&'static str>,
+    pub out: Option<i64>,
+}
+
+/// [`shelves`], for any list of models.
+pub fn stand(all: &[Item]) -> Vec<(&'static str, &'static str, bool)> {
+    let read: Vec<Read> = all.iter().map(|o| read(o.model)).collect();
+    // A model is only ever held against its own family.
+    let mut families: HashMap<&str, Vec<&Read>> = HashMap::new();
+    for r in read.iter().filter(|r| !r.family.is_empty()) {
+        families.entry(r.family).or_default().push(r);
+    }
     read.iter()
         .zip(all)
         .map(|(r, o)| {
-            let kin = || read.iter().filter(|x| !r.family.is_empty() && x.family == r.family);
-            let current = kin().next().is_some() && kin().all(|x| x.version.0 <= r.version.0);
-            let said = o.ways.iter().find_map(|w| [FRONTIER, BEST, FAST].into_iter().find(|t| w.tier.as_deref() == Some(*t)));
+            let kin = || families.get(r.family).into_iter().flatten().copied();
+            let current = !r.family.is_empty() && kin().all(|x| x.version.0 <= r.version.0);
+            let (said, out) = (o.said, o.out);
             let has = |list: &[&str]| r.words.iter().any(|w| list.contains(&w.as_str()));
-            let out = o.ways.iter().filter(|w| w.priced).map(|w| w.price_out).min();
             let cheap = out.is_some_and(|p| p <= CHEAP);
             let dear = out.is_some_and(|p| p >= DEAR);
             let little = has(&SMALL);
@@ -97,15 +123,12 @@ pub fn shelves(all: &[Offer]) -> Vec<(&'static str, &'static str, bool)> {
             let small = |x: &Read| x.words.iter().any(|w| SMALL.contains(&w.as_str()));
             let alone = !kin().any(|x| !x.copy && x.version == r.version && x.line != r.line && !small(x));
             let head = current && newest() && top && (!little || alone);
-            // Its ways' measured speed: the quickest first word decides.
-            let quickest = o.ways.iter().filter_map(|w| super::ours::speed(w.id).map(|s| s.first_ms)).min();
-            let measured = quickest.is_some_and(|ms| ms <= FAST_MS);
             let (tier, why) = match said {
                 Some(t) => (t, "set by you"),
                 None if has(&STRONG) && current => (FRONTIER, "the strongest of its line"),
                 None if dear && current => (FRONTIER, "its price"),
                 None if head => (BEST, "its maker's current line"),
-                None if little || cheap || measured => (FAST, if measured { "measured fast" } else { "cheap and quick" }),
+                None if little || cheap => (FAST, "cheap and quick"),
                 None => (BEST, "a steady workhorse"),
             };
             // `sol pro` is `sol` that thinks longer, where there is a `sol`.
@@ -147,7 +170,7 @@ mod tests {
             offer("deepseek/deepseek-v4.1-flash", 1, None),
             offer("deepseek/deepseek-v3.2-flash", 1, None),
         ];
-        let got: Vec<(&str, bool)> = shelves(&all).into_iter().map(|(t, why, known)| (t, known)).collect();
+        let got: Vec<(&str, bool)> = shelves(&all).into_iter().map(|(t, _, known)| (t, known)).collect();
         assert_eq!(got, [(FRONTIER, true), (BEST, true), (FAST, true), (BEST, false), (FAST, true), (FRONTIER, true), (FAST, false), (FRONTIER, true), (FRONTIER, true), (FRONTIER, false), (FRONTIER, false), (FRONTIER, true), (FRONTIER, false), (BEST, true), (FAST, false)]);
         let says: Vec<&str> = shelves(&all).into_iter().map(|(_, why, _)| why).collect();
         assert_eq!(says[13], "its maker's current line");

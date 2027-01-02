@@ -49,6 +49,8 @@ export interface Message {
 }
 
 export interface ConversationDetail extends Conversation {
+  /** The repositories beside `repo`. Missing from an older server. */
+  alsoRepos?: string[]
   messages: Message[]
 }
 
@@ -94,6 +96,8 @@ export interface OurModel {
     /** What its last requests here took: to the first word, and tokens a second after it. */
     firstMs?: number | null
     perSecond?: number | null
+    /** The provider names no price; this is what others usually ask. */
+    about?: boolean
   }[]
 }
 
@@ -105,6 +109,8 @@ export interface ProvidersResponse {
   lovecode?: { models: OurModel[]; defaultModel: string | null; usedPercent?: number; usedMicros?: number; limited?: boolean }
   /** Models the workspace's admin connected for everyone in it. */
   workspace?: { id: string; from: string }[]
+  /** What is known of the models of a person's own keys and their workspace's, by "provider/model". */
+  modelTiers?: Record<string, Omit<NonNullable<OurModel['providers']>[number], 'id'> & { tier: 'frontier' | 'best' | 'fast'; why: string; known?: boolean; name?: string | null }>
   defaultModel: string
 }
 
@@ -174,10 +180,22 @@ export const githubBranchesQuery = (repo: string) => ({
   staleTime: 60_000,
 })
 
+/** A person or an organization on GitHub where the app is installed. */
+export interface GithubAccount {
+  installationId: number
+  login: string
+  organization: boolean
+  avatar: string | null
+  selection: 'all' | 'selected' | null
+  /** GitHub's page for what the app may reach there. */
+  manageUrl: string | null
+  /** Why it doesn't work now. */
+  problem: string | null
+}
 export const githubQuery = {
   queryKey: ['github-status'] as const,
   queryFn: () =>
-    api<{ connected: boolean; login?: string | null; app?: boolean; manageUrl?: string | null }>('/integrations/github/status'),
+    api<{ connected: boolean; login?: string | null; app?: boolean; manageUrl?: string | null; accounts?: GithubAccount[] }>('/integrations/github/status'),
 }
 
 export const personaQuery = {

@@ -90,9 +90,9 @@ fn github_request(ctx: &AgentContext, tool: &str, input: &Value) -> (&'static st
     };
     let on = repo.as_deref().map(|r| format!(" in {r}")).unwrap_or_default();
     match tool {
-        "publish_changes" if input["to_base"] == true => ("push", "out", "Push straight to the branch the work started from".into(), ctx.repo.clone()),
-        "publish_changes" if input["push"] == true => ("push", "out", format!("Push to {}", ctx.work_branch.as_deref().unwrap_or("the branch the task works on")), ctx.repo.clone()),
-        "publish_changes" => ("push", "out", "Commit the work in the task's workspace".into(), ctx.repo.clone()),
+        "publish_changes" if input["to_base"] == true => ("push", "out", "Push straight to the branch the work started from".into(), repo),
+        "publish_changes" if input["push"] == true => ("push", "out", format!("Push to {}", ctx.work_branch.as_deref().unwrap_or("the branch the task works on")), repo),
+        "publish_changes" => ("push", "out", "Commit the work in the task's workspace".into(), repo),
         "github_create_repo" => ("create_repo", "out", "Create a repository".into(), None),
         "github_list_runners" => ("ci", "in", format!("Read the self-hosted runners{on}"), repo),
         "github_list_workflow_runs" | "github_get_workflow_failures" => ("ci", "in", format!("Read GitHub Actions runs{on}"), repo),

@@ -146,6 +146,11 @@ export function outputText(result: unknown): string {
     const picked = [...SHELL_KEYS, 'text', 'message'].map((k) => (typeof r[k] === 'string' ? (r[k] as string) : '')).filter(Boolean)
     if (picked.length) return picked.join('\n')
     if (typeof r.contents === 'string') return r.contents
+    // A page in the agent's browser: what went wrong, then what it showed.
+    if (typeof r.page === 'string' && typeof r.url === 'string') {
+      const list = (k: string, name: string) => (Array.isArray(r[k]) && r[k].length ? `${name}:\n${r[k].map((l) => `- ${String(l)}`).join('\n')}\n\n` : '')
+      return `${r.url}\n\n${typeof r.stopped === 'string' ? r.stopped + '\n\n' : ''}${list('did', 'Done')}${list('notes', 'Also')}${list('problems', 'Problems')}${list('console', 'Console')}${list('failed', 'Failed requests')}${r.page}`
+    }
   }
   return JSON.stringify(result, null, 2)
 }

@@ -145,12 +145,12 @@ export const ITEMS: Item[] = [
     pri: 0, open: { label: 'Open providers', to: '/integrations' },
   },
   {
-    id: 'budget', kind: 'alert', lead: { tone: 'budget', cls: 'sys warn' }, who: 'Budget', task: 'Mobile group', repo: '82% of monthly hours', when: '1d',
-    text: 'Mobile has used 1,640 of its 2,000 hours with 9 days left. At this pace it runs out on December 28, three days before the reset.',
-    ctx: [{ meter: { used: 82, pace: 71, left: '1,640 used · even pace would be 1,420 today', right: 'Resets January 1' } }],
+    id: 'budget', kind: 'alert', lead: { tone: 'budget', cls: 'sys warn' }, who: 'Budget', task: 'Mobile group', repo: '82% of its credits', when: '1d',
+    text: 'Mobile has used 16,400 of its 20,000 credits with 9 days left. At this pace it runs out on December 28, three days before the reset.',
+    ctx: [{ meter: { used: 82, pace: 71, left: '16,400 used · even pace would be 14,200 today', right: 'Resets January 1' } }],
     acts: [
-      { label: 'Raise to 2,400 hours', say: 'Mobile’s budget is now 2,400 hours. About $100 more this month' },
-      { label: 'Keep 2,000', say: 'Kept at 2,000 hours. You’ll hear again at 100%' },
+      { label: 'Raise to 24,000', say: 'Mobile’s budget is now 24,000 credits' },
+      { label: 'Keep 20,000', say: 'Kept at 20,000 credits. You’ll hear again at 100%' },
     ],
     open: { label: 'Open billing', to: '/admin/billing' },
   },

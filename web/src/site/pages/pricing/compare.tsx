@@ -1,8 +1,10 @@
 import { useState } from 'react'
+import { PLANS } from '@/lib/plans'
 import { type Cell, COMPARE, type PlanCol } from './pricing.data'
 
 const COLS: readonly [PlanCol, string][] = [
   ['free', 'c-free'],
+  ['starter', 'c-starter'],
   ['pro', 'c-pro hl'],
   ['team', 'c-team'],
   ['ent', 'c-ent'],
@@ -27,6 +29,7 @@ function Value({ v }: { v: Cell }) {
 /** Every plan side by side. On narrow screens, tabs show one plan at a time. */
 export function Compare({ yearly }: { yearly: boolean }) {
   const [show, setShow] = useState<PlanCol>('pro')
+  const price = (p: { m: number; y: number }, each = ' a month') => (yearly ? `$${p.y}${each}, yearly` : `$${p.m}${each}`)
   return (
     <section className="sec wrap" id="compare">
       <div className="sec-head reveal">
@@ -38,6 +41,7 @@ export function Compare({ yearly }: { yearly: boolean }) {
           {(
             [
               ['free', 'Free'],
+              ['starter', 'Starter'],
               ['pro', 'Pro'],
               ['team', 'Team'],
               ['ent', 'Enterprise'],
@@ -59,11 +63,14 @@ export function Compare({ yearly }: { yearly: boolean }) {
               <th scope="col" className="c-free">
                 Free<small>$0</small>
               </th>
+              <th scope="col" className="c-starter">
+                Starter<small>{price(PLANS.starter)}</small>
+              </th>
               <th scope="col" className="c-pro hl">
-                Pro<small>{yearly ? '$20 a month, yearly' : '$24 a month'}</small>
+                Pro<small>{price(PLANS.pro)}</small>
               </th>
               <th scope="col" className="c-team">
-                Team<small>{yearly ? '$32 per member, yearly' : '$40 per member'}</small>
+                Team<small>{price(PLANS.team, ' per member')}</small>
               </th>
               <th scope="col" className="c-ent">
                 Enterprise<small>Custom</small>

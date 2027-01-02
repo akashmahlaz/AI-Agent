@@ -25,6 +25,8 @@ const CAPACITY: usize = 128;
 /// Who may see an event.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Scope {
+    /// Everyone who watches: it says that something changed, not what.
+    Everyone,
     User(Uuid),
     Task { repo: Option<String>, people: [Option<Uuid>; 2] },
     /// A shared thread's event: whoever may open the task, and the people
@@ -86,6 +88,14 @@ pub fn publish_scoped(workspace_id: Uuid, kind: &str, data: Value, scope: Scope)
     }
 }
 
+/// Sends `{type}` to everyone watching any workspace on this server.
+pub fn publish_everywhere(kind: &str) {
+    let all: Vec<Uuid> = HUB.iter().map(|e| *e.key()).collect();
+    for tx in all.into_iter().filter_map(sender) {
+        send(&tx, kind, Value::Null, Scope::Everyone);
+    }
+}
+
 /// Whether anyone watches the workspace now (to skip building a scope).
 pub fn watching(workspace_id: Uuid) -> bool {
     sender(workspace_id).is_some()
@@ -111,6 +121,7 @@ pub struct Viewer {
 impl Viewer {
     pub fn sees(&self, scope: &Scope) -> bool {
         match scope {
+            Scope::Everyone => true,
             Scope::User(u) => *u == self.user,
             Scope::Task { repo, people } => {
                 self.all || people.contains(&Some(self.user)) || repo.as_ref().is_some_and(|r| self.repos.iter().any(|x| x == r))

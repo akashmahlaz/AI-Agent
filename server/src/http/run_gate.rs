@@ -1,7 +1,7 @@
 //! The gate a new run passes before it starts: the workspace's policies
 //! (who may start, the repository, the provider, whose key pays, the push
 //! branch, tasks at once), the company relay (which key it thinks with),
-//! the group's hours budget, and the line of runs waiting for a free slot.
+//! the group's budget, and the line of runs waiting for a free slot.
 //!
 //! A run that has to wait is stored with its request and `wait_reason`;
 //! the dispatcher below starts it the moment the gate lets it through
@@ -64,7 +64,7 @@ pub async fn prepare(
 ) -> AppResult<Prepared> {
     if m.kind != Kind::Team {
         let (api_key, base_url, custom_endpoint) = access.ok_or_else(|| AppError::ServiceUnavailable(format!("no API key for provider '{provider}'")))?;
-        // The plan's tasks at once and hours, then planned maintenance.
+        // The plan's tasks at once, then planned maintenance.
         let wait = match super::plans::gate(state, m.workspace_id, ahead_of).await? {
             Some(why) => Some(why),
             None => maintenance_wait(),
@@ -124,11 +124,11 @@ pub async fn prepare(
     if wait.is_none() {
         wait = super::runners::placement_wait(state, ws, repo).await?;
     }
-    // The plan's tasks at once and hours.
+    // The plan's tasks at once.
     if wait.is_none() {
         wait = super::plans::gate(state, ws, ahead_of).await?;
     }
-    // The group's hours budget, once the policies let it through.
+    // The group's budget, once the policies let it through.
     if wait.is_none() {
         if let Some(why) = super::billing::budget_gate(state, ws, rules.group.or(group), m.user_id, conversation).await? {
             wait = Some(why);
@@ -171,7 +171,7 @@ pub fn slot_freed() {
     WAKE.notify_one();
 }
 
-/// A run ended: look at the line, and check its group's hours against the
+/// A run ended: look at the line, and check its group's credits against the
 /// budget (the alert goes out once per group, month and threshold).
 pub fn run_ended(metered: Option<(Uuid, Uuid)>) {
     if let Some(m) = metered {

@@ -1,13 +1,14 @@
 // Budgets by group, the page's special moment: run the rest of December
 // forward (play, or drag the day) at a chosen pace and watch who reaches
-// their budget and what happens to their next task. Approve more hours for a
+// their budget and what happens to their next task. Approve more credits for a
 // waiting group, or edit a group's budget, alerts and rule.
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react'
-import { fmt, money, type GroupId } from '@/app/org/data'
+import type { GroupId } from '@/app/org/data'
+import { credits } from '@/lib/usage'
 import { route } from '@/app/org/routes'
 import { cx, reducedMotion } from '@/app/ui-kit/cx'
-import { DAYS, EXTRA, G2, GRANTED, MON, nextFirst, POOLH, PRICE, RULE, SEATS, TODAY, dayShort, sim, type BGroup, type Budget, type Budgets, type Rule } from './billing.data'
+import { DAYS, G2, GRANTED, MON, PLAN, RESET, RULE, TODAY, nextFirst, dayShort, sim, type BGroup, type Budget, type Budgets, type Rule } from './billing.data'
 import { BudgetDialog } from './budget-dialog'
 import { Skel, Svg, type Toast } from './bits'
 
@@ -17,6 +18,9 @@ const PACES: [number, string][] = [
   [2.4, 'Launch rush'],
 ]
 const paceWords = (p: number) => (p === 1 ? 'today’s pace' : p === 1.6 ? 'a busy week’s pace' : 'launch-rush pace')
+
+/** What one press of Approve adds. */
+const MORE = 500
 
 const PLAY = (
   <Svg size={12} fill>
@@ -33,26 +37,21 @@ const PAUSE = (
 export function Budgets({
   B,
   setB,
-  capUsd,
   mode,
   toast,
   live,
 }: {
   B: Budgets
   setB: (b: Budgets) => void
-  capUsd: number
-  /** The live workspace: saving a budget and approving hours reach the server. */
-  live?: { save: (id: GroupId, b: Budget) => Promise<void>; grant: (id: GroupId, hours: number) => Promise<void> }
+  /** The live workspace: saving a budget and approving credits reach the server. */
+  live?: { save: (id: GroupId, b: Budget) => Promise<void>; grant: (id: GroupId, credits: number) => Promise<void> }
   /** filled, loading (skeleton lanes) or empty (no groups yet). */
   mode: 'filled' | 'loading' | 'empty'
   toast: Toast
 }) {
-  // A real workspace's seats are paid at PayPal; its invoices hold extra hours only.
-  const seatBill = live ? 0 : SEATS * PRICE
   // The run: kept in a ref and redrawn on demand, as the month plays per frame.
-  const m = useRef({ day: TODAY, pace: 1, approved: {} as Partial<Record<GroupId, number>>, playing: false, lastHits: new Set<GroupId>(), B, capUsd })
+  const m = useRef({ day: TODAY, pace: 1, approved: {} as Partial<Record<GroupId, number>>, playing: false, lastHits: new Set<GroupId>(), B })
   m.current.B = B
-  m.current.capUsd = capUsd
   const [, redraw] = useReducer((x: number) => x + 1, 0)
   const [story, setStoryState] = useState<{ node: ReactNode; n: number }>({ node: `It’s ${MON[1]} ${TODAY}. Press play to run the rest of the month at today’s pace.`, n: 0 })
   const setStory = useCallback((node: ReactNode) => setStoryState((s) => ({ node, n: s.n + 1 })), [])
@@ -67,7 +66,7 @@ export function Budgets({
   const update = useCallback(
     (say?: false) => {
       const c = m.current
-      const S = sim(c.day, c.B, c.approved, c.pace, c.capUsd)
+      const S = sim(c.day, c.B, c.approved, c.pace)
       for (const g of G2) {
         const r = S.out[g.id]
         const reached = r.hit !== null && c.day >= r.hit
@@ -80,15 +79,15 @@ export function Budgets({
           setStory(
             rule === 'ask' ? (
               <>
-                <b>{d}:</b> {g.n} reaches {fmt(r.b)} hours. {lead}’s next task waits in the admins’ inbox for a yes. Running tasks finish.
+                <b>{d}:</b> {g.n} reaches {credits(r.b)} credits. {lead}’s next task waits in the admins’ inbox for a yes. Running tasks finish.
               </>
             ) : rule === 'pause' ? (
               <>
-                <b>{d}:</b> {g.n} reaches {fmt(r.b)} hours. New tasks pause until {nextFirst('long')}, and {lead} gets an email saying why.
+                <b>{d}:</b> {g.n} reaches {credits(r.b)} credits. New tasks pause until {nextFirst('long')}, and {lead} gets an email saying why.
               </>
             ) : (
               <>
-                <b>{d}:</b> {g.n} passes {fmt(r.b)} hours and keeps going on hours other groups haven’t used. Nothing extra is billed while the pool lasts.
+                <b>{d}:</b> {g.n} passes {credits(r.b)} credits and keeps going on what the other groups haven’t used.
               </>
             ),
           )
@@ -99,30 +98,21 @@ export function Budgets({
       if (c.day >= DAYS && say !== false && !c.playing) {
         const hits = G2.filter((g) => S.out[g.id].hit !== null && S.out[g.id].hit! <= DAYS)
         setStory(
-          hits.length ? (
-            <>
-              By {MON[1]} {DAYS}, <b>{hits.map((g) => g.n).join(', ')}</b> {hits.length > 1 ? 'reach their budgets' : 'reaches its budget'}. The invoice{' '}
-              {S.extra > 0 ? (
-                <>
-                  grows by <b>{money(S.extra * EXTRA)}</b>
-                </>
-              ) : (
-                <>
-                  stays at <b>{money(seatBill)}</b>, because the pool still has room
-                </>
-              )}
-              .
-            </>
-          ) : (
-            <>
-              Every group stays under budget. The invoice stays at <b>{money(seatBill)}</b>.
-            </>
-          ),
+          <>
+            {hits.length ? (
+              <>
+                By {MON[1]} {DAYS}, <b>{hits.map((g) => g.n).join(', ')}</b> {hits.length > 1 ? 'reach their budgets' : 'reaches its budget'}.
+              </>
+            ) : (
+              'Every group stays under budget.'
+            )}{' '}
+            {S.short ? 'The credits run out before then: add some so tasks don’t wait.' : 'The credits last.'}
+          </>,
         )
       }
       redraw()
     },
-    [flashLane, setStory, seatBill],
+    [flashLane, setStory],
   )
 
   // ---------- play ----------
@@ -176,18 +166,14 @@ export function Budgets({
     else if (mode === 'empty') setStory('Budgets appear here once your workspace has groups.')
     else setStory(`It’s ${MON[1]} ${TODAY}. Press play to run the rest of the month at today’s pace.`)
   }, [mode, stop, update])
-  // A new cap or budget redraws the run without telling a story.
+  // A new budget redraws the run without telling a story.
   useEffect(() => {
     if (mode === 'filled') update(false)
-  }, [B, capUsd, mode, update])
+  }, [B, mode, update])
 
   const c = m.current
-  const S = sim(c.day, B, c.approved, c.pace, capUsd)
+  const S = sim(c.day, B, c.approved, c.pace)
   const empty = mode === 'empty'
-  const used = S.total
-  const left = POOLH - Math.min(used, POOLH)
-  const inv = seatBill + S.extra * EXTRA
-
   const save = async (id: GroupId, b: Budget) => {
     if (live) {
       try {
@@ -204,7 +190,7 @@ export function Budgets({
     const g = G2.find((x) => x.id === id)!
     toast(
       <>
-        {g.n}: {fmt(b.budget)} hours a month, then {RULE[b.rule].toLowerCase()}.{' '}
+        {g.n}: {credits(b.budget)} credits a month, then {RULE[b.rule].toLowerCase()}.{' '}
         <Link to={route('/admin/audit')} search={{ type: 'ws' } as never}>
           Logged in the audit log
         </Link>
@@ -218,7 +204,7 @@ export function Budgets({
       <div className="simh">
         <div className="tx">
           <h3 id="bil-simT">Budgets by group</h3>
-          <p>Each group gets a slice of the pooled hours. Run the month forward to see who reaches their budget, and what happens to their next task when they do.</p>
+          <p>Each group gets a slice of the credits. Run the month forward to see who reaches their budget, and what happens to their next task when they do.</p>
         </div>
         <div className="runner">
           <div className="scrub">
@@ -296,7 +282,7 @@ export function Budgets({
               <i style={{ width: 140 }} />
             </div>
             <b>No groups to budget yet</b>
-            <small>Once you add groups on Members, give each one a slice of the pooled hours and decide what happens when it runs out: ask an admin, keep going, or pause.</small>
+            <small>Once you add groups on Members, give each one a slice of the credits and decide what happens when it runs out: ask an admin, keep going, or pause.</small>
             <Link className="btn sm" to={route('/admin/members')}>
               Add groups
             </Link>
@@ -312,23 +298,23 @@ export function Budgets({
               flash={!!flash[g.id]}
               onEdit={() => setEditing(g.id)}
               onApprove={async () => {
-                // On the live workspace, a group already at its budget today gets the hours for real.
+                // On the live workspace, a group already at its budget today gets the credits for real.
                 const now = S.out[g.id]
                 if (live && now.hit !== null && now.hit <= TODAY) {
                   try {
-                    await live.grant(g.id, 300)
-                    GRANTED[g.id] = (GRANTED[g.id] || 0) + 300
+                    await live.grant(g.id, MORE)
+                    GRANTED[g.id] = (GRANTED[g.id] || 0) + MORE
                   } catch (e) {
-                    toast(e instanceof Error ? e.message : 'The hours weren’t approved. Try again.')
+                    toast(e instanceof Error ? e.message : 'The credits weren’t approved. Try again.')
                     return
                   }
                 }
-                c.approved[g.id] = (c.approved[g.id] || 0) + 300
+                c.approved[g.id] = (c.approved[g.id] || 0) + MORE
                 c.lastHits.delete(g.id)
                 update(false)
                 setStory(
                   <>
-                    You approved 300 more hours for <b>{g.n}</b> this month. Their waiting task starts now.
+                    You approved {MORE} more credits for <b>{g.n}</b> this month. Their waiting task starts now.
                   </>,
                 )
               }}
@@ -336,23 +322,27 @@ export function Budgets({
           ))
         )}
       </div>
-      <div className="simf">
-        <div>
-          <small>Workspace pool</small>
-          <b>{empty ? '6 of 250 h' : `${fmt(Math.round(Math.min(used, POOLH)))} of ${fmt(POOLH)} h`}</b>
-          <span>{empty ? '244 hours left' : left > 0 ? `${fmt(Math.round(left))} hours left to share` : 'The pool is used up'}</span>
+      {mode === 'filled' && (
+        <div className="simf">
+          <div>
+            <small>
+              Credits left on {MON[0]} {Math.floor(c.day)}
+            </small>
+            <b className={cx(S.short && 'up')}>{credits(Math.round(S.left))}</b>
+            <span>{S.short ? 'Tasks wait for credits, and go on when some come' : 'Shared by every group'}</span>
+          </div>
+          <div>
+            <small>New credits</small>
+            <b>{credits(PLAN)}</b>
+            <span>{RESET <= DAYS ? `They come on ${MON[0]} ${RESET}` : 'They come next month, with the plan'}</span>
+          </div>
+          <div>
+            <small>Budgets</small>
+            <b>{credits(G2.reduce((a, g) => a + B[g.id].budget, 0))}</b>
+            <span>All groups together, each calendar month</span>
+          </div>
         </div>
-        <div>
-          <small>Extra hours</small>
-          <b className={cx(!empty && S.extra > 0 && 'up')}>{empty ? '0 h · $0' : `${fmt(Math.round(S.extra))} h · ${money(S.extra * EXTRA)}`}</b>
-          <span>{!empty && S.capped ? `Cap of ${money(capUsd)} reached. New tasks wait until ${nextFirst()}.` : !empty && S.extra > 0 ? '$0.25 an hour past the pool' : 'Billed only once the whole pool is used'}</span>
-        </div>
-        <div>
-          <small>Projected invoice, {nextFirst()}</small>
-          <b className={cx(!empty && S.extra > 0 && 'up')}>{empty ? '$40' : money(inv)}</b>
-          <span>{empty ? '1 seat, no extra hours' : live ? (S.extra > 0 ? 'Extra hours. Seats are paid with the plan' : 'No extra hours') : `${SEATS} seats${S.extra > 0 ? ' + ' + money(S.extra * EXTRA) + ' in extra hours' : ', no extra hours'}`}</span>
-        </div>
-      </div>
+      )}
       <div className="story in" key={story.n} aria-live="polite">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ color: 'var(--faint)', flex: 'none' }} aria-hidden>
           <circle cx="8" cy="8" r="5.5" />
@@ -381,7 +371,7 @@ function Lane({ g, b, r, day, flash, onEdit, onApprove }: { g: BGroup; b: Budget
           Waiting for an admin
         </span>
         <button type="button" className="btn sm" style={{ height: 24, padding: '0 8px' }} onClick={onApprove}>
-          Approve 300 h
+          Approve {MORE} credits
         </button>
       </>
     ) : b.rule === 'pause' ? (
@@ -392,7 +382,7 @@ function Lane({ g, b, r, day, flash, onEdit, onApprove }: { g: BGroup; b: Budget
     ) : (
       <span className="tag blue">
         <i />
-        Drawing on the shared hours
+        Drawing on the shared credits
       </span>
     )
   ) : r.hit !== null && r.hit <= DAYS ? (
@@ -402,7 +392,7 @@ function Lane({ g, b, r, day, flash, onEdit, onApprove }: { g: BGroup; b: Budget
   ) : (
     <span className="tag ok">
       <i />
-      Stays under · {fmt(Math.round(r.b - r.full))} h spare
+      Stays under, {credits(Math.round(r.b - r.full))} spare
     </span>
   )
   return (
@@ -425,7 +415,7 @@ function Lane({ g, b, r, day, flash, onEdit, onApprove }: { g: BGroup; b: Budget
         <span className="proj striped" style={{ backgroundColor: g.col, left: usedW + '%', width: Math.max(0, Math.min(hW, bW) - usedW) + '%' }} />
         <span className="over" style={{ left: bW + '%', width: Math.max(0, hW - bW) + '%' }} />
         <span className="alert" style={{ display: al ? undefined : 'none', left: pct((r.b * al) / 100) + '%' }} />
-        <span className="cap" data-l={fmt(r.b) + ' h'} style={{ left: bW + '%' }} />
+        <span className="cap" data-l={credits(r.b)} style={{ left: bW + '%' }} />
         <span className={cx('stop', r.stopped && day >= (r.hit ?? Infinity) && 'on')} style={{ left: bW + '%' }}>
           <svg width="9" height="9" viewBox="0 0 16 16" fill="currentColor">
             <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />
@@ -434,7 +424,7 @@ function Lane({ g, b, r, day, flash, onEdit, onApprove }: { g: BGroup; b: Budget
       </div>
       <div className="st">
         <span>
-          <b className="hh">{fmt(Math.round(r.h))} h</b> <span className="ofb">of {fmt(r.b) + ' · ' + Math.round((r.h / r.b) * 100) + '%'}</span>
+          <b className="hh">{credits(r.h)}</b> <span className="ofb">of {credits(r.b)}, {Math.round((r.h / r.b) * 100)}%</span>
         </span>
         <span className="what">
           {what}

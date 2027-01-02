@@ -228,26 +228,12 @@ pub async fn assume_role(role: &str, region: &str, external_id: &str) -> Result<
     if let Some(c) = ROLES.get(&cache_key).filter(|c| c.expires.is_some_and(|e| e - chrono::Utc::now() > chrono::Duration::minutes(5))) {
         return Ok(c.clone());
     }
-    let me = server_creds()?;
-    let stand_in = super::hosts::sts();
-    let url = stand_in.clone().unwrap_or_else(|| format!("https://sts.{region}.amazonaws.com/"));
     let form = format!(
         "Action=AssumeRole&DurationSeconds=3600&ExternalId={}&RoleArn={}&RoleSessionName=lovecode&Version=2011-06-15",
         uri_encode(external_id, true),
         uri_encode(role, true)
     );
-    let ct = "application/x-www-form-urlencoded; charset=utf-8";
-    let headers = sign(&me, region, "sts", "POST", &url, &[("content-type", ct)], form.as_bytes(), SystemTime::now())?;
-    let resp = headers
-        .into_iter()
-        .fold(if stand_in.is_some() { reqwest::Client::new().post(&url) } else { crate::agent::net_guard::client().post(&url) }, |r, (k, v)| r.header(k, v))
-        .header("content-type", ct)
-        .body(form)
-        .send()
-        .await
-        .context("asking AWS STS to assume the role")?;
-    let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let (status, text) = sts(&server_creds()?, region, form).await.context("asking AWS STS to assume the role")?;
     if !status.is_success() {
         let code = xml_value(&text, "Code").unwrap_or_else(|| status.to_string());
         bail!("AWS refused to let us assume the role ({code}). Let this server's account assume it, with external id {external_id}.");
@@ -260,6 +246,29 @@ pub async fn assume_role(role: &str, region: &str, external_id: &str) -> Result<
     };
     ROLES.insert(cache_key, creds.clone());
     Ok(creds)
+}
+
+/// One signed question to AWS STS: its status and its answer.
+async fn sts(me: &Creds, region: &str, form: String) -> Result<(reqwest::StatusCode, String)> {
+    let stand_in = super::hosts::sts();
+    let url = stand_in.clone().unwrap_or_else(|| format!("https://sts.{region}.amazonaws.com/"));
+    let ct = "application/x-www-form-urlencoded; charset=utf-8";
+    let headers = sign(me, region, "sts", "POST", &url, &[("content-type", ct)], form.as_bytes(), SystemTime::now())?;
+    let resp = headers
+        .into_iter()
+        .fold(if stand_in.is_some() { reqwest::Client::new().post(&url) } else { crate::agent::net_guard::client().post(&url) }, |r, (k, v)| r.header(k, v))
+        .header("content-type", ct)
+        .body(form)
+        .send()
+        .await?;
+    let status = resp.status();
+    Ok((status, resp.text().await.unwrap_or_default()))
+}
+
+/// The number of the AWS account a key belongs to. Every key may ask that.
+pub async fn account_of(key: &Creds, region: &str) -> Option<String> {
+    let (status, text) = sts(key, region, "Action=GetCallerIdentity&Version=2011-06-15".into()).await.ok()?;
+    status.is_success().then(|| xml_value(&text, "Account")).flatten().filter(|a| a.len() == 12)
 }
 
 /// The text of the first `<tag>…</tag>` in an XML answer.

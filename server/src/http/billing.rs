@@ -1,13 +1,12 @@
-//! Hours and budgets (org-billing.html → /admin/billing). Workspace hours
-//! are metered from run time (each agent's sandbox time) by person, group
-//! and repository. Each seat brings 250 hours a month to a shared pool;
-//! groups can get a slice of it with a rule for what happens at it (ask an
-//! admin, keep going on the pool, or pause new tasks until the 1st), which
-//! the run gate checks when a task starts. Alerts at the budget's
-//! thresholds go out by email and to the inbox once a month each.
+//! Billing of a workspace (org-billing.html → /admin/billing): its credits by
+//! person, group and repository, and a budget for each group with a rule for
+//! what happens at it (ask an admin, keep going on the pool, or pause new
+//! tasks until the 1st), which the run gate checks when a task starts. Alerts
+//! go out by email and to the inbox, once for each line that is crossed.
 //!
-//! Invoices here are data built from the metering. Nothing charges anyone:
-//! payments wait for a payment provider the owner hasn't chosen.
+//! What the workspace has in all is counted in `credits.rs`; plans and
+//! payments are in `checkout.rs`. Use is paid before, never after, so there
+//! are no new invoices; the ones from before stay to be read and paid.
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
@@ -18,7 +17,7 @@ use axum::{
     http::HeaderMap,
     routing::{get, post, put},
 };
-use chrono::{Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -26,6 +25,7 @@ use uuid::Uuid;
 
 use super::{
     audit::{self, Audit},
+    credits,
     perm::{self, Kind, Member, Perm},
 };
 use crate::{
@@ -36,12 +36,10 @@ use crate::{
 /// Team plan: dollars a seat a month, monthly and yearly.
 pub const SEAT_MONTHLY: i64 = 40;
 pub const SEAT_YEARLY: i64 = 32;
-/// Hours each seat brings to the pool.
-pub const HOURS_PER_SEAT: i64 = 250;
-/// Dollars per extra hour past the pool.
-pub const EXTRA_PER_HOUR: f64 = 0.25;
-/// Hours an admin's "Approve" adds for the month.
-pub const APPROVE_HOURS: i32 = 300;
+/// Credits an admin's "Approve" adds for the month.
+pub const APPROVE_CREDITS: i32 = 500;
+/// The smallest budget a group can have.
+const LEAST_BUDGET: i32 = 100;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -49,7 +47,6 @@ pub fn routes() -> Router<AppState> {
         .route("/workspaces/{id}/billing/usage/daily", get(daily))
         .route("/workspaces/{id}/billing/budgets/{gid}", put(set_budget).delete(clear_budget))
         .route("/workspaces/{id}/billing/budgets/{gid}/grants", post(grant))
-        .route("/workspaces/{id}/billing/cap", put(set_cap))
         .route("/workspaces/{id}/billing/alerts", put(set_pool_alerts))
         .route("/workspaces/{id}/billing/details", get(details).put(set_details))
         .route("/workspaces/{id}/billing/invoices/{iid}", get(invoice))
@@ -81,30 +78,25 @@ fn days_in_month(d: NaiveDate) -> u32 {
     (next.expect("next month") - month_start(d)).num_days() as u32
 }
 
-fn next_month(d: NaiveDate) -> NaiveDate {
-    if d.month() == 12 { NaiveDate::from_ymd_opt(d.year() + 1, 1, 1) } else { NaiveDate::from_ymd_opt(d.year(), d.month() + 1, 1) }.expect("next month")
-}
-
-/// Hours this month for one group (tasks of that group).
-pub async fn group_hours(db: &sqlx::PgPool, ws: Uuid, group: Uuid) -> AppResult<f64> {
-    let v: Option<f64> = sqlx::query_scalar(
-        "select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor) / 3600.0)::float8
-           from runs r join conversations c on c.id = r.conversation_id
-          where r.workspace_id = $1 and r.started_at >= date_trunc('month', now()) and c.group_id = $2",
+/// Credits a group's tasks used this month.
+async fn group_credits(db: &sqlx::PgPool, ws: Uuid, group: Uuid) -> AppResult<f64> {
+    let micros: i64 = sqlx::query_scalar(
+        "select coalesce(sum(p.cost_micros), 0)::int8 from provider_requests p join runs r on r.id = p.run_id join conversations c on c.id = r.conversation_id
+          where p.workspace_id = $1 and p.provider = 'lovecode' and p.created_at >= date_trunc('month', now()) and c.group_id = $2",
     )
     .bind(ws)
     .bind(group)
     .fetch_one(db)
     .await?;
-    Ok(v.unwrap_or(0.0))
+    Ok(credits::num(micros))
 }
 
-/// After a run of `group` ends: its hours this month against its budget
-/// (plus hours granted this month), for the 80% and 100% notices. Does
+/// After a run of `group` ends: its credits this month against its budget
+/// (plus what was granted this month), for the 80% and 100% notices. Does
 /// nothing for a group with no budget.
 pub async fn after_run(state: &AppState, ws: Uuid, group: Uuid) -> AppResult<()> {
     let limit: Option<i64> = sqlx::query_scalar(
-        "select (b.hours + coalesce((select sum(hours) from budget_grants where group_id = b.group_id and month = date_trunc('month', now())::date), 0))::int8
+        "select (b.credits + coalesce((select sum(credits) from budget_grants where group_id = b.group_id and month = date_trunc('month', now())::date), 0))::int8
            from group_budgets b where b.workspace_id = $1 and b.group_id = $2",
     )
     .bind(ws)
@@ -112,20 +104,9 @@ pub async fn after_run(state: &AppState, ws: Uuid, group: Uuid) -> AppResult<()>
     .fetch_optional(&state.db)
     .await?;
     let Some(cap) = limit else { return Ok(()) };
-    let used = group_hours(&state.db, ws, group).await?;
+    let used = group_credits(&state.db, ws, group).await?;
     crate::notify::budget_alert(state, ws, group, used as i64, cap).await.map_err(|e| AppError::Internal(e.to_string()))?;
     Ok(())
-}
-
-/// Hours this month for the whole workspace.
-pub async fn workspace_hours(db: &sqlx::PgPool, ws: Uuid) -> AppResult<f64> {
-    let v: Option<f64> = sqlx::query_scalar(
-        "select (sum(extract(epoch from coalesce(completed_at, now()) - started_at - make_interval(secs => paused_ms / 1000.0)) * hours_factor) / 3600.0)::float8 from runs where workspace_id = $1 and started_at >= date_trunc('month', now())",
-    )
-    .bind(ws)
-    .fetch_one(db)
-    .await?;
-    Ok(v.unwrap_or(0.0))
 }
 
 /// Seats: active people (service accounts aren't seats).
@@ -136,54 +117,27 @@ pub async fn seats(db: &sqlx::PgPool, ws: Uuid) -> AppResult<i64> {
         .await?)
 }
 
-async fn cap_dollars(db: &sqlx::PgPool, ws: Uuid) -> AppResult<i64> {
-    let v: Option<i32> = sqlx::query_scalar("select cap_dollars from billing_settings where workspace_id = $1").bind(ws).fetch_optional(db).await?;
-    Ok(v.unwrap_or(500) as i64)
-}
-
-/// The extra-hours bill so far, held at the cap.
-pub fn extra(used: f64, pool: i64, cap: i64) -> (f64, f64) {
-    let hours = (used - pool as f64).max(0.0);
-    let cost = (hours * EXTRA_PER_HOUR).min(cap as f64);
-    (hours, cost)
-}
-
-/// The budget check when a task starts. Some(reason): it waits.
+/// The group's budget when a task starts. Some(reason): it waits.
 pub async fn budget_gate(state: &AppState, ws: Uuid, group: Option<Uuid>, user: Uuid, conversation: Uuid) -> AppResult<Option<String>> {
-    // The pool and the extra-hours cap, for everyone.
-    let seats = seats(&state.db, ws).await?;
-    let pool = seats * HOURS_PER_SEAT;
-    let used = workspace_hours(&state.db, ws).await?;
-    let cap = cap_dollars(&state.db, ws).await?;
-    if used >= pool as f64 {
-        let (hours, _) = extra(used, pool, cap);
-        if hours * EXTRA_PER_HOUR >= cap as f64 {
-            return Ok(Some(if cap == 0 {
-                "The workspace's hours are used and it doesn't pay for extra hours. New tasks wait until the 1st.".into()
-            } else {
-                format!("The workspace's hours are used and extra hours reached the ${cap} cap. New tasks wait until the 1st.")
-            }));
-        }
-    }
     let Some(group) = group else { return Ok(None) };
     let b = sqlx::query(
-        "select b.hours, b.at_budget, g.name, g.lead_id,
-                coalesce((select sum(hours) from budget_grants where group_id = b.group_id and month = date_trunc('month', now())::date), 0)::int8 as granted
+        "select b.credits, b.at_budget, g.name,
+                coalesce((select sum(credits) from budget_grants where group_id = b.group_id and month = date_trunc('month', now())::date), 0)::int8 as granted
            from group_budgets b join groups g on g.id = b.group_id where b.group_id = $1",
     )
     .bind(group)
     .fetch_optional(&state.db)
     .await?;
     let Some(b) = b else { return Ok(None) };
-    let limit = b.try_get::<i32, _>("hours")? as f64 + b.try_get::<i64, _>("granted")? as f64;
-    let gused = group_hours(&state.db, ws, group).await?;
+    let limit = b.try_get::<i32, _>("credits")? as f64 + b.try_get::<i64, _>("granted")? as f64;
+    let gused = group_credits(&state.db, ws, group).await?;
     if gused < limit {
         return Ok(None);
     }
     let name: String = b.try_get("name")?;
     match b.try_get::<String, _>("at_budget")?.as_str() {
         "keep" => Ok(None),
-        "pause" => Ok(Some(format!("{name} reached its {limit:.0}-hour budget. New tasks pause until the 1st."))),
+        "pause" => Ok(Some(format!("{name} reached its {limit:.0}-credit budget. New tasks pause until the 1st."))),
         _ => {
             // Ask an admin, once a month per group: an approval in their inbox.
             let open: Option<Uuid> = sqlx::query_scalar("select id from approvals where workspace_id = $1 and kind = 'budget' and group_id = $2 and state = 'open' and created_at >= date_trunc('month', now()) limit 1")
@@ -200,11 +154,11 @@ pub async fn budget_gate(state: &AppState, ws: Uuid, group: Option<Uuid>, user: 
                     .bind(&name)
                     .bind(conversation)
                     .bind(group)
-                    .bind(format!("{APPROVE_HOURS} more hours this month"))
+                    .bind(format!("{APPROVE_CREDITS} more credits this month"))
                     .execute(&state.db)
                     .await?;
                 let admins: Vec<Uuid> = sqlx::query_scalar("select user_id from workspace_members where workspace_id = $1 and status = 'active' and role in ('owner', 'admin')").bind(ws).fetch_all(&state.db).await?;
-                let body = format!("{name} reached its {limit:.0}-hour budget. Its next task waits for a yes: approve {APPROVE_HOURS} more hours this month?");
+                let body = format!("{name} reached its {limit:.0}-credit budget. Its next task waits for a yes: approve {APPROVE_CREDITS} more credits this month?");
                 for a in admins {
                     let item = Uuid::now_v7();
                     sqlx::query(
@@ -217,25 +171,25 @@ pub async fn budget_gate(state: &AppState, ws: Uuid, group: Option<Uuid>, user: 
                     .bind(conversation)
                     .bind(user)
                     .bind(&body)
-                    .bind(json!([{ "label": format!("Approve {APPROVE_HOURS} h"), "say": "Approve" }, { "label": "Decline", "say": "Decline" }]))
+                    .bind(json!([{ "label": format!("Approve {APPROVE_CREDITS} credits"), "say": "Approve" }, { "label": "Decline", "say": "Decline" }]))
                     .bind(id)
                     .execute(&state.db)
                     .await?;
                     crate::live::publish_to(ws, a, "inbox.created", json!({ "id": item, "userId": a, "kind": "approval" }));
                 }
             }
-            Ok(Some(format!("{name} reached its {limit:.0}-hour budget. This task waits in the admins' inbox for a yes.")))
+            Ok(Some(format!("{name} reached its {limit:.0}-credit budget. This task waits in the admins' inbox for a yes.")))
         }
     }
 }
 
-/// Adds hours to a group's budget this month (an approval or the page).
-pub async fn grant_hours(state: &AppState, ws: Uuid, group: Uuid, hours: i32, by: Uuid) -> AppResult<()> {
-    sqlx::query("insert into budget_grants (id, workspace_id, group_id, month, hours, granted_by) values ($1, $2, $3, date_trunc('month', now())::date, $4, $5)")
+/// Adds credits to a group's budget this month (an approval or the page).
+pub async fn grant_credits(state: &AppState, ws: Uuid, group: Uuid, credits: i32, by: Uuid) -> AppResult<()> {
+    sqlx::query("insert into budget_grants (id, workspace_id, group_id, month, credits, granted_by) values ($1, $2, $3, date_trunc('month', now())::date, $4, $5)")
         .bind(Uuid::now_v7())
         .bind(ws)
         .bind(group)
-        .bind(hours)
+        .bind(credits)
         .bind(by)
         .execute(&state.db)
         .await?;
@@ -248,31 +202,24 @@ pub async fn grant_hours(state: &AppState, ws: Uuid, group: Uuid, hours: i32, by
 // The page
 // ---------------------------------------------------------------------------
 
-/// GET /workspaces/{id}/billing: plan, seats, hours, budgets, extra hours,
-/// the upcoming invoice and past ones.
+/// GET /workspaces/{id}/billing: plan, seats, credits, budgets, packs, and
+/// the invoices from before.
 pub async fn summary(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>) -> AppResult<Json<Value>> {
     reader(&state, &headers, ws).await?;
     let w = sqlx::query("select name, plan, billing_period, created_at from workspaces where id = $1").bind(ws).fetch_one(&state.db).await?;
     let seats = seats(&state.db, ws).await?;
     let invited: i64 = sqlx::query_scalar("select count(*) from workspace_invites where workspace_id = $1 and status = 'pending' and expires_at > now()").bind(ws).fetch_one(&state.db).await?;
-    let pool = seats * HOURS_PER_SEAT;
-    let used = workspace_hours(&state.db, ws).await?;
     let today = Utc::now().date_naive();
-    let day = today.day() as f64;
-    let dim = days_in_month(today) as f64;
-    let pace = if day > 0.0 { used / day * dim } else { used };
-    let cap = cap_dollars(&state.db, ws).await?;
-    let (extra_h, extra_cost) = extra(used, pool, cap);
     let yearly = w.try_get::<Option<String>, _>("billing_period")?.as_deref() == Some("yearly");
     let price = if yearly { SEAT_YEARLY } else { SEAT_MONTHLY };
     let budgets = sqlx::query(
-        "select g.id, g.name, g.colour, g.lead_id, coalesce(nullif(u.display_name, ''), u.email) as lead, b.hours, b.alerts, b.at_budget,
-                coalesce((select sum(hours) from budget_grants where group_id = g.id and month = date_trunc('month', now())::date), 0)::int8 as granted,
-                coalesce((select (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor) / 3600.0)::float8
-                            from runs r join conversations c on c.id = r.conversation_id
-                           where r.workspace_id = g.workspace_id and r.started_at >= date_trunc('month', now()) and c.group_id = g.id), 0)::float8 as used,
+        "select g.id, g.name, g.colour, g.lead_id, coalesce(nullif(l.display_name, ''), l.email) as lead, b.credits, b.alerts, b.at_budget,
+                coalesce((select sum(credits) from budget_grants where group_id = g.id and month = date_trunc('month', now())::date), 0)::int8 as granted,
+                coalesce(u.micros, 0)::int8 as used,
                 exists (select 1 from approvals a where a.group_id = g.id and a.kind = 'budget' and a.state = 'open') as waiting
-           from groups g left join group_budgets b on b.group_id = g.id left join users u on u.id = g.lead_id
+           from groups g left join group_budgets b on b.group_id = g.id left join users l on l.id = g.lead_id
+                left join (select c.group_id, sum(p.cost_micros) as micros from provider_requests p join runs r on r.id = p.run_id join conversations c on c.id = r.conversation_id
+                            where p.workspace_id = $1 and p.provider = 'lovecode' and p.created_at >= date_trunc('month', now()) group by 1) u on u.group_id = g.id
           where g.workspace_id = $1 order by lower(g.name)",
     )
     .bind(ws)
@@ -284,8 +231,8 @@ pub async fn summary(State(state): State<AppState>, headers: HeaderMap, Path(ws)
             Ok::<_, AppError>(json!({
                 "group": r.try_get::<Uuid, _>("id")?, "name": r.try_get::<String, _>("name")?, "colour": r.try_get::<String, _>("colour")?,
                 "leadId": r.try_get::<Option<Uuid>, _>("lead_id")?, "lead": r.try_get::<Option<String>, _>("lead")?,
-                "budget": r.try_get::<Option<i32>, _>("hours")?, "alerts": r.try_get::<Option<Vec<i32>>, _>("alerts")?, "rule": r.try_get::<Option<String>, _>("at_budget")?,
-                "granted": r.try_get::<i64, _>("granted")?, "used": (r.try_get::<f64, _>("used")? * 10.0).round() / 10.0, "waiting": r.try_get::<bool, _>("waiting")?,
+                "budget": r.try_get::<Option<i32>, _>("credits")?, "alerts": r.try_get::<Option<Vec<i32>>, _>("alerts")?, "rule": r.try_get::<Option<String>, _>("at_budget")?,
+                "granted": r.try_get::<i64, _>("granted")?, "used": credits::num(r.try_get("used")?), "waiting": r.try_get::<bool, _>("waiting")?,
             }))
         })
         .collect::<AppResult<_>>()?;
@@ -294,22 +241,25 @@ pub async fn summary(State(state): State<AppState>, headers: HeaderMap, Path(ws)
         .fetch_all(&state.db)
         .await?;
     let invoices: Vec<Value> = invoices.iter().map(invoice_json).collect::<AppResult<_>>()?;
-    let history = sqlx::query(
-        "select date_trunc('month', started_at)::date as month, (sum(extract(epoch from coalesce(completed_at, now()) - started_at - make_interval(secs => paused_ms / 1000.0)) * hours_factor) / 3600.0)::float8 as hours
-           from runs where workspace_id = $1 and started_at >= date_trunc('month', now()) - interval '3 months' group by 1 order by 1",
+    let history: Vec<(NaiveDate, i64)> = sqlx::query_as(
+        "select date_trunc('month', created_at)::date, coalesce(sum(cost_micros), 0)::int8 from provider_requests
+          where workspace_id = $1 and provider = 'lovecode' and created_at >= date_trunc('month', now()) - interval '3 months' group by 1 order by 1",
     )
     .bind(ws)
     .fetch_all(&state.db)
     .await?;
-    let history: Vec<Value> = history
+    let packs: Vec<Value> = sqlx::query("select kind, micros, left_micros, price_cents, note, expires_at, created_at from credit_packs where workspace_id = $1 and status = 'open' order by created_at desc limit 24")
+        .bind(ws)
+        .fetch_all(&state.db)
+        .await?
         .iter()
         .map(|r| {
-            let h: f64 = r.try_get::<Option<f64>, _>("hours")?.unwrap_or(0.0);
-            let (xh, xc) = extra(h, pool, cap);
-            Ok::<_, AppError>(json!({ "month": r.try_get::<NaiveDate, _>("month")?, "hours": h.round(), "extraHours": xh.round(), "extra": (xc * 100.0).round() / 100.0 }))
+            Ok(json!({
+                "kind": r.try_get::<String, _>("kind")?, "credits": credits::num(r.try_get("micros")?), "left": credits::num(r.try_get("left_micros")?),
+                "cents": r.try_get::<i32, _>("price_cents")?, "note": r.try_get::<String, _>("note")?, "ends": r.try_get::<DateTime<Utc>, _>("expires_at")?, "at": r.try_get::<DateTime<Utc>, _>("created_at")?,
+            }))
         })
-        .collect::<AppResult<_>>()?;
-    let renews = next_month(today);
+        .collect::<Result<_, sqlx::Error>>()?;
     let payment = super::checkout::status(&state, ws).await?;
     // What the seats cost each month, when they are paid for at all.
     let paying = matches!(payment["status"].as_str(), Some("active" | "suspended"));
@@ -320,14 +270,12 @@ pub async fn summary(State(state): State<AppState>, headers: HeaderMap, Path(ws)
         "interval": if yearly || payment["period"] == "yearly" { "year" } else { "month" },
         "price": price, "priceMonthly": SEAT_MONTHLY, "priceYearly": SEAT_YEARLY,
         "seats": seats, "invited": invited,
-        "hoursPerSeat": HOURS_PER_SEAT, "pool": pool, "used": (used * 10.0).round() / 10.0, "pace": pace.round(),
-        "today": today.day(), "daysInMonth": dim as u32, "renews": renews,
-        "extraPerHour": EXTRA_PER_HOUR, "cap": cap, "poolAlerts": pool_alerts(&state.db, ws).await?, "extraHours": extra_h.round(), "extra": (extra_cost * 100.0).round() / 100.0,
-        "upcoming": { "date": renews, "period": month_start(today), "seats": seats, "extra": (extra_cost * 100.0).round() / 100.0, "total": (extra_cost * 100.0).round() / 100.0 },
+        "creditsPerSeat": crate::agent::ours::allowance().team, "credits": credits::json(&state.db, ws).await?, "packs": packs,
+        "today": today.day(), "daysInMonth": days_in_month(today), "poolAlerts": pool_alerts(&state.db, ws).await?,
         "seatsMonth": (seats_month * 100.0).round() / 100.0,
         "budgets": budgets,
         "invoices": invoices,
-        "extraHistory": history,
+        "history": history.iter().map(|(m, n)| json!({ "month": m, "credits": credits::num(*n) })).collect::<Vec<_>>(),
         "payment": payment,
     })))
 }
@@ -347,7 +295,7 @@ pub struct ByQuery {
     by: Option<String>,
 }
 
-/// GET /workspaces/{id}/billing/usage/daily?by=group|person|repo: hours per
+/// GET /workspaces/{id}/billing/usage/daily?by=group|person|repo: credits per
 /// day this month for each series, and each series' month total and tasks.
 pub async fn daily(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>, Query(q): Query<ByQuery>) -> AppResult<Json<Value>> {
     reader(&state, &headers, ws).await?;
@@ -359,11 +307,9 @@ pub async fn daily(State(state): State<AppState>, headers: HeaderMap, Path(ws): 
     };
     // `key` is one of the three fixed expressions above.
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "select {key} as series, extract(day from r.started_at)::int as day,
-                (sum(extract(epoch from coalesce(r.completed_at, now()) - r.started_at - make_interval(secs => r.paused_ms / 1000.0)) * r.hours_factor) / 3600.0)::float8 as hours,
-                count(distinct r.conversation_id) as tasks
-           from runs r join conversations c on c.id = r.conversation_id join users u on u.id = r.user_id left join groups g on g.id = c.group_id
-          where r.workspace_id = $1 and r.started_at >= date_trunc('month', now())
+        "select coalesce({key}, 'Left') as series, extract(day from p.created_at)::int as day, coalesce(sum(p.cost_micros), 0)::int8 as micros, count(distinct r.conversation_id) as tasks
+           from provider_requests p left join runs r on r.id = p.run_id left join conversations c on c.id = r.conversation_id left join users u on u.id = p.user_id left join groups g on g.id = c.group_id
+          where p.workspace_id = $1 and p.provider = 'lovecode' and p.created_at >= date_trunc('month', now())
           group by 1, 2 order by 1, 2"
     )))
     .bind(ws)
@@ -374,7 +320,7 @@ pub async fn daily(State(state): State<AppState>, headers: HeaderMap, Path(ws): 
     for r in rows {
         let name: String = r.try_get("series")?;
         let day: i32 = r.try_get("day")?;
-        let h: f64 = r.try_get::<Option<f64>, _>("hours")?.unwrap_or(0.0);
+        let h = r.try_get::<i64, _>("micros")? as f64 / credits::CREDIT as f64;
         let e = series.entry(name).or_insert_with(|| (vec![0.0; dim], 0.0, 0));
         if let Some(slot) = e.0.get_mut((day - 1).max(0) as usize) {
             *slot += h;
@@ -388,26 +334,26 @@ pub async fn daily(State(state): State<AppState>, headers: HeaderMap, Path(ws): 
         "by": by,
         "days": dim,
         "today": Utc::now().day(),
-        "series": out.iter().map(|(name, days, total, tasks)| json!({ "name": name, "days": days.iter().map(|h| (h * 10.0).round() / 10.0).collect::<Vec<_>>(), "hours": (total * 10.0).round() / 10.0, "tasks": tasks })).collect::<Vec<_>>(),
+        "series": out.iter().map(|(name, days, total, tasks)| json!({ "name": name, "days": days.iter().map(|h| (h * 100.0).round() / 100.0).collect::<Vec<_>>(), "credits": (total * 100.0).round() / 100.0, "tasks": tasks })).collect::<Vec<_>>(),
     })))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetBody {
-    hours: i32,
+    credits: i32,
     #[serde(default)]
     alerts: Vec<i32>,
     at_budget: String,
 }
 
 /// The checks the budget dialog makes.
-pub fn check_budget(hours: i32, pool: i64, alerts: &[i32], rule: &str) -> Result<(), String> {
-    if hours < 50 {
-        return Err("Set at least 50 hours. To stop a group's tasks entirely, use Policies.".into());
+pub fn check_budget(credits: i32, pool: i64, alerts: &[i32], rule: &str) -> Result<(), String> {
+    if credits < LEAST_BUDGET {
+        return Err(format!("Set at least {LEAST_BUDGET} credits. To stop a group's tasks entirely, use Policies."));
     }
-    if hours as i64 > pool.max(HOURS_PER_SEAT) * 2 {
-        return Err(format!("That's more than twice the whole pool. Use {} hours or less.", pool.max(HOURS_PER_SEAT) * 2));
+    if i64::from(credits) > pool * 2 {
+        return Err(format!("That's more than twice the whole pool. Use {} credits or less.", pool * 2));
     }
     if alerts.iter().any(|a| !matches!(a, 50 | 80 | 100)) {
         return Err("Alerts are at 50%, 80% or 100%.".into());
@@ -422,23 +368,23 @@ pub fn check_budget(hours: i32, pool: i64, alerts: &[i32], rule: &str) -> Result
 pub async fn set_budget(State(state): State<AppState>, headers: HeaderMap, Path((ws, gid)): Path<(Uuid, Uuid)>, Json(b): Json<BudgetBody>) -> AppResult<Json<Value>> {
     let (auth, _) = manager(&state, &headers, ws).await?;
     let name: String = sqlx::query_scalar("select name from groups where id = $1 and workspace_id = $2").bind(gid).bind(ws).fetch_optional(&state.db).await?.ok_or_else(|| AppError::NotFound("no such group".into()))?;
-    let pool = seats(&state.db, ws).await? * HOURS_PER_SEAT;
+    let pool = crate::agent::ours::allowance().team * seats(&state.db, ws).await?.max(1);
     let mut alerts = b.alerts.clone();
     alerts.sort();
     alerts.dedup();
-    check_budget(b.hours, pool, &alerts, &b.at_budget).map_err(AppError::BadRequest)?;
-    let before = sqlx::query("select hours, alerts, at_budget from group_budgets where group_id = $1").bind(gid).fetch_optional(&state.db).await?;
+    check_budget(b.credits, pool, &alerts, &b.at_budget).map_err(AppError::BadRequest)?;
+    let before = sqlx::query("select credits, alerts, at_budget from group_budgets where group_id = $1").bind(gid).fetch_optional(&state.db).await?;
     let before = match before {
-        Some(r) => json!({ "hours": r.try_get::<i32, _>("hours")?, "alerts": r.try_get::<Vec<i32>, _>("alerts")?, "rule": r.try_get::<String, _>("at_budget")? }),
+        Some(r) => json!({ "credits": r.try_get::<i32, _>("credits")?, "alerts": r.try_get::<Vec<i32>, _>("alerts")?, "rule": r.try_get::<String, _>("at_budget")? }),
         None => Value::Null,
     };
     sqlx::query(
-        "insert into group_budgets (group_id, workspace_id, hours, alerts, at_budget, updated_by) values ($1, $2, $3, $4, $5, $6)
-         on conflict (group_id) do update set hours = excluded.hours, alerts = excluded.alerts, at_budget = excluded.at_budget, updated_by = excluded.updated_by, updated_at = now()",
+        "insert into group_budgets (group_id, workspace_id, credits, alerts, at_budget, updated_by) values ($1, $2, $3, $4, $5, $6)
+         on conflict (group_id) do update set credits = excluded.credits, alerts = excluded.alerts, at_budget = excluded.at_budget, updated_by = excluded.updated_by, updated_at = now()",
     )
     .bind(gid)
     .bind(ws)
-    .bind(b.hours)
+    .bind(b.credits)
     .bind(&alerts)
     .bind(&b.at_budget)
     .bind(auth.user_id)
@@ -446,7 +392,7 @@ pub async fn set_budget(State(state): State<AppState>, headers: HeaderMap, Path(
     .await?;
     // A new budget clears this month's grants for the group.
     sqlx::query("delete from budget_grants where group_id = $1 and month = date_trunc('month', now())::date").bind(gid).execute(&state.db).await?;
-    audit::write(&state.db, Audit::person(auth.user_id, "billing.budget_set").workspace(ws).target("group", gid, Some(&name)).before(before).after(json!({ "hours": b.hours, "alerts": alerts, "rule": b.at_budget })).req(&headers)).await?;
+    audit::write(&state.db, Audit::person(auth.user_id, "billing.budget_set").workspace(ws).target("group", gid, Some(&name)).before(before).after(json!({ "credits": b.credits, "alerts": alerts, "rule": b.at_budget })).req(&headers)).await?;
     super::run_gate::slot_freed();
     Ok(Json(json!({ "ok": true })))
 }
@@ -461,31 +407,26 @@ pub async fn clear_budget(State(state): State<AppState>, headers: HeaderMap, Pat
 
 #[derive(Deserialize)]
 pub struct GrantBody {
-    hours: i32,
+    credits: i32,
 }
 
-/// POST /workspaces/{id}/billing/budgets/{group}/grants {hours}: more hours
+/// POST /workspaces/{id}/billing/budgets/{group}/grants {credits}: more credits
 /// for the rest of the month; a task waiting on the budget starts.
 pub async fn grant(State(state): State<AppState>, headers: HeaderMap, Path((ws, gid)): Path<(Uuid, Uuid)>, Json(b): Json<GrantBody>) -> AppResult<Json<Value>> {
     let (auth, _) = manager(&state, &headers, ws).await?;
-    if !(1..=10_000).contains(&b.hours) {
-        return Err(AppError::BadRequest("Give between 1 and 10,000 hours.".into()));
+    if !(1..=100_000).contains(&b.credits) {
+        return Err(AppError::BadRequest("Give between 1 and 100,000 credits.".into()));
     }
     let name: String = sqlx::query_scalar("select name from groups where id = $1 and workspace_id = $2").bind(gid).bind(ws).fetch_optional(&state.db).await?.ok_or_else(|| AppError::NotFound("no such group".into()))?;
-    grant_hours(&state, ws, gid, b.hours, auth.user_id).await?;
+    grant_credits(&state, ws, gid, b.credits, auth.user_id).await?;
     // The admins' requests for this group are answered.
     sqlx::query("update approvals set state = 'approved', decided_by = $2, decided_at = now() where group_id = $1 and kind = 'budget' and state = 'open'").bind(gid).bind(auth.user_id).execute(&state.db).await?;
     sqlx::query("update inbox_items set state = 'done', answered_with = 'Approve', answered_at = now() where approval_id in (select id from approvals where group_id = $1 and kind = 'budget') and state <> 'done'").bind(gid).execute(&state.db).await?;
-    audit::write(&state.db, Audit::person(auth.user_id, "billing.hours_granted").workspace(ws).target("group", gid, Some(&name)).after(json!({ "hours": b.hours })).req(&headers)).await?;
+    audit::write(&state.db, Audit::person(auth.user_id, "billing.credits_granted").workspace(ws).target("group", gid, Some(&name)).after(json!({ "credits": b.credits })).req(&headers)).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
-#[derive(Deserialize)]
-pub struct CapBody {
-    dollars: i64,
-}
-
-/// Whether the workspace emails at 80% and 100% of its included hours.
+/// Whether the workspace emails at 80% and 100% of its credits.
 async fn pool_alerts(db: &sqlx::PgPool, ws: Uuid) -> AppResult<bool> {
     let v: Option<bool> = sqlx::query_scalar("select pool_alerts from billing_settings where workspace_id = $1").bind(ws).fetch_optional(db).await?;
     Ok(v.unwrap_or(true))
@@ -497,7 +438,7 @@ pub struct AlertsBody {
 }
 
 /// PUT /workspaces/{id}/billing/alerts {on}: emails at 80% and 100% of the
-/// included hours, to the admins and billing contacts.
+/// credits, to the admins and billing contacts.
 pub async fn set_pool_alerts(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>, Json(b): Json<AlertsBody>) -> AppResult<Json<Value>> {
     let (auth, m) = reader(&state, &headers, ws).await?;
     m.require(Perm::BillingManage)?;
@@ -510,26 +451,6 @@ pub async fn set_pool_alerts(State(state): State<AppState>, headers: HeaderMap, 
         .await?;
     audit::write(&state.db, Audit::person(auth.user_id, "billing.alerts_set").workspace(ws).before(json!({ "on": before })).after(json!({ "on": b.on })).req(&headers)).await?;
     Ok(Json(json!({ "ok": true, "on": b.on })))
-}
-
-/// PUT /workspaces/{id}/billing/cap {dollars}: the most extra hours may cost
-/// a month; 0 pauses new tasks once the included hours are used.
-pub async fn set_cap(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>, Json(b): Json<CapBody>) -> AppResult<Json<Value>> {
-    let (auth, m) = reader(&state, &headers, ws).await?;
-    m.require(Perm::BillingManage)?;
-    if !(0..=1_000_000).contains(&b.dollars) {
-        return Err(AppError::BadRequest("Enter a dollar amount, or 0 to never pay for extra hours.".into()));
-    }
-    let before = cap_dollars(&state.db, ws).await?;
-    sqlx::query("insert into billing_settings (workspace_id, cap_dollars, updated_by) values ($1, $2, $3) on conflict (workspace_id) do update set cap_dollars = excluded.cap_dollars, updated_by = excluded.updated_by, updated_at = now()")
-        .bind(ws)
-        .bind(b.dollars as i32)
-        .bind(auth.user_id)
-        .execute(&state.db)
-        .await?;
-    audit::write(&state.db, Audit::person(auth.user_id, "billing.cap_set").workspace(ws).before(json!({ "dollars": before })).after(json!({ "dollars": b.dollars })).req(&headers)).await?;
-    super::run_gate::slot_freed();
-    Ok(Json(json!({ "ok": true, "dollars": b.dollars })))
 }
 
 /// GET /workspaces/{id}/billing/details
@@ -661,96 +582,28 @@ pub async fn invoice(State(state): State<AppState>, headers: HeaderMap, Path((ws
 }
 
 // ---------------------------------------------------------------------------
-// Jobs: invoices when a month closes, and alerts
+// Jobs: alerts
 // ---------------------------------------------------------------------------
 
-/// Builds last month's invoice for each workspace that used extra hours and has none.
-pub async fn close_month(state: &AppState) -> AppResult<usize> {
-    let today = Utc::now().date_naive();
-    let period = month_start(month_start(today) - chrono::Duration::days(1));
-    let rows = sqlx::query(
-        // Seats are paid at PayPal as they are bought, so only extra hours are billed here.
-        "select w.id, w.kind, s.legal_name, s.tax_id, s.po_number, coalesce(s.cap_dollars, 500) as cap
-           from workspaces w left join billing_settings s on s.workspace_id = w.id
-          where w.plan in ('team', 'pro') and w.created_at < $1::date + interval '1 month'
-            and not exists (select 1 from invoices i where i.workspace_id = w.id and i.period = $1)",
-    )
-    .bind(period)
-    .fetch_all(&state.db)
-    .await?;
-    let mut n = 0;
-    for r in rows {
-        let ws: Uuid = r.try_get("id")?;
-        let seats: i64 = sqlx::query_scalar(
-            "select count(*) from workspace_members m join users u on u.id = m.user_id where m.workspace_id = $1 and m.status = 'active' and not u.is_service and m.joined_at < $2::date + interval '1 month'",
-        )
-        .bind(ws)
-        .bind(period)
-        .fetch_one(&state.db)
-        .await?;
-        let used: Option<f64> = sqlx::query_scalar(
-            "select (sum(extract(epoch from coalesce(completed_at, now()) - started_at - make_interval(secs => paused_ms / 1000.0)) * hours_factor) / 3600.0)::float8 from runs where workspace_id = $1 and started_at >= $2::date and started_at < $2::date + interval '1 month'",
-        )
-        .bind(ws)
-        .bind(period)
-        .fetch_one(&state.db)
-        .await?;
-        let team = r.try_get::<String, _>("kind")? == "team";
-        let (xh, xc) = if team {
-            extra(used.unwrap_or(0.0), seats * HOURS_PER_SEAT, r.try_get::<i32, _>("cap")? as i64)
-        } else {
-            let h = (used.unwrap_or(0.0) - super::plans::Plan::Pro.hours().map_or(0, |h| h.0) as f64).max(0.0);
-            (h, (h * super::checkout::PRO_PER_HOUR).min(super::checkout::PRO_CAP as f64))
-        };
-        let extra_cents = (xc * 100.0).round() as i32;
-        if extra_cents == 0 {
-            continue;
-        }
-        let count: i64 = sqlx::query_scalar("select count(*) from invoices where workspace_id = $1").bind(ws).fetch_one(&state.db).await?;
-        // The id's tail: a v7 id starts with the time, so workspaces made the same day share their head.
-        let id = ws.simple().to_string();
-        let number = format!("INV-{}-{}-{:04}", period.year(), &id[id.len() - 6..], count + 1);
-        sqlx::query(
-            "insert into invoices (id, workspace_id, number, period, issued_on, seats, seat_cents, extra_hours, extra_cents, total_cents, legal_name, tax_id, po_number)
-             values ($1, $2, $3, $4, $5, $6, $7, $8::float8::numeric, $9, $10, $11, $12, $13) on conflict (workspace_id, period) do nothing",
-        )
-        .bind(Uuid::now_v7())
-        .bind(ws)
-        .bind(number)
-        .bind(period)
-        .bind(next_month(period))
-        .bind(seats as i32)
-        .bind(0)
-        .bind((xh * 100.0).round() / 100.0)
-        .bind(extra_cents)
-        .bind(extra_cents)
-        .bind(r.try_get::<Option<String>, _>("legal_name")?)
-        .bind(r.try_get::<Option<String>, _>("tax_id")?)
-        .bind(r.try_get::<Option<String>, _>("po_number")?)
-        .execute(&state.db)
-        .await?;
-        n += 1;
-    }
-    Ok(n)
-}
-
-/// Marks an alert sent; false when it was sent already this month.
-async fn first_time(state: &AppState, ws: Uuid, subject: &str, threshold: i32) -> AppResult<bool> {
-    let r = sqlx::query("insert into budget_alerts (workspace_id, subject, month, threshold) values ($1, $2, date_trunc('month', now())::date, $3) on conflict do nothing")
+/// Marks an alert sent; false when it was sent already in the month that
+/// began on `month`.
+async fn first_time(state: &AppState, ws: Uuid, subject: &str, month: NaiveDate, threshold: i32) -> AppResult<bool> {
+    let r = sqlx::query("insert into budget_alerts (workspace_id, subject, month, threshold) values ($1, $2, $4, $3) on conflict do nothing")
         .bind(ws)
         .bind(subject)
         .bind(threshold)
+        .bind(month)
         .execute(&state.db)
         .await?;
     Ok(r.rows_affected() == 1)
 }
 
 /// Tells people by email and inbox.
-async fn tell(state: &AppState, ws: Uuid, people: &[(Uuid, String)], extra_emails: &[String], subject: &str, body: &str) {
-    let link = format!("{}/admin/billing", state.config.web_origin);
+async fn tell(state: &AppState, ws: Uuid, page: &str, people: &[(Uuid, String)], extra_emails: &[String], subject: &str, body: &str) {
+    let link = format!("{}{page}", state.config.web_origin);
     let mut sent: Vec<String> = Vec::new();
     for (id, email) in people {
-        let _ = super::board::notify(state, ws, *id, "alert", None, None, body, json!([{ "label": "See billing", "say": null, "to": "/admin/billing" }])).await;
+        let _ = super::board::notify(state, ws, *id, "alert", None, None, body, json!([{ "label": "See billing", "say": null, "to": page }])).await;
         sent.push(email.to_ascii_lowercase());
     }
     for e in people.iter().map(|p| p.1.clone()).chain(extra_emails.iter().cloned()) {
@@ -762,12 +615,14 @@ async fn tell(state: &AppState, ws: Uuid, people: &[(Uuid, String)], extra_email
     }
 }
 
-/// Sends the month's budget, cap and key-budget alerts not sent yet.
+/// Sends the month's credit, budget and key-budget alerts not sent yet.
 pub async fn alerts(state: &AppState) -> AppResult<()> {
+    const PAGE: &str = "/admin/billing";
+    let month = month_start(Utc::now().date_naive());
     // Groups at their thresholds.
     let rows = sqlx::query(
-        "select b.workspace_id, b.group_id, b.hours, b.alerts, g.name, g.lead_id,
-                coalesce((select sum(hours) from budget_grants where group_id = b.group_id and month = date_trunc('month', now())::date), 0)::int8 as granted
+        "select b.workspace_id, b.group_id, b.credits, b.alerts, g.name, g.lead_id,
+                coalesce((select sum(credits) from budget_grants where group_id = b.group_id and month = date_trunc('month', now())::date), 0)::int8 as granted
            from group_budgets b join groups g on g.id = b.group_id",
     )
     .fetch_all(&state.db)
@@ -776,13 +631,13 @@ pub async fn alerts(state: &AppState) -> AppResult<()> {
     for r in rows {
         let ws: Uuid = r.try_get("workspace_id")?;
         let group: Uuid = r.try_get("group_id")?;
-        let limit = r.try_get::<i32, _>("hours")? as f64 + r.try_get::<i64, _>("granted")? as f64;
-        let used = group_hours(&state.db, ws, group).await?;
+        let limit = r.try_get::<i32, _>("credits")? as f64 + r.try_get::<i64, _>("granted")? as f64;
+        let used = group_credits(&state.db, ws, group).await?;
         let pct = if limit > 0.0 { used * 100.0 / limit } else { 0.0 };
         let mut alerts: Vec<i32> = r.try_get("alerts")?;
         alerts.sort();
         let Some(hit) = alerts.into_iter().rev().find(|a| pct >= *a as f64) else { continue };
-        if !first_time(state, ws, &group.to_string(), hit).await? {
+        if !first_time(state, ws, &group.to_string(), month, hit).await? {
             continue;
         }
         let name: String = r.try_get("name")?;
@@ -795,55 +650,39 @@ pub async fn alerts(state: &AppState) -> AppResult<()> {
                 }
             }
         }
-        let body = format!("{name} has used {used:.0} of its {limit:.0} hours this month ({hit}%).");
-        tell(state, ws, &people, &contacts(state, ws).await?, &format!("{name} is at {hit}% of its budget"), &body).await;
+        let body = format!("{name} has used {used:.0} of its {limit:.0} credits this month ({hit}%).");
+        tell(state, ws, PAGE, &people, &contacts(state, ws).await?, &format!("{name} is at {hit}% of its budget"), &body).await;
     }
-    // Included hours at 80% and 100% (admins and billing contacts, unless
-    // turned off), then extra hours against the cap: owners at 50% and 100%.
-    let spaces: Vec<Uuid> = sqlx::query_scalar(
-        "select w.id from workspaces w where w.kind = 'team'
-            or exists (select 1 from runs r where r.workspace_id = w.id and r.started_at >= date_trunc('month', now()))",
-    )
-    .fetch_all(&state.db)
-    .await?;
-    for ws in spaces {
-        let seats = seats(&state.db, ws).await?;
-        let used = workspace_hours(&state.db, ws).await?;
-        let pool = seats * HOURS_PER_SEAT;
-        if pool > 0 && pool_alerts(&state.db, ws).await? {
-            let pct = used * 100.0 / pool as f64;
-            let hit = if pct >= 100.0 { Some(100) } else if pct >= 80.0 { Some(80) } else { None };
-            if let Some(hit) = hit {
-                if first_time(state, ws, "pool", hit).await? {
-                    let people = admins(state, ws, &mut admins_cache).await?;
-                    let body = if hit == 100 {
-                        format!("The workspace has used all {pool} included hours this month. What happens next follows the limits under Plan and usage.")
-                    } else {
-                        format!("The workspace has used {used:.0} of its {pool} included hours this month ({hit}%).")
-                    };
-                    tell(state, ws, &people, &contacts(state, ws).await?, &format!("You've used {hit}% of this month's hours"), &body).await;
-                }
-            }
-        }
-        let cap = cap_dollars(&state.db, ws).await?;
-        if cap == 0 {
+    // The workspace's own credits at 80% and 100%, to the admins and billing
+    // contacts unless they turned it off.
+    let spaces: Vec<(Uuid, bool)> = if crate::agent::ours::allowance().on {
+        sqlx::query_as(
+            "select w.id, w.kind = 'team' from workspaces w left join billing_settings b on b.workspace_id = w.id
+              where coalesce(b.pool_alerts, true) and exists (select 1 from provider_requests p where p.workspace_id = w.id and p.provider = 'lovecode' and p.created_at > now() - interval '1 day')",
+        )
+        .fetch_all(&state.db)
+        .await?
+    } else {
+        vec![]
+    };
+    for (ws, team) in spaces {
+        let s = credits::standing(&state.db, ws).await?;
+        let hit = match s.percent() {
+            100.0.. => 100,
+            80.0.. => 80,
+            _ => continue,
+        };
+        if !first_time(state, ws, "pool", s.since.date_naive(), hit).await? {
             continue;
         }
-        let (_, cost) = extra(used, seats * HOURS_PER_SEAT, cap);
-        let pct = cost * 100.0 / cap as f64;
-        let hit = if pct >= 100.0 { 100 } else if pct >= 50.0 { 50 } else { continue };
-        if !first_time(state, ws, "cap", hit).await? {
-            continue;
-        }
-        let owners: Vec<(Uuid, String)> = sqlx::query("select u.id, u.email from workspace_members m join users u on u.id = m.user_id where m.workspace_id = $1 and m.role = 'owner' and m.status = 'active'")
-            .bind(ws)
-            .fetch_all(&state.db)
-            .await?
-            .iter()
-            .filter_map(|r| Some((r.try_get("id").ok()?, r.try_get("email").ok()?)))
-            .collect();
-        let body = if hit == 100 { format!("Extra hours reached the ${cap} cap. New tasks wait until the 1st.") } else { format!("Extra hours are at half the ${cap} cap this month.") };
-        tell(state, ws, &owners, &contacts(state, ws).await?, "Extra hours and your cap", &body).await;
+        let people = admins(state, ws, &mut admins_cache).await?;
+        let back = s.resets.map(|d| format!(" New ones come on {}.", d.format("%-d %B"))).unwrap_or_default();
+        let body = if hit == 100 {
+            format!("This month's credits are used.{back} Until then, add credits, or work with your own model key.")
+        } else {
+            format!("About {} credits are left this month.{back}", credits::whole(s.left()))
+        };
+        tell(state, ws, if team { PAGE } else { "/settings?section=usage" }, &people, &contacts(state, ws).await?, &format!("You've used {hit}% of your credits"), &body).await;
     }
     // Company keys at the rules' warn-at share of their budget.
     let keys = sqlx::query(
@@ -862,13 +701,13 @@ pub async fn alerts(state: &AppState) -> AppResult<()> {
         let warn: i32 = k.try_get("warn_at")?;
         let hit = if pct >= 100.0 { 100 } else if pct >= warn as f64 { warn } else { continue };
         let id: Uuid = k.try_get("id")?;
-        if !first_time(state, ws, &format!("key:{id}"), hit).await? {
+        if !first_time(state, ws, &format!("key:{id}"), month, hit).await? {
             continue;
         }
         let label: String = k.try_get("label")?;
         let people = admins(state, ws, &mut admins_cache).await?;
         let body = format!("The company key {label} has used {pct:.0}% of its monthly budget.");
-        tell(state, ws, &people, &[], &format!("{label} is at {hit}% of its budget"), &body).await;
+        tell(state, ws, PAGE, &people, &[], &format!("{label} is at {hit}% of its budget"), &body).await;
     }
     Ok(())
 }
@@ -901,11 +740,6 @@ pub fn spawn_jobs(state: AppState) {
             if let Err(err) = alerts(&state).await {
                 tracing::warn!("budget alerts failed: {err}");
             }
-            match close_month(&state).await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!(invoices = n, "built last month's invoices"),
-                Err(err) => tracing::warn!("building invoices failed: {err}"),
-            }
         }
     });
 }
@@ -915,16 +749,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extra_hours_stop_at_the_cap() {
-        assert_eq!(extra(100.0, 250, 500), (0.0, 0.0));
-        assert_eq!(extra(350.0, 250, 500), (100.0, 25.0));
-        assert_eq!(extra(10_250.0, 250, 500).1, 500.0);
-        assert_eq!(extra(300.0, 250, 0).1, 0.0);
-    }
-
-    #[test]
     fn budgets_and_tax_ids_are_checked() {
-        assert!(check_budget(40, 12_000, &[80], "ask").unwrap_err().contains("at least 50"));
+        assert!(check_budget(90, 12_000, &[80], "ask").unwrap_err().contains("at least 100"));
         assert!(check_budget(30_000, 12_000, &[80], "ask").unwrap_err().contains("twice"));
         assert!(check_budget(2600, 12_000, &[60], "ask").is_err());
         assert!(check_budget(2600, 12_000, &[50, 80, 100], "keep").is_ok());
@@ -939,7 +765,6 @@ mod tests {
     fn months() {
         let d = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
         assert_eq!(days_in_month(d), 31);
-        assert_eq!(next_month(d), NaiveDate::from_ymd_opt(2027, 1, 1).unwrap());
         assert_eq!(days_in_month(NaiveDate::from_ymd_opt(2028, 2, 3).unwrap()), 29);
     }
 }

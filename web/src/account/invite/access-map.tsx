@@ -106,7 +106,7 @@ export function AccessMap({ state, lit, view = SAMPLE_VIEW.access }: { state: Ma
               </div>
               <div className="full">
                 <Info />
-                <span>When you start a task here, it uses the {view.group} pool of hours. A person, usually you, opens the pull request.</span>
+                <span>When you start a task here, it uses the credits {view.group} shares. A person, usually you, opens the pull request.</span>
               </div>
             </>
           ) : (

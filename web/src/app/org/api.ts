@@ -206,7 +206,8 @@ export interface EntWs {
   groups: number
   repos: number
   ownerName: string | null
-  hours: number
+  /** Used this month. */
+  credits: number
   current: boolean
   myRole: Role | null
   canOpen: boolean

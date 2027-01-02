@@ -4,7 +4,7 @@
 // that can move between workspaces, and the combined bill. Kirana Labs is
 // the shared sample workspace (@/app/org/data); the other three exist only
 // here until the server has enterprise accounts.
-import { EXTRA, MEMBERS, POOL, PRICE, WORKSPACE } from '@/app/org/data'
+import { MEMBERS, POOL, PRICE, WORKSPACE } from '@/app/org/data'
 
 export type WsId = 'labs' | 'gulf' | 'pay' | 'rnd'
 export type RuleKey = 'signin' | 'protected' | 'review' | 'network' | 'time' | 'parallel' | 'keys' | 'audit' | 'secrets' | 'share'
@@ -34,8 +34,10 @@ export interface Workspace {
   c: string
   owner: string
   members: number
-  /** Workspace hours used in December. */
-  hours: number
+  /** Credits used this month. */
+  credits: number
+  /** Live: what it can use, with what is left from the month before. */
+  limit?: number
   /** Cost center on the bill. */
   cc: string
   /** The workspace you are in: its row opens its admin console. */
@@ -51,13 +53,13 @@ export interface Workspace {
 
 export const WORKSPACES: Workspace[] = [
   {
-    id: 'labs', ab: 'K', n: WORKSPACE.name, sub: 'India · Bengaluru', q: 'q1', c: 'wc1', owner: 'Akashdeep', members: MEMBERS.length, hours: 8254, cc: 'IN-ENG-01', you: true,
+    id: 'labs', ab: 'K', n: WORKSPACE.name, sub: 'India · Bengaluru', q: 'q1', c: 'wc1', owner: 'Akashdeep', members: MEMBERS.length, credits: 82540, cc: 'IN-ENG-01', you: true,
     groups: ['Payments', 'Storefront', 'Platform', 'Mobile', 'Data', 'Security'], repos: ['kirana-app', 'dukaan-web', 'billing-api', 'ride-share-server', 'design-system', 'data-pipelines'],
     eff: { parallel: 6, time: 120, review: 'one teammate' },
     d: { review: { dir: 'up', t: 'Two repositories skip the human approval step', p: 'design-system and data-pipelines open a pull request with no person signing off.', why: 'Set in Kirana Labs on November 12, before the company baseline was turned on.', fix: 'Require a teammate’s approval' } },
   },
   {
-    id: 'gulf', ab: 'G', n: 'Kirana Labs Gulf', sub: 'UAE · Dubai', q: 'q2', c: 'wc2', owner: 'Yousef Al-Amiri', members: 21, hours: 2940, cc: 'AE-ENG-02',
+    id: 'gulf', ab: 'G', n: 'Kirana Labs Gulf', sub: 'UAE · Dubai', q: 'q2', c: 'wc2', owner: 'Yousef Al-Amiri', members: 21, credits: 29400, cc: 'AE-ENG-02',
     groups: ['Storefront Gulf', 'Rides Gulf', 'Platform Gulf'], repos: ['dukaan-gulf', 'ride-share-gulf', 'gulf-infra'],
     eff: { parallel: 6, time: 180, review: 'one teammate' },
     d: {
@@ -66,7 +68,7 @@ export const WORKSPACES: Workspace[] = [
     },
   },
   {
-    id: 'pay', ab: 'P', n: 'Kirana Payments', sub: 'Separate business unit · Mumbai', q: 'q3', c: 'wc3', owner: 'Farhan Qureshi', members: 26, hours: 6880, cc: 'PAY-BU-01',
+    id: 'pay', ab: 'P', n: 'Kirana Payments', sub: 'Separate business unit · Mumbai', q: 'q3', c: 'wc3', owner: 'Farhan Qureshi', members: 26, credits: 68800, cc: 'PAY-BU-01',
     groups: ['Switch', 'Ledger'], repos: ['upi-switch', 'ledger-core'],
     eff: { parallel: 3, time: 120, review: 'two people, one of them a group lead' },
     d: {
@@ -76,7 +78,7 @@ export const WORKSPACES: Workspace[] = [
     },
   },
   {
-    id: 'rnd', ab: 'R', n: 'Kirana Research', sub: 'Remote', q: 'q4', c: 'wc4', owner: 'Lena Hoffmann', members: 6, hours: 412, cc: 'RND-01',
+    id: 'rnd', ab: 'R', n: 'Kirana Research', sub: 'Remote', q: 'q4', c: 'wc4', owner: 'Lena Hoffmann', members: 6, credits: 4120, cc: 'RND-01',
     groups: ['Research'], repos: ['search-lab'], eff: { parallel: 6, time: 120, review: 'one teammate' }, d: {},
   },
 ]
@@ -179,7 +181,6 @@ export const PO = 'PO-4500-2291'
 export interface World {
   wss: Workspace[]
   modes: Record<RuleKey, Mode>
-  share: boolean
   people: Mover[]
   repos: MovingRepo[]
   moves: Move[]
@@ -191,7 +192,8 @@ export interface World {
   ent?: string
   po?: string
   billedTo?: { name: string; email: string | null }
-  rates?: { seat: number; pool: number; extra: number }
+  /** Live: the plan's price for a seat. */
+  rates?: { seat: number }
 }
 
 /** The design's rule sentences, kept so the preview states can go back to them. */
@@ -218,35 +220,27 @@ export const NEXT_BILL = new Date(new Date().getFullYear(), new Date().getMonth(
 export const freshWorld = (): World => structuredClone({
   wss: WORKSPACES,
   modes: Object.fromEntries(RULES.map((r) => [r.k, r.mode])) as Record<RuleKey, Mode>,
-  share: false,
   people: PEOPLE,
   repos: MOVING_REPOS,
   moves: RECENT_MOVES,
 })
 
-export const poolOf = (w: Workspace) => w.members * POOL
+export const limitOf = (w: Workspace) => w.limit ?? w.members * POOL
 
 export interface Totals {
-  pool: number
-  hrs: number
-  seats: number
-  extraEach: number[]
-  extra: number
+  limit: number
+  credits: number
   total: number
   people: number
 }
 
-export function totals(wss: Workspace[], share: boolean): Totals {
-  const pool = wss.reduce((a, w) => a + poolOf(w), 0)
-  const hrs = wss.reduce((a, w) => a + w.hours, 0)
-  const seats = wss.reduce((a, w) => a + w.members * PRICE, 0)
-  const extraEach = wss.map((w) => Math.max(0, w.hours - poolOf(w)))
-  const extra = share ? Math.max(0, hrs - pool) : extraEach.reduce((a, b) => a + b, 0)
-  return { pool, hrs, seats, extraEach, extra, total: seats + extra * EXTRA, people: wss.reduce((a, w) => a + w.members, 0) }
-}
+/** What a workspace costs a month. */
+export const spendOf = (w: Workspace) => w.members * PRICE
 
-/** A workspace's share of the bill. */
-export const spendOf = (w: Workspace, i: number, T: Totals, share: boolean) => w.members * PRICE + (share ? 0 : T.extraEach[i]! * EXTRA)
+export function totals(wss: Workspace[]): Totals {
+  const sum = (f: (w: Workspace) => number) => wss.reduce((a, w) => a + f(w), 0)
+  return { limit: sum(limitOf), credits: sum((w) => w.credits), total: sum(spendOf), people: sum((w) => w.members) }
+}
 
 /** How many rules are looser than the baseline, and in how many workspaces. */
 export const looser = (wss: Workspace[]) => wss.reduce((a, w) => a + Object.values(w.d).filter((x) => x.dir === 'up').length, 0)

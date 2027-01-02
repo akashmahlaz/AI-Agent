@@ -84,3 +84,29 @@ export function Actions({ busy, ok, red, onCancel }: { busy: boolean; ok: string
     </>
   )
 }
+
+const short = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+
+/** One measure over the last days, a column a day. */
+export function Days({ title, days, say = (v) => v.toLocaleString('en-US'), total = days.reduce((a, d) => a + d[1], 0) }: { title: string; days: [string, number][]; say?: (v: number) => string; total?: number }) {
+  const top = Math.max(1, ...days.map((d) => d[1]))
+  return (
+    <section className="card plot">
+      <h2>
+        {title}
+        <small>
+          {say(total)} in {days.length} days · most in a day {say(Math.max(...days.map((d) => d[1])))}
+        </small>
+      </h2>
+      <div className="cols" role="img" aria-label={`${title}, last ${days.length} days: ${days.map(([d, v]) => `${short(d)} ${say(v)}`).join(', ')}`}>
+        {days.map(([d, v]) => (
+          <i key={d} title={`${short(d)}: ${say(v)}`} style={{ '--h': v ? `max(3px, ${(v / top) * 100}%)` : '0px' } as never} />
+        ))}
+      </div>
+      <div className="ax" aria-hidden="true">
+        <span>{short(days[0]![0])}</span>
+        <span>Today</span>
+      </div>
+    </section>
+  )
+}

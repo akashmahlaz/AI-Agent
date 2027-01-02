@@ -74,8 +74,8 @@ impl Outcome {
     pub fn failure_text(&self) -> String {
         let step = self.failed_step.as_deref().unwrap_or("setup");
         match &self.failed_host {
-            Some(h) => format!("Setup stopped at “{step}”. It couldn't reach {h}, which isn't on the allowlist. No agent started, and no hours were used."),
-            None => format!("Setup stopped at “{step}”. No agent started, and no hours were used."),
+            Some(h) => format!("Setup stopped at “{step}”. It couldn't reach {h}, which isn't on the allowlist. No agent started, and no credits were used."),
+            None => format!("Setup stopped at “{step}”. No agent started, and no credits were used."),
         }
     }
 }
@@ -586,7 +586,7 @@ mod tests {
     #[test]
     fn failure_sentence_names_the_host() {
         let o = Outcome { ok: false, total_secs: 1.0, failed_step: Some("go mod download".into()), failed_host: Some("proxy.golang.org".into()), cache: "hit" };
-        assert_eq!(o.failure_text(), "Setup stopped at “go mod download”. It couldn't reach proxy.golang.org, which isn't on the allowlist. No agent started, and no hours were used.");
+        assert_eq!(o.failure_text(), "Setup stopped at “go mod download”. It couldn't reach proxy.golang.org, which isn't on the allowlist. No agent started, and no credits were used.");
     }
 }
 

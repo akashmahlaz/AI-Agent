@@ -1,3 +1,4 @@
+import { PLANS, TRIAL_CREDITS } from '@/lib/plans'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { cx } from '@/app/ui-kit/cx'
 import { GROUP_COLOR, GROUP_NAME, HOST, ghOrg, ghRepos, PARALLEL, PRICE, ROUTES, emails, n0, validE, type GroupOpt, type Rules } from './workspace-new.data'
@@ -396,11 +397,11 @@ export function StepPlan(p: {
   const { s, pay } = p
   const seats = seatsOf(s)
   const price = PRICE[s.period]
-  const pool = seats * 250
+  const pool = seats * PLANS.team.credits
   const fewSeats = seats < 20
   return (
     <>
-      <Head k="STEP 4 OF 5" h="Choose who pays." sub="Every member brings 250 workspace hours to one shared pool. You pay for seats, not for each task." />
+      <Head k="STEP 4 OF 5" h="Choose who pays." sub={`Every member brings ${n0(PLANS.team.credits)} credits a month for everyone to share. You pay for seats, and nothing is added later.`} />
       <div className="wn-block">
         <div className="seg" role="group" aria-label="Billing period">
           <button type="button" aria-pressed={s.period === 'm'} onClick={() => p.onPeriod('m')}>
@@ -434,7 +435,7 @@ export function StepPlan(p: {
             <span className="dot" />
             <span>
               <b>Try it for 14 days first</b>
-              <small>Up to 10 people and 500 hours. No payment details until you decide.</small>
+              <small>Up to 10 people and {TRIAL_CREDITS} credits. No payment details until you decide.</small>
             </span>
             <span className="tag ok">Free</span>
           </label>
@@ -446,7 +447,7 @@ export function StepPlan(p: {
                 $0 <small>for 14 days</small>
               </span>
               <p>
-                Up to 10 people and 500 hours. On day 12 we ask whether to keep going on Team at ${price} a member a month{s.period === 'y' ? ', billed yearly' : ''}.
+                Up to 10 people and {TRIAL_CREDITS} credits. On day 12 we ask whether to keep going on Team at ${price} a member a month{s.period === 'y' ? ', billed yearly' : ''}.
               </p>
             </>
           ) : (
@@ -455,8 +456,7 @@ export function StepPlan(p: {
                 ${n0(seats * price)} <small>a month{s.period === 'y' ? `, $${n0(seats * price * 12)} billed yearly` : ''}</small>
               </span>
               <p>
-                {seats} {seats > 1 ? 'seats' : 'seat'} (you and {seats - 1} invited) at ${price} · {n0(pool)} pooled hours a month · extra hours $0.25 each, only if you
-                allow them.
+                {seats} {seats > 1 ? 'seats' : 'seat'} (you and {seats - 1} invited) at ${price}, with {n0(pool)} credits a month to share. An owner can add more at any time.
               </p>
             </>
           )}

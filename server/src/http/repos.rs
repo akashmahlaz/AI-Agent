@@ -160,7 +160,7 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
     let gh = super::github_app::status(&state, auth.user_id).await.unwrap_or(json!({}));
     Ok(Json(json!({
         "repos": out, "notConnected": not_connected, "githubError": gh_error, "myGroups": my_groups,
-        "github": { "account": gh["login"], "manageUrl": gh["manageUrl"], "connected": gh["connected"] },
+        "github": { "account": gh["login"], "manageUrl": gh["manageUrl"], "connected": gh["connected"], "accounts": gh["accounts"] },
         "canConnect": m.can(Perm::RepoConnect) && m.kind == Kind::Team,
         "fetchedAt": chrono::Utc::now(),
     })))
@@ -301,7 +301,7 @@ pub async fn home(State(state): State<AppState>, headers: HeaderMap, Path((owner
     } else {
         Vec::new()
     };
-    let token = super::github_app::token_for_user(&state, auth.user_id).await.ok().flatten();
+    let token = super::github_app::token_for_repo(&state, auth.user_id, &repo).await.ok().flatten();
     // The repository and its rules file, read from GitHub side by side.
     let (gh, rules) = match token {
         Some(tok) => {

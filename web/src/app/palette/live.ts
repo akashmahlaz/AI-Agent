@@ -4,6 +4,7 @@
 // everyone else), the inbox count and the task open on this page. The
 // design's sample workspace (palette.data.ts) stays for the preview states
 // in the footer's menu and ?palette=, so those read as designed.
+import { credits, type Credits } from '@/lib/usage'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/api'
@@ -115,10 +116,10 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
   const membersQ = useQuery({ ...membersQuery(wid), enabled: on && team && admin, staleTime: 60_000, retry: false })
   const inboxQ = useQuery({ ...inboxCountQuery(wid), enabled: on && !!wid, staleTime: 20_000, retry: false })
   const teamQ = useQuery({ ...teamQuery(taskId ?? ''), enabled: on && !!taskId, staleTime: 5_000 })
-  // This month's hours against the pool (the billing summary admins can read; shared with the admin pages' cache).
+  // The credits left (the billing summary admins can read; shared with the admin pages' cache).
   const billQ = useQuery({
     queryKey: ['billing-summary', wid] as const,
-    queryFn: () => api<{ used: number; pool: number }>(`/workspaces/${wid}/billing`),
+    queryFn: () => api<{ credits: Credits }>(`/workspaces/${wid}/billing`),
     enabled: on && team && admin && !!wid,
     staleTime: 60_000,
     retry: false,
@@ -275,7 +276,7 @@ export function useLivePack(ws: Ws | undefined, list: Ws[], taskId: string | nul
             : w.current && res
               ? [
                   `${plural(res.groups.length, 'group')} · ${res.repos.length} ${res.repos.length === 1 ? 'repository' : 'repositories'}`,
-                  billQ.data ? `${Math.round(billQ.data.used).toLocaleString('en-US')} of ${billQ.data.pool.toLocaleString('en-US')} hours used this month` : `${plural(w.members, 'member')}`,
+                  billQ.data ? `${credits(billQ.data.credits.left)} credits left` : `${plural(w.members, 'member')}`,
                 ]
               : [plural(w.members, 'member')]
         return {

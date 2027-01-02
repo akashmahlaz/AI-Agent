@@ -128,7 +128,7 @@ export function Moves({ world, loading: loadingProp, onMove }: { world: World; l
     )
     items = (
       <>
-        <Li icon="seat" h={`The seat moves to ${dest.n}’s line on the bill`} s={`${whenText}. The seat costs the same; its 250 hours move to ${dest.n}’s pool.`} />
+        <Li icon="seat" h={`The seat moves to ${dest.n}’s line on the bill`} s={`${whenText}. The seat costs the same; its credits go to ${dest.n} from then on.`} />
         <Li tone="r" icon="minus" h={`Leaves ${p.g} in ${from.n}`} s={lose.length ? <>No longer starts tasks in <Codes list={lose} /></> : undefined} />
         <Li tone="g" icon="plus" h={`Joins ${group} in ${dest.n}`} s={gain.length ? <>Can start tasks in <Codes list={gain} /></> : undefined} />
         {rc.length ? <Li tone="b" icon="rule" h={`Rules change to ${dest.n}’s`} s={rc.join('; ') + '.'} /> : <Li icon="same" h="Rules stay the same" s={`${dest.n} follows the same rules as ${from.n} for this person.`} />}

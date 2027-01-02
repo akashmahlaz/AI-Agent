@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{Fail, Going, Site, ask, base, http, slug};
+use super::{Account, Fail, Going, Site, ask, base, http, slug};
 use crate::agent::cloud;
 
 const BRANCH: &str = "main";
@@ -38,17 +38,23 @@ pub fn valid_region(r: &str) -> bool {
     (9..=20).contains(&r.len()) && r.split('-').count() >= 3 && r.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-pub async fn check(id: &str, secret: &str, session_token: Option<&str>, region: &str) -> Result<(Value, String), Fail> {
+pub async fn check(id: &str, secret: &str, session_token: Option<&str>, region: &str) -> Result<Account, Fail> {
     let mut key = json!({ "accessKeyId": id, "secretAccessKey": secret, "region": region });
     let suffix = &id[id.len().saturating_sub(4)..];
-    let name = if let Some(tok) = session_token.map(str::trim).filter(|s| !s.is_empty()) {
+    let token = session_token.map(str::trim).filter(|s| !s.is_empty());
+    let before = if let Some(tok) = token {
         key["sessionToken"] = json!(tok);
         format!("…{suffix} (session) in {region}")
     } else {
         format!("…{suffix} in {region}")
     };
     ask(call(&key, Method::GET, "/apps?maxResults=1", None).await?, "AWS").await?;
-    Ok((key, name))
+    let creds = cloud::Creds { access_key: id.to_owned(), secret_key: secret.to_owned(), token: token.map(str::to_owned), expires: None };
+    // Another key of an account that is here is the same account.
+    Ok(match cloud::account_of(&creds, region).await {
+        Some(a) => Account { key, name: format!("account {a} in {region}"), identity: format!("{a}:{region}"), once: Some(before) },
+        None => Account { key, identity: format!("key {id}:{region}"), name: before, once: None },
+    })
 }
 
 /// The link that makes the role in their account, on AWS's own page: they
@@ -62,10 +68,10 @@ pub fn role_link(external: &str) -> Option<String> {
     Some(format!("https://us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1#/stacks/create/review?templateURL={}&stackName=lovecode-deploy&param_LovecodeAccount={account}&param_ExternalId={}", e(&template), e(external)))
 }
 
-pub async fn check_role(account: &str, region: &str, external: &str) -> Result<(Value, String), Fail> {
+pub async fn check_role(account: &str, region: &str, external: &str) -> Result<Account, Fail> {
     let key = json!({ "role": format!("arn:aws:iam::{account}:role/lovecode-deploy"), "external": external, "region": region });
     ask(call(&key, Method::GET, "/apps?maxResults=1", None).await?, "AWS").await?;
-    Ok((key, format!("account {account} in {region}")))
+    Ok(Account { key, name: format!("account {account} in {region}"), identity: format!("{account}:{region}"), once: None })
 }
 
 async fn project(key: &Value, site: &Site) -> Result<Value, Fail> {

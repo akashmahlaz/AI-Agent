@@ -92,6 +92,9 @@ pub struct MessageRow {
 
 #[derive(Serialize)]
 pub struct ConversationDetail {
+    /// The repositories beside `repo`.
+    #[serde(rename = "alsoRepos")]
+    pub also_repos: Vec<String>,
     #[serde(rename = "_id")]
     pub id: Uuid,
     pub title: String,
@@ -296,6 +299,7 @@ pub async fn get_conversation(
         .collect::<Result<Vec<_>, _>>()?;
 
     let detail = ConversationDetail {
+        also_repos: crate::agent::also::of(&state.db, id).await?.into_iter().map(|a| a.repo).collect(),
         id: conv.try_get("id")?,
         title: conv.try_get("title")?,
         channel: conv.try_get("channel")?,

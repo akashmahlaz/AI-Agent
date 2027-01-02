@@ -19,9 +19,9 @@ export const routeNote = (r: Route) => ROUTES.find((x) => x[0] === r)![1]
 
 /** Effort: [bars lit of 6, what it means]. */
 export const EFF: Record<Effort, [number, string]> = {
-  Low: [2, 'Quick passes. About 0.6× the workspace hours of Medium.'],
+  Low: [2, 'Quick passes. Uses fewer credits than Medium.'],
   Medium: [4, 'Balanced depth and speed.'],
-  High: [6, 'Thinks longer and checks its own work. About 1.5× the hours of Medium.'],
+  High: [6, 'Thinks longer and checks its own work. Uses more credits than Medium.'],
 }
 
 /** A limit on the main agent: off until someone turns it on. */
@@ -79,7 +79,7 @@ export const KIND_NOTE: Record<Kind, string> = {
 }
 export const WHEN_CHOICES: [When, string, string][] = [
   ['glob', 'When changed files match', 'For example, anything under auth or payments'],
-  ['all', 'Every task', 'Uses more workspace hours on every task'],
+  ['all', 'Every task', 'Uses more credits on every task'],
   ['mention', 'Only when someone mentions it', 'In the task box, with its @name'],
 ]
 export const SWATCHES = ['p5', 'p6', 'p1', 'p3', 'p2', 'p4']

@@ -94,6 +94,18 @@ fn tool_messages(name: &str, args: &Value) -> (String, String) {
         "github_rerun_workflow" => ("Running the failed jobs again".to_owned(), "Started the failed jobs again".to_owned()),
         "github_run_workflow" => ("Starting the workflow".to_owned(), "Started the workflow".to_owned()),
         "start_app" => ("Setting up the app".to_owned(), "Set up the app".to_owned()),
+        "use_browser" => {
+            // The page, or what it does there.
+            let acts = args["steps"].as_array().map_or(0, Vec::len);
+            match (args["path"].as_str(), args["size"].as_str().filter(|s| *s != "desktop")) {
+                (Some(p), size) => {
+                    let on = size.map(|s| format!(" at {s} size")).unwrap_or_default();
+                    (format!("Opening `{p}` in the browser{on}"), format!("Tried `{p}` in the browser{on}"))
+                }
+                (None, Some(s)) if acts == 0 => (format!("Looking at it at {s} size"), format!("Looked at it at {s} size")),
+                _ => ("Using the page in the browser".to_owned(), "Used the page in the browser".to_owned()),
+            }
+        }
         "show_preview" => ("Opening the preview".to_owned(), "Checked the preview".to_owned()),
         "list_dir" => (
             format!("Listing{}", target_md),
@@ -232,10 +244,9 @@ const EVENT_BATCH_MAX: usize = 256;
 const MAX_PARALLEL_READS: usize = 8;
 /// Unstored events kept for retry before giving up on them.
 const EVENT_CARRY_MAX: usize = 20_000;
-/// Most active time one run works.
-const HOURS_CHECK_AFTER: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
-/// How often, from then on.
-const HOURS_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+/// How long a task waits for credits before it ends. It keeps its workspace
+/// meanwhile, and goes on by itself when they come.
+const CREDITS_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 /// Times in a row a reply may break off halfway before the run gives up.
 const MAX_BROKEN_REPLIES: u32 = 8;
 
@@ -286,11 +297,6 @@ impl RunHandle {
             agent: agent.map(Arc::new),
             paused_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
-    }
-
-    /// Time the run has spent paused for a person's answer.
-    pub fn paused(&self) -> std::time::Duration {
-        std::time::Duration::from_millis(self.paused_ms.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// The agent's key, when one of the workspace's own agents runs.
@@ -710,7 +716,10 @@ fn system_message(spec: &RunnerSpec) -> String {
             text.push_str(team::PLAN_ONLY);
         } else if spec.design.is_none() && !spec.baseline && spec.channel == "coding" && super::sandbox::available() {
             text.push_str("\n\nFor a new website or web app, call `start_app` first, before planning or reading, unless another framework is named or an app is already here: the person sees it at once, then each change as you type it. Give it a look of its own, made for what it is about.");
-            text.push_str("\n\nWhen you build or change something with a web page, open it with `show_preview` before you finish: the person sees it running beside the chat. Fix what it reports. A browser that is already here can check more; don't download one only for that, it takes minutes.");
+            text.push_str("\n\nWhen you build or change something with a web page, open it with `show_preview` before you finish: the person sees it running beside the chat. Fix what it reports.");
+            if super::browser::available() {
+                text.push_str(" Then try what you changed with `use_browser`, as the person would: go through the main steps, and look once at phone size. A page that only opens isn't proof that it works. Read its text, errors and problems and fix them. Don't start a browser, Playwright or Puppeteer in the shell: it can't run there.");
+            }
             text.push_str(" When they ask to put it live, use `deploy_app`. Look for tools to connect their own domain, to make a GitHub repository, or to read and run GitHub Actions and its runners when they ask for that.");
         }
     }
@@ -941,6 +950,16 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 }
                 spec.branch.get_or_insert(base);
             }
+            let also = super::also::of(&spec.db, spec.conversation_id).await?;
+            if spec.is_lead() && !also.is_empty() {
+                handle.emit(&events::progress(&format!("Cloning {}…", also.iter().map(|a| a.repo.as_str()).collect::<Vec<_>>().join(", ")))).await?;
+                if let Err(err) = super::also::clone_beside(&spec.db, spec.workspace.root(), spec.user_id, &also).await {
+                    // All of them or none, or the next message goes on without.
+                    std::fs::remove_dir_all(spec.workspace.root()).ok();
+                    std::fs::create_dir_all(spec.workspace.root())?;
+                    return Err(err);
+                }
+            }
             handle.emit(&events::progress_done(&format!("Cloned {repo}"))).await?;
         } else if let (None, true) = (&spec.branch, spec.is_lead()) {
             // A task from before its base was written down.
@@ -984,6 +1003,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     }
 
     let mut system_text = system_message(&spec);
+    if spec.repo.is_some() && !spec.baseline {
+        system_text.push_str(&super::also::note(&super::also::of(&spec.db, spec.conversation_id).await?, spec.is_lead()));
+    }
     if !env.env.is_empty() && !spec.baseline {
         system_text.push_str(&secrets_note(env.env.iter().map(|(k, _)| k.as_str())));
     }
@@ -1036,7 +1058,6 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     }
 
     let mut relay_moves = 0u32;
-    let active_since = std::time::Instant::now();
     // The finish check: files changed since the last command that could
     // have checked them (`watch`).
     // Catalog tools `tool_search` found in this run; the rest stay out.
@@ -1050,7 +1071,6 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
     // Whether the work moves and may end (agent/keep_going.rs).
     let mut watch = keep_going::Watch::default();
     let mut patience = keep_going::Patience::default();
-    let mut hours_checked = HOURS_CHECK_AFTER;
     // The plan it wrote in this run, or was working through when the server
     // restarted; an older plan is not this run's to finish.
     let mut own_plan = spec.initial_user_message.starts_with(super::recovery::RESUME_PROMPT);
@@ -1080,18 +1100,10 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         if handle.cancel.is_cancelled() {
             anyhow::bail!("run cancelled");
         }
-        // A run has no time limit of its own, but a plan without extra hours
-        // has one: past six hours of work it is asked now and then.
-        if active_since.elapsed().saturating_sub(handle.paused()) >= hours_checked {
-            hours_checked += HOURS_CHECK_EVERY;
-            if let Some(ws) = spec.workspace_id {
-                if let Ok(Some(why)) = crate::http::plans::hours_used(&spec.db, ws).await {
-                    anyhow::bail!("{why}");
-                }
-            }
-        }
         // Planned maintenance: pause here and pick up when it ends.
         maintenance_pause(&spec, &handle).await?;
+        // Out of credits: wait here for more, with nothing lost.
+        credits_pause(&spec, &handle).await?;
         // Policy and relay checks at the step boundary: the task's length,
         // and whether its provider key is still one it may use.
         if let Some(gov) = spec.gov.clone() {
@@ -1205,7 +1217,7 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 (spec.repo.is_some() || name != "publish_changes")
                     && (name != "hand_off" || can_hand_off)
                     // The task's own copy is what people see, not a try's.
-                    && (!matches!(name, "show_preview" | "deploy_app" | "site_domain") || (spec.is_lead() && !spec.baseline))
+                    && (!matches!(name, "show_preview" | "use_browser" | "deploy_app" | "site_domain") || (spec.is_lead() && !spec.baseline))
                     && (name != "spawn_subagent" || (role == "main" && spec.is_lead()))
                     && (name != "try_in_parallel" || (role == "main" && spec.is_lead() && spec.design.is_none() && !spec.baseline && tools::shell_available()))
                     && team::allowed(role, name)
@@ -2717,35 +2729,69 @@ async fn custom_style(spec: &RunnerSpec) -> (bool, Option<String>) {
 async fn maintenance_pause(spec: &RunnerSpec, handle: &RunHandle) -> Result<()> {
     let Some(end) = crate::http::maintenance::until() else { return Ok(()) };
     let words = crate::http::maintenance::end_words(end);
-    handle.emit(&events::warning(&format!("Paused for planned maintenance. Picks up again at {words}."))).await?;
+    hold(spec, handle, &format!("Paused for planned maintenance. Picks up again at {words}."), &format!("Paused for planned maintenance until {words}")).await?;
+    while crate::http::maintenance::until().is_some() {
+        rest(handle).await?;
+    }
+    resume(spec, handle, "Maintenance is done. Picking up where it stopped.").await
+}
+
+/// A task that ran out of credits waits at the end of a step for more, and
+/// goes on by itself when they come. After a while it ends, with its work kept.
+async fn credits_pause(spec: &RunnerSpec, handle: &RunHandle) -> Result<()> {
+    let Some(ws) = spec.workspace_id.filter(|_| spec.provider == super::ours::NAME) else { return Ok(()) };
+    let out = || async { super::ours::refuses(&spec.db, Some(ws), &spec.model, super::ours::Room::Task).await.ok().flatten() };
+    if out().await.is_none() {
+        return Ok(());
+    }
+    // Only credits are worth a wait; the request itself says what else is wrong.
+    let Ok(Some(why)) = crate::http::credits::used_up(&spec.db, ws, super::ours::Room::Task).await else { return Ok(()) };
+    hold(spec, handle, &format!("Waiting for credits. {why} The task goes on by itself as soon as there are some."), "Waiting for credits").await?;
+    let began = std::time::Instant::now();
+    while out().await.is_some() {
+        if began.elapsed() > CREDITS_WAIT {
+            anyhow::bail!("{why} The work so far is kept: send a message here to go on.");
+        }
+        rest(handle).await?;
+    }
+    resume(spec, handle, "There are credits again. Picking up where it stopped.").await
+}
+
+async fn rest(handle: &RunHandle) -> Result<()> {
+    tokio::select! {
+        _ = handle.cancel.cancelled() => anyhow::bail!("run cancelled"),
+        _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => Ok(()),
+    }
+}
+
+/// Marks the run paused and says why, in its trace and on its card.
+async fn hold(spec: &RunnerSpec, handle: &RunHandle, say: &str, card: &str) -> Result<()> {
+    handle.emit(&events::warning(say)).await?;
     crate::db::patiently("storing a run's status", || async {
         Ok(sqlx::query("update runs set status = 'paused', updated_at = now() where id = $1 and status = 'running'").bind(spec.run_id).execute(&spec.db).await?)
     })
     .await?;
     if spec.is_lead() {
-        team::set_state(&spec.db, spec.conversation_id, "running", Some(&format!("Paused for planned maintenance until {words}"))).await?;
+        team::set_state(&spec.db, spec.conversation_id, "running", Some(card)).await?;
     }
-    while crate::http::maintenance::until().is_some() {
-        tokio::select! {
-            _ = handle.cancel.cancelled() => anyhow::bail!("run cancelled"),
-            _ = tokio::time::sleep(std::time::Duration::from_secs(15)) => {}
-        }
-    }
+    Ok(())
+}
+
+async fn resume(spec: &RunnerSpec, handle: &RunHandle, say: &str) -> Result<()> {
     crate::db::patiently("storing a run's status", || async {
         Ok(sqlx::query("update runs set status = 'running', updated_at = now() where id = $1 and status = 'paused'").bind(spec.run_id).execute(&spec.db).await?)
     })
     .await?;
     if spec.is_lead() {
-        team::set_state(&spec.db, spec.conversation_id, "running", Some("Picked up again after maintenance")).await?;
+        team::set_state(&spec.db, spec.conversation_id, "running", Some("Picked up again")).await?;
     }
-    handle.emit(&events::warning("Maintenance is done. Picking up where it stopped.")).await?;
-    Ok(())
+    handle.emit(&events::warning(say)).await
 }
 
 /// The checks at each step of a governed run: past its length, the lead
 /// run asks its starter whether to keep going; a key that failed, ran out
 /// of budget or was removed hands the run to the next one; with none left,
-/// the workspace's rule decides (the included hours, or wait for a key).
+/// the workspace's rule decides (our own models, or wait for a key).
 async fn governed_step(spec: &mut RunnerSpec, handle: &RunHandle, gov: &Arc<super::relay::RunGov>) -> Result<()> {
     if spec.is_lead() && gov.over_time() {
         let mins = gov.task_minutes.unwrap_or(0);

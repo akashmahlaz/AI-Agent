@@ -1,13 +1,14 @@
-// The workspaces table: owner, members, hours against the pool, spend and
+// The workspaces table: owner, members, credits, spend and
 // drift for each workspace in the enterprise account.
 import { Link } from '@tanstack/react-router'
-import { fmt, money } from '@/app/org/data'
+import { money } from '@/app/org/data'
+import { credits } from '@/lib/usage'
 import { route } from '@/app/org/routes'
 import { Avatar } from '@/app/ui-kit/avatar'
 import { cx } from '@/app/ui-kit/cx'
 import { Square, Svg, Warn } from './bits'
 import { MiniTicks } from './tiles'
-import { poolOf, spendOf, totals, type Workspace } from './workspaces.data'
+import { limitOf, spendOf, type Workspace } from './workspaces.data'
 
 /** "1 looser · 1 changed · 2 stricter", or "Matches". */
 export function DriftText({ w }: { w: Workspace }) {
@@ -27,20 +28,17 @@ const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : 
 
 export function WorkspaceList({
   wss,
-  share,
   error,
   retrying,
   onRetry,
   onOpen,
 }: {
   wss: Workspace[]
-  share: boolean
   error?: boolean
   retrying?: boolean
   onRetry: () => void
   onOpen: (w: Workspace) => void
 }) {
-  const T = totals(wss, share)
   return (
     <div className="card">
       {error && (
@@ -67,15 +65,15 @@ export function WorkspaceList({
           <span>Workspace</span>
           <span>Owner</span>
           <span>Members</span>
-          <span>Hours · December</span>
+          <span>Credits this month</span>
           <span className="sp2">Spend</span>
           <span className="dc">Drift from baseline</span>
           <span />
         </div>
-        {wss.map((w, i) => {
-          const pool = poolOf(w)
-          const pct = Math.min(100, (w.hours / pool) * 100)
-          const over = w.hours > pool
+        {wss.map((w) => {
+          const limit = limitOf(w)
+          const pct = Math.min(100, (w.credits / Math.max(1, limit)) * 100)
+          const over = w.credits > limit
           const inner = (
             <>
               <span className="nm">
@@ -97,19 +95,13 @@ export function WorkspaceList({
               <span className="num mc">{w.members}</span>
               <span className="hb">
                 <span>
-                  {fmt(w.hours)} <span className="muted">of {fmt(pool)}</span>
-                  {over && !share && (
-                    <>
-                      {' · '}
-                      <span style={{ color: 'var(--warn)' }}>{fmt(w.hours - pool)} over</span>
-                    </>
-                  )}
+                  {credits(w.credits)} <span className="muted">of {credits(limit)}</span>
                 </span>
                 <span className="bar">
                   <i className={over ? 'over' : undefined} style={{ width: pct + '%' }} />
                 </span>
               </span>
-              <span className="num sp2">{money(spendOf(w, i, T, share))}</span>
+              <span className="num sp2">{money(spendOf(w))}</span>
               <span className="mini dc">
                 <MiniTicks list={[w]} />
                 <span>

@@ -192,6 +192,7 @@ async fn drain(agents: AgentRegistry) {
     agent::runner::DRAINING.store(true, std::sync::atomic::Ordering::SeqCst);
     // Their open pages would hold the stop up.
     agent::preview::stop_all();
+    agent::browser::stop_all();
     tracing::info!(live_runs = agents.len(), "stopping: waiting for running replies to finish");
     tokio::spawn(async {
         tokio::time::sleep(DRAIN_LIMIT + std::time::Duration::from_secs(10)).await;

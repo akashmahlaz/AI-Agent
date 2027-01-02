@@ -1,6 +1,7 @@
 // The cards a turn can hold besides tool rows: thinking, the diff card, the
 // pull request, a question to confirm, the compaction summary, errors and
 // the copy and retry buttons.
+import { Link } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
 import { Markdown } from '@/components/markdown'
 import * as Ic from '@/components/icons'
@@ -12,15 +13,23 @@ import type { Edit, PrInfo } from './reply'
 export function ErrorLine({ text }: { text: string }) {
   return (
     <p role="alert" className="errline">
-      <Ic.Alert s={14} /> {text}
+      <Ic.Alert s={14} /> {text} <MoreCredits text={text} />
     </p>
   )
 }
 
+/** The way out when credits ran out (the server's words, credits::used_up). */
+const MoreCredits = ({ text }: { text: string }) =>
+  /^Waiting for credits|credits are used\./.test(text) ? (
+    <Link to="/settings" search={{ section: 'billing' }}>
+      Add credits
+    </Link>
+  ) : null
+
 export function WarnLine({ text }: { text: string }) {
   return (
     <p className="warnline">
-      <Ic.Alert s={14} /> {text}
+      <Ic.Alert s={14} /> {text} <MoreCredits text={text} />
     </p>
   )
 }

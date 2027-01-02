@@ -106,7 +106,7 @@ pub async fn conflicts(State(state): State<AppState>, headers: HeaderMap, Path(i
     let auth = perm::authed(&state, &headers).await?;
     let task = perm::task(&state, &auth, id, TaskAccess::Read).await?;
     let repo = task.repo.clone().ok_or_else(|| AppError::BadRequest("This task has no repository.".into()))?;
-    let token = super::github_app::token_for_user(&state, task.owner_id).await?.ok_or_else(|| AppError::BadRequest("Connect GitHub first.".into()))?;
+    let token = super::github_app::token_for_repo(&state, task.owner_id, &repo).await?.ok_or_else(|| AppError::BadRequest("Connect GitHub first.".into()))?;
     let root = super::agent::workspace_path_for(&state, &task.owner_id, &id, None)?;
     let found = check(&state, id, &repo, &token, &root).await?;
     Ok(Json(json!({ "conflict": found })))
@@ -143,7 +143,7 @@ pub async fn rebase(State(state): State<AppState>, headers: HeaderMap, Path(id):
     let task = perm::task(&state, &auth, id, TaskAccess::Write).await?;
     no_live_run(&state, id).await?;
     let repo = task.repo.clone().ok_or_else(|| AppError::BadRequest("This task has no repository.".into()))?;
-    let token = super::github_app::token_for_user(&state, auth.user_id).await?.ok_or_else(|| AppError::BadRequest("Connect GitHub first.".into()))?;
+    let token = super::github_app::token_for_repo(&state, auth.user_id, &repo).await?.ok_or_else(|| AppError::BadRequest("Connect GitHub first.".into()))?;
     let root = super::agent::workspace_path_for(&state, &task.owner_id, &id, None)?;
     let ws = Workspace::new(root.clone()).map_err(internal)?;
     let card = states::get(&state.db, id).await.map_err(internal)?.filter(|c| c["kind"] == "conflict");

@@ -193,8 +193,8 @@ async fn save_test(state: &AppState, ws: Uuid, outcome: &Result<[i64; 3], (usize
 }
 
 /// Every store of the workspace's secrets: table, sealed column, key.
-const SEALED_IN: [(&str, &str, &str); 5] =
-    [("project_hosts", "hook_ciphertext", "id"), ("company_provider_keys", "secret_sealed", "id"), ("secrets", "ciphertext", "id"), ("project_secrets", "ciphertext", "id"), ("workspace_integrations", "token_ciphertext", "provider")];
+const SEALED_IN: [(&str, &str, &str); 6] =
+    [("host_accounts", "token_ciphertext", "id"), ("project_hosts", "hook_ciphertext", "id"), ("company_provider_keys", "secret_sealed", "id"), ("secrets", "ciphertext", "id"), ("project_secrets", "ciphertext", "id"), ("workspace_integrations", "token_ciphertext", "provider")];
 
 /// Seals every secret of the workspace again: with its data key when it
 /// has one in memory, else with the server's. Returns how many.

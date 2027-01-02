@@ -89,7 +89,7 @@ pub struct RunGov {
     pub counting_since: Mutex<Instant>,
     /// The company key the run is on, if any.
     pub key: Mutex<Option<Uuid>>,
-    /// The server's own key and model, for "use the included hours".
+    /// The server's own key and model, for "use the included credits".
     pub included: Option<(String, String, String)>,
     /// Hosts the policy lets setup reach while installing (the
     /// environment's own list can only narrow it); None outside a team.
@@ -380,7 +380,7 @@ pub async fn record(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uuid>, 
 pub async fn record_with(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uuid>, run: Option<Uuid>, user: Uuid, provider: &str, model: &str, via: Option<Uuid>, status: u16, latency: Duration, usage: Option<(u64, u64)>, error: Option<&str>, timing: Timing) {
     let key_id = gov.and_then(|g| g.current_key());
     let ws = gov.map(|g| g.workspace_id).or(workspace);
-    let (mut cost, mut plan) = (None, None);
+    let (mut cost, mut plan, mut from_packs) = (None, None, 0);
     if let (Some(k), Some(ws), Some((p, c))) = (key_id, ws, usage) {
         if let Ok(all) = keys(db, ws).await {
             cost = all.iter().find(|x| x.id == k).and_then(|x| x.cost(p, c));
@@ -397,12 +397,15 @@ pub async fn record_with(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uu
             plan = crate::http::plans::of(db, ws).await.ok().map(|p| p.key());
         }
         if let (Some(ws), Some(cost)) = (ws, cost) {
-            super::ours::add_spent(ws, cost);
+            from_packs = crate::http::credits::take(db, ws, cost).await.unwrap_or_else(|e| {
+                tracing::warn!(%ws, "a request's credits couldn't be taken from packs: {e}");
+                0
+            });
         }
     }
     let r = sqlx::query(
-        "insert into provider_requests (id, workspace_id, key_id, run_id, provider, status, latency_ms, prompt_tokens, completion_tokens, cost_micros, model, user_id, error, cached_tokens, ttft_ms, plan, platform_model)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+        "insert into provider_requests (id, workspace_id, key_id, run_id, provider, status, latency_ms, prompt_tokens, completion_tokens, cost_micros, model, user_id, error, cached_tokens, ttft_ms, plan, platform_model, pack_micros)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
     )
     .bind(Uuid::now_v7())
     .bind(ws)
@@ -421,6 +424,7 @@ pub async fn record_with(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uu
     .bind(timing.first_token.map(|d| d.as_millis().min(i32::MAX as u128) as i32))
     .bind(plan)
     .bind(via)
+    .bind(from_packs)
     .execute(db)
     .await;
     if let Err(e) = r {
@@ -454,7 +458,7 @@ pub async fn all_failed(db: &PgPool, gov: &RunGov) -> Option<Switch> {
     let rule: Option<String> = sqlx::query_scalar("select all_fail from company_provider_rules where workspace_id = $1").bind(gov.workspace_id).fetch_optional(db).await.ok().flatten();
     if rule.as_deref() == Some("hours") && !gov.pinned {
         if let Some((key, provider, model)) = gov.included.clone() {
-            return Some(Switch { key_id: None, label: "the hours included in your plan".into(), base_url: crate::http::agent::provider_base_url(&provider), provider, model, secret: key, custom_endpoint: false });
+            return Some(Switch { key_id: None, label: "the credits included in your plan".into(), base_url: crate::http::agent::provider_base_url(&provider), provider, model, secret: key, custom_endpoint: false });
         }
     }
     None

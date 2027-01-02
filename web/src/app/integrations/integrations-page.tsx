@@ -6,8 +6,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useWorkspaces } from '@/app/org/workspace'
 import { groupsQuery } from '@/app/org/api'
-import { githubReposQuery } from '@/lib/queries'
-import { HOST_NAME, cameBackHost, hostsQuery, type CustomHost, type HostId } from '@/app/hosts/data'
+import { githubQuery, githubReposQuery } from '@/lib/queries'
+import { HOST_NAME, cameBackHost, connectedSaid, hostsQuery, type CustomHost, type HostId } from '@/app/hosts/data'
 import { ConnectHost } from '@/app/hosts/connect-host'
 import { listen } from '@/lib/live'
 import { getUser } from '@/lib/api'
@@ -35,7 +35,7 @@ function Card({ x, flash, onAct }: { x: Integration; flash: boolean; onAct: (k: 
     x.st === 'on' ? (
       <>
         <i />
-        {x.idp ? 'Single sign-on and SCIM' : 'Connected'}
+        {x.idp ? 'Single sign-on and SCIM' : x.accounts?.length === 1 ? x.accounts[0] : x.accounts?.length ? `${x.accounts.length} accounts` : 'Connected'}
       </>
     ) : x.st === 'attn' ? (
       <>
@@ -158,8 +158,10 @@ export function IntegrationsPage({ hosting = false }: { hosting?: boolean }) {
     if (!backHost || backConnected === undefined) return
     const label = HOST_NAME[backHost]
     setBackHost(null)
-    toast(backConnected ? `${label} is connected` : `${label} was not connected. Try once more.`)
+    const words = connectedSaid()
+    toast(backConnected ? (words ?? `${label} is connected`) : `${label} was not connected. Try once more.`)
   }, [backHost, backConnected, toast])
+  const gh = useQuery(githubQuery).data
   const gq = useQuery({ ...groupsQuery(ws), enabled: !!ws && wsNow?.kind === 'team' })
   const rq = useQuery({ ...githubReposQuery, enabled: !!ws && wsNow?.kind === 'personal' })
   const live = !!iq.data
@@ -173,7 +175,7 @@ export function IntegrationsPage({ hosting = false }: { hosting?: boolean }) {
     setList((l) =>
       l.map((x) => {
         const h = hq.data.hosts.find((h) => h.id === x.host)
-        return h ? { ...x, st: h.attention ? 'attn' : h.connected ? 'on' : 'off' } : x
+        return h ? { ...x, st: h.attention ? 'attn' : h.connected ? 'on' : 'off', accounts: h.accounts?.map((a) => a.name) } : x
       }),
     )
   }, [hq.data, iq.data, repos])
@@ -296,7 +298,7 @@ export function IntegrationsPage({ hosting = false }: { hosting?: boolean }) {
                   .map((x) => (
                     <Card
                       key={flash?.id === x.id ? `${x.id}${flash.n}` : x.id}
-                      x={x}
+                      x={x.id === 'github' && gh?.accounts?.length ? { ...x, accounts: gh.accounts.map((a) => `@${a.login}`) } : x}
                       flash={flash?.id === x.id}
                       onAct={(k) => act(x, k)}
                     />

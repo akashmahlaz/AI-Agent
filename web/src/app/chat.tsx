@@ -8,6 +8,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useThrottler } from '@tanstack/react-pacer'
 import { preloadMarkdown } from '@/components/markdown'
 import { queryClient } from '@/lib/query'
+import { useLiveModels } from '@/app/org/use-live-models'
 import { baseModel, conversationsQuery, githubQuery, githubReposQuery, meQuery, providersQuery, type ProvidersResponse, type ConversationDetail, type MessagePart } from '@/lib/queries'
 import { agentRef, applyParts, contextLines, cancelRun, createRun, emptyStream, followRun, respondRun, uploadFile, type StreamState } from '@/lib/stream'
 import { api, post } from '@/lib/api'
@@ -137,10 +138,13 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
     ],
     [providers],
   )
-  const [model, setModel] = useState('')
+  const [picked, setModel] = useState('')
+  // One that was stopped while this page was open isn't picked any more.
+  const model = !providers || models.includes(baseModel(picked)) ? picked : ''
+  useLiveModels()
   const [level, setLevel] = useState<ReasoningLevel>(loadLevel)
   // The repository and branches are chosen when a task starts and stay with it.
-  const [newRepo, setNewRepo] = useState(startRepo)
+  const [repos, setRepos] = useState(startRepo ? [startRepo] : [])
   const [base, setBase] = useState('')
   const [workBranch, setWorkBranch] = useState('')
   // Prefer the saved default, but only if its provider is connected.
@@ -292,7 +296,7 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
     setRunStart(Date.now())
     const attached = files.filter((f) => f.url)
     try {
-      const chosenRepo = conversationId ? undefined : newRepo.trim() || undefined
+      const chosenRepo = conversationId ? undefined : repos[0]
       if (chosenRepo && !REPO_RE.test(chosenRepo)) throw new Error('Pick a repository as owner/name')
       // Teammates' waiting drafts go to the agent with this message.
       if (conversationId) await submitDrafts(conversationId)
@@ -302,6 +306,7 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
         model: chosenModel || undefined,
         reasoning_level: chosenModel ? reasoningFor(chosenModel, level) : undefined,
         repo: chosenRepo,
+        also_repos: chosenRepo && repos.length > 1 ? repos.slice(1) : undefined,
         branch: chosenRepo ? base || undefined : undefined,
         work_branch: chosenRepo ? workBranch || undefined : undefined,
         channel: 'coding',
@@ -439,9 +444,11 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
         }
       }}
       conversation={conversation}
-      newRepo={newRepo}
-      onNewRepo={(r) => {
-        setNewRepo(r)
+      repos={repos}
+      onRepos={(list) => {
+        setRepos(list)
+        // The branches are those of the first one.
+        if (list[0] === repos[0]) return
         setBase('')
         setWorkBranch('')
       }}

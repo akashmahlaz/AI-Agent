@@ -33,28 +33,10 @@ export const EVENTS: [string, string, boolean, boolean, boolean][] = [
   ['A task needs you', 'A question it cannot answer from the code', true, true, true],
   ['Checks failed on a pull request', 'It is already being fixed', false, true, true],
   ['Pull request merged', '', false, false, true],
-  ['A task stopped at a limit', 'Hours, spending cap or a paused workspace', true, true, true],
+  ['A task stopped at a limit', 'Out of credits, a group’s budget or a paused workspace', true, true, true],
   ['Weekly summary', 'Mondays at 09:00', true, false, false],
   ['Invoices and billing', '', true, false, false],
 ]
-
-// Plans and prices match the pricing page. The workspace pays monthly;
-// yearly prices are shown for reference.
-export type PlanName = 'Free' | 'Pro' | 'Team'
-export interface Plan {
-  m: number
-  y: number
-  hrs: number
-  perMember: boolean
-  par: number
-  extra: number | null
-}
-export const PLANS: Record<PlanName, Plan> = {
-  Free: { m: 0, y: 0, hrs: 20, perMember: false, par: 1, extra: null },
-  Pro: { m: 24, y: 20, hrs: 150, perMember: false, par: 3, extra: 0.3 },
-  Team: { m: 40, y: 32, hrs: 250, perMember: true, par: 6, extra: 0.25 },
-}
-export const PLAN_RANK: Record<PlanName, number> = { Free: 0, Pro: 1, Team: 2 }
 
 export type Role = 'Owner' | 'Admin' | 'Member' | 'Viewer'
 export interface Member {
@@ -117,66 +99,4 @@ export const SCOPES: [Scope, string][] = [
   ['Full access', 'Also comment on tasks and read the audit log. Pull requests are always opened by a person.'],
 ]
 
-export interface Invoice {
-  date: string
-  id: string
-  members: number
-  extraHours: number
-  extraMonth?: string
-}
-export const INVOICES: Invoice[] = [
-  { date: 'Dec 1, 2026', id: 'INV-2026-0112', members: 4, extraHours: 0 },
-  { date: 'Nov 1, 2026', id: 'INV-2026-0098', members: 4, extraHours: 0 },
-  { date: 'Oct 1, 2026', id: 'INV-2026-0081', members: 3, extraHours: 46, extraMonth: 'September' },
-  { date: 'Sep 1, 2026', id: 'INV-2026-0064', members: 3, extraHours: 0 },
-]
-export const invoiceTotal = (i: Invoice) => i.members * PLANS.Team.m + i.extraHours * (PLANS.Team.extra ?? 0)
-
 export const COUNTRIES = ['India', 'Germany', 'United Arab Emirates', 'New Zealand', 'United States']
-
-// Usage: workspace hours per day.
-const DEC = [12.4, 14.1, 13.2, 11.8, 3.1, 2.4, 13.9, 15.6, 16.2, 14.8, 12.5, 4.2, 1.9, 14.4, 17.1, 18.4, 15.9, 13.0, 3.6, 2.2, 12.7, 11.3, 9.6, 3.2].map((v) => +(v * 2.6).toFixed(1))
-const NOV = Array.from({ length: 30 }, (_, i) => {
-  const wd = (i + 6) % 7
-  const weekend = wd === 0 || wd === 6
-  return +(((weekend ? 2.4 : 10.2) + ((i * 37) % 11) / (weekend ? 5 : 2.2)) * 2.6).toFixed(1)
-})
-/** A typical task here runs about 17 minutes. */
-export const tasksOn = (v: number) => Math.round((v * 60) / 17)
-export const sum = (a: number[]) => a.reduce((x, y) => x + y, 0)
-
-export type PeriodId = 'dec' | 'nov'
-export interface Period {
-  name: string
-  month: number
-  days: number
-  data: number[]
-  note: string
-  prs: number
-  tokens: string
-  /** A closed month keeps the pool and price it was billed with. */
-  incl?: number
-  extra?: number
-  tasks: number
-}
-export const PERIODS: Record<PeriodId, Period> = {
-  dec: { name: 'December', month: 11, days: 31, data: DEC, note: 'Dec 1 to today · resets January 1', prs: 604, tokens: '412.6M', tasks: sum(DEC.map(tasksOn)) },
-  nov: {
-    name: 'November',
-    month: 10,
-    days: 30,
-    data: NOV,
-    note: 'Nov 1 to Nov 30 · closed',
-    incl: 4 * PLANS.Team.hrs,
-    extra: PLANS.Team.extra ?? 0,
-    prs: 662,
-    tokens: '455.3M',
-    tasks: sum(NOV.map(tasksOn)),
-  },
-}
-export const REPO_SHARES: [string, number][] = [
-  ['kirana-app', 0.577],
-  ['dukaan-web', 0.271],
-  ['billing-api', 0.12],
-  ['ride-share-server', 0.032],
-]

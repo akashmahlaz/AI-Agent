@@ -126,6 +126,8 @@ LOVECODE_KIT_DIR=$KIT
 LOVECODE_PREVIEW_DOMAIN=$PREVIEW_DOMAIN
 # A running app takes about 500 MB, and the first GB is for everything else.
 LOVECODE_PREVIEW_MAX=$(awk '/MemTotal/ {n = int(($2 / 1048576 - 1) * 2); print (n < 1 ? 1 : n > 40 ? 40 : n)}' /proc/meminfo)
+# A browser an agent looks with takes about 300 MB, for a few minutes.
+LOVECODE_BROWSER_MAX=$(awk '/MemTotal/ {n = int($2 / 1048576 / 4); print (n < 1 ? 1 : n > 12 ? 12 : n)}' /proc/meminfo)
 RUST_LOG=info
 ENV
 chown root:lovecode "$ENV_DIR/deploy.env" && chmod 0640 "$ENV_DIR/deploy.env"
@@ -188,6 +190,19 @@ if [[ -f /tmp/lovecode-kit.tgz ]]; then
   rm -rf "$KIT.old"; [[ -d "$KIT" ]] && mv "$KIT" "$KIT.old"
   mv "$KIT.new" "$KIT"
   rm -rf "$KIT.old" /tmp/lovecode-kit.tgz
+fi
+
+# What the agents' browser needs from the system, and fonts for most scripts.
+# Without them the site runs as before; only the browser stays off.
+if [[ -x "$KIT/chrome/chrome-headless-shell" ]] && ldd "$KIT/chrome/chrome-headless-shell" | grep -q 'not found'; then
+  apt-get update -q || true
+  for lib in libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libcups2 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0 libasound2 libexpat1 libxkbcommon0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2 fontconfig fonts-liberation fonts-noto-core fonts-noto-color-emoji; do
+    # Newer Ubuntu calls some of them ...t64.
+    DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends "$lib" >/dev/null 2>&1 \
+      || DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends "${lib}t64" >/dev/null 2>&1 \
+      || echo "Not installed: $lib" >&2
+  done
+  ldd "$KIT/chrome/chrome-headless-shell" | grep 'not found' >&2 || echo "The agents' browser is ready."
 fi
 
 # All but the first GB, for the server and what tasks and previews run.

@@ -4,13 +4,13 @@ import './overview.css'
 // links into the other admin pages. Four preview states: Filled, Loading,
 // New workspace and Error. Filled is the live workspace for what the server
 // knows today (its name, seats, invites and audit events); the live board,
-// hours, spend and the other warnings are still the design's sample.
+// spend and the other warnings are still the design's sample.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DESIGN_TOOLS, PreviewBar, usePreview } from '@/app/ui-kit/preview'
 import { useToast } from '@/app/ui-kit/toast'
-import { GROUPS, MEMBERS, WORKSPACE, money } from '@/app/org/data'
+import { GROUPS, MEMBERS, WORKSPACE } from '@/app/org/data'
 import { route } from '@/app/org/routes'
 import { ago, describe, overviewQuery, wsApi, type ApiEvent } from '@/app/org/api'
 import { planLabel, useWorkspaceId, useWorkspaces } from '@/app/org/workspace'
@@ -19,8 +19,9 @@ import { Events } from './events'
 import { LiveBoard } from './live-board'
 import { ALL_NEEDS, Needs, type NeedId } from './needs'
 import { EVENTS, FIRST_EVENT, LINKS, type AuditEvent } from './overview.data'
-import { Tiles, type TileCounts, type TileHours } from './tiles'
+import { Tiles, type TileCounts, type TileMoney } from './tiles'
 import { api } from '@/lib/api'
+import { credits, shortDay } from '@/lib/usage'
 import type { ApiBilling } from '../billing/billing.api'
 import { useLiveBoard, type Tick } from './use-live-board'
 import { listen } from '@/lib/live'
@@ -51,9 +52,8 @@ export function OverviewPage() {
   const live = state === 'filled' && !!wsId
   const oQ = useQuery({ ...overviewQuery(wsId ?? ''), enabled: live })
   const o = live ? oQ.data : undefined
-  // The hours tile reads the billing summary: run time this month against the pool.
   const bQ = useQuery({ queryKey: ['billing-summary', wsId], queryFn: () => api<ApiBilling>(`/workspaces/${wsId}/billing`), enabled: live, refetchOnWindowFocus: false, staleTime: 60_000 })
-  const hours: TileHours | undefined = live && bQ.data ? tileHours(bQ.data) : undefined
+  const bill: TileMoney | undefined = live ? bQ.data : undefined
   const [toastNode, toast] = useToast()
   const { start, stop, say, load } = board
   // Live: the workspace's real tasks in their groups' lanes.
@@ -152,7 +152,7 @@ export function OverviewPage() {
   const plan = o ? planLabel(o.workspace.plan) : DESIGN_TOOLS && !live ? WORKSPACE.plan : planLabel(wsNow?.plan ?? '')
   const memberCount = o ? o.workspace.members : DESIGN_TOOLS && !live ? MEMBERS.length : (wsNow?.members ?? 0)
   const groupCount = o ? o.workspace.groups : DESIGN_TOOLS && !live ? GROUPS.length : 0
-  const renews = bQ.data ? dayLabel(bQ.data.renews) : DESIGN_TOOLS && !live ? WORKSPACE.renews : ''
+  const renews = bQ.data ? (bQ.data.credits.resets ? shortDay(bQ.data.credits.resets) : '') : DESIGN_TOOLS && !live ? WORKSPACE.renews : ''
   const liveInvites = o?.pendingInvites.map((i): [string, string, boolean] => {
     const days = Math.ceil((Date.parse(i.expiresAt) - Date.now()) / 86_400_000)
     return [i.email, days <= 1 ? 'Expires tomorrow' : `${days} days left`, days <= 1]
@@ -162,7 +162,7 @@ export function OverviewPage() {
   const events: AuditEvent[] | null = loading ? null : o ? o.events.map(toEvent) : empty ? [FIRST_EVENT] : DESIGN_TOOLS ? EVENTS : []
   const links = LINKS.map((l) => {
     if (!o) return DESIGN_TOOLS && !live ? l : { ...l, status: '', warn: false }
-    if (l.to === '/admin/billing') return { ...l, status: bQ.data ? `${money(bQ.data.upcoming.total)} due ${dayLabel(bQ.data.upcoming.date, 'short')}` : '' }
+    if (l.to === '/admin/billing') return { ...l, status: bQ.data ? `${credits(bQ.data.credits.left)} credits left` : '' }
     if (l.to === '/admin/members') return { ...l, status: `${memberCount} ${memberCount === 1 ? 'person' : 'people'} · ${groupCount} ${groupCount === 1 ? 'group' : 'groups'}` }
     if (l.to === '/admin/sso') return { ...l, status: o.cards.sso }
     if (l.to === '/admin/policies') return { ...l, status: o.cards.policies, warn: o.cards.policiesWarn }
@@ -185,12 +185,12 @@ export function OverviewPage() {
           <p>
             {empty || (o && memberCount === 1)
               ? `${plan} plan · just you for now. Invite your engineers and every task they hand the agents shows up here.`
-              : `${plan} plan · ${memberCount} members in ${groupCount} groups${renews ? ` · renews ${renews}` : ''}. Everything your teams hand to the agents, on one page.`}
+              : `${plan} plan · ${memberCount} members in ${groupCount} groups${renews ? ` · new credits ${renews}` : ''}. Everything your teams hand to the agents, on one page.`}
           </p>
         </div>
       </div>
 
-      <Tiles empty={empty} sk={loading} counts={counts} seats={o ? { members: memberCount, invites: o.pendingInvites.length } : undefined} hours={hours} />
+      <Tiles empty={empty} sk={loading} counts={counts} seats={o ? { members: memberCount, invites: o.pendingInvites.length } : undefined} bill={bill} />
 
       <LiveBoard
         view={view === 'filled' && feedDown ? 'error' : view}
@@ -290,29 +290,4 @@ function LinkIcon({ icon }: { icon: (typeof LINKS)[number]['icon'] }) {
       )}
     </svg>
   )
-}
-
-function tileHours(b: ApiBilling): TileHours {
-  const now = new Date()
-  const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
-  const short = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' }).format(first)
-  return {
-    used: b.used,
-    pool: b.pool,
-    pace: b.pace,
-    extraHours: b.extraHours,
-    month: new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' }).format(first),
-    end: `${short} ${b.daysInMonth}`,
-    price: b.price,
-    seatsMonth: b.seatsMonth,
-    spend: b.seatsMonth + b.upcoming.extra,
-    due: dayLabel(b.upcoming.date, 'short'),
-    through: Math.min(1, b.today / Math.max(1, b.daysInMonth)),
-  }
-}
-
-/** "2027-01-01" → "January 1" (long) or "Jan 1" (short). */
-function dayLabel(iso: string, month: 'long' | 'short' = 'long') {
-  const d = new Date(iso.slice(0, 10) + 'T00:00:00Z')
-  return Number.isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('en-US', { month, day: 'numeric', timeZone: 'UTC' }).format(d)
 }

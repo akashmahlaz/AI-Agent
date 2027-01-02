@@ -1,8 +1,8 @@
 import { APP_URL, Body, Box, Btn, Btn2, Card, Foot, H2, In, Logo, MONO, P, Rows, T, theme, type EmailOptions } from './parts'
 
 export const budgetMeta = {
-  subject: 'Payments has used 80% of its December hours',
-  preview: '2,496 of 3,120 hours. At this pace the group runs out around 27 December. Nothing stops yet.',
+  subject: 'Payments has used 80% of its December credits',
+  preview: '24,960 of 31,200 credits. At this pace the group runs out around 27 December. Nothing stops yet.',
 }
 
 export interface BudgetProps extends EmailOptions {
@@ -10,7 +10,7 @@ export interface BudgetProps extends EmailOptions {
   filled?: boolean
 }
 
-/** "Payments has used 80% of its December hours": a budget alert. */
+/** "Payments has used 80% of its December credits": a budget alert. */
 export function BudgetEmail({ filled = true, ...o }: BudgetProps) {
   const t = theme(o)
   const pct = 80
@@ -20,9 +20,9 @@ export function BudgetEmail({ filled = true, ...o }: BudgetProps) {
       <Card t={t}>
         <In t={t} top={30}>
           <H2 t={t} style={{ marginBottom: 10 }}>
-            Payments has used 80% of its hours for December
+            Payments has used 80% of its credits for December
           </H2>
-          <P t={t}>2,496 of the 3,120 hours set aside for the group. Nothing stops yet, and running tasks carry on.</P>
+          <P t={t}>24,960 of the 31,200 credits set aside for the group. Nothing stops yet, and running tasks carry on.</P>
           {/* The meter: today's share filled, the dotted part is the pace to the end of the month. */}
           <div style={{ margin: '-10px 0 0', height: 26, font: `500 11.5px ${MONO}`, color: t.c.ink, whiteSpace: 'nowrap' }}>
             <span style={{ display: 'inline-block', marginLeft: pct + '%', transform: 'translateX(-50%)' }}>Today · 80%</span>
@@ -69,13 +69,13 @@ export function BudgetEmail({ filled = true, ...o }: BudgetProps) {
             <Rows
               t={t}
               rows={[
-                ['Top repository', 'billing-api · 1,210 h'],
-                ['Most hours', 'Nightly test runs · 410 h'],
+                ['Top repository', 'billing-api · 12,100'],
+                ['Most credits', 'Nightly test runs · 4,100'],
                 ['If it reaches 100%', 'New tasks wait for an admin'],
               ]}
             />
           </Box>
-          <P t={t}>You can raise the group's share, move hours from a quieter group, or let it run into extra hours at $0.25 each.</P>
+          <P t={t}>You can raise the group's share, move credits from a quieter group, or let it use what the others haven’t.</P>
           <Btn t={t} to="/admin/billing">
             Adjust the budget
           </Btn>
@@ -89,15 +89,15 @@ export function BudgetEmail({ filled = true, ...o }: BudgetProps) {
   )
 }
 
-export const budgetText = () => `Payments has used 80% of its hours for December
+export const budgetText = () => `Payments has used 80% of its credits for December
 
-2,496 of the 3,120 hours set aside for the group. Nothing stops yet, and running tasks carry on. At this pace the group runs out around 27 December.
+24,960 of the 31,200 credits set aside for the group. Nothing stops yet, and running tasks carry on. At this pace the group runs out around 27 December.
 
-  Top repository ....... billing-api · 1,210 h
-  Most hours ........... Nightly test runs · 410 h
+  Top repository ....... billing-api · 12,100
+  Most credits ......... Nightly test runs · 4,100
   If it reaches 100% ... New tasks wait for an admin
 
-You can raise the group's share, move hours from a quieter group, or let it run into extra hours at $0.25 each.
+You can raise the group's share, move credits from a quieter group, or let it use what the others haven’t.
 
 Adjust the budget:
 ${APP_URL}/admin/billing`

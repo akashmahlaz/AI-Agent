@@ -93,7 +93,7 @@ jobs:
       VERCEL_CLIENT_SECRET: ${{ secrets.VERCEL_CLIENT_SECRET }}
       NETLIFY_CLIENT_ID: ${{ secrets.NETLIFY_CLIENT_ID }}
       NETLIFY_CLIENT_SECRET: ${{ secrets.NETLIFY_CLIENT_SECRET }}
-      # PayPal plans, extra hours and their webhook.
+      # PayPal plans, credits and their webhook.
       PAYPAL_CLIENT_ID: ${{ secrets.PAYPAL_CLIENT_ID }}
       PAYPAL_CLIENT_SECRET: ${{ secrets.PAYPAL_CLIENT_SECRET }}
       PAYPAL_ENV: ${{ secrets.PAYPAL_ENV }}

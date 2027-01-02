@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use super::{
     audit::{self, Audit},
+    credits::{self, Allowance},
     error::{AppError, AppResult},
     paypal, perm,
 };
@@ -128,7 +129,7 @@ async fn users(State(state): State<AppState>, headers: HeaderMap, Query(f): Quer
                 w.id as ws, w.plan, w.plan_until, count(*) over () as total,
                 (select count(*) from runs r where r.user_id = u.id and r.parent_run_id is null) as tasks,
                 (select coalesce(sum(cost_micros), 0)::int8 from provider_requests p where p.user_id = u.id and p.provider = 'lovecode' and p.created_at >= date_trunc('month', now())) as cost,
-                (select coalesce(sum(cost_micros), 0)::int8 from provider_requests p where p.user_id = u.id and p.provider = 'lovecode' and p.plan in ('pro', 'team', 'enterprise') and p.created_at >= date_trunc('month', now())) as paid_cost,
+                (select coalesce(sum(cost_micros), 0)::int8 from provider_requests p where p.user_id = u.id and p.provider = 'lovecode' and p.plan in ('starter', 'pro', 'team', 'enterprise') and p.created_at >= date_trunc('month', now())) as paid_cost,
                 (select count(*) from workspace_members m join workspaces t on t.id = m.workspace_id where m.user_id = u.id and m.status = 'active' and t.kind = 'team') as teams
            from users u left join workspaces w on w.created_by = u.id and w.kind = 'personal'
           where not u.is_service and (u.email ilike $1 or u.display_name ilike $1)
@@ -232,7 +233,7 @@ async fn set_plan(State(state): State<AppState>, headers: HeaderMap, Path(ws): P
     let me = admin(&state, &headers).await?;
     let r = sqlx::query("select kind, name, plan, exists (select 1 from plan_subscriptions s where s.workspace_id = w.id and s.status in ('active', 'suspended')) as pays from workspaces w where id = $1").bind(ws).fetch_optional(&state.db).await?;
     let Some(r) = r else { return Err(AppError::NotFound("no such workspace".into())) };
-    let fits: &[&str] = if r.try_get::<String, _>("kind")? == "team" { &["free", "team", "enterprise"] } else { &["free", "pro"] };
+    let fits: &[&str] = if r.try_get::<String, _>("kind")? == "team" { &["free", "team", "enterprise"] } else { &["free", "starter", "pro"] };
     if !fits.contains(&b.plan.as_str()) {
         return Err(AppError::BadRequest(format!("This workspace can be on: {}.", fits.join(", "))));
     }
@@ -247,6 +248,7 @@ async fn set_plan(State(state): State<AppState>, headers: HeaderMap, Path(ws): P
     super::checkout::set_plan(&mut tx, ws, &b.plan, None, until).await?;
     audit::write(&mut *tx, Audit::person(me, "platform.plan_set").workspace(ws).target("workspace", ws, Some(&r.try_get::<String, _>("name")?)).before(json!({ "plan": r.try_get::<String, _>("plan")? })).after(json!({ "plan": b.plan, "until": until })).req(&headers)).await?;
     tx.commit().await?;
+    credits::forget(ws);
     super::run_gate::slot_freed();
     Ok(Json(json!({ "ok": true, "until": until })))
 }
@@ -326,8 +328,8 @@ async fn add_coupon(State(state): State<AppState>, headers: HeaderMap, Json(b): 
     if b.months.is_some_and(|m| !(1..=60).contains(&m)) {
         return bad("Choose 1 to 60 months.");
     }
-    if b.plan.as_deref().is_some_and(|p| !matches!(p, "pro" | "team")) {
-        return bad("plan must be pro or team");
+    if b.plan.as_deref().is_some_and(|p| !matches!(p, "starter" | "pro" | "team")) {
+        return bad("plan must be starter, pro or team");
     }
     if b.max_uses.is_some_and(|m| m < 1) || b.max_seats.is_some_and(|m| !(1..=1000).contains(&m)) {
         return bad("Uses and members must be at least 1.");
@@ -376,8 +378,9 @@ async fn set_coupon(State(state): State<AppState>, headers: HeaderMap, Path(id):
 async fn payments(State(state): State<AppState>, headers: HeaderMap, Query(f): Query<Find>) -> AppResult<Json<Value>> {
     admin(&state, &headers).await?;
     let pays = sqlx::query(
-        "select p.provider_id, p.amount_cents, p.currency, p.status, p.paid_at, w.name, s.plan, s.period, s.env, i.number, u.email, count(*) over () as total
+        "select p.provider_id, p.amount_cents, p.currency, p.status, p.paid_at, w.name, s.plan, s.period, s.env, i.number, coalesce(u.email, b.email) as email, k.micros, count(*) over () as total
            from payments p left join workspaces w on w.id = p.workspace_id left join plan_subscriptions s on s.id = p.subscription_id left join invoices i on i.id = p.invoice_id left join users u on u.id = s.user_id
+                left join credit_packs k on k.id = p.pack_id left join users b on b.id = k.user_id
           order by p.paid_at desc limit $1 offset $2",
     )
     .bind(PAGE)
@@ -392,11 +395,11 @@ async fn payments(State(state): State<AppState>, headers: HeaderMap, Query(f): Q
     .fetch_all(&state.db)
     .await?;
     Ok(Json(json!({
-        "total": pays.first().map(|r| r.try_get::<i64, _>("total")).transpose()?.unwrap_or(0), "pageSize": PAGE,
+        "total": pays.first().map(|r| r.try_get::<i64, _>("total")).transpose()?.unwrap_or(0), "pageSize": PAGE, "allowance": ours::allowance(),
         "payments": pays.iter().map(|r| Ok(json!({
             "id": r.try_get::<String, _>("provider_id")?, "cents": r.try_get::<i64, _>("amount_cents")?, "currency": r.try_get::<String, _>("currency")?, "status": r.try_get::<String, _>("status")?,
             "at": r.try_get::<DateTime<Utc>, _>("paid_at")?, "workspace": r.try_get::<Option<String>, _>("name")?, "email": r.try_get::<Option<String>, _>("email")?,
-            "plan": r.try_get::<Option<String>, _>("plan")?, "invoice": r.try_get::<Option<String>, _>("number")?, "test": r.try_get::<Option<String>, _>("env")?.is_some_and(|e| e != "live"),
+            "plan": r.try_get::<Option<String>, _>("plan")?, "invoice": r.try_get::<Option<String>, _>("number")?, "credits": r.try_get::<Option<i64>, _>("micros")?.map(|m| m / credits::CREDIT), "test": r.try_get::<Option<String>, _>("env")?.is_some_and(|e| e != "live"),
         }))).collect::<Result<Vec<_>, sqlx::Error>>()?,
         "subscriptions": subs.iter().map(|r| Ok(json!({
             "id": r.try_get::<Option<String>, _>("provider_id")?, "plan": r.try_get::<String, _>("plan")?, "period": r.try_get::<String, _>("period")?, "seats": r.try_get::<i32, _>("seats")?,
@@ -433,10 +436,8 @@ async fn models(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
     .await?;
     // Which rows are one model to people, and which of them is asked first.
     let offers = ours::all();
-    let place = |id: Uuid| offers.iter().find_map(|o| Some((o, o.ways.iter().position(|w| w.id == id)?)));
     let shelves = crate::agent::tiers::shelves(&offers);
-    let shelf = |id: Uuid| offers.iter().zip(&shelves).find(|(o, _)| o.ways.iter().any(|w| w.id == id)).map(|(_, s)| s.0);
-    let why = |id: Uuid| offers.iter().zip(&shelves).find(|(o, _)| o.ways.iter().any(|w| w.id == id)).map(|(_, s)| s.1);
+    let at: std::collections::HashMap<Uuid, (usize, usize)> = offers.iter().enumerate().flat_map(|(n, o)| o.ways.iter().enumerate().map(move |(place, w)| (w.id, (n, place)))).collect();
     Ok(Json(json!({
         "default": ours::default_for(super::plans::Plan::Free).and_then(|d| d.split_once('/').map(|d| d.1.to_owned())),
         "usage": by_plan.iter().map(|r| Ok(json!({
@@ -454,8 +455,8 @@ async fn models(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
             "priceIn": r.try_get::<Option<i64>, _>("price_in")?.map(|p| p as f64 / 1e6), "priceOut": r.try_get::<Option<i64>, _>("price_out")?.map(|p| p as f64 / 1e6), "ownPrice": r.try_get::<bool, _>("own_price")?, "byHand": r.try_get::<bool, _>("by_hand")?, "listed": r.try_get::<bool, _>("listed")?, "priceCached": r.try_get::<Option<i64>, _>("price_cached")?.map(|p| p as f64 / 1e6),
             "contextTokens": r.try_get::<Option<i32>, _>("context_tokens")?, "enabled": r.try_get::<bool, _>("enabled")?, "isDefault": r.try_get::<bool, _>("is_default")?, "sort": r.try_get::<i32, _>("sort")?,
             "requests": r.try_get::<i64, _>("requests")?, "costMicros": r.try_get::<i64, _>("cost")?, "preferred": r.try_get::<bool, _>("preferred")?,
-            "group": place(r.try_get("id")?).map(|p| json!({ "slug": p.0.slug, "name": p.0.name, "place": p.1 })),
-            "tier": r.try_get::<Option<String>, _>("tier")?, "shelf": shelf(r.try_get("id")?), "why": why(r.try_get("id")?),
+            "group": at.get(&r.try_get("id")?).map(|(n, place)| json!({ "slug": offers[*n].slug, "name": offers[*n].name, "place": place })),
+            "tier": r.try_get::<Option<String>, _>("tier")?, "shelf": at.get(&r.try_get("id")?).map(|(n, _)| shelves[*n].0), "why": at.get(&r.try_get("id")?).map(|(n, _)| shelves[*n].1),
         }))).collect::<Result<Vec<_>, sqlx::Error>>()?,
     })))
 }
@@ -590,6 +591,22 @@ async fn set_provider(State(state): State<AppState>, headers: HeaderMap, Path(id
         Some(f) => offer(&state, id, f).await?,
         None => json!({ "id": id }),
     }))
+}
+
+#[derive(Deserialize)]
+pub struct OnOff {
+    enabled: bool,
+}
+
+/// PUT /platform/providers/{id}/enabled: pauses it or takes it up again. Its
+/// address and key aren't looked at, so one that is broken can be paused too.
+async fn pause_provider(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Json(b): Json<OnOff>) -> AppResult<Json<Value>> {
+    let me = admin(&state, &headers).await?;
+    let name: Option<String> = sqlx::query_scalar("update platform_providers set enabled = $2, updated_at = now() where id = $1 returning name").bind(id).bind(b.enabled).fetch_optional(&state.db).await?;
+    let Some(name) = name else { return Err(AppError::NotFound("no such provider".into())) };
+    reload(&state).await?;
+    audit::write(&state.db, Audit::person(me, "platform.provider_changed").target("provider", id, Some(&name)).after(json!({ "enabled": b.enabled })).req(&headers)).await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// DELETE /platform/providers/{id}: with its models.
@@ -831,17 +848,50 @@ async fn try_model(State(state): State<AppState>, headers: HeaderMap, Path(id): 
     }))
 }
 
-/// PUT /platform/allowance {free, pro, team, trial}: cents of lovecode models
-/// a month includes (team: per member; trial: once, for the whole of it).
-async fn set_allowance(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<ours::Allowance>) -> AppResult<Json<Value>> {
+/// PUT /platform/credits {on, free, starter, pro, team, trial}: the credits
+/// each plan brings a month (team: for each member; trial: once).
+async fn set_allowance(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<Allowance>) -> AppResult<Json<Value>> {
     let me = admin(&state, &headers).await?;
-    if [b.free, b.pro, b.team, b.trial].iter().any(|c| !(0..=1_000_000).contains(c)) {
-        return Err(AppError::BadRequest("Choose between $0 and $10,000 a month.".into()));
+    if [b.free, b.starter, b.pro, b.team, b.trial].iter().any(|c| !(0..=1_000_000).contains(c)) {
+        return Err(AppError::BadRequest("Choose between 0 and 1,000,000 credits.".into()));
     }
-    sqlx::query("insert into platform_settings (key, value, updated_by) values ('allowance', $1, $2) on conflict (key) do update set value = excluded.value, updated_by = excluded.updated_by, updated_at = now()").bind(json!(b)).bind(me).execute(&state.db).await?;
+    sqlx::query("insert into platform_settings (key, value, updated_by) values ('credits', $1, $2) on conflict (key) do update set value = excluded.value, updated_by = excluded.updated_by, updated_at = now()").bind(json!(b)).bind(me).execute(&state.db).await?;
     reload(&state).await?;
-    audit::write(&state.db, Audit::person(me, "platform.allowance_set").after(json!(b)).req(&headers)).await?;
+    audit::write(&state.db, Audit::person(me, "platform.credits_set").after(json!(b)).req(&headers)).await?;
+    super::run_gate::slot_freed();
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct Gift {
+    credits: i64,
+    #[serde(default)]
+    note: String,
+}
+
+/// GET /platform/workspaces/{id}/credits: where a workspace stands.
+async fn credits_of(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>) -> AppResult<Json<Value>> {
+    admin(&state, &headers).await?;
+    Ok(Json(credits::json(&state.db, ws).await?))
+}
+
+/// POST /platform/workspaces/{id}/credits {credits, note}: gives credits,
+/// good for a year. A task waiting for some goes on.
+async fn give_credits(State(state): State<AppState>, headers: HeaderMap, Path(ws): Path<Uuid>, Json(b): Json<Gift>) -> AppResult<Json<Value>> {
+    let me = admin(&state, &headers).await?;
+    if !(1..=1_000_000).contains(&b.credits) {
+        return Err(AppError::BadRequest("Give between 1 and 1,000,000 credits.".into()));
+    }
+    let name: Option<String> = sqlx::query_scalar("select name from workspaces where id = $1").bind(ws).fetch_optional(&state.db).await?;
+    let Some(name) = name else { return Err(AppError::NotFound("no such workspace".into())) };
+    let note: String = b.note.trim().chars().take(200).collect();
+    let mut tx = state.db.begin().await?;
+    credits::give(&mut tx, ws, Some(me), "gift", b.credits * credits::CREDIT, Utc::now() + chrono::Months::new(12), &note).await?;
+    audit::write(&mut *tx, Audit::person(me, "platform.credits_given").workspace(ws).target("workspace", ws, Some(&name)).after(json!({ "credits": b.credits, "note": note })).req(&headers)).await?;
+    tx.commit().await?;
+    credits::forget(ws);
+    super::run_gate::slot_freed();
+    Ok(Json(credits::json(&state.db, ws).await?))
 }
 
 /// GET /platform/activity?page=: what admins changed.
@@ -849,7 +899,7 @@ async fn activity(State(state): State<AppState>, headers: HeaderMap, Query(f): Q
     admin(&state, &headers).await?;
     let rows = sqlx::query(
         "select a.id, a.action, a.created_at, a.target_label, a.after, u.email, count(*) over () as total from audit_logs a left join users u on u.id = a.user_id
-          where a.action like 'platform.%' or a.action in ('account.suspended', 'account.unsuspended') or a.action like 'billing.subscription%' or a.action = 'billing.coupon_used'
+          where a.action like 'platform.%' or a.action in ('account.suspended', 'account.unsuspended') or a.action like 'billing.subscription%' or a.action in ('billing.coupon_used', 'billing.credits_bought')
           order by a.created_at desc limit $1 offset $2",
     )
     .bind(PAGE)
@@ -883,7 +933,9 @@ pub fn routes() -> Router<AppState> {
         .route("/platform/models/{id}/try", post(try_model))
         .route("/platform/providers", post(add_provider))
         .route("/platform/providers/{id}", put(set_provider).delete(drop_provider))
+        .route("/platform/providers/{id}/enabled", put(pause_provider))
         .route("/platform/providers/{id}/sync", post(sync_provider))
-        .route("/platform/allowance", put(set_allowance))
+        .route("/platform/credits", put(set_allowance))
+        .route("/platform/workspaces/{id}/credits", get(credits_of).post(give_credits))
         .route("/platform/activity", get(activity))
 }

@@ -225,18 +225,9 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResul
         })).collect::<Vec<_>>());
         out.push(v);
     }
-    // The workspace's hours this month against its pool, as billing counts them.
-    let pool = super::billing::seats(db, m.workspace_id).await? * super::billing::HOURS_PER_SEAT;
-    let used: f64 = sqlx::query_scalar(
-        "select coalesce(sum(extract(epoch from coalesce(completed_at, now()) - started_at - make_interval(secs => paused_ms / 1000.0)) * hours_factor) / 3600.0, 0)::float8
-           from runs where workspace_id = $1 and started_at >= date_trunc('month', now())",
-    )
-    .bind(m.workspace_id)
-    .fetch_one(db)
-    .await?;
     Ok(Json(json!({
         "automations": out,
-        "stats": { "runs": total_runs, "skipped": total_skip, "prs": total_prs, "people": people, "hours": (used * 10.0).round() / 10.0, "pool": pool },
+        "stats": { "runs": total_runs, "skipped": total_skip, "prs": total_prs, "people": people, "credits": super::credits::json(db, m.workspace_id).await? },
         "approvers": approvers.iter().map(|r| json!({ "id": r.get::<Uuid, _>("id"), "name": r.get::<String, _>("name"), "role": r.get::<String, _>("role"), "group": r.get::<Option<String>, _>("grp") })).collect::<Vec<_>>(),
         "canEdit": can_edit(&m),
         "mention": mention(),
@@ -721,7 +712,7 @@ pub(crate) async fn on_github_event(state: &AppState, event: &str, v: &Value) {
         // A pull request comment works on that pull request's branch.
         if trig == "comment" {
             if let (Some(owner), Some(n)) = (a.get::<Option<Uuid>, _>("created_by"), v.pointer("/issue/number").and_then(Value::as_i64)) {
-                if let Ok(Some(token)) = super::github_app::token_for_user(state, owner).await {
+                if let Ok(Some(token)) = super::github_app::token_for_repo(state, owner, &repo).await {
                     let (o, r) = repo.split_once('/').unwrap_or(("", ""));
                     if let Ok(pr) = crate::agent::github::get_pull(crate::agent::net_guard::client(), &token, o, r, n).await {
                         ev.branch = pr.pointer("/head/ref").and_then(Value::as_str).map(str::to_owned);
@@ -797,7 +788,7 @@ pub struct DryBody {
 }
 
 /// POST /automations/dry-run — the newest matching event of the last 7 days,
-/// how many there were, and about how many workspace hours they'd have used.
+/// how many there were, and about how many hours of agent time they'd have taken.
 pub async fn dry_run(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<DryBody>) -> AppResult<Json<Value>> {
     let (_, m) = me(&state, &headers).await?;
     m.require(Perm::TaskRead)?;

@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { credits, shortDay, type Credits } from '@/lib/usage'
 import { getUser } from '@/lib/api'
 import { Dialog, Seg, Tag, useToast } from '@/app/ui-kit'
 import { cost, day, PLAN, post, put, say, type Person, type Team } from './api'
@@ -15,6 +16,7 @@ export function PeoplePage() {
   const q = useRead<{ users: Person[]; total: number; pageSize: number }>(`/platform/users?q=${encodeURIComponent(find)}&show=${show}&page=${page}`)
   const [open, setOpen] = useState<Person | null>(null)
   const [plan, setPlan] = useState<Person | null>(null)
+  const [give, setGive] = useState<Person | null>(null)
   const [node, toast] = useToast()
   const d = q.data
   return (
@@ -60,9 +62,14 @@ export function PeoplePage() {
                       </td>
                       <td className="end">
                         {u.workspaceId && (
-                          <button type="button" className="btn sm" onClick={() => setPlan(u)}>
-                            Set plan
-                          </button>
+                          <>
+                            <button type="button" className="btn sm" onClick={() => setGive(u)}>
+                              Credits
+                            </button>
+                            <button type="button" className="btn sm" onClick={() => setPlan(u)}>
+                              Set plan
+                            </button>
+                          </>
                         )}
                         <button type="button" className="btn sm" onClick={() => setOpen(u)}>
                           Manage
@@ -78,7 +85,8 @@ export function PeoplePage() {
         </div>
       )}
       {open && <Manage key={open.id} person={open} onClose={() => setOpen(null)} toast={toast} />}
-      {plan && <PlanDialog id={plan.workspaceId!} name={plan.name || plan.email} plan={plan.plan ?? 'free'} plans={['free', 'pro']} onClose={() => setPlan(null)} toast={toast} />}
+      {give && <CreditsDialog id={give.workspaceId!} name={give.name || give.email} onClose={() => setGive(null)} toast={toast} />}
+      {plan && <PlanDialog id={plan.workspaceId!} name={plan.name || plan.email} plan={plan.plan ?? 'free'} plans={['free', 'starter', 'pro']} onClose={() => setPlan(null)} toast={toast} />}
       {node}
     </>
   )
@@ -155,6 +163,58 @@ function Manage({ person: u, onClose, toast }: { person: Person; onClose: () => 
   )
 }
 
+/** What a workspace has left, and a way to give it more. */
+function CreditsDialog({ id, name, onClose, toast }: { id: string; name: string; onClose: () => void; toast: (t: string) => void }) {
+  const qc = useQueryClient()
+  const q = useRead<Credits>(`/platform/workspaces/${id}/credits`)
+  const [n, setN] = useState('300')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const c = q.data
+  const save = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      await post(`/platform/workspaces/${id}/credits`, { credits: Number(n), note: note.trim() })
+      await qc.invalidateQueries({ queryKey: ['platform'] })
+      toast(`${name} got ${credits(Number(n))} credits`)
+      onClose()
+    } catch (e) {
+      setErr(say(e))
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Credits"
+      sub={name}
+      actions={<Actions busy={busy} ok="Give credits" />}
+      onSubmit={(v) => {
+        if (v !== 'ok') return
+        void save()
+        return false
+      }}
+    >
+      <p>{c ? `${credits(c.left)} left on ${c.planName}, ${credits(c.used)} used.${c.resets ? ` New ones come on ${shortDay(c.resets)}.` : ''}` : q.isError ? say(q.error) : 'Reading what is left…'}</p>
+      <div className="grid2">
+        <div className="fld">
+          <label htmlFor="cs-credits">Give</label>
+          <input id="cs-credits" className="inp" type="number" min={1} max={1000000} required value={n} onChange={(e) => setN(e.target.value)} />
+        </div>
+        <div className="fld">
+          <label htmlFor="cs-note">Why</label>
+          <input id="cs-note" className="inp" maxLength={200} placeholder="They see this" value={note} onChange={(e) => setNote(e.target.value)} />
+        </div>
+      </div>
+      <span className="hint muted">Nothing is charged. They can be used for a year, and a task waiting for credits goes on at once.</span>
+      {err && <div className="errbox" role="alert">{err}</div>}
+    </Dialog>
+  )
+}
+
 /** Gives a workspace a plan without a payment. */
 export function PlanDialog({ id, name, plan, plans, onClose, toast }: { id: string; name: string; plan: string; plans: string[]; onClose: () => void; toast: (t: string) => void }) {
   const qc = useQueryClient()
@@ -222,6 +282,7 @@ export function TeamsPage() {
   useEffect(() => setPage(0), [find])
   const q = useRead<{ workspaces: Team[]; total: number; pageSize: number }>(`/platform/workspaces?q=${encodeURIComponent(find)}&page=${page}`)
   const [plan, setPlan] = useState<Team | null>(null)
+  const [give, setGive] = useState<Team | null>(null)
   const [node, toast] = useToast()
   const d = q.data
   return (
@@ -264,6 +325,9 @@ export function TeamsPage() {
                         <td className="num">{w.tasks}</td>
                         <td className="less">{day(w.createdAt)}</td>
                         <td className="end">
+                          <button type="button" className="btn sm" onClick={() => setGive(w)}>
+                            Credits
+                          </button>
                           <button type="button" className="btn sm" disabled={w.pays} title={w.pays ? 'It pays through PayPal. The owner has to cancel that first.' : undefined} onClick={() => setPlan(w)}>
                             Set plan
                           </button>
@@ -278,6 +342,7 @@ export function TeamsPage() {
           {d && <Pages page={page} size={d.pageSize} total={d.total} onPage={setPage} />}
         </div>
       )}
+      {give && <CreditsDialog id={give.id} name={give.name} onClose={() => setGive(null)} toast={toast} />}
       {plan && <PlanDialog id={plan.id} name={plan.name} plan={plan.plan} plans={['free', 'team', 'enterprise']} onClose={() => setPlan(null)} toast={toast} />}
       {node}
     </>

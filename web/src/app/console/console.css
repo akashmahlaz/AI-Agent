@@ -40,9 +40,13 @@
 .cs .off { opacity: .55; }
 .cs .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .cs .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
+.cs .row.each { align-items: flex-end; flex-wrap: wrap; gap: 14px; }
+.cs .row.each .fld { flex: 1 1 110px; }
 .cs .made { display: flex; gap: 8px; align-items: center; padding: 14px 16px; border: 1px solid var(--line2); border-radius: 12px; }
 .cs .made code { flex: 1; font: 500 17px var(--mono); overflow-wrap: anywhere; }
-.cs .prov + .prov { border-top: 1px solid var(--line); }
+.cs .prov .rl b { display: flex; align-items: center; gap: 8px; }
+.cs .prov.paused > :first-child, .cs .prov.paused .rl small { opacity: .6; }
+.cs .prov .rc { flex-wrap: wrap; }
 .cs .trysay { font-size: 12.5px; color: var(--soft); max-width: 340px; white-space: normal; }
 .cs .trysay.bad { color: var(--del); }
 @container (max-width: 860px) {
@@ -59,3 +63,12 @@
 }
 .cs .row small.warn { color: var(--warn, #9a6700); }
 .cs .find { width: 220px; height: 34px; }
+.cs .cs-stack { display: flex; flex-direction: column; gap: 22px; transition: opacity .15s; }
+.cs .cs-stack.old { opacity: .55; }
+.cs .tiles a { color: var(--blue); }
+.cs .only { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 12px; background: var(--chip); font-size: 14px; }
+.cs .only small { color: var(--soft); }
+.cs .lvl { position: relative; display: inline-flex; align-items: center; width: 64px; height: 6px; border-radius: 3px; background: var(--chip); margin-right: 62px; }
+.cs .lvl i { height: 100%; border-radius: 3px; background: var(--series); }
+.cs .lvl em { position: absolute; left: 72px; font-style: normal; font-size: 12.5px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.cs .row > small { flex: none; max-width: 45%; color: var(--faint); font-size: 12.5px; text-align: right; }

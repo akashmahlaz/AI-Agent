@@ -570,7 +570,7 @@ function LivePanel({ p, site, asked, loading }: { p: Project; site: Project['sit
   const { data: h } = useQuery({ ...hostsQuery(ws), enabled: !!ws })
   const [open, setOpen] = useState<'host' | 'hook' | 'domain' | null>(null)
   const dom = useQuery(domainsQuery(p.id)).data
-  const to = p.hosts.filter((x) => x !== 'hook').map((x) => targetName(x, h?.customHosts))
+  const to = [...new Set(p.hosts.filter((x) => x !== 'hook').map((x) => targetName(x, h?.customHosts)))]
   const hooked = p.hosts.includes('hook')
   return (
     <>

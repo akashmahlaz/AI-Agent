@@ -171,18 +171,21 @@ pub async fn github_remove_repo(State(state): State<AppState>, headers: HeaderMa
     Ok(Json(json!({ "ok": true, "repo": repo })))
 }
 
+#[derive(Deserialize)]
+pub struct Unlink {
+    /// One account of several; without it, all of them.
+    #[serde(default)]
+    pub installation: Option<i64>,
+}
+
 pub async fn github_disconnect(
     State(state): State<AppState>,
     headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<Unlink>,
 ) -> AppResult<Json<serde_json::Value>> {
     let user_id = super::perm::authed(&state, &headers).await?.user_id;
-
-    sqlx::query("delete from oauth_accounts where user_id = $1 and provider in ('github', 'github_app')")
-        .bind(user_id)
-        .execute(&state.db)
-        .await?;
-    super::repo_list::forget(user_id);
-    super::audit::write(&state.db, super::audit::Audit::person(user_id, "integration.github_disconnected").target_named("integration", "github").req(&headers)).await?;
-
-    Ok(Json(json!({ "ok": true, "connected": false })))
+    let gone = super::github_app::unlink(&state.db, user_id, q.installation).await?;
+    super::audit::write(&state.db, super::audit::Audit::person(user_id, "integration.github_disconnected").target_named("integration", "github").before(json!({ "accounts": gone })).req(&headers)).await?;
+    let left = super::github_app::linked(&state.db, user_id).await?.len();
+    Ok(Json(json!({ "ok": true, "connected": left > 0, "left": left })))
 }

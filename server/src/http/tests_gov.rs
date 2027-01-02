@@ -1,5 +1,5 @@
 #![allow(unused_must_use, dead_code)]
-//! Database tests for policies, company provider keys and the relay, hours
+//! Database tests for policies, company provider keys and the relay, credits
 //! and budgets, compliance, support and runners. Like tests_db, they run
 //! against the Postgres in TEST_DATABASE_URL and are skipped without it.
 
@@ -494,49 +494,58 @@ async fn members_pick_the_models_their_admin_connected() {
     assert_eq!(got.model, "m3");
 }
 
+/// What a run's requests to lovecode's models cost, in credits.
+async fn spend(st: &AppState, ws: Uuid, user: Uuid, run: Uuid, credits: i64) {
+    sqlx::query("insert into provider_requests (id, workspace_id, run_id, user_id, provider, status, latency_ms, cost_micros) values ($1, $2, $3, $4, 'lovecode', 200, 1, $5)").bind(Uuid::now_v7()).bind(ws).bind(run).bind(user).bind(credits * super::credits::CREDIT).execute(&st.db).await.unwrap();
+    super::credits::forget(ws);
+}
+
 #[tokio::test]
-async fn hours_budgets_alerts_and_invoices() {
+async fn credit_budgets_and_alerts() {
     let st = st!();
     let c = crew(&st, json!({})).await;
+    sqlx::query("update workspaces set plan = 'team', trial_ends_at = null where id = $1").bind(c.ws).execute(&st.db).await.unwrap();
     let conv = task(&st, c.ws, c.member.id, "kirana-labs/billing-api").await;
     sqlx::query("update conversations set group_id = $2 where id = $1").bind(conv).bind(c.group).execute(&st.db).await.unwrap();
-    run(&st, c.ws, c.member.id, conv, "completed", 60.0).await;
+    let r = run(&st, c.ws, c.member.id, conv, "completed", 60.0).await;
+    spend(&st, c.ws, c.member.id, r, 120).await;
     let Json(b) = billing::summary(State(st.clone()), h(&c.owner.token), Path(c.ws)).await.unwrap();
     assert_eq!(b["seats"], 3);
-    assert_eq!(b["pool"], 750);
-    assert!((b["used"].as_f64().unwrap() - 60.0).abs() < 0.5, "{b}");
-    assert_eq!(b["budgets"][0]["name"], "Payments");
+    assert_eq!((b["credits"]["limit"].as_f64(), b["credits"]["used"].as_f64()), (Some(7500.0), Some(120.0)), "{b}");
+    let mine = b["budgets"].as_array().unwrap().iter().find(|x| x["name"] == "Payments").unwrap();
+    assert_eq!(mine["used"].as_f64(), Some(120.0), "{b}");
     assert!(billing::summary(State(st.clone()), h(&c.member.token), Path(c.ws)).await.is_err(), "admins only");
     // A budget under what's used: the next task waits for an admin's yes.
-    let e = billing::set_budget(State(st.clone()), h(&c.admin.token), Path((c.ws, c.group)), body(json!({ "hours": 20, "alerts": [80], "atBudget": "ask" }))).await.unwrap_err();
-    assert!(e.to_string().contains("at least 50"));
-    billing::set_budget(State(st.clone()), h(&c.admin.token), Path((c.ws, c.group)), body(json!({ "hours": 50, "alerts": [50, 80, 100], "atBudget": "ask" }))).await.unwrap();
+    let set = |v: Value| billing::set_budget(State(st.clone()), h(&c.admin.token), Path((c.ws, c.group)), body(v));
+    let e = set(json!({ "credits": 20, "alerts": [80], "atBudget": "ask" })).await.unwrap_err();
+    assert!(e.to_string().contains("at least 100"));
+    set(json!({ "credits": 100, "alerts": [50, 80, 100], "atBudget": "ask" })).await.unwrap();
     let why = billing::budget_gate(&st, c.ws, Some(c.group), c.member.id, conv).await.unwrap().unwrap();
     assert!(why.contains("admins' inbox"), "{why}");
     let a: Uuid = sqlx::query_scalar("select id from approvals where workspace_id = $1 and kind = 'budget' and state = 'open'").bind(c.ws).fetch_one(&st.db).await.unwrap();
     billing::budget_gate(&st, c.ws, Some(c.group), c.member.id, conv).await.unwrap();
     let n: i64 = sqlx::query_scalar("select count(*) from approvals where workspace_id = $1 and kind = 'budget'").bind(c.ws).fetch_one(&st.db).await.unwrap();
     assert_eq!(n, 1, "asked once");
-    // The admin approves: 300 more hours, and the task can start.
+    // The admin approves more credits, and the task can start.
     policy::decide(&st, a, c.admin.id, true).await.unwrap();
     assert!(billing::budget_gate(&st, c.ws, Some(c.group), c.member.id, conv).await.unwrap().is_none());
     // Pause: nothing new until the 1st.
-    billing::set_budget(State(st.clone()), h(&c.admin.token), Path((c.ws, c.group)), body(json!({ "hours": 50, "alerts": [100], "atBudget": "pause" }))).await.unwrap();
+    set(json!({ "credits": 100, "alerts": [100], "atBudget": "pause" })).await.unwrap();
     assert!(billing::budget_gate(&st, c.ws, Some(c.group), c.member.id, conv).await.unwrap().unwrap().contains("until the 1st"));
-    billing::set_budget(State(st.clone()), h(&c.admin.token), Path((c.ws, c.group)), body(json!({ "hours": 50, "alerts": [80, 100], "atBudget": "keep" }))).await.unwrap();
+    set(json!({ "credits": 100, "alerts": [80, 100], "atBudget": "keep" })).await.unwrap();
     assert!(billing::budget_gate(&st, c.ws, Some(c.group), c.member.id, conv).await.unwrap().is_none());
     // Alerts go out once per threshold and month.
     billing::alerts(&st).await.unwrap();
     billing::alerts(&st).await.unwrap();
-    let sent: i64 = sqlx::query_scalar("select count(*) from budget_alerts where workspace_id = $1").bind(c.ws).fetch_one(&st.db).await.unwrap();
-    assert_eq!(sent, 1);
+    let sent = || sqlx::query_scalar::<_, i64>("select count(*) from budget_alerts where workspace_id = $1").bind(c.ws).fetch_one(&st.db);
+    assert_eq!(sent().await.unwrap(), 1);
     let mails: i64 = sqlx::query_scalar("select count(*) from sent_emails where workspace_id = $1 and kind = 'budget_alert'").bind(c.ws).fetch_one(&st.db).await.unwrap();
     assert!(mails >= 2, "admins hear by email");
-    // The pool and the cap: past both, new tasks wait.
-    run(&st, c.ws, c.owner.id, conv, "completed", 700.0).await;
-    billing::set_cap(State(st.clone()), h(&c.owner.token), Path(c.ws), body(json!({ "dollars": 0 }))).await.unwrap();
-    assert!(billing::budget_gate(&st, c.ws, None, c.owner.id, conv).await.unwrap().unwrap().contains("doesn't pay for extra hours"));
-    assert!(billing::set_cap(State(st.clone()), h(&c.admin.token), Path(c.ws), body(json!({ "dollars": 10 }))).await.is_err(), "the owner sets the cap");
+    // So do the workspace's own credits.
+    spend(&st, c.ws, c.owner.id, r, 6000).await;
+    billing::alerts(&st).await.unwrap();
+    billing::alerts(&st).await.unwrap();
+    assert_eq!(sent().await.unwrap(), 2);
     // Daily usage by group, person and repository.
     for by in ["group", "person", "repo"] {
         let Json(d) = billing::daily(State(st.clone()), h(&c.owner.token), Path(c.ws), Query(serde_json::from_value(json!({ "by": by })).unwrap())).await.unwrap();
@@ -547,23 +556,9 @@ async fn hours_budgets_alerts_and_invoices() {
     assert!(e.to_string().contains("GSTIN"));
     let Json(d) = billing::set_details(State(st.clone()), h(&c.owner.token), Path(c.ws), body(json!({ "contacts": ["finance@kirana.example", c.owner.email], "legalName": "Kirana Labs Private Limited", "country": "India", "address": "12 MG Road, Bengaluru 560001", "taxId": "29abcde1234f1z5", "poNumber": "PO-77" }))).await.unwrap();
     assert_eq!(d["taxId"], "29ABCDE1234F1Z5");
-    // Last month's invoice, as data; building it twice makes one.
-    sqlx::query("update workspaces set created_at = now() - interval '2 months' where id = $1").bind(c.ws).execute(&st.db).await.unwrap();
-    sqlx::query("update workspace_members set joined_at = now() - interval '2 months' where workspace_id = $1").bind(c.ws).execute(&st.db).await.unwrap();
-    // Extra hours are billed, seats are not: those are paid as they are bought. A trial costs nothing.
-    sqlx::query("update runs set started_at = started_at - interval '1 month', completed_at = completed_at - interval '1 month' where workspace_id = $1").bind(c.ws).execute(&st.db).await.unwrap();
-    billing::set_cap(State(st.clone()), h(&c.owner.token), Path(c.ws), body(json!({ "dollars": 100 }))).await.unwrap();
-    billing::close_month(&st).await.unwrap();
-    let none: i64 = sqlx::query_scalar("select count(*) from invoices where workspace_id = $1").bind(c.ws).fetch_one(&st.db).await.unwrap();
-    assert_eq!(none, 0);
-    sqlx::query("update workspaces set plan = 'team', trial_ends_at = null where id = $1").bind(c.ws).execute(&st.db).await.unwrap();
-    billing::close_month(&st).await.unwrap();
-    billing::close_month(&st).await.unwrap();
-    let inv = sqlx::query("select id, seats, total_cents, tax_id from invoices where workspace_id = $1").bind(c.ws).fetch_all(&st.db).await.unwrap();
-    assert_eq!(inv.len(), 1);
-    assert_eq!(inv[0].get::<i32, _>("seats"), 3);
-    assert_eq!(inv[0].get::<i32, _>("total_cents"), 250, "760 hours, 750 of them included");
-    let iid: Uuid = inv[0].get("id");
+    // An invoice from before credits can still be read.
+    let iid = Uuid::now_v7();
+    sqlx::query("insert into invoices (id, workspace_id, number, period, issued_on, seats, seat_cents, extra_hours, extra_cents, total_cents) values ($1, $2, $3, '2026-11-01', '2026-12-01', 3, 0, 10, 250, 250)").bind(iid).bind(c.ws).bind(format!("INV-{}", iid.simple())).execute(&st.db).await.unwrap();
     let Json(one) = billing::invoice(State(st.clone()), h(&c.owner.token), Path((c.ws, iid))).await.unwrap();
     assert_eq!(one["lines"][0]["qty"], 3);
 }

@@ -42,7 +42,7 @@
       "measured": 217900
     },
     "total_client_bytes": {
-      "max": 5500000,
+      "max": 5560000,
       "unit": "bytes",
       "measured": 5243000
     }

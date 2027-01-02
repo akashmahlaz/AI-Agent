@@ -145,7 +145,7 @@ export const Builder = forwardRef<
           <b>
             {n} task{n === 1 ? '' : 's'}
           </b>{' '}
-          and used about <b>{h} workspace hours</b>.
+          and worked for about <b>{h} hours</b>.
         </>
       ),
     }))
@@ -472,7 +472,7 @@ export const Builder = forwardRef<
         </aside>
       </div>
       <div className="bfoot">
-        <small>Nothing runs until you turn it on. Runs use workspace hours like any task.</small>
+        <small>Nothing runs until you turn it on. Runs use credits like any task.</small>
         <button type="button" className="btn" onClick={onClose}>
           Cancel
         </button>

@@ -88,10 +88,14 @@ impl Place {
         if !valid_name(&name) || owner.as_deref().is_some_and(|o| !valid_name(o)) {
             return Err(AppError::BadRequest("A repository name has only letters, numbers, dashes, dots and underscores.".into()));
         }
-        let Some(token) = github_app::token_for_user_in(db, user).await? else {
+        let Some(token) = github_app::token_for_account_in(db, user, owner.as_deref()).await? else {
             return Err(AppError::Detail(StatusCode::CONFLICT, "connect_github", "Connect GitHub first, then put this code there.".into(), json!({})));
         };
-        let status = github_app::status_in(db, user).await?;
+        let mut status = github_app::status_in(db, user).await?;
+        // Where its own account's repositories are chosen, when there are several.
+        if let Some(a) = status["accounts"].as_array().and_then(|a| a.iter().find(|a| owner.as_deref().is_some_and(|o| a["login"].as_str().is_some_and(|l| l.eq_ignore_ascii_case(o)))).cloned()) {
+            status["manageUrl"] = a["manageUrl"].clone();
+        }
         let owner = match owner.or_else(|| status["login"].as_str().map(str::to_owned)) {
             Some(o) => o,
             None => github::get_status(net_guard::client(), Some(&token)).await.ok().and_then(|v| v["login"].as_str().map(str::to_owned)).ok_or_else(|| AppError::BadRequest("Name it as owner/name.".into()))?,
@@ -109,7 +113,7 @@ impl Place {
         let full = self.full();
         let Place { user, token, status, owner, name } = self;
         let http = net_guard::client();
-        let user_auth = github_app::user_token_in(db, user).await.ok().flatten();
+        let user_auth = github_app::user_token_in(db, user, Some(&owner)).await.ok().flatten();
         let mut created_info: Option<Value> = None;
 
         if !existing {
@@ -138,7 +142,7 @@ impl Place {
                     }
                     // The app may make it, but only with the person's own token,
                     // which connections made long ago don't have.
-                    if user_auth.is_none() && github_app::may_create(db, user).await {
+                    if user_auth.is_none() && github_app::may_create(db, user, &owner).await {
                         return Err(AppError::Detail(StatusCode::CONFLICT, "reconnect_github", "Connect GitHub once more, so lovecode can make repositories for you.".into(), json!({})));
                     }
                     let url = format!("{}/new?owner={owner}&name={name}&visibility={}", github::WEB_BASE, if private { "private" } else { "public" });
