@@ -301,6 +301,19 @@ impl Fault {
     }
 }
 
+/// Why a provider refused, for an admin: what to do, and its own words.
+fn refusal(status: u16, body: &str, key: &str) -> String {
+    let v: Value = serde_json::from_str(body).unwrap_or_default();
+    let said = [&v["error"]["message"], &v["message"], &v["error"], &v["detail"]].into_iter().find_map(Value::as_str).unwrap_or_default();
+    let said = if key.is_empty() { said.to_owned() } else { said.replace(key, "…") };
+    let said: String = super::redact::text(None, &said).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
+    let why = match status {
+        402 => "The account with this provider is out of balance. Top it up there, then press Refresh models.".to_owned(),
+        _ => format!("The provider answered {status} when asked for its models."),
+    };
+    if said.is_empty() { why } else { format!("{why} It said: {said}") }
+}
+
 /// Everything the provider offers that can do an agent's work.
 pub async fn ask(at: &At<'_>) -> Result<Vec<Found>, Fault> {
     let anthropic = at.api_style == "anthropic";
@@ -316,7 +329,7 @@ pub async fn ask(at: &At<'_>) -> Result<Vec<Found>, Fault> {
         match res.status().as_u16() {
             401 | 403 => Err(Fault::Key),
             200..=299 => res.json::<Value>().await.map_err(|_| Fault::Other("The provider's list of models can't be read.".into())),
-            s => Err(Fault::Other(format!("The provider answered {s} when asked for its models."))),
+            s => Err(Fault::Other(refusal(s, &res.text().await.unwrap_or_default(), at.key))),
         }
     };
     // OpenRouter's list is open to everyone, so the key is tried on its own.
@@ -480,7 +493,8 @@ pub async fn failed(db: &PgPool, provider: Uuid, why: &Fault) -> Result<()> {
     Ok(())
 }
 
-/// Reads every provider's list again each hour.
+/// Reads every provider's list again each hour, and one that failed (a key
+/// without balance, say) every five minutes, so it comes back by itself.
 pub fn spawn_jobs(db: PgPool) {
     tokio::spawn(async move {
         loop {
@@ -495,7 +509,7 @@ pub fn spawn_jobs(db: PgPool) {
                 _ = sqlx::query("update platform_providers p set synced_at = null where sync_error is null and exists (select 1 from platform_models m where m.provider_id = p.id and m.listed and m.price_in is null)").execute(&db).await;
             }
             // Claimed first, so only one server asks.
-            let due: Result<Vec<Uuid>, _> = sqlx::query_scalar("update platform_providers set synced_at = now() where enabled and coalesce(api_key_ciphertext, '') <> '' and coalesce(synced_at, '-infinity') < now() - interval '1 hour' returning id").fetch_all(&db).await;
+            let due: Result<Vec<Uuid>, _> = sqlx::query_scalar("update platform_providers set synced_at = now() where enabled and coalesce(api_key_ciphertext, '') <> '' and coalesce(synced_at, '-infinity') < now() - case when sync_error is null then interval '1 hour' else interval '5 minutes' end returning id").fetch_all(&db).await;
             for id in due.unwrap_or_default() {
                 match refresh(&db, id).await {
                     Ok(()) => _ = super::ours::load(&db).await,
@@ -511,6 +525,13 @@ pub fn spawn_jobs(db: PgPool) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_refusal_says_what_to_do() {
+        let none = refusal(402, r#"{"error":{"message":"Your balance is too low for key-123. Top up at https://pay.example","code":"insufficient_balance"}}"#, "key-123");
+        assert!(none.contains("out of balance") && none.contains("https://pay.example") && !none.contains("key-123"), "{none}");
+        assert_eq!(refusal(500, "<html>", "k"), "The provider answered 500 when asked for its models.");
+    }
 
     #[test]
     fn a_list_with_prices_is_read_whole() {
