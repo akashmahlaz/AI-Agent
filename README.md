@@ -84,8 +84,8 @@ To work on it, you need Rust, Node 22 and PostgreSQL:
 git clone https://github.com/akashmahlaz/LoveCode && cd LoveCode
 createdb lovecode
 cp server/.env.example server/.env     # set DATABASE_URL
-(cd server && cargo run)               # http://localhost:8080
-(cd web && npm install && cp .env.example .env && npm run dev)   # http://localhost:3000
+(cd web && npm install && cp .env.example .env)
+node scripts/dev.mjs                   # http://localhost:3000, always on the latest code
 ```
 
 Sign up, confirm your email (without an email key the code is in the server's log), and make yourself the admin:
