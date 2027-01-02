@@ -16,6 +16,15 @@
 .lcw .pvmsg { align-self: center; display: grid; justify-items: center; gap: 12px; max-width: 360px; padding: 24px; text-align: center; color: var(--soft); font-size: 14px; line-height: 1.5; }
 .lcw .pvmsg b { font-weight: 500; color: var(--ink); font-size: 15px; }
 .lcw .pvacts { display: flex; gap: 8px; }
+.lcw .pvwrong { flex: none; display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px 8px 16px; border-top: 1px solid var(--line); font-size: 13px; }
+.lcw .pvwrong details { flex: 1; min-width: 0; }
+.lcw .pvwrong summary { display: flex; align-items: center; gap: 8px; min-height: 30px; cursor: pointer; list-style: none; }
+.lcw .pvwrong summary::-webkit-details-marker { display: none; }
+.lcw .pvwrong summary .ic { flex: none; }
+.lcw .pvwrong b { flex: none; font-weight: 500; }
+.lcw .pvwrong summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
+.lcw .pvwrong ul { max-height: 180px; overflow: auto; margin: 4px 0; padding: 0; list-style: none; font: 12px/1.55 var(--mono); color: var(--soft); }
+.lcw .pvwrong li { padding: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lcw .pvlog { flex: none; height: 34%; min-height: 150px; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .lcw .pvlog > div { display: flex; align-items: center; gap: 14px; padding: 8px 16px; font-size: 12.5px; color: var(--faint); border-bottom: 1px solid var(--line); }
 .lcw .pvlog code { flex: 1; min-width: 0; font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

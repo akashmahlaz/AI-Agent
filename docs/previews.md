@@ -25,19 +25,22 @@ What the agent then types shows as it types (`server/src/agent/live.rs`): what h
 - A running app takes 400 to 600 MB, much like with Vite on Node.
 - OJ can't build an app that has Nitro in its config yet, so `npm run build` stays with Vite.
 
-## The agent's browser
+## What goes wrong in the page
 
-`use_browser` (server/src/agent/browser.rs) opens the same running app in a real
-Chrome that the server starts, outside the agent's shell. The agent presses,
-types and reads the page as text with a number on every control; the person sees
-a picture in the chat. One stays open per task between looks.
+There is no browser on the server: one takes more memory than everything else
+there together. The person's own browser, which shows the preview, tells
+instead (`server/src/http/page_watch.rs`).
 
-- Linux: Chrome is part of the kit (`ops/kit.sh`), and runs inside the agents'
-  sandbox. `ops/ai-agent/vm-install.sh` installs the system libraries and fonts.
-- A Mac: the installed Chrome.
-- All it loads goes through the server's proxy: `http://localhost` is the task's
-  app, other addresses must be public. This computer's own ports stay closed.
-- Pictures are kept for a month.
+- A small script goes first in every page of the preview and removes itself. It
+  sends script errors, `console.error`, failed requests to other servers, and a
+  page wider than its screen to `/__lovecode/seen` on the preview's address.
+- The app's own 404, 405 and 5xx answers are noted as they pass the server.
+- The agent gets them with `show_preview`, before it ends a run in which it
+  changed files (up to three times a run), and at the start of the next run.
+- Between runs the panel shows them with a "Fix it" button.
+- With the preview closed nobody tells: type check, build, tests and the pages'
+  answers are what is left. An app whose own rules forbid the script
+  (`script-src` without `'self'`) isn't watched either.
 
 ## Several repositories in one task
 

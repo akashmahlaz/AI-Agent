@@ -11,6 +11,7 @@ mem() { awk -v k="$1" '$1==k":" {printf "%.1f MB", $2/1024}' "/proc/$PID/status"
 echo "== machine: $(nproc) CPU, $(awk '/MemTotal/ {printf "%.1f GB", $2/1048576}' /proc/meminfo) RAM, $(uname -m)"
 echo "== binary: $(du -b /opt/lovecode/server | awk '{printf "%.1f MB", $1/1048576}')"
 echo "== web build on disk: $(du -sb /opt/lovecode/web | awk '{printf "%.1f MB", $1/1048576}')"
+echo "== free for more: $(awk '/MemAvailable/ {printf "%d", $2/1024}' /proc/meminfo) MB, swap $(awk '/SwapTotal/ {printf "%d", $2/1024}' /proc/meminfo) MB"
 sleep 5
 echo "== memory idle: RSS $(mem VmRSS), threads $(awk '/Threads/ {print $2}' /proc/$PID/status)"
 

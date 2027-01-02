@@ -62,6 +62,19 @@ export function PreviewPanel({ id, busy, changed, onAsk, onClose }: { id: string
     return () => clearTimeout(t)
   }, [changed, plain])
 
+  // The page says when it told the server something (page_watch.js).
+  const frame = useRef<HTMLIFrameElement>(null)
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      if (e.source && e.source === frame.current?.contentWindow && (e.data as { lovecode?: unknown } | null)?.lovecode === 'seen') void qc.invalidateQueries({ queryKey: previewQuery(id).queryKey })
+    }
+    window.addEventListener('message', on)
+    return () => window.removeEventListener('message', on)
+  }, [id, qc])
+  const [hidden, setHidden] = useState('')
+  const wrong = p?.state === 'running' ? (p.wrong ?? []) : []
+  const showWrong = wrong.length > 0 && hidden !== wrong.join('\n')
+
   const waiting = start.isPending || working(p)
   const error = start.error?.message ?? (p?.state === 'failed' ? p.error : null)
   const showLog = output || (!!error && !!p?.log.length)
@@ -110,7 +123,7 @@ export function PreviewPanel({ id, busy, changed, onAsk, onClose }: { id: string
 
       <div className={phone ? 'pvstage phone' : 'pvstage'}>
         {p?.state === 'running' && p.url ? (
-          <iframe key={`${p.url}#${n}`} src={p.url} title="The running app" allow="clipboard-write; fullscreen" />
+          <iframe ref={frame} key={`${p.url}#${n}`} src={p.url} title="The running app" allow="clipboard-write; fullscreen" />
         ) : (
           <div className="pvmsg">
             {waiting ? (
@@ -154,6 +167,33 @@ export function PreviewPanel({ id, busy, changed, onAsk, onClose }: { id: string
           </div>
         )}
       </div>
+
+      {showWrong && (
+        <section className="pvwrong" aria-label="Problems on the page" role="status">
+          <details>
+            <summary>
+              <Ic.Alert className="ic" />
+              <b>
+                {wrong.length} {wrong.length === 1 ? 'problem' : 'problems'} on the page
+              </b>
+              <span>{busy ? 'The agent reads this before it finishes' : wrong[0]}</span>
+            </summary>
+            <ul>
+              {wrong.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          </details>
+          {p?.canStart && !busy && (
+            <button type="button" className="pr" onClick={() => onAsk(`Fix what goes wrong in the preview:\n\n${wrong.map((w) => `- ${w}`).join('\n')}`)}>
+              Fix it
+            </button>
+          )}
+          <button type="button" className="iconbtn" aria-label="Hide the problems" title="Hide" onClick={() => setHidden(wrong.join('\n'))}>
+            <Ic.Close />
+          </button>
+        </section>
+      )}
 
       {showLog && (
         <section className="pvlog" aria-label="Output">

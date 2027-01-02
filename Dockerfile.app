@@ -35,7 +35,7 @@ FROM node:22-bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl git bubblewrap openssl openssh-client \
-        python3 python3-venv python3-pip build-essential ripgrep chromium \
+        python3 python3-venv python3-pip build-essential ripgrep \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 10001 lovecode \
     && mkdir -p /data/workspaces /app/local_uploads \
@@ -50,7 +50,6 @@ ENV RUST_LOG=info \
     LOVECODE_WEB_DIR=/app/web \
     LOVECODE_KIT_DIR=/app/kit \
     LOVECODE_API_BIND=0.0.0.0:8080 \
-    LOVECODE_WORKSPACE_ROOT=/data/workspaces \
-    CHROME_BIN=/usr/bin/chromium
+    LOVECODE_WORKSPACE_ROOT=/data/workspaces
 EXPOSE 8080
 CMD ["server"]

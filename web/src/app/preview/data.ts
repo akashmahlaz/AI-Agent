@@ -11,6 +11,8 @@ export interface Preview {
   plain: boolean
   error: string | null
   log: string[]
+  /** What went wrong in the open page that no agent has read yet. */
+  wrong: string[]
   /** There is something to show. */
   found: boolean
   canStart: boolean

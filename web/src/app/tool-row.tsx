@@ -165,41 +165,13 @@ function PassTail({ text }: { text: string }) {
   return <>{parts.map((p, i) => (i % 2 ? <span key={i} className="pass">{p}</span> : p))}</>
 }
 
-/** The picture of a page the agent looked at; only ones this server took. */
-function pictureOf(b: ToolBlock): string | null {
-  const p = (b.result as { picture?: unknown } | null | undefined)?.picture
-  return typeof p === 'string' && /^\/local-uploads\/generated\/[\w-]+\/page\.jpg$/.test(p) ? p : null
-}
-
-function lookOf(b: ToolBlock): { title: string; wrong: number } {
-  const r = b.result as Record<string, unknown>
-  const n = (k: string) => (Array.isArray(r[k]) ? r[k].length : 0)
-  return { title: typeof r.title === 'string' ? r.title : '', wrong: n('problems') + n('console') + n('failed') + (r.stopped ? 1 : 0) }
-}
-
-function Shot({ src, title, wrong }: { src: string; title: string; wrong: number }) {
-  // Pictures are kept for a month.
-  const [gone, setGone] = useState(false)
-  if (gone) return null
-  return (
-    <a className="shot" href={src} target="_blank" rel="noreferrer">
-      <img src={src} alt={`The page${title ? ` “${title}”` : ''} in the agent’s browser`} loading="lazy" onError={() => setGone(true)} />
-      <span>
-        {title || 'The page'}
-        <small>{wrong ? `${wrong} ${wrong === 1 ? 'thing' : 'things'} to look at` : 'No problems found'}</small>
-      </span>
-    </a>
-  )
-}
-
 function ToolIcon({ name }: { name: string }) {
-  if (name === 'use_browser') return <Ic.Globe className="ic" />
   if (/write|patch|edit|create_file/.test(name)) return <Ic.Pencil className="ic" />
   if (/exec|run|shell|command|task|checks/.test(name)) return <Ic.Term className="ic" />
   if (/search|find|grep/.test(name)) return <Ic.SearchIc s={15} className="ic" />
   if (/list|dir|contents/.test(name)) return <Ic.Folder className="ic" />
   if (/read|file/.test(name)) return <Ic.Doc className="ic" />
-  if (/web|http|fetch|url/.test(name)) return <Ic.Globe className="ic" />
+  if (/web|http|fetch|url|browser|preview/.test(name)) return <Ic.Globe className="ic" />
   return <Ic.Wrench className="ic" />
 }
 
@@ -215,8 +187,6 @@ function Row(props: {
   dur: ReactNode
   tail?: ReactNode
   error?: string
-  /** Always in view, under the row. */
-  after?: ReactNode
   children?: ReactNode
 }) {
   return (
@@ -229,7 +199,6 @@ function Row(props: {
       </button>
       {!props.open && props.error && <div className="tail err">{props.error}</div>}
       {!props.open && props.tail && <div className="tail">{typeof props.tail === 'string' ? <PassTail text={props.tail} /> : props.tail}</div>}
-      {props.after}
       {props.open && props.children}
       </div>
     </Step>
@@ -243,7 +212,6 @@ export function ToolRow({ block, live }: { block: ToolBlock; live?: boolean }) {
   if (live && block.ms !== undefined) toolMs.set(block.id, block.ms)
   const ms = live ? block.ms : (toolMs.get(block.id) ?? block.ms)
   const code = open ? editAsCode(block) : null
-  const shot = block.name === 'use_browser' ? pictureOf(block) : null
   const full = open && !code ? outputText(block.result) || (block.args !== undefined ? JSON.stringify(block.args, null, 2) : '') : ''
   return (
     <Row
@@ -255,7 +223,6 @@ export function ToolRow({ block, live }: { block: ToolBlock; live?: boolean }) {
       dur={live && block.state === 'running' ? <Elapsed since={block.start} /> : ms !== undefined && ms >= 1000 && duration(ms)}
       tail={block.state === 'error' ? '' : tailOf(block)}
       error={block.state === 'error' ? block.error : undefined}
-      after={shot && <Shot src={shot} {...lookOf(block)} />}
     >
       {code ? (
         <div className="full code">

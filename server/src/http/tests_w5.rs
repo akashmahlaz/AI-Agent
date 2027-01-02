@@ -1372,24 +1372,6 @@ async fn projects_go_live_on_a_connected_host() {
         assert_eq!(of("POST /vercel/v2/files"), [json!("<h1>Chai</h1>")]);
     }
 
-    // The agent looks at it in its own browser; the app starts by itself.
-    if crate::agent::browser::available() && crate::agent::sandbox::can_run_apps() {
-        let w = crate::agent::tools::Workspace::new(root.clone()).unwrap();
-        let mut c = crate::agent::tools::AgentContext::new(w, reqwest::Client::new(), None, "coding".into(), p.id, st.db.clone());
-        c.conversation_id = Some(id);
-        let r = crate::agent::tools::dispatch(&c, "use_browser", &json!({ "path": "/", "size": "phone" })).await.unwrap();
-        assert!(r["page"].as_str().unwrap().contains("# Chai") && r["size"] == "phone", "{r}");
-        let shot = format!(".{}", r["picture"].as_str().unwrap().replace("/local-uploads", "/local_uploads"));
-        assert!(std::fs::read(&shot).unwrap().starts_with(&[0xff, 0xd8]));
-        std::fs::remove_dir_all(std::path::Path::new(&shot).parent().unwrap()).unwrap();
-        assert!(crate::agent::browser::told(&r).unwrap().contains("phone size"));
-        // It stays where it is for the next look.
-        let r = crate::agent::tools::dispatch(&c, "use_browser", &json!({ "steps": [{ "do": "press", "on": "Buy" }] })).await.unwrap();
-        assert!(r["stopped"].as_str().unwrap().contains("there is no \"Buy\""), "{r}");
-        crate::agent::browser::stop_all();
-        crate::agent::preview::stop(id);
-    }
-
     // The agent: only with the person's words, and it gets the log.
     let ctx = {
         let w = crate::agent::tools::Workspace::new(root.clone()).unwrap();

@@ -78,7 +78,6 @@ const HOST_EXEC_TOOLS: &[&str] = &[
     "get_background_task_output",
     "kill_background_task",
     "show_preview",
-    "use_browser",
 ];
 
 /// The command an agent asked to run: in the bubblewrap sandbox when there
@@ -231,7 +230,7 @@ impl AgentContext {
 /// finds one, which saves their tokens on every step of every task.
 const CORE_TOOLS: &[&str] = &[
     "read_file", "edit_file", "write_file", "apply_patch", "list_dir", "search", "tool_search", "exec",
-    "publish_changes", "spawn_subagent", "try_in_parallel", "web_search", "web_fetch", "spawn_background_task", "show_preview", "use_browser", "deploy_app", "start_app",
+    "publish_changes", "spawn_subagent", "try_in_parallel", "web_search", "web_fetch", "spawn_background_task", "show_preview", "deploy_app", "start_app",
 ];
 
 /// Tools that go with one just used: a background task brings the tools
@@ -272,9 +271,6 @@ pub fn tool_definitions(_channel: &str) -> Vec<Value> {
     let mut defs = all_tool_definitions();
     if super::sandbox::available() {
         defs.push(super::preview::tool_definition());
-        if super::browser::available() {
-            defs.push(super::browser::tool_definition());
-        }
         defs.push(super::hosts::tool_definition());
         defs.push(super::template::tool_definition());
         defs.push(super::hosts::domains::tool_definition());
@@ -780,7 +776,6 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         "get_background_task_output" => get_background_task_output(ctx, input).await,
         "kill_background_task" => kill_background_task(ctx, input).await,
         "show_preview" => super::preview::tool(ctx, input).await,
-        "use_browser" => super::browser::tool(ctx, input).await,
         "deploy_app" => super::hosts::tool(ctx, input).await,
         "start_app" => super::template::tool(ctx, input).await,
         "site_domain" => super::hosts::domains::tool(ctx, input).await,

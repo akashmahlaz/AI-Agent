@@ -681,7 +681,6 @@ pub fn spawn_jobs(state: AppState) {
             if paypal::on() && let Err(e) = super::credits::tidy(&state).await {
                 tracing::warn!("credit packs couldn't be tidied: {e}");
             }
-            _ = tokio::task::spawn_blocking(crate::agent::browser::tidy).await;
             tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
         }
     });

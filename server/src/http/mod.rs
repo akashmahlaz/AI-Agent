@@ -81,6 +81,7 @@ mod tests_team;
 mod uploads;
 pub(crate) mod uses;
 pub(crate) mod workspaces;
+mod page_watch;
 mod passkeys;
 mod task_cleanup;
 mod workspace_danger;

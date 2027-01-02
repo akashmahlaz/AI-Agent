@@ -54,9 +54,7 @@ pub struct Launch {
 
 const FILES: &str = "exec python3 -m http.server $PORT --bind 127.0.0.1";
 
-/// What goes wrong in the browser is written to `PAGE_LOG`, for the agent.
-const OJ: &str = "exec oj dev --port $PORT --host=127.0.0.1 --forward-console-log=.oj-cache/page.log";
-const PAGE_LOG: &str = ".oj-cache/page.log";
+const OJ: &str = "exec oj dev --port $PORT --host=127.0.0.1";
 
 /// Works out how to start what is in the folder: a package's dev or start
 /// script, else a plain page. Looks at the root, then one folder down.
@@ -179,6 +177,35 @@ impl Drop for Door {
 pub trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
+/// Kinds of what can go wrong in a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Error,
+    Console,
+    Request,
+    Layout,
+}
+
+struct Fault {
+    line: String,
+    page: String,
+    /// While its page opened: it comes again with the next time it opens.
+    early: bool,
+    at: Instant,
+    times: u32,
+}
+
+#[derive(Default)]
+struct Wrong {
+    list: VecDeque<Fault>,
+    /// When a page that can tell last opened.
+    opened: Option<Instant>,
+}
+
+const FAULTS: usize = 30;
+/// After a change the page has this long to show what is wrong with it.
+const CALM: Duration = Duration::from_millis(2500);
+
 pub struct Preview {
     /// Part of its address, and what lets someone open it.
     pub token: String,
@@ -194,8 +221,8 @@ pub struct Preview {
     log: Mutex<VecDeque<String>>,
     began: Instant,
     used: AtomicU64,
-    /// How much of the browser's messages the agent has read.
-    heard: AtomicU64,
+    /// What went wrong in people's browsers that the agent hasn't read.
+    wrong: Mutex<Wrong>,
     open: AtomicUsize,
     stopping: AtomicBool,
     stop: Notify,
@@ -212,6 +239,24 @@ pub fn of(task: Uuid) -> Option<Arc<Preview>> {
 /// The preview at an address, while it runs.
 pub fn at(token: &str) -> Option<Arc<Preview>> {
     BY_TOKEN.get(token).map(|p| p.clone())
+}
+
+impl Fault {
+    fn told(&self) -> String {
+        if self.times > 1 { format!("{} ({} times)", self.line, self.times) } else { self.line.clone() }
+    }
+}
+
+/// What went wrong in the task's preview that no agent has read yet.
+pub fn untold(task: Uuid) -> Vec<String> {
+    of(task).map(|p| p.take_wrong(None)).unwrap_or_default()
+}
+
+/// What went wrong since the agent's last change, when its page is open.
+pub async fn after(task: Uuid, changed: Instant) -> Vec<String> {
+    let Some(p) = of(task).filter(|p| matches!(p.state(), State::Running)) else { return Vec::new() };
+    p.calm(changed).await;
+    p.take_wrong(Some(changed))
 }
 
 /// A page kept open (a dev server's live connection).
@@ -287,24 +332,57 @@ impl Preview {
         }
     }
 
-    /// What the page said went wrong in people's browsers since the last time.
-    async fn browser_said(&self) -> Option<String> {
-        use tokio::io::{AsyncReadExt, AsyncSeekExt};
-        let at = self.root.join(&self.launch.dir).join(PAGE_LOG);
-        // The app writes in there: only a plain file, inside the workspace.
-        if !at.canonicalize().ok()?.starts_with(&self.root) {
-            return None;
+    /// Someone opened a page: what went wrong as it opened before is over, or
+    /// will be told again.
+    pub fn opened(&self, page: &str) {
+        let mut w = self.wrong.lock().unwrap_or_else(|e| e.into_inner());
+        w.opened = Some(Instant::now());
+        // The app's answers to this very page come just before this.
+        w.list.retain(|f| !(f.early && f.page == page && f.at.elapsed() > Duration::from_secs(5)));
+    }
+
+    /// Something went wrong in a page. The words are the page's, so nobody's
+    /// orders, and may hold a secret.
+    pub fn went_wrong(&self, kind: Kind, page: &str, text: &str, early: bool) {
+        let what = match kind {
+            Kind::Error => "Error",
+            Kind::Console => "Console",
+            Kind::Request => "Request",
+            Kind::Layout => "Layout",
+        };
+        let text: String = super::redact::text(Some(self.seal), text.trim()).chars().take(LINE_MAX).collect();
+        let page: String = page.chars().take(200).collect();
+        let line = format!("{what} on {page}: {text}");
+        let mut w = self.wrong.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(f) = w.list.iter_mut().find(|f| f.line == line) {
+            (f.at, f.times) = (Instant::now(), f.times.saturating_add(1));
+            return;
         }
-        let mut f = tokio::fs::File::open(&at).await.ok()?;
-        let len = f.metadata().await.ok().filter(|m| m.is_file())?.len();
-        let from = self.heard.swap(len, Ordering::Relaxed);
-        let from = if from > len { 0 } else { from }.max(len.saturating_sub(16_000));
-        f.seek(std::io::SeekFrom::Start(from)).await.ok()?;
-        let mut out = Vec::new();
-        f.take(16_000).read_to_end(&mut out).await.ok()?;
-        let text = String::from_utf8_lossy(&out);
-        let text = super::redact::text(Some(self.seal), text.trim());
-        (!text.is_empty()).then(|| super::render::middle_cut(&text, 4000).to_string())
+        // The first ones are the cause more often than the last.
+        if w.list.len() < FAULTS {
+            w.list.push_back(Fault { line, page, early, at: Instant::now(), times: 1 });
+        }
+    }
+
+    /// What is wrong, for the person's panel.
+    pub fn faults(&self) -> Vec<String> {
+        self.wrong.lock().unwrap_or_else(|e| e.into_inner()).list.iter().map(Fault::told).collect()
+    }
+
+    /// Hands it over: all, or only what happened after `since`.
+    fn take_wrong(&self, since: Option<Instant>) -> Vec<String> {
+        let mut w = self.wrong.lock().unwrap_or_else(|e| e.into_inner());
+        let (now, before): (VecDeque<Fault>, VecDeque<Fault>) = std::mem::take(&mut w.list).into_iter().partition(|f| since.is_none_or(|s| f.at > s));
+        w.list = before;
+        now.iter().map(Fault::told).collect()
+    }
+
+    /// Gives an open page time to say what a change did to it.
+    async fn calm(&self, changed: Instant) {
+        let least = Duration::from_millis(300);
+        let told = self.wrong.lock().unwrap_or_else(|e| e.into_inner()).opened.is_some();
+        let looks = told && (self.open.load(Ordering::Relaxed) > 0 || self.launch.plain);
+        tokio::time::sleep(if looks { CALM } else { least }.saturating_sub(changed.elapsed())).await;
     }
 
     /// Waits until it runs or is over.
@@ -424,7 +502,7 @@ pub fn start(s: Start) -> Result<Arc<Preview>> {
         log: Mutex::new(VecDeque::new()),
         began: Instant::now(),
         used: AtomicU64::new(0),
-        heard: AtomicU64::new(0),
+        wrong: Default::default(),
         open: AtomicUsize::new(0),
         stopping: AtomicBool::new(false),
         stop: Notify::new(),
@@ -641,7 +719,7 @@ fn other_port(p: &Preview, given: u16) -> Option<u16> {
 pub fn tool_definition() -> Value {
     json!({ "type": "function", "function": {
         "name": "show_preview",
-        "description": "Start the app and show it running beside the chat, then check that its page opens. Use it whenever you built or changed something with a web page, before you say it is done: it reports the page's status, what the server printed and, where the app can tell, the errors in the person's browser. Call it again to check after a change; it restarts only if `command` changes or `restart` is true. The person sees the app update as files change.",
+        "description": "Start the app and show it running beside the chat, then check that its page opens. Use it whenever you built or changed something with a web page, before you say it is done: it reports the page's status, what the server printed and what goes wrong in the person's browser while they have it open: errors, failed requests, a page wider than its screen. There is no browser on the server. Call it again to check after a change; it restarts only if `command` changes or `restart` is true. The person sees the app update as files change.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -729,10 +807,11 @@ pub async fn tool(ctx: &super::tools::AgentContext, input: &Value) -> Result<Val
                 }
                 Err(e) => out["problem"] = json!(e.to_string()),
             }
-            // What the page's first build printed.
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            if let Some(said) = p.browser_said().await {
-                out["browser"] = json!(said);
+            // What the page's first build printed, and what an open page says.
+            p.calm(Instant::now()).await;
+            let said = p.take_wrong(None);
+            if !said.is_empty() {
+                out["browser"] = json!(said.join("\n"));
             }
         }
         State::Failed(why) => out["problem"] = json!(why),
@@ -861,6 +940,22 @@ mod tests {
         let (status, body) = p.page("/").await.unwrap();
         assert!(status == 200 && body.contains("hello"), "{status} {body}");
         assert!(at(&p.token).is_some());
+        // What an open page tells reaches the agent once, and only what came
+        // after its last change when it is about to end.
+        p.went_wrong(Kind::Error, "/", "old", false);
+        let changed = Instant::now();
+        p.opened("/");
+        for _ in 0..2 {
+            p.went_wrong(Kind::Console, "/", "new", false);
+        }
+        assert_eq!(after(p.task, changed).await, ["Console on /: new (2 times)"]);
+        assert!(changed.elapsed() >= CALM, "the page gets time to show what the change did");
+        assert_eq!(untold(p.task), ["Error on /: old"]);
+        assert!(untold(p.task).is_empty());
+        for i in 0..100 {
+            p.went_wrong(Kind::Error, "/", &i.to_string(), false);
+        }
+        assert_eq!(p.faults().len(), FAULTS);
         stop(p.task);
         for _ in 0..50 {
             if !p.state().live() {

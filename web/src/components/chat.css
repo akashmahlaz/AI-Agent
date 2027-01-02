@@ -317,11 +317,6 @@
 .lcw .pop.below:not(:where(.kit *)) { bottom: auto; top: calc(100% + 8px); }
 .lcw .pop .lab.both:not(:where(.kit *)) { display: flex; justify-content: space-between; gap: 10px; }
 /* what the agent's browser showed */
-.lcw .shot:not(:where(.kit *)) { display: inline-flex; flex-direction: column; margin: 8px 0 4px; max-width: min(340px, 100%); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
-.lcw .shot img:not(:where(.kit *)) { display: block; width: auto; max-width: 100%; max-height: 220px; object-fit: cover; object-position: top; }
-.lcw .shot span:not(:where(.kit *)) { display: flex; gap: 10px; justify-content: space-between; padding: 6px 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--soft); }
-.lcw .shot small:not(:where(.kit *)) { flex: none; font-size: 12px; color: var(--faint); }
-.lcw .shot:hover:not(:where(.kit *)) { border-color: var(--line2); }
 /* a choice that can be taken back from its chip */
 .lcw .cw.clears:not(:where(.kit *)) { display: inline-flex; flex: none; border-radius: 9px; background: var(--chip); }
 .lcw .cw.clears .chip:not(:where(.kit *)) { background: none; padding-right: 4px; }

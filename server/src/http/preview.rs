@@ -29,6 +29,7 @@ use uuid::Uuid;
 use super::{
     audit::{self, Audit},
     perm::{self, TaskAccess},
+    page_watch,
     uses::{self, Use},
 };
 use crate::{
@@ -90,7 +91,10 @@ pub async fn by_host(State(site): State<Site>, req: Request, next: Next) -> Resp
     let host = req.uri().host().or_else(|| req.headers().get(header::HOST).and_then(|h| h.to_str().ok())).unwrap_or("");
     let Some(token) = site.token(host).map(str::to_owned) else { return next.run(req).await };
     match preview::at(&token).filter(|p| p.state() == Now::Running) {
-        Some(p) => pass(&site, p, req).await,
+        Some(p) => match page_watch::ours(&p, req).await {
+            Ok(r) => r,
+            Err(req) => pass(&site, p, req).await,
+        },
         None => note(StatusCode::NOT_FOUND, "This preview isn’t running", "Open its task and start the preview again."),
     }
 }
@@ -135,6 +139,11 @@ async fn pass(site: &Site, p: Arc<Preview>, mut req: Request) -> Response {
         parts.headers.remove(name);
     }
     hop_by_hop(&mut parts.headers, live);
+    let (method, page) = (parts.method.clone(), page_watch::is_page(&parts.method, &parts.headers));
+    if page {
+        // Our script goes into it, which needs it as it is.
+        parts.headers.remove(header::ACCEPT_ENCODING);
+    }
     let Ok(mut res) = to.send_request(Request::from_parts(parts, body)).await else {
         return note(StatusCode::BAD_GATEWAY, "The app isn’t answering", "It may be starting again. Reload in a moment.");
     };
@@ -153,7 +162,10 @@ async fn pass(site: &Site, p: Arc<Preview>, mut req: Request) -> Response {
     let (mut parts, body) = res.into_parts();
     hop_by_hop(&mut parts.headers, switched);
     ours_to_say(site, &mut parts.headers, p.launch.plain);
-    Response::from_parts(parts, Body::new(body))
+    page_watch::answered(&p, &method, &path, parts.status);
+    let body = Body::new(body);
+    let body = if page { page_watch::watched(&mut parts.headers, body) } else { body };
+    Response::from_parts(parts, body)
 }
 
 /// Headers that belong to one connection, not to the message.
@@ -220,6 +232,7 @@ async fn answer(state: &AppState, headers: &HeaderMap, id: Uuid, can_start: bool
             "plain": p.launch.plain,
             "error": error,
             "log": p.lines(200),
+            "wrong": p.faults(),
             "found": true,
             "canStart": can_start,
         })));
@@ -238,6 +251,7 @@ async fn answer(state: &AppState, headers: &HeaderMap, id: Uuid, can_start: bool
         "plain": launch.as_ref().is_some_and(|l| l.plain),
         "error": null,
         "log": [],
+        "wrong": [],
         "found": launch.is_some() && sandbox::available() && site.domain.is_some(),
         "canStart": can_start,
     })))
@@ -417,6 +431,18 @@ while True: threading.Thread(target=one, args=(s.accept()[0],), daemon=True).sta
         out.clear();
         ask(format!("p-{}.localhost", "0".repeat(40)), "/a", "Connection: close\r\n").await.read_to_string(&mut out).await.unwrap();
         assert!(out.starts_with("HTTP/1.1 404") && !out.contains("this site"), "{out}");
+
+        // The open page tells what broke, on the preview's own address.
+        out.clear();
+        ask(own.clone(), "/__lovecode/watch.js", "Connection: close\r\n").await.read_to_string(&mut out).await.unwrap();
+        assert!(out.contains("text/javascript") && out.contains("__lovecodeWatch"), "{out}");
+        let said = r#"{"items":[{"kind":"open","page":"/"},{"kind":"error","text":"TypeError: cart is undefined","page":"/","early":true},{"kind":"odd","text":"x"}]}"#;
+        let mut c = tokio::net::TcpStream::connect(addr).await.unwrap();
+        c.write_all(format!("POST /__lovecode/seen HTTP/1.1\r\nHost: {own}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{said}", said.len()).as_bytes()).await.unwrap();
+        out.clear();
+        c.read_to_string(&mut out).await.unwrap();
+        assert!(out.starts_with("HTTP/1.1 204"), "{out}");
+        assert_eq!(p.faults(), ["Error on /: TypeError: cart is undefined"]);
 
         let mut c = ask(own, "/live", "Connection: Upgrade\r\nUpgrade: echo\r\n").await;
         let mut buf = vec![0u8; 4096];

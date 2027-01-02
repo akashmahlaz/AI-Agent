@@ -931,20 +931,11 @@ pub fn audit(ws: &Workspace, slug: &str, min_screens: usize, pending_plan_steps:
         }
     }
 
-    // The screens as a browser draws them: overflow, overlapping text.
-    let dom_audit = if errors.is_empty() && !m.artboards.is_empty() {
-        browser_dom_audit(&d, &m.artboards)
-    } else {
-        DomAuditOutcome::default()
-    };
-    errors.extend(dom_audit.errors);
-
     let ok = errors.is_empty();
     Ok(json!({
         "ok": ok,
         "slug": slug,
         "artboards": m.artboards.len(),
-        "domChecked": dom_audit.checked,
         "errors": errors,
         "warnings": warnings,
         "note": if ok && !warnings.is_empty() {
@@ -955,110 +946,6 @@ pub fn audit(ws: &Workspace, slug: &str, min_screens: usize, pending_plan_steps:
             "Design verification failed. Fix every item in `errors` using `design_canvas` / `update_plan`, then call `finish_design` again."
         }
     }))
-}
-
-#[derive(Default)]
-struct DomAuditOutcome {
-    checked: bool,
-    errors: Vec<String>,
-}
-
-/// Chrome or Chromium on this computer.
-pub(super) fn browser() -> Option<PathBuf> {
-    let known = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"];
-    std::env::var_os("CHROME_BIN")
-        .map(PathBuf::from)
-        .into_iter()
-        .chain(super::sandbox::kit().map(|k| k.join("chrome/chrome-headless-shell")))
-        .chain(known.iter().map(PathBuf::from))
-        .chain(std::env::var_os("PATH").iter().flat_map(std::env::split_paths).flat_map(|d| ["google-chrome", "chromium", "chromium-browser", "chrome-headless-shell"].map(|n| d.join(n))))
-        .find(|p| p.is_file())
-}
-
-/// Opens the saved screens in a headless browser and measures them: a page
-/// wider than its screen, words drawn over other words. The screens run no
-/// script. Without a browser on the computer it says so and checks nothing.
-fn browser_dom_audit(canvas_dir: &Path, artboards: &[Artboard]) -> DomAuditOutcome {
-    let Some(chrome) = browser() else {
-        tracing::warn!("no Chrome or Chromium found; design layouts aren't checked (set CHROME_BIN)");
-        return DomAuditOutcome::default();
-    };
-    let tmp = std::env::temp_dir().join(format!("lc-design-{}", uuid::Uuid::new_v4().simple()));
-    let errors = measure(&chrome, &tmp, canvas_dir, artboards);
-    let _ = std::fs::remove_dir_all(&tmp);
-    match errors {
-        Ok(errors) => DomAuditOutcome { checked: true, errors },
-        Err(err) => {
-            tracing::warn!(%err, "the design layout check didn't run");
-            DomAuditOutcome::default()
-        }
-    }
-}
-
-fn measure(chrome: &Path, tmp: &Path, canvas_dir: &Path, artboards: &[Artboard]) -> Result<Vec<String>> {
-    std::fs::create_dir_all(tmp)?;
-    let boards: Vec<Value> = artboards
-        .iter()
-        .filter_map(|a| {
-            let html = std::fs::read_to_string(canvas_dir.join(format!("{}.html", a.id))).ok()?;
-            Some(json!({ "id": a.id, "width": a.width.max(120), "height": a.height.max(120), "html": html }))
-        })
-        .collect();
-    // Inside a script, `<` could end it early.
-    let data = serde_json::to_string(&boards)?.replace('<', "\\u003c");
-    let page = tmp.join("check.html");
-    std::fs::write(&page, format!("<!doctype html><meta charset=\"utf-8\"><body><script>const BOARDS={data};\n{}</script>", include_str!("design_check.js")))?;
-    let out = tmp.join("out.html");
-    let mut cmd = std::process::Command::new(chrome);
-    cmd.args(["--headless=new", "--disable-gpu", "--no-first-run", "--mute-audio", "--hide-scrollbars", "--window-size=1600,1200", "--virtual-time-budget=20000", "--dump-dom"])
-        .arg(format!("--user-data-dir={}", tmp.join("profile").display()));
-    // Chrome won't start its sandbox as root, which is how containers run.
-    if std::env::var("USER").is_ok_and(|u| u == "root") || std::env::var("HOME").is_ok_and(|h| h == "/root") {
-        cmd.arg("--no-sandbox");
-    }
-    let mut child = cmd
-        .arg(&page)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::fs::File::create(&out)?)
-        .stderr(std::process::Stdio::null())
-        .spawn()?;
-    // Some versions stay open after printing: the answer is what ends the wait.
-    let started = std::time::Instant::now();
-    let answer = loop {
-        let ended = child.try_wait()?.is_some();
-        let text = std::fs::read_to_string(&out).unwrap_or_default();
-        if let Some(found) = text.split("LCCHECK:").nth(1).and_then(|t| t.split_once(":END")) {
-            break Some(found.0.to_owned());
-        }
-        if ended || started.elapsed().as_secs() > 45 {
-            break None;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    };
-    let _ = child.kill();
-    let _ = child.wait();
-    let answer = answer.ok_or_else(|| anyhow!("the browser gave no answer"))?;
-    Ok(serde_json::from_str(&percent_decode(&answer))?)
-}
-
-/// Undoes the browser's encodeURIComponent.
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        match (b[i], s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())) {
-            (b'%', Some(v)) => {
-                out.push(v);
-                i += 3;
-            }
-            (c, _) => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 static LOREM_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)lorem ipsum|dolor sit amet|\bfeature (one|two|three)\b").unwrap());
@@ -1513,31 +1400,5 @@ mod tests {
         // The product's own indigo is its color, and an emoji in a message is a message.
         let (filler, soft) = template_tells("home", "<style>a{color:#6366f1}</style><p>Thanks \u{1F389}</p>", "--brand: #6366f1");
         assert!(filler.is_none() && soft.is_empty());
-    }
-
-    #[test]
-    fn the_browser_finds_text_over_text() {
-        if browser().is_none() {
-            eprintln!("no Chrome here; skipping");
-            return;
-        }
-        let dir = std::env::temp_dir().join(format!("lc-check-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let board = |id: &str, body: &str| {
-            std::fs::write(dir.join(format!("{id}.html")), format!("<!doctype html><style>body{{margin:0;font:16px sans-serif}}</style>{body}")).unwrap();
-            Artboard { id: id.into(), width: 390, height: 844, ..Default::default() }
-        };
-        let boards = [
-            board("bad", "<h1 style='position:absolute;top:10px'>Total due</h1><p style='position:absolute;top:10px'>Pay by card</p>"),
-            board("wide", "<div style='width:700px'>A very wide row</div>"),
-            // Long text next to a tight title, and a list that runs under a solid bar, are fine.
-            board("good", "<h1 style='line-height:1;margin:0'>Two<br>lines</h1><p style='margin:0'>Under it</p><div style='height:800px;overflow:hidden'>\u{20B9}80,000</div><nav style='position:fixed;top:0;left:0;right:0;height:90px;background:#fff'>Home</nav>"),
-        ];
-        let got = browser_dom_audit(&dir, &boards);
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert!(got.checked);
-        assert_eq!(got.errors.len(), 2, "{:?}", got.errors);
-        assert!(got.errors[0].contains("`bad`") && got.errors[0].contains("Total due"));
-        assert!(got.errors[1].contains("`wide`"));
     }
 }
