@@ -152,7 +152,7 @@ pub async fn hours_used(db: &sqlx::PgPool, ws: Uuid) -> AppResult<Option<String>
         // One person's extra hours stop at a fixed amount.
         let extra = super::billing::workspace_hours(db, ws).await? - hours as f64;
         if extra * super::checkout::PRO_PER_HOUR >= super::checkout::PRO_CAP as f64 {
-            return Ok(Some(format!("Extra hours reached ${} this month. New tasks wait until the 1st.", super::checkout::PRO_CAP)));
+            return Ok(Some(format!("Extra hours reached ${} this month ({:.1} h over the plan). New tasks wait until the 1st.", super::checkout::PRO_CAP, extra)));
         }
     }
     if let (Some((hours, per_member)), true) = (plan.hours(), !plan.extra_hours() || late) {
@@ -162,7 +162,7 @@ pub async fn hours_used(db: &sqlx::PgPool, ws: Uuid) -> AppResult<Option<String>
             return Ok(Some("The included hours are used and an invoice is unpaid. Pay it in Billing and tasks start again.".into()));
         }
         if used >= hours as f64 {
-            return Ok(Some(format!("The {} plan's {hours} workspace hours are used this month. New tasks wait until the 1st.", plan.name())));
+            return Ok(Some(format!("The {} plan's {hours} workspace hours for this month are used ({used:.1} h). New tasks wait until the 1st, when they reset.", plan.name())));
         }
     }
     Ok(None)

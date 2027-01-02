@@ -448,6 +448,15 @@ pub async fn delete_conversation(
 ) -> AppResult<Json<Value>> {
     let auth = super::perm::authed(&state, &headers).await?;
     let task = super::perm::task(&state, &auth, id, TaskAccess::Write).await?;
+    // Stop whatever is still working, so the task's hours stop at once (the
+    // runs the plan counts are gone with the conversation below).
+    let live: Vec<Uuid> = sqlx::query_scalar("select id from runs where conversation_id = $1 and status in ('queued', 'running', 'paused')").bind(id).fetch_all(&state.db).await?;
+    for run_id in &live {
+        if let Some(handle) = state.agents.get(run_id) {
+            handle.cancel();
+        }
+    }
+    sqlx::query("update runs set status = 'cancelled', completed_at = now(), updated_at = now() where id = any($1) and status in ('queued', 'running', 'paused')").bind(&live).execute(&state.db).await?;
     let title: Option<String> = sqlx::query_scalar("delete from conversations where id = $1 returning title")
         .bind(id)
         .fetch_optional(&state.db)
