@@ -50,6 +50,11 @@ html-escape = "0.2"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 libc = "0.2"
+oxc_parser = "0.165"
+oxc_allocator = "0.165"
+oxc_span = "0.165"
+oxc_syntax = "0.165"
+oxc_semantic = "0.165"
 
 # Small, fast release binary: whole-program optimisation, one codegen unit
 # so LLVM can inline across crates, and no debug symbols.

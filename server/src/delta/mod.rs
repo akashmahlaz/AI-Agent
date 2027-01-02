@@ -538,6 +538,11 @@ pub async fn before_tools(root: &Path, has_repo: bool, run: Uuid, calls: &[ToolC
     if !calls.iter().any(|c| WRITES.contains(&c.function.name.as_str())) {
         return None;
     }
+    worktree(root, has_repo, run).await
+}
+
+/// The worktree as it is now.
+pub async fn worktree(root: &Path, has_repo: bool, run: Uuid) -> Option<String> {
     if !has_repo {
         ensure_history(root).await;
     }

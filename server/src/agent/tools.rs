@@ -776,7 +776,7 @@ pub async fn dispatch(ctx: &AgentContext, tool_name: &str, input: &Value) -> Res
         "kill_background_task" => kill_background_task(ctx, input).await,
         "show_preview" => super::preview::tool(ctx, input).await,
         "deploy_app" => super::hosts::tool(ctx, input).await,
-        "start_app" => super::template::tool(ws, input).await,
+        "start_app" => super::template::tool(ctx, input).await,
         "site_domain" => super::hosts::domains::tool(ctx, input).await,
         // Networking tools
         "http_request" => http_request(ctx, input).await,

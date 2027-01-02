@@ -354,10 +354,6 @@ pub(crate) async fn start_run(
     }
     let workspace = Workspace::new(workspace_root)
         .map_err(|e| AppError::ServiceUnavailable(format!("workspace: {e}")))?;
-    let plain = payload.design.is_none() && payload.plan_only != Some(true) && payload.solo != Some(true) && payload.variant.is_none() && payload.parent_run_id.is_none() && agent.is_none();
-    if plain && channel == "coding" && repo.is_none() && payload.workspace.is_none() && crate::agent::template::begin(&workspace, prompt).await {
-        super::preview::first_look(&state, &member, user_id, conversation_id, workspace.root()).await;
-    }
     // A workspace cleaned up after the task closed or went quiet is made
     // again (from a fresh checkout); hours are metered by its machine size.
     sqlx::query("update conversations set workspace_cleaned_at = null where id = $1 and workspace_cleaned_at is not null")

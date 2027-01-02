@@ -654,6 +654,30 @@ pub fn tool_definition() -> Value {
     } })
 }
 
+/// The folder of a task's app, while it runs and someone has it open, if its
+/// dev server shows a changed file without loading the page again.
+pub fn watched(task: Uuid) -> Option<PathBuf> {
+    let p = of(task)?;
+    (p.launch.command == OJ && p.open.load(Ordering::Relaxed) > 0 && matches!(p.state(), State::Running)).then(|| p.root.join(&p.launch.dir))
+}
+
+/// Starts what is in `dir` for the agent's task, without waiting for it.
+pub async fn open(ctx: &super::tools::AgentContext, dir: &str) -> Result<()> {
+    let Some(task) = ctx.conversation_id else { return Ok(()) };
+    let root = ctx.workspace.root().to_path_buf();
+    let mut launch = detect(&root.join(dir)).context("nothing says how to start it")?;
+    launch.dir = [dir, launch.dir.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("/");
+    begin(ctx, task, root, launch).await.map(|_| ())
+}
+
+async fn begin(ctx: &super::tools::AgentContext, task: Uuid, root: PathBuf, launch: Launch) -> Result<Arc<Preview>> {
+    let hosts = match ctx.workspace_id {
+        Some(ws) => install_hosts(&ctx.db, ws, ctx.repo.as_deref(), ctx.install_hosts.as_deref()).await?,
+        None => Vec::new(),
+    };
+    start(Start { task, user: ctx.user_id, root, launch, extra: (*ctx.workspace.extra()).clone(), hosts })
+}
+
 pub async fn tool(ctx: &super::tools::AgentContext, input: &Value) -> Result<Value> {
     let Some(task) = ctx.conversation_id else { bail!("There is no task to show this in.") };
     let text = |k: &str| input[k].as_str().map(str::trim).filter(|s| !s.is_empty());
@@ -681,13 +705,7 @@ pub async fn tool(ctx: &super::tools::AgentContext, input: &Value) -> Result<Val
     let given = text("command").is_some();
     let p = match now {
         Some(p) if p.launch.command == launch.command && p.launch.dir == launch.dir && input["restart"] != true => p,
-        _ => {
-            let hosts = match ctx.workspace_id {
-                Some(ws) => install_hosts(&ctx.db, ws, ctx.repo.as_deref(), ctx.install_hosts.as_deref()).await?,
-                None => Vec::new(),
-            };
-            start(Start { task, user: ctx.user_id, root, launch, extra: (*ctx.workspace.extra()).clone(), hosts })?
-        }
+        _ => begin(ctx, task, root, launch).await?,
     };
     let state = p.settled(INSTALL_LIMIT).await;
     let mut out = json!({ "state": state.key(), "command": p.launch.command, "dir": p.launch.dir });
@@ -788,36 +806,46 @@ mod tests {
         }
     }
 
-    /// The whole way of a new app: it shows before anything is written, and a
-    /// change shows by itself. Needs the kit (ops/kit.sh, LOVECODE_KIT_DIR).
+    /// The whole way of a new app: the agent asks for it, it runs, and what
+    /// is being typed shows by itself. Needs the kit (ops/kit.sh,
+    /// LOVECODE_KIT_DIR).
     #[tokio::test]
-    async fn a_new_app_shows_at_once_and_follows_changes() {
+    async fn a_new_app_follows_what_is_typed() {
         if sandbox::kit().is_none() || !sandbox::can_run_apps() {
             eprintln!("no kit or no sandbox; skipping");
             return;
         }
         let dir = folder(&[]);
         let ws = crate::agent::files::Workspace::new(dir.clone()).unwrap();
-        assert!(crate::agent::template::begin(&ws, "make a website for a bakery").await);
-        let launch = detect(&dir).unwrap();
-        assert_eq!(launch.command, OJ);
-        let p = begin(&dir, launch, vec![]);
+        let db = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://localhost/none").unwrap();
+        let mut ctx = crate::agent::tools::AgentContext::new(ws.clone(), reqwest::Client::new(), None, "coding".into(), Uuid::now_v7(), db);
+        let task = Uuid::now_v7();
+        ctx.conversation_id = Some(task);
+        crate::agent::template::tool(&ctx, &json!({})).await.unwrap();
+        let p = of(task).expect("it starts by itself");
         assert_eq!(p.settled(Duration::from_secs(90)).await, State::Running, "{:?}", p.lines(80));
         let (status, body) = p.page("/").await.unwrap();
-        assert!(status == 200 && body.contains("taking shape"), "{status} {body} {:?}", p.lines(80));
-        let page = dir.join("src/routes/index.tsx");
-        let text = std::fs::read_to_string(&page).unwrap();
-        std::fs::write(&page, text.replace("taking shape", "open for bread")).unwrap();
+        assert!(status == 200 && body.contains("Welcome to TanStack Start"), "{status} {body} {:?}", p.lines(80));
+        let was = std::fs::read_to_string(dir.join("src/pages/home.tsx")).unwrap();
+        // Nobody looks: nothing is touched.
+        assert!(watched(task).is_none());
+        let _eyes = p.visit();
+        let mut live = crate::agent::live::Live::new(&ws, task, Uuid::now_v7(), false);
+        let typed = r#"{"path":"src/pages/home.tsx","contents":"export function Home() {\n  return (\n    <main>\n      <h1>Open for bread every morning"#;
         let mut shown = false;
         for _ in 0..50 {
+            live.feed("call", "write_file", typed);
             tokio::time::sleep(Duration::from_millis(200)).await;
-            shown = p.page("/").await.is_ok_and(|(_, b)| b.contains("open for bread"));
+            shown = p.page("/").await.is_ok_and(|(_, b)| b.contains("Open for bread every morning</h1>"));
             if shown {
                 break;
             }
         }
-        assert!(shown, "the change never showed: {:?}", p.lines(80));
-        stop(p.task);
+        assert!(shown, "what is typed never showed: {:?}", p.lines(80));
+        assert!(live.settle().await.is_some(), "the worktree from before is kept for undo");
+        live.give_back("call");
+        assert_eq!(std::fs::read_to_string(dir.join("src/pages/home.tsx")).unwrap(), was);
+        stop(task);
         std::fs::remove_dir_all(dir).ok();
     }
 

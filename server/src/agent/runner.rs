@@ -709,10 +709,7 @@ fn system_message(spec: &RunnerSpec) -> String {
         if spec.plan_only {
             text.push_str(team::PLAN_ONLY);
         } else if spec.design.is_none() && !spec.baseline && spec.channel == "coding" && super::sandbox::available() {
-            match super::template::note(spec.workspace.root()) {
-                Some(here) => text.push_str(&here),
-                None => text.push_str("\n\nFor a new website or web app, begin with `start_app` unless the person names another framework or the workspace already has an app. Give it a look of its own, made for what it is about."),
-            }
+            text.push_str("\n\nFor a new website or web app, call `start_app` first, before planning or reading, unless another framework is named or an app is already here: the person sees it at once, then each change as you type it. Give it a look of its own, made for what it is about.");
             text.push_str("\n\nWhen you build or change something with a web page, open it with `show_preview` before you finish: the person sees it running beside the chat. Fix what it reports. A browser that is already here can check more; don't download one only for that, it takes minutes.");
             text.push_str(" When they ask to put it live, use `deploy_app`. Look for tools to connect their own domain, to make a GitHub repository, or to read and run GitHub Actions and its runners when they ask for that.");
         }
@@ -982,6 +979,10 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         let _ = tokio::task::spawn_blocking(move || super::design::ensure_system_scanned(&ws)).await;
     }
 
+    if spec.is_lead() {
+        super::live::recover(&spec.workspace);
+    }
+
     let mut system_text = system_message(&spec);
     if !env.env.is_empty() && !spec.baseline {
         system_text.push_str(&secrets_note(env.env.iter().map(|(k, _)| k.as_str())));
@@ -1109,6 +1110,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         // The initial values are placeholders; they get overwritten at the start of each loop.
         #[allow(unused_assignments)]
         let mut text_started = false;
+        // The app's files as they are being written (agent/live.rs).
+        #[allow(unused_assignments)]
+        let mut live: Option<super::live::Live> = None;
         #[allow(unused_assignments)]
         let mut accumulated_text = String::new();
         #[allow(unused_assignments)]
@@ -1151,6 +1155,8 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
         // ---- inner retry loop starts here ----
         // Reset per-attempt state (keep retry counter)
         text_started = false;
+        live = (spec.is_lead() && spec.design.is_none() && !spec.baseline && spec.channel == "coding")
+            .then(|| super::live::Live::new(&spec.workspace, spec.conversation_id, spec.run_id, spec.repo.is_some()));
         accumulated_text.clear();
         accumulated_reasoning.clear();
         reasoning_id = None;
@@ -1391,6 +1397,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                     if let Some((_, tool)) = streamed_tool_info.iter().find(|(i, _)| i == &id) {
                         let key = spec.agent_key();
                         crate::delta::typing(&spec.db, spec.workspace_id, spec.conversation_id, key.as_deref(), &id, tool, &arguments).await;
+                        if let Some(l) = live.as_mut() {
+                            l.feed(&id, tool, &arguments);
+                        }
                     }
                     let parsed = normalize_tool_arguments(&arguments);
                     handle
@@ -1827,7 +1836,14 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
 
         // Shared thread: the worktree before this step's tools, so the step
         // can be undone later.
-        let tree_before = crate::delta::before_tools(spec.workspace.root(), spec.repo.is_some(), spec.run_id, &final_tool_calls).await;
+        let shown = match live.as_mut() {
+            Some(l) => l.settle().await,
+            None => None,
+        };
+        let tree_before = match shown {
+            Some(tree) => Some(tree),
+            None => crate::delta::before_tools(spec.workspace.root(), spec.repo.is_some(), spec.run_id, &final_tool_calls).await,
+        };
 
         // Hand-offs next to each other in one step run at the same time.
         let mut handed: std::collections::HashMap<usize, (Result<Value>, std::time::Duration)> = std::collections::HashMap::new();
@@ -1850,6 +1866,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                     }
                 }
                 anyhow::bail!("run cancelled");
+            }
+            if let Some(l) = live.as_ref().filter(|_| !matches!(tc.function.name.as_str(), "write_file" | "edit_file")) {
+                l.give_back(&tc.id);
             }
             if is_handoff(&tc.function.name) && !handed.contains_key(&tc_idx) {
                 let mut jobs = Vec::new();
@@ -1949,6 +1968,9 @@ async fn run(spec: RunnerSpec, handle: RunHandle) -> Result<()> {
                 "state": "executing",
             }));
 
+            if let Some(l) = &live {
+                l.give_back(&tc.id);
+            }
             let tool_start = std::time::Instant::now();
             let (dispatch_result, tool_elapsed) = if let Some((r, took)) = prefetched {
                 (r, took)

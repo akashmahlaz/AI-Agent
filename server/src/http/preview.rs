@@ -318,18 +318,6 @@ async fn run(state: &AppState, member: &perm::Member, who: Uuid, owner: Uuid, id
     Ok(())
 }
 
-/// A new app was just placed for a task: it runs before the agent's first
-/// word. What goes wrong here never stops the task.
-pub(crate) async fn first_look(state: &AppState, member: &perm::Member, who: Uuid, id: Uuid, root: &std::path::Path) {
-    if Site::new(&state.config).domain.is_none() {
-        return;
-    }
-    let (Ok(root), Some(launch)) = (root.canonicalize(), preview::detect(root)) else { return };
-    if let Err(e) = run(state, member, who, who, id, None, root, launch).await {
-        tracing::warn!("a new app's preview didn't start: {e}");
-    }
-}
-
 /// DELETE /agent/conversations/{id}/preview
 pub async fn stop(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     let auth = perm::authed(&state, &headers).await?;

@@ -1,6 +1,8 @@
 # Previews and new apps
 
-A task that asks for a new website or app starts from `server/templates/tanstack-start`, and its preview opens before the agent writes a line. Each change then shows by itself.
+For a new website or app the agent calls `start_app`: it puts `server/templates/tanstack-start` in place and opens it beside the chat before a line is written. The agent decides, not a list of words in our code.
+
+What the agent then types shows as it types (`server/src/agent/live.rs`): what has arrived of a `write_file` or `edit_file` is closed into code that works, checked, and put in the file about every 120 ms. Before the tool itself runs the file is as it was, so undo and history only know whole files. It waits for the finished file when the file is new, is in `src/routes/` (a route reloads the whole page), comes as a patch, or the app doesn't run on OJ.
 
 ## The kit
 

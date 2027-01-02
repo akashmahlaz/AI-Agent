@@ -12,7 +12,6 @@ import { conversationQuery, type MessagePart } from '@/lib/queries'
 import { apiFetch } from '@/lib/api'
 import { queryClient } from '@/lib/query'
 import { splitDiff } from '@/lib/diff'
-import { previewQuery } from '@/app/preview/data'
 import { ThreadBar } from '@/app/delta/bar'
 import type { ThreadTab } from '@/app/delta/panel'
 import { useFullWidth } from '@/lib/sidebar'
@@ -35,6 +34,9 @@ const preload = () => void import('@/components/workspace-panel')
 const ThreadPanel = lazy(() => import('@/app/delta/panel').then((m) => ({ default: m.ThreadPanel })))
 // Steps that can change the app's files.
 const EDITS = new Set(['write_file', 'edit_file', 'apply_patch', 'create_file', 'exec'])
+// Steps that leave the app running.
+const SHOWS = new Set(['start_app', 'show_preview'])
+
 /** Each task has its own page state: the canvas of one never shows in another. */
 function TaskPage() {
   const { id } = Route.useParams()
@@ -76,6 +78,11 @@ function Task({ id }: { id: string }) {
   const designing = dm.open
   // Only a call's first event names its tool.
   const calls = useRef(new Map<string, string>())
+  const showed = useRef(false)
+  const show = () => {
+    showed.current = true
+    if (window.innerWidth > 1100) setPanel((p) => p ?? 'preview')
+  }
   const onEvents = (events: MessagePart[]) => {
     dm.chat.onEvents?.(events)
     for (const e of events) {
@@ -83,23 +90,21 @@ function Task({ id }: { id: string }) {
       if (!call?.toolCallId) continue
       if (call.toolName) calls.current.set(call.toolCallId, call.toolName)
       const name = calls.current.get(call.toolCallId)
-      if (name === 'show_preview' && !designing && (e.type === 'tool-call-execute' || e.type === 'tool-call-output-available')) {
+      // `start_app` has nothing to show until it is done.
+      const shows = name === 'show_preview' ? e.type === 'tool-call-execute' || e.type === 'tool-call-output-available' : name === 'start_app' && e.type === 'tool-call-output-available'
+      if (shows && !designing) {
         void queryClient.invalidateQueries({ queryKey: ['preview', id] })
-        if (window.innerWidth > 1100) setPanel((p) => p ?? 'preview')
+        show()
       }
       if (e.type === 'tool-call-output-available' && name && EDITS.has(name)) setEdits((n) => n + 1)
     }
   }
-  // A new app runs from the moment it is asked for: a task that has only just
-  // begun opens with it.
-  const fresh = !!run && !linked && !view && data.messages.length <= 2
-  const { data: app } = useQuery({ ...previewQuery(id), enabled: fresh })
-  const greeted = useRef(false)
+  // Steps done before this page joined are saved, and never come as events.
+  const last = data.messages.at(-1)
+  const opened = busy && last?.role === 'assistant' && last.parts?.some((p) => p.type === 'tool-call-output-available' && SHOWS.has((p as { toolName?: string }).toolName ?? ''))
   useEffect(() => {
-    if (!fresh || greeted.current || !app || app.state === 'off' || app.state === 'failed') return
-    greeted.current = true
-    if (window.innerWidth > 1100) setPanel((p) => p ?? 'preview')
-  }, [fresh, app])
+    if (opened && !designing && !showed.current) show()
+  }, [opened, designing])
   // The panel gets the sidebar's space; the tasks stay in a slim rail.
   useFullWidth(!!panel, 'rail')
   // Design mode takes the whole task: no side panel beside the canvas.
