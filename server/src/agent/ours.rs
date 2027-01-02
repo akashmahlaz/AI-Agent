@@ -486,6 +486,17 @@ pub fn default_for(plan: Plan) -> Option<String> {
     open().next().map(|m| format!("{NAME}/{}", m.slug))
 }
 
+/// A model the plan has that takes no credits.
+pub fn without_credits(plan: Plan) -> Option<Offer> {
+    all().iter().find(|m| m.open(plan).any(Ours::needs_none)).cloned()
+}
+
+/// [`default_for`], or with no credits left one that takes none, if there is one.
+pub async fn default_now(db: &PgPool, ws: Uuid, plan: Plan) -> Option<String> {
+    let out = matches!(credits::used_up(db, ws, Room::New).await, Ok(Some(_)));
+    out.then(|| without_credits(plan)).flatten().map(|m| format!("{NAME}/{}", m.slug)).or_else(|| default_for(plan))
+}
+
 /// Why the workspace can't use this model now, if it can't.
 pub async fn refuses(db: &PgPool, ws: Option<Uuid>, picked: &str, room: Room) -> Result<Option<String>> {
     Ok(ways(db, ws, picked, room).await?.err())
@@ -507,7 +518,7 @@ pub async fn ways(db: &PgPool, ws: Option<Uuid>, picked: &str, room: Room) -> Re
         if let Some(why) = credits::used_up(db, ws, room).await.map_err(|e| anyhow::anyhow!("{e}"))? {
             o.ways.retain(Ours::needs_none);
             if o.ways.is_empty() {
-                let other = all().iter().find(|m| m.open(plan).any(Ours::needs_none)).map(|m| format!(" {} takes no credits, so you can go on with it now.", m.name));
+                let other = without_credits(plan).map(|m| format!(" {} takes no credits, so you can go on with it now.", m.name));
                 return Ok(Err(why + &other.unwrap_or_default()));
             }
         }

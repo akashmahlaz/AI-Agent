@@ -108,7 +108,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       detail = body.detail
     } catch {
       // A proxy's own error page says nothing a person can use.
-      if (/^\s*</.test(text) || res.status >= 502) message = 'The server isn’t answering right now. Try again in a moment.'
+      if (/^\s*</.test(text) || res.status >= 502) message = 'The server didn’t answer. It may be updating, which takes a few seconds: try again in a moment.'
     }
     throw new ApiError(res.status, message || res.statusText, code, detail)
   }

@@ -312,17 +312,21 @@ fn random_code() -> String {
 }
 
 /// POST /platform/coupons
-async fn add_coupon(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<NewCoupon>) -> AppResult<Json<Value>> {
+async fn add_coupon(State(state): State<AppState>, headers: HeaderMap, Json(mut b): Json<NewCoupon>) -> AppResult<Json<Value>> {
     let me = admin(&state, &headers).await?;
     let bad = |m: &str| Err(AppError::BadRequest(m.into()));
     let code = if b.code.trim().is_empty() { random_code() } else { b.code.trim().to_uppercase() };
     if !(4..=40).contains(&code.len()) || !code.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
         return bad("A code is 4 to 40 letters, numbers and dashes.");
     }
+    // All of the price off is the plan for free: no card, and no PayPal.
+    if b.kind == "percent" && b.percent == Some(100) {
+        b.kind = "free".into();
+    }
     match b.kind.as_str() {
-        "free" => {}
+        "free" => b.percent = None,
         "percent" if b.percent.is_some_and(|p| (1..=99).contains(&p)) => {}
-        "percent" => return bad("Take 1 to 99 percent off. For all of it, make the coupon free."),
+        "percent" => return bad("Take 1 to 100 percent off."),
         _ => return bad("kind must be free or percent"),
     }
     if b.months.is_some_and(|m| !(1..=60).contains(&m)) {

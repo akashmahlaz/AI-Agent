@@ -204,12 +204,15 @@ async fn ours_json(state: &AppState, ws: Uuid) -> AppResult<serde_json::Value> {
     let plan = super::plans::of(&state.db, ws).await?;
     let s = super::credits::standing(&state.db, ws).await?;
     let shelves = crate::agent::tiers::shelves(&all);
+    let out = super::credits::used_up(&state.db, ws, ours::Room::New).await?.is_some();
     Ok(json!({
         "models": all.iter().zip(shelves).map(|(m, (tier, why, known))| json!({
             // The shelf it stands on, why, and whether it shows before a search.
             "tier": tier, "why": why, "known": known,
             "id": format!("{}/{}", ours::NAME, m.slug), "name": m.name, "description": m.description,
             "minPlan": m.min_plan(), "locked": !m.allows(plan),
+            // No credits are left, and it takes some.
+            "needsCredits": out && !m.open(plan).any(ours::Ours::needs_none),
             // The ways to it, the one asked first in front. Whose they are
             // stays with the platform's admins.
             // Prices are in millionths of a dollar for a million tokens; the
@@ -223,7 +226,7 @@ async fn ours_json(state: &AppState, ws: Uuid) -> AppResult<serde_json::Value> {
                 })
             }).collect::<Vec<_>>() } else { vec![] },
         })).collect::<Vec<_>>(),
-        "defaultModel": ours::default_for(plan),
+        "defaultModel": ours::default_now(&state.db, ws, plan).await,
         "usedPercent": s.percent().round(), "usedMicros": s.used + s.pack_used, "limited": ours::allowance().on,
     }))
 }

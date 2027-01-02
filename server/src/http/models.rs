@@ -78,7 +78,7 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Js
     let all = ours::all();
     let mut open: Vec<_> = all.iter().filter(|m| m.allows(plan)).collect();
     // The usual one first: that is what a client begins with.
-    let usual = ours::default_for(plan);
+    let usual = ours::default_now(&state.db, g.workspace_id, plan).await;
     let usual = |m: &ours::Offer| usual.as_deref().and_then(|u| u.split_once('/')).is_some_and(|u| u.1 == m.slug);
     open.sort_by_key(|m| !usual(m));
     // A model of several providers comes first by itself, for whichever is

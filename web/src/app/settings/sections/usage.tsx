@@ -32,7 +32,9 @@ export function Usage() {
             <b>{creditsOf(c.left)} left</b>
             <small>
               {c.left <= 0
-                ? 'Running tasks wait for credits and go on by themselves.'
+                ? c.free
+                  ? `${c.free} takes no credits, so you can go on with it. Tasks on other models wait for credits.`
+                  : 'Running tasks wait for credits and go on by themselves.'
                 : c.runsOut
                   ? `At ${credits(c.perDay)} a day they last until about ${shortDay(c.runsOut)}.`
                   : c.perDay > 0

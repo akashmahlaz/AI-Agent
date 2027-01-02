@@ -258,11 +258,12 @@ function CreditsChip({ onNavigate }: { onNavigate: () => void }) {
   const { data: c } = useQuery(creditsQuery)
   if (!c?.on) return null
   const out = c.left <= 0
+  const goesOn = out && c.free
   return (
-    <Link to="/settings" search={{ section: 'usage' }} className={'crd-chip' + (out ? ' out' : c.percent >= 80 ? ' warn' : '')} onClick={onNavigate}>
+    <Link to="/settings" search={{ section: 'usage' }} className={'crd-chip' + (goesOn ? '' : out ? ' out' : c.percent >= 80 ? ' warn' : '')} onClick={onNavigate}>
       <span>
         <b>{out ? 'No credits left' : `${creditsOf(c.left)} left`}</b>
-        <small>{!out && c.runsOut ? `until ~${shortDay(c.runsOut)}` : c.resets ? `new on ${shortDay(c.resets)}` : ''}</small>
+        <small>{goesOn ? `${c.free} still works` : !out && c.runsOut ? `until ~${shortDay(c.runsOut)}` : c.resets ? `new on ${shortDay(c.resets)}` : ''}</small>
       </span>
       <i aria-hidden>
         <i style={{ width: `${c.percent}%` }} />

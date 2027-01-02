@@ -128,8 +128,6 @@ async fn serve() -> Result<()> {
     axum::serve(listener, app.into_make_service())
         .with_graceful_shutdown(drain(agents.clone()))
         .await?;
-    // Streams have closed; give any run still working its last moments.
-    wait_for_runs(&agents, DRAIN_LIMIT).await;
 
     Ok(())
 }
@@ -184,18 +182,20 @@ fn is_addr_in_use(error: &io::Error) -> bool {
 /// service manager's stop timeout must be longer.
 const DRAIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(150);
 
-/// On a stop signal: refuse new runs, and stop accepting connections. Open
-/// run streams close by themselves when their runs end. If something still
-/// holds on past the limit, exit anyway; restart recovery tidies up.
+/// On a stop signal: refuse new runs, but answer everything else until the
+/// running ones end: a page must not fail for minutes because somebody's task
+/// is still going. Only then is the door closed, for the seconds the next
+/// server needs to start. An open page's stream doesn't hold that up, and
+/// restart recovery tidies up what ran past the limit.
 async fn drain(agents: AgentRegistry) {
     shutdown_signal().await;
     agent::runner::DRAINING.store(true, std::sync::atomic::Ordering::SeqCst);
-    // Their open pages would hold the stop up.
-    agent::preview::stop_all();
     tracing::info!(live_runs = agents.len(), "stopping: waiting for running replies to finish");
+    wait_for_runs(&agents, DRAIN_LIMIT).await;
+    agent::preview::stop_all();
     tokio::spawn(async {
-        tokio::time::sleep(DRAIN_LIMIT + std::time::Duration::from_secs(10)).await;
-        tracing::warn!("stop took too long; exiting");
+        // Answers on their way get a moment.
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
         std::process::exit(0);
     });
 }
@@ -228,5 +228,31 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {},
         _ = terminate => {},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A deploy while a task runs: pages are still answered until it ends.
+    #[tokio::test]
+    async fn a_stopping_server_answers_until_its_runs_end() {
+        let db = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://localhost/none").unwrap();
+        let (agents, run) = (AgentRegistry::new(), uuid::Uuid::now_v7());
+        agents.insert(agent::runner::RunHandle::new(run, db, None));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let waiting = agents.clone();
+        let app = axum::Router::new().route("/", axum::routing::get(|| async { "ok" }));
+        let server = tokio::spawn(async move { axum::serve(listener, app).with_graceful_shutdown(async move { wait_for_runs(&waiting, DRAIN_LIMIT).await }).await });
+        let ask = || async { reqwest::Client::new().get(&url).send().await.is_ok_and(|r| r.status().is_success()) };
+        for _ in 0..3 {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            assert!(ask().await, "the door closed while a run was going");
+        }
+        agents.remove(&run);
+        tokio::time::timeout(std::time::Duration::from_secs(5), server).await.expect("it stops once the run ends").unwrap().unwrap();
+        assert!(!ask().await);
     }
 }

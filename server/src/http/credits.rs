@@ -314,6 +314,8 @@ pub async fn json(db: &PgPool, ws: Uuid) -> AppResult<Value> {
         "on": on, "plan": s.plan.key(), "planName": s.plan.name(),
         "limit": num(s.limit), "carried": num(s.carried), "used": num(s.used + s.pack_used), "packs": num(s.packs), "packEnds": s.pack_ends,
         "left": num(s.left()), "percent": s.percent().round(), "since": s.since, "resets": s.resets,
+        // What still works when they are finished.
+        "free": ours::without_credits(s.plan).map(|m| m.name),
         "perDay": num(pace as i64), "runsOut": ends.filter(|_| on),
     }))
 }

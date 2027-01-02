@@ -82,6 +82,8 @@ export interface OurModel {
   description: string
   minPlan: 'free' | 'pro' | 'team'
   locked: boolean
+  /** No credits are left, and this one takes some. */
+  needsCredits?: boolean
   /** The shelf it stands on, and whether it shows before a search. */
   tier?: 'frontier' | 'best' | 'fast'
   known?: boolean

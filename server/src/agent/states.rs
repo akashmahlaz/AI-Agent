@@ -202,7 +202,15 @@ pub async fn after_run(db: &PgPool, conversation: Uuid, run_id: Uuid, error: Opt
     let checks_failed = checks["status"] == "failed" && checks["runId"].as_str().map(|r| r != "").unwrap_or(true);
     let state = match (error, checks_failed) {
         (Some(e), _) => {
-            let (kind, cause) = classify(e);
+            let (kind, mut cause) = classify(e);
+            // Whose balance ended: the person's credits, lovecode's own account
+            // with the provider, or the person's own key.
+            if cause == "credit" {
+                let model: Option<String> = sqlx::query_scalar("select model from runs where id = $1").bind(run_id).fetch_optional(db).await?;
+                if model.is_some_and(|m| m.starts_with(&format!("{}/", super::ours::NAME))) {
+                    cause = if e.contains("credits are used") { "credits" } else { "ours" };
+                }
+            }
             if kind == "cancelled" {
                 return Ok(());
             }

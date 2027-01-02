@@ -20,6 +20,8 @@ export interface Credits {
   since: string
   /** Null: a trial's credits come once. */
   resets: string | null
+  /** A model that takes no credits, and works when none are left. */
+  free: string | null
   perDay: number
   /** When they end at the last week's pace, if that is before new ones come. */
   runsOut: string | null

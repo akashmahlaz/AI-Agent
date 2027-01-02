@@ -119,6 +119,8 @@ function NewCoupon({ onClose, toast }: { onClose: () => void; toast: (t: string)
   const [err, setErr] = useState('')
   const [made, setMade] = useState('')
   const num = (v: string) => (v.trim() ? Number(v) : null)
+  // 100% off is the plan for free, and starts without PayPal.
+  const free = f.kind === 'free' || num(f.percent) === 100
   const save = async () => {
     setBusy(true)
     setErr('')
@@ -137,7 +139,7 @@ function NewCoupon({ onClose, toast }: { onClose: () => void; toast: (t: string)
   }
   if (made)
     return (
-      <Dialog key="made" open onClose={onClose} title="Coupon ready" sub={what({ kind: f.kind, percent: num(f.percent), months: num(f.months), plan: f.plan || null })} actions={<button className="btn pri" value="cancel">Done</button>}>
+      <Dialog key="made" open onClose={onClose} title="Coupon ready" sub={what({ kind: free ? 'free' : 'percent', percent: num(f.percent), months: num(f.months), plan: f.plan || null })} actions={<button className="btn pri" value="cancel">Done</button>}>
         <div className="made">
           <code>{made}</code>
           <button type="button" className="btn sm" onClick={() => void copy(made, toast)}>
@@ -165,8 +167,8 @@ function NewCoupon({ onClose, toast }: { onClose: () => void; toast: (t: string)
         <div className="fld">
           <label htmlFor="cc-kind">Gives</label>
           <select id="cc-kind" className="sel" value={f.kind} onChange={(e) => set({ kind: e.target.value as 'free' })}>
-            <option value="free">The plan for free</option>
-            <option value="percent">Percent off</option>
+            <option value="free">100% off: the plan for free</option>
+            <option value="percent">A part of the price off</option>
           </select>
         </div>
         <div className="fld">
@@ -181,7 +183,7 @@ function NewCoupon({ onClose, toast }: { onClose: () => void; toast: (t: string)
         {f.kind === 'percent' && (
           <div className="fld">
             <label htmlFor="cc-pct">Percent off</label>
-            <input id="cc-pct" className="inp" type="number" min={1} max={99} required value={f.percent} onChange={(e) => set({ percent: e.target.value })} />
+            <input id="cc-pct" className="inp" type="number" min={1} max={100} required value={f.percent} onChange={(e) => set({ percent: e.target.value })} />
           </div>
         )}
         <div className="fld">
@@ -192,7 +194,7 @@ function NewCoupon({ onClose, toast }: { onClose: () => void; toast: (t: string)
           <label htmlFor="cc-uses">People who can use it</label>
           <input id="cc-uses" className="inp" type="number" min={1} placeholder="Any number" value={f.maxUses} onChange={(e) => set({ maxUses: e.target.value })} />
         </div>
-        {f.kind === 'free' && (f.plan === '' || f.plan === 'team') && (
+        {free && (f.plan === '' || f.plan === 'team') && (
           <div className="fld">
             <label htmlFor="cc-seats">Members covered in a team</label>
             <input id="cc-seats" className="inp" type="number" min={1} max={1000} value={f.maxSeats} onChange={(e) => set({ maxSeats: e.target.value })} />

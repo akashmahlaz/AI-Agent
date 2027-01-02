@@ -11,7 +11,7 @@ import { queryClient } from '@/lib/query'
 import { useLiveModels } from '@/app/org/use-live-models'
 import { baseModel, conversationsQuery, githubQuery, githubReposQuery, meQuery, providersQuery, type ProvidersResponse, type ConversationDetail, type MessagePart } from '@/lib/queries'
 import { agentRef, applyParts, contextLines, cancelRun, createRun, emptyStream, followRun, respondRun, uploadFile, type StreamState } from '@/lib/stream'
-import { api, post } from '@/lib/api'
+import { api, ApiError, post } from '@/lib/api'
 import { reasoningFor, type ReasoningLevel } from '@/lib/reasoning'
 import { Clock } from '@/components/icons'
 import { AskContext } from './ask'
@@ -148,7 +148,10 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
   const [base, setBase] = useState('')
   const [workBranch, setWorkBranch] = useState('')
   // Prefer the saved default, but only if its provider is connected.
-  const fallback = providers?.defaultModel && models.includes(baseModel(providers.defaultModel)) ? providers.defaultModel : models[0]
+  const saved = providers?.defaultModel && models.includes(baseModel(providers.defaultModel)) ? providers.defaultModel : models[0]
+  // With no credits left the work goes on with a model that takes none.
+  const stuck = providers?.lovecode?.models.find((m) => m.id === baseModel(saved ?? ''))?.needsCredits
+  const fallback = (stuck && providers?.lovecode?.defaultModel) || saved
   const chosenModel = model || fallback || ''
   // The task's shared thread: only its owner runs the agent from the
   // composer; teammates write to it through the thread.
@@ -328,6 +331,8 @@ export function Chat({ conversation, startRepo = '', runId, extra, counts = null
       // Nothing was sent: the words go back in the box.
       setSeed((s) => ({ text: prompt, n: (s?.n ?? 0) + 1 }))
       setError(e instanceof Error ? e.message : 'Could not start the run')
+      // The credits ended: the box moves on to a model that takes none.
+      if (e instanceof ApiError && e.code === 'model_limit') void queryClient.invalidateQueries({ queryKey: ['providers'] })
     }
   }
 

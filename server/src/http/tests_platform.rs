@@ -192,6 +192,14 @@ async fn a_free_coupon_starts_the_plan_without_paypal() {
     let (_, v) = ask(&st, &boss.token, "GET", "/platform/coupons", Value::Null).await;
     let c = v["coupons"].as_array().unwrap().iter().find(|c| c["code"] == code.as_str()).unwrap().clone();
     assert_eq!((c["used"].as_i64(), c["people"][0]["email"].as_str()), (Some(1), Some(friend.email.as_str())));
+    // 100% off is a free plan too, and 101% is nothing.
+    let pct = |n: i32| ask(&st, &boss.token, "POST", "/platform/coupons", json!({ "kind": "percent", "percent": n, "months": 1, "plan": "starter" }));
+    assert_eq!(pct(101).await.0, StatusCode::BAD_REQUEST);
+    let (s, v) = pct(100).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = ask(&st, &other.token, "POST", &at(&other, "checkout"), json!({ "plan": "starter", "coupon": v["code"] })).await;
+    assert_eq!((s, v["started"].as_bool()), (StatusCode::OK, Some(true)), "{v}");
+    assert_eq!(plans::of(&st.db, other.ws).await.unwrap(), Plan::Starter);
 }
 
 #[tokio::test]
@@ -387,6 +395,11 @@ async fn a_lovecode_model_hides_its_key_and_counts_its_cost() {
     assert_eq!((last, used().await), ((3_000_000, false), before));
     let (_, v) = ask(&st, &p.token, "GET", "/providers", Value::Null).await;
     assert!(v["lovecode"]["models"].as_array().unwrap().iter().any(|x| x["id"] == format!("lovecode/{slug}") && x["providers"][0]["unlimited"] == true), "{v}");
+    // With none left, what people start with and what the page says still work.
+    let first = v["lovecode"]["defaultModel"].as_str().unwrap().split_once('/').unwrap().1.to_owned();
+    assert!(refused_by(&st, p.ws, &first).await.is_none(), "{first}");
+    assert!(v["lovecode"]["models"].as_array().unwrap().iter().any(|x| x["id"] == format!("lovecode/{slug}") && x["needsCredits"] == false), "{v}");
+    assert!(ask(&st, &p.token, "GET", "/me/credits", Value::Null).await.1["free"].is_string());
     assert_eq!(ask(&st, &p.token, "PUT", &open, json!({ "enabled": true })).await.0, StatusCode::NOT_FOUND);
     assert_eq!(unlimited(false).await.0, StatusCode::OK);
     assert!(refused(ours::Room::New).await.unwrap().is_some(), "credits count again");
@@ -832,4 +845,8 @@ async fn credits_are_bought_and_go_along_to_the_next_plan() {
     let c = credits().await;
     assert_eq!((c["carried"].as_f64(), c["left"].as_f64()), (Some(1000.0), Some(2980.0)), "{c}");
     paypal::set_for_test(None);
+}
+
+async fn refused_by(st: &AppState, ws: Uuid, slug: &str) -> Option<String> {
+    ours::refuses(&st.db, Some(ws), slug, ours::Room::New).await.unwrap()
 }

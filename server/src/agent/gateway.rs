@@ -153,6 +153,11 @@ pub async fn open(c: &Caller<'_>, t: &Target<'_>, messages: &[ChatMessage], tool
                     return Err(e);
                 }
                 ours::rest(way.provider, status);
+                // No balance, or a refused key: its list is read again within a
+                // minute, so the console shows the admin what is wrong.
+                if matches!(status, 401 | 402) {
+                    _ = sqlx::query("update platform_providers set synced_at = null where id = $1 and sync_error is null").bind(way.provider).execute(c.db).await;
+                }
                 if n == last {
                     return Err(e);
                 }

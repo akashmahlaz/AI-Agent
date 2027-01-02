@@ -272,7 +272,7 @@ pub struct RunHandle {
 }
 
 impl RunHandle {
-    fn new(run_id: RunId, db: Pool<Postgres>, agent: Option<Value>) -> Self {
+    pub(crate) fn new(run_id: RunId, db: Pool<Postgres>, agent: Option<Value>) -> Self {
         let (tx, _) = broadcast::channel(BROADCAST_CAPACITY);
         let (writer, rx) = tokio::sync::mpsc::unbounded_channel();
         let pending = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
