@@ -1,22 +1,27 @@
 //! Which shelf of the model list a model stands on: the strongest, the ones
 //! for most work, or the quick and cheap ones. An admin's word counts first
-//! (`platform_models.tier`); else its name and price say it.
+//! (`platform_models.tier`); else the model's own price, its measured speed
+//! and its place in its maker's line say it. Every shelf comes with the
+//! reason it was chosen, so an admin can see why a model stands there.
 
 use super::ours::Offer;
 
 pub const FRONTIER: &str = "frontier";
 pub const BEST: &str = "best";
-pub const NORMAL: &str = "normal";
+pub const FAST: &str = "fast";
 
 /// Families people know. The rest is found by search.
 const FAMILIES: [&str; 12] = ["claude", "gpt", "gemini", "grok", "deepseek", "kimi", "qwen", "glm", "minimax", "devstral", "mistral", "llama"];
-/// Parts of names their makers give the small ones, and the strongest ones.
+/// Parts of names their makers give the small ones.
 const SMALL: [&str; 12] = ["mini", "nano", "flash", "haiku", "lite", "small", "tiny", "air", "fast", "instant", "highspeed", "oss"];
+/// Parts of names their makers give the strongest ones.
 const STRONG: [&str; 8] = ["opus", "fable", "mythos", "ultra", "max", "heavy", "pro", "sol"];
 /// Dollars in millionths for a million tokens out: from here on a model is
 /// one of the dear ones, and up to here one of the cheap ones.
 const DEAR: i64 = 14_000_000;
 const CHEAP: i64 = 1_500_000;
+/// Measured first word at or under this many milliseconds is fast.
+const FAST_MS: i64 = 2_000;
 
 fn words(id: &str) -> Vec<String> {
     let id = id.rsplit('/').next().unwrap_or(id).to_lowercase();
@@ -67,29 +72,45 @@ fn read(id: &str) -> Read {
     Read { words, family, version: (a, b.unwrap_or(0)), line: line.join(" "), copy }
 }
 
-/// The shelf of each model, and whether it shows before anybody searches:
-/// the newest of each line of a family people know, once.
-pub fn shelves(all: &[Offer]) -> Vec<(&'static str, bool)> {
+/// The shelf of each model, why it stands there, and whether it shows before
+/// anybody searches: the newest of each line of a family people know, once,
+/// and everything an admin put on a shelf.
+pub fn shelves(all: &[Offer]) -> Vec<(&'static str, &'static str, bool)> {
     let read: Vec<Read> = all.iter().map(|o| read(&o.ways[0].model)).collect();
     read.iter()
         .zip(all)
         .map(|(r, o)| {
             let kin = || read.iter().filter(|x| !r.family.is_empty() && x.family == r.family);
             let current = kin().next().is_some() && kin().all(|x| x.version.0 <= r.version.0);
-            let said = o.ways.iter().find_map(|w| [FRONTIER, BEST, NORMAL].into_iter().find(|t| w.tier.as_deref() == Some(*t)));
+            let said = o.ways.iter().find_map(|w| [FRONTIER, BEST, FAST].into_iter().find(|t| w.tier.as_deref() == Some(*t)));
             let has = |list: &[&str]| r.words.iter().any(|w| list.contains(&w.as_str()));
             let out = o.ways.iter().filter(|w| w.priced).map(|w| w.price_out).min();
-            let guess = if has(&SMALL) || out.is_some_and(|p| p <= CHEAP) {
-                NORMAL
-            } else if current && (has(&STRONG) || out.is_some_and(|p| p >= DEAR)) {
-                FRONTIER
-            } else {
-                BEST
+            let cheap = out.is_some_and(|p| p <= CHEAP);
+            let dear = out.is_some_and(|p| p >= DEAR);
+            let little = has(&SMALL);
+            // The maker's current line: the newest of its family and its line.
+            // A small-named model is that line only when no full-sized model
+            // of the same generation stands beside it (deepseek's flash is its
+            // whole line; claude's haiku is not, next to opus and sonnet).
+            let newest = || kin().filter(|x| !x.copy && x.line == r.line).all(|x| x.version <= r.version);
+            let top = kin().filter(|x| !x.copy).all(|x| x.version <= r.version);
+            let small = |x: &Read| x.words.iter().any(|w| SMALL.contains(&w.as_str()));
+            let alone = !kin().any(|x| !x.copy && x.version == r.version && x.line != r.line && !small(x));
+            let head = current && newest() && top && (!little || alone);
+            // Its ways' measured speed: the quickest first word decides.
+            let quickest = o.ways.iter().filter_map(|w| super::ours::speed(w.id).map(|s| s.first_ms)).min();
+            let measured = quickest.is_some_and(|ms| ms <= FAST_MS);
+            let (tier, why) = match said {
+                Some(t) => (t, "set by you"),
+                None if has(&STRONG) && current => (FRONTIER, "the strongest of its line"),
+                None if dear && current => (FRONTIER, "its price"),
+                None if head => (BEST, "its maker's current line"),
+                None if little || cheap || measured => (FAST, if measured { "measured fast" } else { "cheap and quick" }),
+                None => (BEST, "a steady workhorse"),
             };
             // `sol pro` is `sol` that thinks longer, where there is a `sol`.
             let longer = r.line.strip_suffix(" pro").is_some_and(|base| kin().any(|x| x.line == base && x.version.0 == r.version.0));
-            let newest = kin().filter(|x| !x.copy && x.line == r.line).all(|x| x.version <= r.version);
-            (said.unwrap_or(guess), said.is_some() || (current && newest && !r.copy && !longer))
+            (tier, why, said.is_some() || (current && newest() && !r.copy && !longer))
         })
         .collect()
 }
@@ -121,8 +142,17 @@ mod tests {
             offer("anthropic/claude-opus-5.6-tee", 20, None),
             offer("openai/gpt-6-sol", 10, None),
             offer("openai/gpt-6-sol-pro", 10, None),
+            // A cheap fast model that is its maker's current line is the best
+            // value there is, not a small side model; its older flash is.
+            offer("deepseek/deepseek-v4.1-flash", 1, None),
+            offer("deepseek/deepseek-v3.2-flash", 1, None),
         ];
-        let got = shelves(&all);
-        assert_eq!(got, [(FRONTIER, true), (BEST, true), (NORMAL, true), (BEST, false), (NORMAL, true), (FRONTIER, true), (NORMAL, false), (FRONTIER, true), (FRONTIER, true), (FRONTIER, false), (FRONTIER, false), (FRONTIER, true), (FRONTIER, false)]);
+        let got: Vec<(&str, bool)> = shelves(&all).into_iter().map(|(t, why, known)| (t, known)).collect();
+        assert_eq!(got, [(FRONTIER, true), (BEST, true), (FAST, true), (BEST, false), (FAST, true), (FRONTIER, true), (FAST, false), (FRONTIER, true), (FRONTIER, true), (FRONTIER, false), (FRONTIER, false), (FRONTIER, true), (FRONTIER, false), (BEST, true), (FAST, false)]);
+        let says: Vec<&str> = shelves(&all).into_iter().map(|(_, why, _)| why).collect();
+        assert_eq!(says[13], "its maker's current line");
+        assert_eq!(says[14], "cheap and quick");
+        assert_eq!(says[0], "the strongest of its line");
+        assert_eq!(says[8], "set by you");
     }
 }

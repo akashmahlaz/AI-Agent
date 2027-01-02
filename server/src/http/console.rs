@@ -436,6 +436,7 @@ async fn models(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
     let place = |id: Uuid| offers.iter().find_map(|o| Some((o, o.ways.iter().position(|w| w.id == id)?)));
     let shelves = crate::agent::tiers::shelves(&offers);
     let shelf = |id: Uuid| offers.iter().zip(&shelves).find(|(o, _)| o.ways.iter().any(|w| w.id == id)).map(|(_, s)| s.0);
+    let why = |id: Uuid| offers.iter().zip(&shelves).find(|(o, _)| o.ways.iter().any(|w| w.id == id)).map(|(_, s)| s.1);
     Ok(Json(json!({
         "default": ours::default_for(super::plans::Plan::Free).and_then(|d| d.split_once('/').map(|d| d.1.to_owned())),
         "usage": by_plan.iter().map(|r| Ok(json!({
@@ -454,7 +455,7 @@ async fn models(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
             "contextTokens": r.try_get::<Option<i32>, _>("context_tokens")?, "enabled": r.try_get::<bool, _>("enabled")?, "isDefault": r.try_get::<bool, _>("is_default")?, "sort": r.try_get::<i32, _>("sort")?,
             "requests": r.try_get::<i64, _>("requests")?, "costMicros": r.try_get::<i64, _>("cost")?, "preferred": r.try_get::<bool, _>("preferred")?,
             "group": place(r.try_get("id")?).map(|p| json!({ "slug": p.0.slug, "name": p.0.name, "place": p.1 })),
-            "tier": r.try_get::<Option<String>, _>("tier")?, "shelf": shelf(r.try_get("id")?),
+            "tier": r.try_get::<Option<String>, _>("tier")?, "shelf": shelf(r.try_get("id")?), "why": why(r.try_get("id")?),
         }))).collect::<Result<Vec<_>, sqlx::Error>>()?,
     })))
 }
@@ -765,9 +766,9 @@ struct Shelf {
 /// PUT /platform/models/{id}/tier {tier}: the shelf it stands on in people's
 /// list, for every provider that has it.
 async fn set_tier(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Json(b): Json<Shelf>) -> AppResult<Json<Value>> {
-    use crate::agent::tiers::{BEST, FRONTIER, NORMAL};
+    use crate::agent::tiers::{BEST, FAST, FRONTIER};
     let me = admin(&state, &headers).await?;
-    if b.tier.as_deref().is_some_and(|t| ![FRONTIER, BEST, NORMAL].contains(&t)) {
+    if b.tier.as_deref().is_some_and(|t| ![FRONTIER, BEST, FAST].contains(&t)) {
         return Err(AppError::BadRequest("There is no such shelf.".into()));
     }
     reload(&state).await?;

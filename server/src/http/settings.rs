@@ -184,9 +184,9 @@ async fn ours_json(state: &AppState, ws: Uuid) -> AppResult<serde_json::Value> {
     let (limit, used) = (ours::limit(&state.db, ws, plan).await.map_err(bad)?, ours::spent(&state.db, ws, plan).await.map_err(bad)?);
     let shelves = crate::agent::tiers::shelves(&all);
     Ok(json!({
-        "models": all.iter().zip(shelves).map(|(m, (tier, known))| json!({
-            // The shelf it stands on, and whether it shows before a search.
-            "tier": tier, "known": known,
+        "models": all.iter().zip(shelves).map(|(m, (tier, why, known))| json!({
+            // The shelf it stands on, why, and whether it shows before a search.
+            "tier": tier, "why": why, "known": known,
             "id": format!("{}/{}", ours::NAME, m.slug), "name": m.name, "description": m.description,
             "minPlan": m.min_plan(), "locked": !m.allows(plan),
             // The ways to it, the one asked first in front. Whose they are

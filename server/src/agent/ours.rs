@@ -424,17 +424,26 @@ pub fn allowance() -> Allowance {
     KNOWN.read().map(|k| k.allowance).unwrap_or_default()
 }
 
-/// What people start with when no admin chose: good at code, and not the
-/// dearest of its family.
-const USUAL: [&str; 6] = ["claude-sonnet", "gpt-6", "gemini-3", "deepseek", "kimi", "qwen3"];
-
 /// What people start with when they picked nothing: the admin's default, or
-/// a usual one, or the first their plan has.
+/// the cheapest model on the best shelf their plan has, then the fast shelf,
+/// then the frontier.
 pub fn default_for(plan: Plan) -> Option<String> {
+    use super::tiers::{BEST, FAST, FRONTIER};
     let all = all();
     let open = || all.iter().filter(|m| m.allows(plan));
-    let is = |o: &Offer, u: &str| o.ways.iter().any(|m| m.model.contains(u) && !m.model.contains("mini") && !m.model.contains("nano"));
-    open().find(|m| m.is_default).or_else(|| USUAL.iter().find_map(|u| open().find(|m| is(m, u)))).or_else(|| open().next()).map(|m| format!("{NAME}/{}", m.slug))
+    if let Some(m) = open().find(|m| m.is_default) {
+        return Some(format!("{NAME}/{}", m.slug));
+    }
+    let zones = super::tiers::shelves(&all);
+    let cheapest = |m: &Offer| m.open(plan).map(|w| w.price_out).filter(|p| *p > 0).min().unwrap_or(i64::MAX);
+    for shelf in [BEST, FAST, FRONTIER] {
+        let mut on: Vec<&Offer> = all.iter().enumerate().filter(|(i, m)| m.allows(plan) && zones[*i].0 == shelf).map(|(_, m)| m).collect();
+        on.sort_by_key(|m| cheapest(m));
+        if let Some(m) = on.first() {
+            return Some(format!("{NAME}/{}", m.slug));
+        }
+    }
+    open().next().map(|m| format!("{NAME}/{}", m.slug))
 }
 
 /// How much of the allowance is used. Without one there is nothing to use up.
