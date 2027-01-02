@@ -62,7 +62,7 @@ export interface StreamState {
   done: boolean
   usage?: { totalTokens: number }
   /** Waiting on the provider's rate limit: until when, and once resumed how long it took. */
-  wait?: { until: number; seconds: number; agent?: string; resumed?: boolean; waited?: number }
+  wait?: { until: number; seconds: number; agent?: string; resumed?: boolean; waited?: number; ours?: boolean }
 }
 
 export const emptyStream = (): StreamState => ({
@@ -278,7 +278,7 @@ export function applyParts(prev: StreamState, parts: MessagePart[], whoDefault?:
         s.usage = { totalTokens: Number(d.totalTokens) || 0 }
         break
       case 'data-wait':
-        s.wait = { until: Date.parse(str(d.until)) || Date.now() + (Number(d.seconds) || 0) * 1000, seconds: Number(d.seconds) || 0, agent: str(d.agent) || undefined }
+        s.wait = { until: Date.parse(str(d.until)) || Date.now() + (Number(d.seconds) || 0) * 1000, seconds: Number(d.seconds) || 0, agent: str(d.agent) || undefined, ours: d.provider === 'lovecode' }
         break
       case 'data-wait-end':
         if (s.wait) s.wait = { ...s.wait, resumed: true, waited: Number(d.seconds) || s.wait.seconds }

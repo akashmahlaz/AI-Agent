@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, post } from '@/lib/api'
+import { creditsQuery } from '@/lib/usage'
 import { connectGitHub } from '@/lib/github'
 import { Close } from '@/components/icons'
 import { Badge, BusyLabel, Code, cx, Icon, Kept, Lnk, route, s, Spin, StateCard } from './states/parts'
@@ -52,6 +53,8 @@ export interface Wait {
   agent?: string
   resumed?: boolean
   waited?: number
+  /** One of lovecode's models, not the person's own key. */
+  ours?: boolean
 }
 
 const ago = (iso?: string | null) => {
@@ -94,6 +97,9 @@ function RateCard({ wait }: { wait: Wait }) {
     const iv = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(iv)
   }, [wait.resumed])
+  // Only Free waits behind paid plans (server/src/agent/ours.rs, holds_back).
+  const plan = useQuery({ ...creditsQuery, enabled: !!wait.ours }).data?.plan
+  const free = !!wait.ours && plan === 'free'
   const left = Math.max(0, Math.ceil((wait.until - now) / 1000))
   const total = Math.max(1, wait.seconds)
   const C = 175.9
@@ -102,13 +108,26 @@ function RateCard({ wait }: { wait: Wait }) {
     <StateCard
       ok={done}
       badge={<Badge tone={done ? 'ok' : 'grey'} icon={<Icon n={done ? 'play' : 'clock'} />} />}
-      title={done ? 'The rate limit reset' : "Pausing for your provider's rate limit"}
+      title={done ? 'Working again' : wait.ours ? 'Paused: the model’s provider is at its limit' : 'Paused: your provider’s limit'}
       cause={
         done
           ? `Resumed. Pausing took ${wait.waited ?? total} seconds. No work was repeated.`
-          : "Your provider key reached its requests-per-minute limit with several agents working at once, so they're taking turns until it resets."
+          : free
+            ? 'Many people are using this model right now. Your task goes on by itself and nothing is lost. Tasks on Pro go first when a provider is full, so they pause less.'
+            : wait.ours
+              ? 'Many people are using this model right now. Your task is ahead of those on Free, and goes on by itself.'
+              : 'Your own key reached the limit its provider sets. The task goes on by itself when it resets; a bigger plan at the provider, or one of lovecode’s models, avoids this.'
       }
-      foot={<small>{done ? 'Back to work.' : 'Nothing to do. It continues by itself.'}</small>}
+      foot={
+        <>
+          <small>{done ? 'Back to work.' : 'Nothing to do. It continues by itself.'}</small>
+          {free && !done && (
+            <Link className={cx(s.btn, s.pri)} to="/settings" search={{ section: 'billing' }}>
+              Upgrade to Pro
+            </Link>
+          )}
+        </>
+      }
     >
       {!done && (
         <div className={s.ring} aria-label={`${left} seconds left`}>
@@ -116,7 +135,7 @@ function RateCard({ wait }: { wait: Wait }) {
             <circle className={s.t} cx="32" cy="32" r="28" />
             <circle className={s.v} cx="32" cy="32" r="28" strokeDasharray={C} strokeDashoffset={C * (1 - left / total)} />
           </svg>
-          <span>0:{String(left).padStart(2, '0')}</span>
+          <span>{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</span>
         </div>
       )}
     </StateCard>
@@ -423,8 +442,8 @@ export function RunStateCard({ conversationId, busy, wait, onRun }: { conversati
       body = (
         <StateCard
           badge={<Badge tone="grey" icon={<Icon n="clock" />} />}
-          title="Stopped on your provider's rate limit"
-          cause="The provider kept refusing requests after several waits. Retry in a minute; nothing was lost."
+          title="Stopped: the provider stayed at its limit"
+          cause="It kept refusing requests after several waits. Retry in a few minutes or pick another model; nothing was lost."
           foot={<>{errLine}{retryButtons(false)}</>}
         >
           {kept}

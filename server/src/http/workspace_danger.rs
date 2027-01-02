@@ -246,7 +246,7 @@ pub async fn usage(State(state): State<AppState>, headers: HeaderMap, Query(q): 
         "select (p.created_at at time zone 'utc')::date as day, coalesce(c.repo, '') as repo, coalesce(a.name, 'lovecode') as agent, c.id, c.title, sum(p.cost_micros)::int8 as micros
            from provider_requests p left join runs r on r.id = p.run_id left join conversations c on c.id = r.conversation_id
                 left join agents a on a.workspace_id = p.workspace_id and a.key = r.agent_key and not a.builtin
-          where p.workspace_id = $1 and p.provider = 'lovecode' and p.cost_micros > 0 and p.created_at >= $2 and p.created_at < $3
+          where p.workspace_id = $1 and p.provider = 'lovecode' and p.counted and p.cost_micros > 0 and p.created_at >= $2 and p.created_at < $3
           group by 1, 2, 3, 4, 5",
     )
     .bind(m.workspace_id)

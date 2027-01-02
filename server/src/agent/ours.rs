@@ -63,6 +63,10 @@ pub struct Ours {
     sealed: String,
     /// False: nobody says what it costs, and the prices here are zero.
     pub priced: bool,
+    /// The prices are what others usually ask: the provider names none.
+    pub about: bool,
+    /// An admin opened its provider to everyone: it takes no credits.
+    pub unlimited: bool,
     pub price_in: i64,
     pub price_out: i64,
     pub price_cached: Option<i64>,
@@ -99,6 +103,11 @@ impl Ours {
             + written as i128 * self.price_write.unwrap_or(self.price_in) as i128
             + completion as i128 * self.price_out as i128;
         Some((sum / 1_000_000) as i64)
+    }
+
+    /// Whether it can be used with no credits left.
+    pub fn needs_none(&self) -> bool {
+        self.unlimited || (self.priced && self.price_in == 0 && self.price_out == 0)
     }
 
     pub fn allows(&self, plan: Plan) -> bool {
@@ -186,8 +195,9 @@ fn gather(rows: Vec<(Ours, bool)>, age: &HashMap<Uuid, usize>) -> (Vec<Offer>, H
     for o in &mut all {
         // The name of the oldest way: it stays when prices change.
         o.slug = o.ways.iter().min_by_key(|w| old(w)).map(|w| w.slug.clone()).unwrap_or_default();
-        // An agent reads far more than it writes.
-        o.ways.sort_by_key(|w| (!w.preferred, !w.priced, w.price_in.saturating_mul(4).saturating_add(w.price_out), old(w)));
+        // What takes nobody's credits, then the cheapest. An agent reads far
+        // more than it writes.
+        o.ways.sort_by_key(|w| (!w.preferred, !w.unlimited, !w.priced, w.price_in.saturating_mul(4).saturating_add(w.price_out), old(w)));
     }
     (all, slugs)
 }
@@ -265,7 +275,7 @@ pub async fn load(db: &PgPool) -> Result<()> {
     static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _turn = TURN.lock().await;
     let rows = sqlx::query(
-        "select m.id, m.provider_id, m.preferred, p.name as from_name, m.enabled and m.listed and p.enabled and coalesce(p.api_key_ciphertext, '') <> '' as live, m.slug, m.model, m.name, m.description, m.min_plan, m.price_in, m.price_out, m.price_cached, m.price_write, m.context_tokens, m.is_default, m.tier,
+        "select m.id, m.provider_id, m.preferred, p.name as from_name, m.enabled and m.listed and p.enabled and coalesce(p.api_key_ciphertext, '') <> '' as live, m.slug, m.model, m.name, m.description, m.min_plan, m.price_in, m.price_out, m.price_cached, m.price_write, m.context_tokens, m.is_default, m.tier, m.price_about, p.unlimited,
                 p.base_url, p.api_style, p.auth_header, coalesce(p.api_key_ciphertext, '') as sealed
            from platform_models m join platform_providers p on p.id = m.provider_id
           order by m.is_default desc, m.by_hand desc, m.sort, p.created_at, m.name",
@@ -303,6 +313,8 @@ pub async fn load(db: &PgPool) -> Result<()> {
                 auth_header: r.try_get("auth_header")?,
                 sealed: r.try_get("sealed")?,
                 priced: r.try_get::<Option<i64>, _>("price_in")?.is_some() && r.try_get::<Option<i64>, _>("price_out")?.is_some(),
+                about: r.try_get("price_about")?,
+                unlimited: r.try_get("unlimited")?,
                 price_in: r.try_get::<Option<i64>, _>("price_in")?.unwrap_or(0),
                 price_out: r.try_get::<Option<i64>, _>("price_out")?.unwrap_or(0),
                 price_write: r.try_get("price_write")?,
@@ -335,7 +347,7 @@ fn shown(models: &[Offer]) -> String {
     for m in models {
         let _ = write!(s, "{}|{}|{}", m.slug, m.name, m.ways.len());
         for w in &m.ways {
-            let _ = write!(s, "|{}:{}:{}:{}:{:?}:{}:{}", w.id, w.min_plan, w.price_in, w.price_out, w.tier, w.description, w.is_default);
+            let _ = write!(s, "|{}:{}:{}:{}:{}:{:?}:{}:{}", w.id, w.unlimited, w.min_plan, w.price_in, w.price_out, w.tier, w.description, w.is_default);
         }
         s.push('\n');
     }
@@ -408,6 +420,42 @@ pub fn rest(provider: Uuid, status: u16) {
     RESTS.insert(provider, Instant::now() + Duration::from_secs(long));
 }
 
+/// Providers that said "too many requests", and until when.
+static FULL: LazyLock<DashMap<Uuid, Instant>> = LazyLock::new(DashMap::new);
+/// When someone on a paid plan last asked a provider.
+static PAID: LazyLock<DashMap<Uuid, Instant>> = LazyLock::new(DashMap::new);
+/// How long a full provider is left to paid plans when it doesn't say.
+const FULL_FOR: Duration = Duration::from_secs(15);
+const FULL_MOST: Duration = Duration::from_secs(60);
+
+pub fn full(provider: Uuid, wait: Option<Duration>) {
+    FULL.insert(provider, Instant::now() + wait.unwrap_or(FULL_FOR).clamp(Duration::from_secs(5), FULL_MOST));
+}
+
+/// It answered: there is room again.
+pub fn has_room(provider: Uuid) {
+    FULL.remove(&provider);
+}
+
+/// Paid plans go first. Every provider of the model is full and paying people
+/// are using it: how long a Free request holds back, so theirs gets the next
+/// place. With nobody paying there, Free never waits for this.
+pub fn holds_back(plan: Option<Plan>, ways: &[Ours]) -> Option<Duration> {
+    let now = Instant::now();
+    if plan != Some(Plan::Free) {
+        for w in ways.iter().take(1).filter(|_| plan.is_some()) {
+            PAID.insert(w.provider, now);
+        }
+        return None;
+    }
+    let left = |w: &Ours| {
+        let until = FULL.get(&w.provider).map(|t| *t).filter(|t| *t > now)?;
+        let paid = PAID.get(&w.provider).is_some_and(|t| t.elapsed() < FULL_MOST);
+        paid.then(|| until - now)
+    };
+    ways.iter().map(left).collect::<Option<Vec<_>>>()?.into_iter().min()
+}
+
 fn resting(provider: Uuid) -> bool {
     RESTS.get(&provider).is_some_and(|t| *t > Instant::now())
 }
@@ -444,26 +492,28 @@ pub async fn refuses(db: &PgPool, ws: Option<Uuid>, picked: &str, room: Room) ->
 }
 
 /// The ways a request may go, in their order, or why it may not go at all.
-pub async fn ways(db: &PgPool, ws: Option<Uuid>, picked: &str, room: Room) -> Result<Result<Vec<Ours>, String>> {
+pub async fn ways(db: &PgPool, ws: Option<Uuid>, picked: &str, room: Room) -> Result<Result<(Vec<Ours>, Option<Plan>), String>> {
     let Some(mut o) = offer(picked) else {
         return Ok(Err("This lovecode model isn't offered any more. Pick another one.".into()));
     };
+    let mut on = None;
     if let Some(ws) = ws {
         let plan = crate::http::plans::of(db, ws).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        on = Some(plan);
         if !o.allows(plan) {
             return Ok(Err(format!("{} comes with {}. Upgrade in Settings, or pick another model.", o.name, if o.min_plan() == "team" { "the Team plan" } else { "every paid plan" })));
         }
         o.ways.retain(|w| w.allows(plan));
         if let Some(why) = credits::used_up(db, ws, room).await.map_err(|e| anyhow::anyhow!("{e}"))? {
-            // What costs nothing needs no credits.
-            o.ways.retain(|w| w.priced && w.price_in == 0 && w.price_out == 0);
+            o.ways.retain(Ours::needs_none);
             if o.ways.is_empty() {
-                return Ok(Err(why));
+                let other = all().iter().find(|m| m.open(plan).any(Ours::needs_none)).map(|m| format!(" {} takes no credits, so you can go on with it now.", m.name));
+                return Ok(Err(why + &other.unwrap_or_default()));
             }
         }
     }
     o.ways.sort_by_key(|w| resting(w.provider));
-    Ok(Ok(o.ways))
+    Ok(Ok((o.ways, on)))
 }
 
 #[cfg(test)]
@@ -477,8 +527,23 @@ mod tests {
 
     impl Ours {
         pub fn sample() -> Ours {
-        Ours { tier: None, code: "c0de01".into(), id: Uuid::now_v7(), provider: Uuid::nil(), from: "P".into(), at: "p".into(), preferred: false, slug: "a".into(), model: "x/a".into(), name: "A".into(), description: String::new(), min_plan: "pro".into(), base_url: String::new(), api_style: "openai".into(), auth_header: None, sealed: String::new(), priced: true, price_in: 3_000_000, price_out: 15_000_000, price_cached: Some(300_000), price_write: Some(3_750_000), context: None, is_default: false }
+        Ours { tier: None, code: "c0de01".into(), id: Uuid::now_v7(), provider: Uuid::nil(), from: "P".into(), at: "p".into(), preferred: false, slug: "a".into(), model: "x/a".into(), name: "A".into(), description: String::new(), min_plan: "pro".into(), base_url: String::new(), api_style: "openai".into(), auth_header: None, sealed: String::new(), priced: true, about: false, unlimited: false, price_in: 3_000_000, price_out: 15_000_000, price_cached: Some(300_000), price_write: Some(3_750_000), context: None, is_default: false }
         }
+    }
+
+    #[test]
+    fn free_waits_only_behind_people_who_pay() {
+        let ways = [Ours { provider: Uuid::now_v7(), ..model() }];
+        let at = ways[0].provider;
+        full(at, Some(Duration::from_secs(20)));
+        assert!(holds_back(Some(Plan::Free), &ways).is_none(), "nobody pays here");
+        assert!(holds_back(Some(Plan::Pro), &ways).is_none());
+        let wait = holds_back(Some(Plan::Free), &ways).unwrap();
+        assert!(wait <= Duration::from_secs(20) && wait > Duration::from_secs(15));
+        let two = [ways[0].clone(), Ours { provider: Uuid::now_v7(), ..model() }];
+        assert!(holds_back(Some(Plan::Free), &two).is_none(), "another provider has room");
+        has_room(at);
+        assert!(holds_back(Some(Plan::Free), &ways).is_none());
     }
 
     #[test]

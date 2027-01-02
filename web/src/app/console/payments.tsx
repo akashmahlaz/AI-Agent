@@ -142,7 +142,7 @@ function PlanCredits({ now }: { now: Allowance }) {
         <div className="row">
           <div className="rl">
             <b>Limit use to credits</b>
-            <small>One credit is one cent of what the provider charges you. Off, everyone can use your models without an end.</small>
+            <small>One credit is one cent of what the provider charges you. Off, everyone can use all your models without an end. To open only one provider, make it unlimited under lovecode models.</small>
           </div>
           <Switch checked={now.on} disabled={busy} onChange={(v) => void save(v, v ? 'Credits are the limit again' : 'Nobody is limited now')} label="Limit use to credits" />
         </div>

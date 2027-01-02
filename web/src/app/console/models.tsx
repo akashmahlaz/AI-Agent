@@ -159,8 +159,8 @@ export function ModelsPage() {
                           )}
                         </td>
                         <td className="num">
-                          {m.priceIn == null ? <span className="muted">Not known</span> : `$${m.priceIn} / $${m.priceOut}`}
-                          {m.ownPrice && <small>set by you</small>}
+                          {m.priceIn == null ? <span className="muted">Not known</span> : `${m.aboutPrice ? '~' : ''}$${m.priceIn} / $${m.priceOut}`}
+                          {m.ownPrice ? <small>set by you</small> : m.aboutPrice && <small title="The provider names no price, so this is what others usually ask. Set the real one with Edit.">estimate</small>}
                         </td>
                         <td className="num">
                           {cost(m.costMicros)}
@@ -303,7 +303,7 @@ function ModelDialog({ m, providers, onClose, onSaved, onRemove }: { m: Model | 
           </div>
         ))}
       </div>
-      <span className="hint muted">Leave prices empty to use what the provider charges.</span>
+      <span className="hint muted">{m?.aboutPrice ? 'These prices are an estimate, because the provider names none. Enter what it charges you, and credits count exactly that.' : 'Leave prices empty to use what the provider charges.'}</span>
       <div className="grid2">
         <div className="fld">
           <label htmlFor="md-ctx">Context, tokens</label>

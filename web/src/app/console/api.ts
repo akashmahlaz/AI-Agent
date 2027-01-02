@@ -38,12 +38,14 @@ export interface Subscription {
 export type ApiStyle = 'openai' | 'responses' | 'anthropic'
 export interface Provider {
   id: string; name: string; baseUrl: string; apiStyle: ApiStyle; authHeader: string | null; hasKey: boolean; enabled: boolean
+  /** Everyone may use it without credits. */
+  unlimited: boolean
   /** When its models were last read, and why not if that failed. */
   syncedAt: string | null; syncError: string | null
 }
 export interface Model {
   id: string; providerId: string; slug: string; model: string; name: string; description: string; minPlan: 'free' | 'pro' | 'team'
-  priceIn: number | null; priceOut: number | null; priceCached: number | null; ownPrice: boolean; byHand: boolean; listed: boolean; contextTokens: number | null; enabled: boolean; isDefault: boolean; sort: number
+  priceIn: number | null; priceOut: number | null; priceCached: number | null; ownPrice: boolean; /** What others usually ask: the provider names no price. */ aboutPrice: boolean; byHand: boolean; listed: boolean; contextTokens: number | null; enabled: boolean; isDefault: boolean; sort: number
   requests: number; costMicros: number
   /** The admin's pick among its providers, and where it stands with them: 0 is asked first. */
   preferred: boolean; group: { slug: string; name: string; place: number } | null

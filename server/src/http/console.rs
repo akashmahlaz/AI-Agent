@@ -417,7 +417,7 @@ async fn payments(State(state): State<AppState>, headers: HeaderMap, Query(f): Q
 /// GET /platform/models: the providers, their models, and what the month cost.
 async fn models(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<Value>> {
     admin(&state, &headers).await?;
-    let provs = sqlx::query("select id, name, base_url, api_style, auth_header, coalesce(api_key_ciphertext, '') <> '' as has_key, enabled, synced_at, sync_error from platform_providers order by created_at").fetch_all(&state.db).await?;
+    let provs = sqlx::query("select id, name, base_url, api_style, auth_header, coalesce(api_key_ciphertext, '') <> '' as has_key, enabled, unlimited, synced_at, sync_error from platform_providers order by created_at").fetch_all(&state.db).await?;
     let rows = sqlx::query(
         "select m.*, coalesce(u.requests, 0) as requests, coalesce(u.cost, 0) as cost
            from platform_models m left join (select coalesce(r.platform_model, o.id) as way, count(*) as requests, sum(r.cost_micros)::int8 as cost
@@ -446,13 +446,13 @@ async fn models(State(state): State<AppState>, headers: HeaderMap) -> AppResult<
         }))).collect::<Result<Vec<_>, sqlx::Error>>()?,
         "providers": provs.iter().map(|r| Ok(json!({
             "id": r.try_get::<Uuid, _>("id")?, "name": r.try_get::<String, _>("name")?, "baseUrl": r.try_get::<String, _>("base_url")?, "apiStyle": r.try_get::<String, _>("api_style")?,
-            "authHeader": r.try_get::<Option<String>, _>("auth_header")?, "hasKey": r.try_get::<bool, _>("has_key")?, "enabled": r.try_get::<bool, _>("enabled")?,
+            "authHeader": r.try_get::<Option<String>, _>("auth_header")?, "hasKey": r.try_get::<bool, _>("has_key")?, "enabled": r.try_get::<bool, _>("enabled")?, "unlimited": r.try_get::<bool, _>("unlimited")?,
             "syncedAt": r.try_get::<Option<DateTime<Utc>>, _>("synced_at")?, "syncError": r.try_get::<Option<String>, _>("sync_error")?,
         }))).collect::<Result<Vec<_>, sqlx::Error>>()?,
         "models": rows.iter().map(|r| Ok(json!({
             "id": r.try_get::<Uuid, _>("id")?, "providerId": r.try_get::<Uuid, _>("provider_id")?, "slug": r.try_get::<String, _>("slug")?, "model": r.try_get::<String, _>("model")?,
             "name": r.try_get::<String, _>("name")?, "description": r.try_get::<String, _>("description")?, "minPlan": r.try_get::<String, _>("min_plan")?,
-            "priceIn": r.try_get::<Option<i64>, _>("price_in")?.map(|p| p as f64 / 1e6), "priceOut": r.try_get::<Option<i64>, _>("price_out")?.map(|p| p as f64 / 1e6), "ownPrice": r.try_get::<bool, _>("own_price")?, "byHand": r.try_get::<bool, _>("by_hand")?, "listed": r.try_get::<bool, _>("listed")?, "priceCached": r.try_get::<Option<i64>, _>("price_cached")?.map(|p| p as f64 / 1e6),
+            "priceIn": r.try_get::<Option<i64>, _>("price_in")?.map(|p| p as f64 / 1e6), "priceOut": r.try_get::<Option<i64>, _>("price_out")?.map(|p| p as f64 / 1e6), "ownPrice": r.try_get::<bool, _>("own_price")?, "aboutPrice": r.try_get::<bool, _>("price_about")?, "byHand": r.try_get::<bool, _>("by_hand")?, "listed": r.try_get::<bool, _>("listed")?, "priceCached": r.try_get::<Option<i64>, _>("price_cached")?.map(|p| p as f64 / 1e6),
             "contextTokens": r.try_get::<Option<i32>, _>("context_tokens")?, "enabled": r.try_get::<bool, _>("enabled")?, "isDefault": r.try_get::<bool, _>("is_default")?, "sort": r.try_get::<i32, _>("sort")?,
             "requests": r.try_get::<i64, _>("requests")?, "costMicros": r.try_get::<i64, _>("cost")?, "preferred": r.try_get::<bool, _>("preferred")?,
             "group": at.get(&r.try_get("id")?).map(|(n, place)| json!({ "slug": offers[*n].slug, "name": offers[*n].name, "place": place })),
@@ -526,6 +526,7 @@ async fn offer(state: &AppState, id: Uuid, found: Result<Vec<catalog::Found>, ca
     let bad = |e: anyhow::Error| AppError::Internal(format!("{e:#}"));
     let said = match found {
         Ok(all) => {
+            let all = catalog::estimate(all).await;
             catalog::keep(&state.db, id, &all).await.map_err(bad)?;
             json!({ "id": id, "models": all.len() })
         }
@@ -606,6 +607,19 @@ async fn pause_provider(State(state): State<AppState>, headers: HeaderMap, Path(
     let Some(name) = name else { return Err(AppError::NotFound("no such provider".into())) };
     reload(&state).await?;
     audit::write(&state.db, Audit::person(me, "platform.provider_changed").target("provider", id, Some(&name)).after(json!({ "enabled": b.enabled })).req(&headers)).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// PUT /platform/providers/{id}/unlimited {enabled}: everyone may use its
+/// models without credits, or credits count for it again. Tasks that wait for
+/// credits look again at once.
+async fn open_provider(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Json(b): Json<OnOff>) -> AppResult<Json<Value>> {
+    let me = admin(&state, &headers).await?;
+    let name: Option<String> = sqlx::query_scalar("update platform_providers set unlimited = $2, updated_at = now() where id = $1 returning name").bind(id).bind(b.enabled).fetch_optional(&state.db).await?;
+    let Some(name) = name else { return Err(AppError::NotFound("no such provider".into())) };
+    reload(&state).await?;
+    audit::write(&state.db, Audit::person(me, "platform.provider_changed").target("provider", id, Some(&name)).after(json!({ "unlimited": b.enabled })).req(&headers)).await?;
+    super::run_gate::slot_freed();
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -702,6 +716,7 @@ async fn save_model(state: &AppState, headers: &HeaderMap, id: Option<Uuid>, b: 
     let slug: Option<String> = sqlx::query_scalar(
         "update platform_models set own_price = $7::int8 is not null and (own_price or (price_in, price_out, price_cached) is distinct from ($7::int8, $8::int8, $9::int8)),
                 price_in = coalesce($7, price_in), price_out = coalesce($8, price_out), price_cached = case when $7::int8 is null then price_cached else $9 end,
+                price_about = price_about and ($7::int8 is null or (price_in, price_out, price_cached) is not distinct from ($7::int8, $8::int8, $9::int8)),
                 provider_id = $2, model = $3, name = $4, description = $5, min_plan = $6, context_tokens = $10,
                 enabled = coalesce($11, enabled), is_default = coalesce($12, is_default), sort = coalesce($13, sort), updated_at = now()
           where id = $1 and exists (select 1 from platform_providers where id = $2) returning slug",
@@ -934,6 +949,7 @@ pub fn routes() -> Router<AppState> {
         .route("/platform/providers", post(add_provider))
         .route("/platform/providers/{id}", put(set_provider).delete(drop_provider))
         .route("/platform/providers/{id}/enabled", put(pause_provider))
+        .route("/platform/providers/{id}/unlimited", put(open_provider))
         .route("/platform/providers/{id}/sync", post(sync_provider))
         .route("/platform/credits", put(set_allowance))
         .route("/platform/workspaces/{id}/credits", get(credits_of).post(give_credits))

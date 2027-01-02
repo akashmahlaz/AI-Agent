@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn a_persons_own_models_are_told_like_lovecodes() {
-        let found = |id: &str, price| catalog::Found { id: id.into(), name: "Flash".into(), maker: String::new(), context: None, price, sort: 0 };
+        let found = |id: &str, price| catalog::Found { id: id.into(), name: "Flash".into(), maker: String::new(), context: None, price, about: false, sort: 0 };
         let price = |input| catalog::Price { input, output: input * 3, cached: None, written: None };
         let others = [("deepseek-v4.1-flash".to_owned(), price(90_000))].into();
         let f = facts(&[found("deepseek-ai/DeepSeek-V4.1-Flash", None), found("x/own", Some(price(5))), found("x/odd", None)], &others);

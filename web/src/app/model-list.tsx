@@ -117,14 +117,14 @@ export function ModelList({ offer, models, model, chosen, short, onModel }: {
       )
     const badge = !leads ? '' : w?.firstMs === soonest ? 'Fastest' : weight(w) === cheapest ? 'Cheapest' : ''
     const title = [r.title, w?.perSecond && `About ${w.perSecond} tokens a second`, w?.about && 'The provider names no price; this is what others usually ask'].filter(Boolean).join('. ')
-    const say = [name, r.from && `from ${r.from}`, w?.firstMs != null && `first word in ${secs(w.firstMs)}`, price(w) && `${price(w)} for a million tokens in and out`].filter(Boolean).join(', ')
+    const say = [name, r.from && `from ${r.from}`, w?.firstMs != null && `first word in ${secs(w.firstMs)}`, w?.unlimited && 'takes no credits', price(w) && `${price(w)} for a million tokens in and out`].filter(Boolean).join(', ')
     return (
       <button key={id} type="button" className="opt mrow" role="menuitemradio" aria-checked={at === id} title={title || undefined} aria-label={say} onClick={() => onModel(id)}>
         <Logo name={name} />
         <span>
           {name}
           {r.from && <em>{r.from}</em>}
-          {badge && <u>{badge}</u>}
+          {w?.unlimited ? <u>No credits</u> : badge && <u>{badge}</u>}
         </span>
         <i>{w?.firstMs != null && secs(w.firstMs)}</i>
         <i>{price(w)}</i>

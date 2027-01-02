@@ -37,6 +37,9 @@ What grew at the same time, and why:
   SAML.
 - Server binary, 38.6 MB: the platform console's models and plans, lovecode's
   models for the terminal, and a chat's way to the cloud and back.
+- Server binary, 42.1 MB on Linux: credits and packs, several accounts for each
+  host and the console's usage. Smaller on a Mac (34 MB),
+  so look at CI's number.
 - The template new apps start from (`server/templates/`, 100 KB) is inside the
   server binary.
 - Idle memory, 29 MB (12 MB), and 79 KB for an open stream (30 to 38 KB).
@@ -109,11 +112,12 @@ page downloaded), `PERF_OUT=file.json` (keeps the numbers).
   (79.2 → 77.4 KB gzip).
 - **Web: everything together may be 5.56 MB, was 5.5 MB.** Added on purpose:
   the console's Usage page, the publish panel that shows every connected host,
-  several repositories for one task and the pictures of the agent's browser.
+  and several repositories for one task.
   None of it is in the main script; each loads with its own page.
-- **Server: the agents' browser.** One Chrome per task, closed after 3 minutes
-  without use, `LOVECODE_BROWSER_MAX` at once. Opening it takes about a
-  second the first time, the next looks reuse it.
+- **Server: no browser.** For a day the server opened a Chrome for the agents:
+  about 600 MB with a page open (measured on a Mac), on a machine with 1.6 GB.
+  Now the person's own browser says what goes wrong in the preview
+  (`docs/previews.md`), and Chrome is out of the kit and the image.
 - Already in place and checked against the Cargo book: the release profile
   uses `lto = "fat"`, `codegen-units = 1` and `strip = "symbols"`.
   `panic = "abort"` was left out on purpose: with it, one panicking request

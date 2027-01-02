@@ -667,7 +667,7 @@ pub async fn budget_alert(state: &AppState, ws: Uuid, group: Uuid, used: i64, ca
     let (gname, wname): (String, String) = (g.get("name"), g.get("ws"));
     let top = sqlx::query(
         "select c.repo, sum(p.cost_micros)::int8 as n from provider_requests p join runs r on r.id = p.run_id join conversations c on c.id = r.conversation_id
-          where p.workspace_id = $1 and p.provider = 'lovecode' and c.group_id = $2 and p.created_at >= date_trunc('month', now()) and c.repo is not null group by 1 order by 2 desc limit 1",
+          where p.workspace_id = $1 and p.provider = 'lovecode' and p.counted and c.group_id = $2 and p.created_at >= date_trunc('month', now()) and c.repo is not null group by 1 order by 2 desc limit 1",
     )
     .bind(ws)
     .bind(group)

@@ -9,7 +9,8 @@
 //! Nothing stops in the middle for lack of credits: a task that began goes on
 //! a little past the end, then waits at a safe point for more
 //! (`agent/runner.rs`). People's own keys and models that cost nothing work
-//! with no credits at all.
+//! with no credits at all, and so do providers an admin opened to everyone
+//! (`platform_providers.unlimited`): their requests are kept as not `counted`.
 
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -68,7 +69,7 @@ pub struct Allowance {
 
 impl Default for Allowance {
     fn default() -> Self {
-        Allowance { on: false, free: 100, starter: 300, pro: 1500, team: 2500, trial: 500 }
+        Allowance { on: true, free: 100, starter: 300, pro: 1500, team: 2500, trial: 500 }
     }
 }
 
@@ -187,7 +188,7 @@ async fn count(db: &PgPool, ws: Uuid) -> AppResult<Standing> {
             };
             (used, pack_used) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "select coalesce(sum(cost_micros - pack_micros), 0)::int8, coalesce(sum(pack_micros), 0)::int8 from provider_requests
-                  where provider = 'lovecode' and created_at >= $2 and workspace_id in
+                  where provider = 'lovecode' and counted and created_at >= $2 and workspace_id in
                         (select $1::uuid union select o.id from workspaces w join workspaces o on o.created_by = w.created_by where w.id = $1 and o.enterprise_id is null and {kind})"
             )))
             .bind(ws)
@@ -200,7 +201,7 @@ async fn count(db: &PgPool, ws: Uuid) -> AppResult<Standing> {
             let (starts, end) = months(began.unwrap_or(month), now);
             let rows: Vec<(i32, i64, i64)> = sqlx::query_as(
                 "select width_bucket(created_at, $2::timestamptz[]), coalesce(sum(cost_micros - pack_micros), 0)::int8, coalesce(sum(pack_micros), 0)::int8 from provider_requests
-                  where workspace_id = $1 and provider = 'lovecode' and created_at >= $3 group by 1",
+                  where workspace_id = $1 and provider = 'lovecode' and counted and created_at >= $3 group by 1",
             )
             .bind(ws)
             .bind(&starts)
@@ -304,7 +305,7 @@ pub async fn json(db: &PgPool, ws: Uuid) -> AppResult<Value> {
     let now = Utc::now();
     // The pace of the last week, or of the plan's month while it is younger.
     let from = s.since.max(now - chrono::Duration::days(7));
-    let lately: i64 = sqlx::query_scalar("select coalesce(sum(cost_micros), 0)::int8 from provider_requests where workspace_id = $1 and provider = 'lovecode' and created_at >= $2").bind(ws).bind(from).fetch_one(db).await?;
+    let lately: i64 = sqlx::query_scalar("select coalesce(sum(cost_micros), 0)::int8 from provider_requests where workspace_id = $1 and provider = 'lovecode' and counted and created_at >= $2").bind(ws).bind(from).fetch_one(db).await?;
     let days = ((now - from).num_minutes() as f64 / 1440.0).max(1.0);
     let pace = lately as f64 / days;
     let ends = (pace > 0.0 && s.left() > 0).then(|| now + chrono::Duration::minutes((s.left() as f64 / pace * 1440.0).min(5e6) as i64)).filter(|d| s.resets.is_none_or(|r| *d < r));

@@ -121,7 +121,12 @@ pub async fn open(c: &Caller<'_>, t: &Target<'_>, messages: &[ChatMessage], tool
         Err(e) => Err((503, format!("the plan couldn't be checked: {e:#}"))),
     };
     let ways = match ways {
-        Ok(w) => w,
+        Ok((w, plan)) => {
+            if let Some(wait) = ours::holds_back(plan, &w) {
+                return Err(anyhow!("{} error 429 Too Many Requests{}: the model's provider is full, and paid plans go first", t.provider, super::keep_going::retry_after_note(Some(wait))));
+            }
+            w
+        }
         Err((status, why)) => {
             record(c, t, status, Duration::ZERO, None, Some(&why)).await;
             return Err(anyhow!("{} error {status}: {why}", t.provider));
@@ -131,14 +136,19 @@ pub async fn open(c: &Caller<'_>, t: &Target<'_>, messages: &[ChatMessage], tool
     for (n, way) in ways.iter().enumerate() {
         let one = Target { via: went(Some(way.id)), ..*t };
         // With another way left, a busy provider isn't waited for.
-        let sent = openai::ELSEWHERE.scope(n < last, send(c, &one, Some(way), messages, tools, reasoning)).await;
+        let sent = super::states::OURS.scope((), openai::ELSEWHERE.scope(n < last, send(c, &one, Some(way), messages, tools, reasoning))).await;
         match sent {
             Ok(s) => {
                 _ = t.via.set(way.id);
+                ours::has_room(way.provider);
                 return Ok(s);
             }
             Err(e) => {
-                let status = super::relay::status_of(&format!("{e:#}"));
+                let said = format!("{e:#}");
+                let status = super::relay::status_of(&said);
+                if status == 429 {
+                    ours::full(way.provider, super::keep_going::asked_wait(&said));
+                }
                 if !super::relay::worth_moving(status) {
                     return Err(e);
                 }

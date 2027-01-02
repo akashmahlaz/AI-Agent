@@ -82,7 +82,7 @@ fn days_in_month(d: NaiveDate) -> u32 {
 async fn group_credits(db: &sqlx::PgPool, ws: Uuid, group: Uuid) -> AppResult<f64> {
     let micros: i64 = sqlx::query_scalar(
         "select coalesce(sum(p.cost_micros), 0)::int8 from provider_requests p join runs r on r.id = p.run_id join conversations c on c.id = r.conversation_id
-          where p.workspace_id = $1 and p.provider = 'lovecode' and p.created_at >= date_trunc('month', now()) and c.group_id = $2",
+          where p.workspace_id = $1 and p.provider = 'lovecode' and p.counted and p.created_at >= date_trunc('month', now()) and c.group_id = $2",
     )
     .bind(ws)
     .bind(group)
@@ -219,7 +219,7 @@ pub async fn summary(State(state): State<AppState>, headers: HeaderMap, Path(ws)
                 exists (select 1 from approvals a where a.group_id = g.id and a.kind = 'budget' and a.state = 'open') as waiting
            from groups g left join group_budgets b on b.group_id = g.id left join users l on l.id = g.lead_id
                 left join (select c.group_id, sum(p.cost_micros) as micros from provider_requests p join runs r on r.id = p.run_id join conversations c on c.id = r.conversation_id
-                            where p.workspace_id = $1 and p.provider = 'lovecode' and p.created_at >= date_trunc('month', now()) group by 1) u on u.group_id = g.id
+                            where p.workspace_id = $1 and p.provider = 'lovecode' and p.counted and p.created_at >= date_trunc('month', now()) group by 1) u on u.group_id = g.id
           where g.workspace_id = $1 order by lower(g.name)",
     )
     .bind(ws)
@@ -243,7 +243,7 @@ pub async fn summary(State(state): State<AppState>, headers: HeaderMap, Path(ws)
     let invoices: Vec<Value> = invoices.iter().map(invoice_json).collect::<AppResult<_>>()?;
     let history: Vec<(NaiveDate, i64)> = sqlx::query_as(
         "select date_trunc('month', created_at)::date, coalesce(sum(cost_micros), 0)::int8 from provider_requests
-          where workspace_id = $1 and provider = 'lovecode' and created_at >= date_trunc('month', now()) - interval '3 months' group by 1 order by 1",
+          where workspace_id = $1 and provider = 'lovecode' and counted and created_at >= date_trunc('month', now()) - interval '3 months' group by 1 order by 1",
     )
     .bind(ws)
     .fetch_all(&state.db)
@@ -309,7 +309,7 @@ pub async fn daily(State(state): State<AppState>, headers: HeaderMap, Path(ws): 
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "select coalesce({key}, 'Left') as series, extract(day from p.created_at)::int as day, coalesce(sum(p.cost_micros), 0)::int8 as micros, count(distinct r.conversation_id) as tasks
            from provider_requests p left join runs r on r.id = p.run_id left join conversations c on c.id = r.conversation_id left join users u on u.id = p.user_id left join groups g on g.id = c.group_id
-          where p.workspace_id = $1 and p.provider = 'lovecode' and p.created_at >= date_trunc('month', now())
+          where p.workspace_id = $1 and p.provider = 'lovecode' and p.counted and p.created_at >= date_trunc('month', now())
           group by 1, 2 order by 1, 2"
     )))
     .bind(ws)
@@ -658,7 +658,7 @@ pub async fn alerts(state: &AppState) -> AppResult<()> {
     let spaces: Vec<(Uuid, bool)> = if crate::agent::ours::allowance().on {
         sqlx::query_as(
             "select w.id, w.kind = 'team' from workspaces w left join billing_settings b on b.workspace_id = w.id
-              where coalesce(b.pool_alerts, true) and exists (select 1 from provider_requests p where p.workspace_id = w.id and p.provider = 'lovecode' and p.created_at > now() - interval '1 day')",
+              where coalesce(b.pool_alerts, true) and exists (select 1 from provider_requests p where p.workspace_id = w.id and p.provider = 'lovecode' and p.counted and p.created_at > now() - interval '1 day')",
         )
         .fetch_all(&state.db)
         .await?

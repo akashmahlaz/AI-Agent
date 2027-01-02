@@ -98,6 +98,8 @@ export interface OurModel {
     perSecond?: number | null
     /** The provider names no price; this is what others usually ask. */
     about?: boolean
+    /** It takes no credits. */
+    unlimited?: boolean
   }[]
 }
 

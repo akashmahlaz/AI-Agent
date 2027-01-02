@@ -370,6 +370,26 @@ async fn a_lovecode_model_hides_its_key_and_counts_its_cost() {
         assert_eq!((c["left"].as_f64(), pack), (Some(left), kept), "{c}");
     }
     assert_eq!(ask(&st, &p.token, "POST", &format!("/platform/workspaces/{}/credits", p.ws), json!({ "credits": 400 })).await.0, StatusCode::NOT_FOUND);
+    // An admin opens the provider to everyone: no credits are left, and its
+    // models work all the same. What it costs is counted for the admin only.
+    assert!(refused(ours::Room::New).await.unwrap().is_some());
+    let open = format!("/platform/providers/{pid}/unlimited");
+    let unlimited = |on: bool| ask(&st, &boss.token, "PUT", &open, json!({ "enabled": on }));
+    assert_eq!(unlimited(true).await.0, StatusCode::OK);
+    assert!(refused(ours::Room::New).await.unwrap().is_none());
+    let used = || async {
+        super::credits::forget(p.ws);
+        ask(&st, &p.token, "GET", "/me/credits", Value::Null).await.1["used"].as_f64().unwrap()
+    };
+    let before = used().await;
+    gateway::record(&caller, &target, 200, std::time::Duration::ZERO, Some((1_000_000, 100_000)), None).await;
+    let last: (i64, bool) = sqlx::query_as("select cost_micros, counted from provider_requests where workspace_id = $1 order by created_at desc, id desc limit 1").bind(p.ws).fetch_one(&st.db).await.unwrap();
+    assert_eq!((last, used().await), ((3_000_000, false), before));
+    let (_, v) = ask(&st, &p.token, "GET", "/providers", Value::Null).await;
+    assert!(v["lovecode"]["models"].as_array().unwrap().iter().any(|x| x["id"] == format!("lovecode/{slug}") && x["providers"][0]["unlimited"] == true), "{v}");
+    assert_eq!(ask(&st, &p.token, "PUT", &open, json!({ "enabled": true })).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(unlimited(false).await.0, StatusCode::OK);
+    assert!(refused(ours::Room::New).await.unwrap().is_some(), "credits count again");
     // The console tries it for real.
     let id = m["id"].as_str().unwrap();
     let (_, v) = ask(&st, &boss.token, "POST", &format!("/platform/models/{id}/try"), Value::Null).await;
@@ -649,7 +669,7 @@ async fn a_provider_brings_every_model_it_has() {
     // Off, so that people of other tests don't start on what it brings.
     sqlx::query("insert into platform_providers (id, name, base_url, enabled) values ($1, 'Whole', 'https://example.com/v1', false)").bind(pid).execute(&st.db).await.unwrap();
     let price = |i: i64| Some(Price { input: i, output: i * 5, cached: None, written: None });
-    let found = |id: &str, p: Option<Price>| Found { id: format!("{tag}/{id}"), name: format!("{id} {tag}"), maker: "Maker".into(), context: Some(200_000), price: p, sort: 7 };
+    let found = |id: &str, p: Option<Price>| Found { id: format!("{tag}/{id}"), name: format!("{id} {tag}"), maker: "Maker".into(), context: Some(200_000), price: p, about: false, sort: 7 };
     catalog::keep(&st.db, pid, &[found("fast", price(1_000_000)), found("big", price(3_000_000)), found("odd", None)]).await.unwrap();
     let rows = || sqlx::query_as::<_, (String, String, Option<i64>, bool, bool)>("select model, min_plan, price_in, enabled, listed from platform_models where provider_id = $1 order by model").bind(pid).fetch_all(&st.db);
     let row = |id: &str, p: Option<i64>, on: bool, listed: bool| (format!("{tag}/{id}"), "free".to_owned(), p, on, listed);

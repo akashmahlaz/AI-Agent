@@ -32,6 +32,8 @@ pub struct Found {
     pub maker: String,
     pub context: Option<i32>,
     pub price: Option<Price>,
+    /// The price is what others usually ask; the provider names none.
+    pub about: bool,
     pub sort: i32,
 }
 
@@ -224,7 +226,7 @@ fn read(v: &Value, known: Option<&HashMap<String, Known>>) -> Vec<Found> {
             let low = id.to_lowercase();
             let rank = FAMILIES.iter().position(|f| low.contains(f)).unwrap_or(FAMILIES.len());
             let context = ["context_length", "context_window", "max_context_length", "max_input_tokens"].iter().find_map(|c| size(&m[*c])).or_else(|| k.and_then(|k| k.context));
-            let found = Found { name: name.chars().take(60).collect::<String>().trim().to_owned(), maker: maker.chars().take(60).collect(), context, price: own_price(m).or_else(|| k.and_then(|k| k.price)), sort: 0, id };
+            let found = Found { name: name.chars().take(60).collect::<String>().trim().to_owned(), maker: maker.chars().take(60).collect(), context, price: own_price(m).or_else(|| k.and_then(|k| k.price)), about: false, sort: 0, id };
             Some((rank, m["created"].as_i64().unwrap_or(0), found))
         })
         .collect();
@@ -347,6 +349,22 @@ pub async fn usual_prices() -> HashMap<String, Price> {
     read(&v, None).into_iter().filter(|f| !f.id.contains(':')).filter_map(|f| Some((plain(&f.id), f.price?))).collect()
 }
 
+/// Gives what has no price the usual one, marked as such: a cost that is about
+/// right is fairer to everyone than none, which would look like free use.
+pub async fn estimate(mut found: Vec<Found>) -> Vec<Found> {
+    if found.iter().any(|f| f.price.is_none()) {
+        fill(&mut found, &usual_prices().await);
+    }
+    found
+}
+
+fn fill(found: &mut [Found], usual: &HashMap<String, Price>) {
+    for f in found.iter_mut().filter(|f| f.price.is_none()) {
+        f.price = usual.get(&plain(&f.id)).copied();
+        f.about = f.price.is_some();
+    }
+}
+
 /* ---------- keeping ---------- */
 
 /// "Sonnet 5.6 (fast)" as `sonnet-5.6-fast`.
@@ -369,7 +387,7 @@ pub async fn keep(db: &PgPool, provider: Uuid, found: &[Found]) -> Result<()> {
     let mut tx = db.begin().await?;
     // Two servers may do this at once, and slugs are for all providers.
     sqlx::query("select pg_advisory_xact_lock(hashtext('platform_models'))").execute(&mut *tx).await?;
-    let rows = sqlx::query("select id, model, context_tokens, price_in, price_out, price_cached, price_write, own_price, by_hand, listed, sort from platform_models where provider_id = $1").bind(provider).fetch_all(&mut *tx).await?;
+    let rows = sqlx::query("select id, model, context_tokens, price_in, price_out, price_cached, price_write, price_about, own_price, by_hand, listed, sort from platform_models where provider_id = $1").bind(provider).fetch_all(&mut *tx).await?;
     let mut taken: HashSet<String> = sqlx::query_scalar::<_, String>("select slug from platform_models").fetch_all(&mut *tx).await?.into_iter().collect();
     let mut have: HashMap<String, Vec<&sqlx::postgres::PgRow>> = HashMap::new();
     for r in &rows {
@@ -381,7 +399,7 @@ pub async fn keep(db: &PgPool, provider: Uuid, found: &[Found]) -> Result<()> {
             let whole = slug_of(&f.id);
             let slug = [base.clone(), whole].into_iter().filter(|s| !s.is_empty()).chain((2..).map(|n| format!("{base}-{n}"))).find(|s| !taken.contains(s)).unwrap_or(base);
             taken.insert(slug.clone());
-            sqlx::query("insert into platform_models (id, provider_id, slug, model, name, description, price_in, price_out, price_cached, price_write, context_tokens, sort) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)")
+            sqlx::query("insert into platform_models (id, provider_id, slug, model, name, description, price_in, price_out, price_cached, price_write, context_tokens, sort, price_about) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)")
                 .bind(Uuid::now_v7())
                 .bind(provider)
                 .bind(slug)
@@ -394,6 +412,7 @@ pub async fn keep(db: &PgPool, provider: Uuid, found: &[Found]) -> Result<()> {
                 .bind(f.price.and_then(|p| p.written))
                 .bind(f.context)
                 .bind(f.sort)
+                .bind(f.about)
                 .execute(&mut *tx)
                 .await?;
             continue;
@@ -405,16 +424,23 @@ pub async fn keep(db: &PgPool, provider: Uuid, found: &[Found]) -> Result<()> {
                 None => None,
             };
             // A price nobody names now is still the last one known.
-            let price = if r.try_get("own_price")? { was } else { f.price.or(was) };
+            // An admin's own, then the provider's, then one it named before, and
+            // only then what others ask.
+            let was_about: bool = r.try_get("price_about")?;
+            let (price, about) = match was {
+                Some(_) if r.try_get("own_price")? => (was, false),
+                Some(_) if f.price.is_none() || (f.about && !was_about) => (was, was_about),
+                _ => (f.price, f.about),
+            };
             let by_hand: bool = r.try_get("by_hand")?;
             let had: Option<i32> = r.try_get("context_tokens")?;
             let context = if by_hand { had.or(f.context) } else { f.context.or(had) };
             let sort: i32 = r.try_get("sort")?;
             let new_sort = if by_hand { sort } else { f.sort };
-            if price == was && context == had && sort == new_sort && r.try_get("listed")? {
+            if price == was && about == was_about && context == had && sort == new_sort && r.try_get("listed")? {
                 continue;
             }
-            sqlx::query("update platform_models set price_in = $2, price_out = $3, price_cached = $4, price_write = $5, context_tokens = $6, sort = $7, listed = true, updated_at = now() where id = $1")
+            sqlx::query("update platform_models set price_in = $2, price_out = $3, price_cached = $4, price_write = $5, context_tokens = $6, sort = $7, price_about = $8, listed = true, updated_at = now() where id = $1")
                 .bind(r.try_get::<Uuid, _>("id")?)
                 .bind(price.map(|p| p.input))
                 .bind(price.map(|p| p.output))
@@ -422,6 +448,7 @@ pub async fn keep(db: &PgPool, provider: Uuid, found: &[Found]) -> Result<()> {
                 .bind(price.and_then(|p| p.written))
                 .bind(context)
                 .bind(new_sort)
+                .bind(about)
                 .execute(&mut *tx)
                 .await?;
         }
@@ -439,7 +466,7 @@ pub async fn refresh(db: &PgPool, provider: Uuid) -> Result<()> {
     let key = crate::http::settings::open_key(&r.try_get::<String, _>("sealed")?).map_err(|e| anyhow!("{e}"))?;
     let (base_url, api_style, header): (String, String, Option<String>) = (r.try_get("base_url")?, r.try_get("api_style")?, r.try_get("auth_header")?);
     match ask(&At { base_url: &base_url, api_style: &api_style, auth_header: header.as_deref(), key: &key }).await {
-        Ok(found) => keep(db, provider, &found).await,
+        Ok(found) => keep(db, provider, &estimate(found).await).await,
         Err(f) => {
             failed(db, provider, &f).await?;
             Err(anyhow!(f.say()))
@@ -521,6 +548,9 @@ mod tests {
         assert_eq!(all[1].price, None);
         let ds = read(&json!({ "data": [{ "id": "flash" }] }), p.get(&place("https://api.deepseek.com/v1/")));
         assert_eq!(ds[0].price, None, "nothing for nothing is a gap in the list");
+        let (mut ds, usual) = (ds, [("flash".to_owned(), Price { input: 90_000, output: 300_000, cached: Some(6_000), written: None })].into());
+        fill(&mut ds, &usual);
+        assert_eq!((ds[0].price.unwrap().cached, ds[0].about), (Some(6_000), true), "the usual price, and marked so");
     }
 
     #[test]

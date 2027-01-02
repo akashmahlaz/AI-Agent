@@ -218,7 +218,7 @@ async fn ours_json(state: &AppState, ws: Uuid) -> AppResult<serde_json::Value> {
                 let speed = ours::speed(w.id);
                 json!({
                     "id": format!("{}/{}@{}", ours::NAME, m.slug, w.code),
-                    "priceIn": w.priced.then_some(w.price_in), "priceOut": w.priced.then_some(w.price_out),
+                    "priceIn": w.priced.then_some(w.price_in), "priceOut": w.priced.then_some(w.price_out), "about": w.about, "unlimited": w.unlimited,
                     "firstMs": speed.map(|s| s.first_ms), "perSecond": speed.and_then(|s| s.per_second),
                 })
             }).collect::<Vec<_>>() } else { vec![] },

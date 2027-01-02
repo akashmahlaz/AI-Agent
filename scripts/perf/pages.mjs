@@ -62,7 +62,8 @@ async function measure(path, { signedIn = false } = {}) {
   const urls = {}, list = []
   cdp.on('Network.requestWillBeSent', (e) => { urls[e.requestId] = e.request.url.replace(BASE, '') })
   cdp.on('Network.loadingFinished', (e) => { bytes += e.encodedDataLength; requests++; list.push([urls[e.requestId], e.encodedDataLength]) })
-  await page.goto(BASE + path, { waitUntil: 'networkidle0', timeout: 60000 })
+  // /chat keeps one stream open for live changes, so it is never fully idle.
+  await page.goto(BASE + path, { waitUntil: 'networkidle2', timeout: 60000 })
   await new Promise((r) => setTimeout(r, 500))
   const t = await page.evaluate(() => {
     const nav = performance.getEntriesByType('navigation')[0]

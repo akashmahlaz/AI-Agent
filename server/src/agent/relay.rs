@@ -380,7 +380,7 @@ pub async fn record(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uuid>, 
 pub async fn record_with(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uuid>, run: Option<Uuid>, user: Uuid, provider: &str, model: &str, via: Option<Uuid>, status: u16, latency: Duration, usage: Option<(u64, u64)>, error: Option<&str>, timing: Timing) {
     let key_id = gov.and_then(|g| g.current_key());
     let ws = gov.map(|g| g.workspace_id).or(workspace);
-    let (mut cost, mut plan, mut from_packs) = (None, None, 0);
+    let (mut cost, mut plan, mut from_packs, mut counted) = (None, None, 0, true);
     if let (Some(k), Some(ws), Some((p, c))) = (key_id, ws, usage) {
         if let Ok(all) = keys(db, ws).await {
             cost = all.iter().find(|x| x.id == k).and_then(|x| x.cost(p, c));
@@ -392,11 +392,13 @@ pub async fn record_with(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uu
     let (p, c) = usage.unwrap_or((0, 0));
     if provider == super::ours::NAME {
         // What the way it went charges, which may not be the usual one.
-        cost = via.and_then(super::ours::way).or_else(|| super::ours::get(model)).and_then(|m| m.cost(p, c, &timing));
+        let way = via.and_then(super::ours::way).or_else(|| super::ours::get(model));
+        cost = way.as_ref().and_then(|m| m.cost(p, c, &timing));
+        counted = !way.is_some_and(|w| w.unlimited);
         if let Some(ws) = ws {
             plan = crate::http::plans::of(db, ws).await.ok().map(|p| p.key());
         }
-        if let (Some(ws), Some(cost)) = (ws, cost) {
+        if let (Some(ws), Some(cost), true) = (ws, cost, counted) {
             from_packs = crate::http::credits::take(db, ws, cost).await.unwrap_or_else(|e| {
                 tracing::warn!(%ws, "a request's credits couldn't be taken from packs: {e}");
                 0
@@ -404,8 +406,8 @@ pub async fn record_with(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uu
         }
     }
     let r = sqlx::query(
-        "insert into provider_requests (id, workspace_id, key_id, run_id, provider, status, latency_ms, prompt_tokens, completion_tokens, cost_micros, model, user_id, error, cached_tokens, ttft_ms, plan, platform_model, pack_micros)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
+        "insert into provider_requests (id, workspace_id, key_id, run_id, provider, status, latency_ms, prompt_tokens, completion_tokens, cost_micros, model, user_id, error, cached_tokens, ttft_ms, plan, platform_model, pack_micros, counted)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
     )
     .bind(Uuid::now_v7())
     .bind(ws)
@@ -425,6 +427,7 @@ pub async fn record_with(db: &PgPool, gov: Option<&RunGov>, workspace: Option<Uu
     .bind(plan)
     .bind(via)
     .bind(from_packs)
+    .bind(counted)
     .execute(db)
     .await;
     if let Err(e) = r {

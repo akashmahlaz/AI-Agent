@@ -56,6 +56,10 @@ export function Providers({ d, change, onEdit, onRemove }: {
       enabled ? `${p.name} is on. Everyone has its ${many(n, 'model')} again.` : `${p.name} is paused. Nobody sees it or its ${many(n, 'model')} now.`,
     )
   }
+  const open = (p: Provider) => {
+    const enabled = !p.unlimited
+    run(p.id, () => put(`/platform/providers/${p.id}/unlimited`, { enabled }), enabled ? `${p.name} takes no credits now. You still pay for it.` : `${p.name} takes credits again.`)
+  }
   const on = d.providers.filter((p) => p.enabled).length
   return (
     <section className="blk">
@@ -79,7 +83,7 @@ export function Providers({ d, change, onEdit, onRemove }: {
               <Mark name={`${p.name} ${p.baseUrl}`} size={30} />
               <div className="rl">
                 <b>
-                  {p.name} {!p.enabled ? <Tag>Paused</Tag> : p.syncError ? <Tag tone="warn">Needs a look</Tag> : <Tag tone="ok">On</Tag>}
+                  {p.name} {!p.enabled ? <Tag>Paused</Tag> : p.syncError ? <Tag tone="warn">Needs a look</Tag> : <Tag tone="ok">On</Tag>} {p.unlimited && <Tag tone="blue">Unlimited</Tag>}
                 </b>
                 <small>
                   {p.enabled ? many(shown, 'model') : `${many(shown, 'model')}, hidden from everyone`}. {asked ? `${cost(used)} this month for ${many(asked, 'request')}.` : 'Not used this month.'}
@@ -87,6 +91,9 @@ export function Providers({ d, change, onEdit, onRemove }: {
                 {p.syncError ? <small className="warn">Its models couldn’t be read: {p.syncError}</small> : p.syncedAt && <small>Models read {when(p.syncedAt)}</small>}
               </div>
               <div className="rc">
+                <button type="button" className="btn sm ghost" disabled={busy === p.id} title={p.unlimited ? 'Its models take people’s credits again' : 'Everyone can use its models without credits. You pay what they use.'} onClick={() => open(p)}>
+                  {p.unlimited ? 'Count credits' : 'Make unlimited'}
+                </button>
                 <button type="button" className="btn sm ghost" disabled={busy === p.id || !p.enabled} onClick={() => run(p.id, () => post(`/platform/providers/${p.id}/sync`, {}), `${p.name} is up to date`)}>
                   Refresh models
                 </button>

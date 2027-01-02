@@ -28,6 +28,8 @@ const LONGEST_WAIT: Duration = Duration::from_secs(60);
 /// How long a provider may be away before a run that has never reached it
 /// gives up: a wrong address or a stopped local server should be said soon.
 const FIRST_PATIENCE: Duration = Duration::from_secs(60);
+/// One that answers "too many requests" is there, only full.
+const FULL_PATIENCE: Duration = Duration::from_secs(10 * 60);
 /// The same in the middle of a task, where there is work to lose.
 const PATIENCE: Duration = Duration::from_secs(2 * 3600);
 
@@ -57,7 +59,7 @@ pub fn budget_in_use(error: &str) -> bool {
 }
 
 /// The wait the provider asked for, as the clients write it into the error.
-fn asked_wait(error: &str) -> Option<Duration> {
+pub fn asked_wait(error: &str) -> Option<Duration> {
     static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(retry after (\d+)s\)").expect("retry regex"));
     RE.captures(error)?[1].parse().ok().map(Duration::from_secs)
 }
@@ -86,13 +88,21 @@ impl Patience {
         self.tries
     }
 
+    fn most(&self, error: &str) -> Duration {
+        match super::relay::status_of(error) {
+            _ if self.answered => PATIENCE,
+            429 => FULL_PATIENCE,
+            _ => FIRST_PATIENCE,
+        }
+    }
+
     /// How long to wait before trying again. None: give up.
     pub fn wait(&mut self, error: &str) -> Option<Duration> {
         if !passing(error) {
             return None;
         }
         let since = *self.since.get_or_insert_with(Instant::now);
-        if since.elapsed() >= if self.answered { PATIENCE } else { FIRST_PATIENCE } {
+        if since.elapsed() >= self.most(error) {
             return None;
         }
         self.tries += 1;
@@ -384,6 +394,7 @@ mod tests {
     fn an_outage_longer_than_the_patience_ends_the_wait() {
         let mut p = Patience { since: Instant::now().checked_sub(FIRST_PATIENCE), ..Patience::default() };
         assert!(p.wait("openai error 503 x").is_none());
+        assert!(p.wait("openai error 429 x").is_some(), "a full provider is there");
         let mut p = Patience { since: Instant::now().checked_sub(FIRST_PATIENCE), answered: true, ..Patience::default() };
         assert!(p.wait("openai error 503 x").is_some());
     }

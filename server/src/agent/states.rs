@@ -20,12 +20,15 @@ tokio::task_local! {
     /// The run this task belongs to, so a provider client deep in a step can
     /// tell the thread it is waiting on a rate limit.
     pub static RUN: RunHandle;
+    /// The request goes to one of lovecode's own models, whoever serves it.
+    pub static OURS: ();
 }
 
 /// The provider asked us to wait (429 with Retry-After): the thread shows
 /// the countdown, then that the run resumed. `_said`: the provider's own
 /// words, which only the terminal shows.
 pub async fn rate_wait(delay: Duration, provider: &str, _said: &str) {
+    let provider = if OURS.try_with(|_| ()).is_ok() { super::ours::NAME } else { provider };
     if let Ok(h) = RUN.try_with(|h| h.clone()) {
         let until = chrono::Utc::now() + chrono::Duration::milliseconds(delay.as_millis() as i64);
         let _ = h
