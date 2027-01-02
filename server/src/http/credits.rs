@@ -68,7 +68,7 @@ pub struct Allowance {
 
 impl Default for Allowance {
     fn default() -> Self {
-        Allowance { on: true, free: 100, starter: 300, pro: 1500, team: 2500, trial: 500 }
+        Allowance { on: false, free: 100, starter: 300, pro: 1500, team: 2500, trial: 500 }
     }
 }
 

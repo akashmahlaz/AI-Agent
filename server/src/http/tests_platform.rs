@@ -427,6 +427,8 @@ async fn love_uses_lovecode_models_with_its_token() {
     let name = format!("Quick {}", Uuid::now_v7().simple());
     let (s, m) = ask(&st, &boss.token, "POST", "/platform/models", json!({ "providerId": pid, "model": "vendor/quick", "name": name, "minPlan": "pro", "priceIn": 2.0, "priceOut": 10.0, "context": 64000 })).await;
     assert_eq!(s, StatusCode::OK, "{m}");
+    // Credits default off (unlimited); turn them on explicitly to test credit enforcement.
+    assert_eq!(ask(&st, &boss.token, "PUT", "/platform/credits", json!({ "on": true, "free": 100, "starter": 300, "pro": 1500, "team": 2500, "trial": 500 })).await.0, StatusCode::OK);
     let id = format!("lovecode/{}", m["slug"].as_str().unwrap());
 
     let app = Router::new().merge(super::tokens::routes()).merge(super::models::routes()).layer(axum::middleware::from_fn_with_state(st.clone(), super::tokens::guard)).with_state(st.clone());
